@@ -26,7 +26,7 @@ function newGame() {
    * 估值报告股权价值 ¥5亿 → 每份 ¥50，转股价 ¥60，二期认购价 ¥40 */
   ev(g, `GAME.state.money.cash = 20000000;
     GAME.state.capital = { equityStruct: { founderPct: 78, familyPct: 0, platformPct: 12,
-      investorPct: 10, optionPoolPct: 1, employeePct: 0.5, regCapitalC: 1000000000 } };
+      investorPct: 10, optionPoolPct: 0, employeePct: 0, regCapitalC: 1000000000 } };
     GAME.state.valuation = { reports: [{ dateLabel: '2026年12月',
       bridge: { equityC: 50000000000 }, synth: { midC: 48000000000 } }] };
     GAME.state.employees.list = [
@@ -50,7 +50,7 @@ test('零变化：只读总览/渲染/日界不落键、不动现金', () => {
   expect(cash(g)).toBe(20000000);
 });
 
-test('可转债发行与付息转股：真进账、年息1.2%半年付、转股明示摊薄不改持股账', () => {
+test('可转债发行与付息转股：真进账、年息1.2%半年付、转股写回持股账明示摊薄', () => {
   const g = newGame();
   const r = J(g, 'GAME.mut.capops.issueBond(5000000)');
   expect(r.ok).toBe(true);
@@ -78,8 +78,10 @@ test('可转债发行与付息转股：真进账、年息1.2%半年付、转股�
   expect(ov.bonds[0].status).toBe('已转股');
   expect(ov.convertedShares).toBe(83333);
   expect(ov.bondsOutstandingYuan).toBe(0);
-  // 持股结构那本账一分没动，只记本域份额账
-  expect(ev(g, 'GAME.state.capital.equityStruct.founderPct')).toBe(78);
+  // 持股回写后：总份额增加、创始人被摊薄（详见 v256 用例）
+  expect(ev(g, 'GAME.state.capital.equityStruct.totalShares')).toBe(10083333);
+  expect(ev(g, 'GAME.state.capital.equityStruct.founderPct')).toBeLessThan(78);
+  expect(ev(g, 'GAME.state.capital.equityStruct.shares.bondholder')).toBe(83333);
   expect(ev(g, 'capopsHTML()')).toContain('不能拿去市场上买卖');
 });
 
@@ -173,12 +175,14 @@ test('股份回购与注销：按估值真扣记库存股，注销明示每股�
   const cx = J(g, 'GAME.mut.capops.cancelTreasury(4000)');
   expect(cx.ok).toBe(true);
   expect(cx.text).toContain('分母');
-  expect(cx.text).toContain('9,996,000');
+  expect(cx.text).toContain('9,996,000'); // 总份额 1000万注销4000后（库存还剩6000，分母 9,990,000）
   expect(cash(g)).toBe(19500000); // 注销本身不动现金
   ov = J(g, 'capopsOverview()');
   expect(ov.treasuryShares).toBe(6000);
   expect(ov.cancelledShares).toBe(4000);
-  expect(ev(g, 'GAME.state.capital.equityStruct.founderPct')).toBe(78);
+  // 注销写回持股账：总份额减少，创始人占比随重算（回购时先降、注销后回升）
+  expect(ev(g, 'GAME.state.capital.equityStruct.totalShares')).toBe(9996000);
+  expect(ev(g, 'GAME.state.capital.equityStruct.shares.treasury')).toBe(6000);
   // 现金不够整笔拒绝零副作用
   ev(g, 'GAME.state.money.cash = 100000;');
   const no = J(g, 'GAME.mut.capops.buyback(10000)');

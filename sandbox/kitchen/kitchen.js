@@ -767,6 +767,7 @@ function kitchenRecallBatch(batchId) {
   }
   var reverseFee = Math.round(value * KITCHEN_PARAMS.batchRecallReverseRate);
   var loss = value + reverseFee;
+  if (loss > 0) loss = globalThis.riskmgmtAutoClaim ? riskmgmtAutoClaim({ eventKind: '食安', eventId: 'kitchen-recall-' + batchId, lossYuan: loss, source: '批次召回·' + batchId }).lossYuan : loss;
   if (loss > 0 && !kitchenSpend(loss, '批次召回损失·' + batchId + '（报废 ' + value + ' + 运回 ' + reverseFee + '）', batchId)) {
     return { ok: false, reason: '现金不足，没法召回' };
   }
@@ -2188,6 +2189,7 @@ function kitchenEmergencyBuy(cat, qty, fast) {
   var unit = Math.round(spot * (1 + premium) * 100) / 100;
   var amount = Math.round(unit * qty);
   var premiumAmt = Math.round(spot * premium * qty);
+  if (premiumAmt > 0) amount -= globalThis.riskmgmtAutoClaim ? riskmgmtAutoClaim({ eventKind: '断供', eventId: 'kitchen-emg-' + (st.seq + 1) + '-' + kitchenDay(), lossYuan: premiumAmt, source: sup.name + '断供应急采购溢价', guardCashBaseYuan: amount - premiumAmt }).savedYuan : 0;
   if (!kitchenSpend(amount, '应急采购 ' + sup.inv + ' ' + qty + ' · 备选' + sup.alt + '（溢价 ' + Math.round(premium * 100) + '%）', sup.id, 'food')) {
     return { ok: false, reason: '账上现金不够付应急货款（' + kitchenMoney(amount) + '，备选只收现款）' };
   }
@@ -4385,6 +4387,7 @@ function kitchenPreciseRecall(batchId) {
   if (b.kind !== 'PROC' && affected.indexOf(b.id) < 0) affected.push(b.id);
   var reverseFee = Math.round(value * tier.reverseRate);
   var loss = value + reverseFee;
+  if (loss > 0) loss = globalThis.riskmgmtAutoClaim ? riskmgmtAutoClaim({ eventKind: '食安', eventId: 'kitchen-recall-' + batchId, lossYuan: loss, source: '精准召回·' + batchId }).lossYuan : loss;
   if (loss > 0 && !kitchenSpend(loss, '精准召回损失·' + batchId + '（报废 ' + value + ' + 运回 ' + reverseFee + '）', batchId)) {
     return { ok: false, reason: '现金不足，没法召回' };
   }

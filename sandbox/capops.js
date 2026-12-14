@@ -7,9 +7,11 @@
  *     便宜是因为债主将来能按事先定好的转股价换成公司份额。期限
  *     三年（1,080 天），每半年（180 天）付一次息、真扣现金；现金
  *     不够付息就记欠息、每天重试，不假装付了。满半年后可转股：
- *     按转股价折成份额，只记在本域的份额账上并明示它与现有持股
- *     的关系（原股东实际占比会被摊薄多少），不去改持股结构那本
- *     账；公司还没上市，转出来的份额不能拿去市场上买卖，不假装
+ *     按转股价折成份额，真实写回持股结构（capital 域
+ *     equityStruct）：总份额增加、债主作为新股东入账、各股东
+ *     按整数份额重算占比恒 100%，创始人跌破 51% 明示控股
+ *     风险但不强行拦截；分红按新占比、估值每份价按新总份额
+ *     算，不双计。公司还没上市，转出来的份额不能拿去市场上买卖，不假装
  *     已经上市交易。到期由老板选：转股，或还本（真扣）；到期前
  *     也可提前赎回，付本金的 103%（多出的 3% 是提前赎回的溢价）。
  *     转股价按发行时公司估值定（每份估值价上浮两成）；估值或
@@ -17,11 +19,15 @@
  *     可转债合计不得超过公司估值的一半。
  *
  *  2) 股份回购：按公司估值折出的每份价格，用公司现金真金白银
- *     买回份额，记为库存股。累计买回不得超过总份额的一成，现金
- *     不够整笔拒绝、零副作用。库存股两条去处：注销（总份额变少，
- *     往后算每股收益、每股净资产时分母变小，同一笔利润摊到每份
- *     上就厚些；只记本域账并明示分母变化，不改持股结构那本账），
- *     或划给员工持股计划二期作认购的份额来源。估值读不到拒绝
+ *     买回份额，按各股东现有份额比例买回、记为库存股并写回
+ *     持股结构（总份额不变，库存股单列）。累计买回不得超过
+ *     总份额的一成，现金不够整笔拒绝、零副作用。库存股两条
+ *     去处：注销（写回后总份额真变少、占比重算恒 100%，往后
+ *     算每股收益、每股净资产时分母按总份额减库存股算，同一笔
+ *     利润摊到每份上就厚些），或划给员工持股计划二期（库存股
+ *     转为二期持有、写回持股结构）作认购的份额来源；二期认购
+ *     超出划入库存股的那部分新发份额入账，已划入的不重复发。
+ *     持股账读不到时先记本域账、待读得到时补记，不编数。估值读不到拒绝
  *     回购并说明，绝不编一个回购价。
  *
  *  3) 员工持股计划二期：设立费 ¥80,000 真扣，份额池最高占总
@@ -65,6 +71,8 @@ var CAPOPS_PARAMS = {
     { afterDays: 540, cumRatio: 0.7 },
     { afterDays: 720, cumRatio: 1 }
   ],
+  founderControlPct: 51,       // 创始人控股线：跌破明示风险，不强行拦截转股
+  founderWarnPct: 55,          // 接近控股线先提醒
   logCap: 60
 };
 
@@ -122,6 +130,8 @@ function _coEnsure() {
   if (!st.capops || typeof st.capops !== 'object' || Array.isArray(st.capops)) {
     st.capops = { bonds: [], buybacks: [], treasuryShares: 0, treasuryCostYuan: 0,
       cancelledShares: 0, totalBoughtShares: 0, convertedShares: 0,
+      esop2IssuedShares: 0,
+      equityApplied: { converted: 0, bought: 0, cancelled: 0, allocated: 0, esopIssued: 0 },
       esop2: null, log: [], lastDay: _coDay(), lastTickDay: _coDay(), seq: 0 };
   }
   _coHeal(st.capops);
@@ -196,6 +206,31 @@ function _coHeal(s) {
     s[k] = Math.round(s[k]);
   });
   s.esop2 = _coHealEsop2(s.esop2);
+  /* 持股回写补记账：equityApplied 记已写回持股结构的量。旧档没有
+   * 这个键时全按 0，restore 时把此前转股/回购/注销/划转一次性
+   * 补记进持股结构；补记过就不再重复（防双计、防串档重放）。 */
+  if (!s.equityApplied || typeof s.equityApplied !== 'object' || Array.isArray(s.equityApplied)) {
+    s.equityApplied = { converted: 0, bought: 0, cancelled: 0, allocated: 0, esopIssued: 0 };
+  }
+  ['converted', 'bought', 'cancelled', 'allocated', 'esopIssued'].forEach(function (k) {
+    if (_coNum(s.equityApplied[k]) == null || s.equityApplied[k] < 0) s.equityApplied[k] = 0;
+    s.equityApplied[k] = Math.round(s.equityApplied[k]);
+  });
+  /* 残档计数互证：累计买回至少含库存+已注销+已划二期；累计转股
+   * 至少含各笔债已转份额之和。二期已新发份额旧档无此键时，按
+   * 已认购超出划入库存股的部分估（离职回池的那截旧档无从追溯，
+   * 只补记眼下还认着的，不多发）。 */
+  var allocatedNow = s.esop2 ? s.esop2.treasuryBackedShares : 0;
+  s.totalBoughtShares = Math.max(s.totalBoughtShares,
+    s.treasuryShares + s.cancelledShares + allocatedNow);
+  s.convertedShares = Math.max(s.convertedShares, s.bonds.reduce(function (sum, b) {
+    return sum + (b.status === '已转股' ? b.convertedShares : 0);
+  }, 0));
+  if (_coNum(s.esop2IssuedShares) == null || s.esop2IssuedShares < 0) {
+    s.esop2IssuedShares = s.esop2
+      ? Math.max(0, s.esop2.subscribedShares - s.esop2.treasuryBackedShares) : 0;
+  }
+  s.esop2IssuedShares = Math.round(s.esop2IssuedShares);
   if (!Array.isArray(s.log)) s.log = [];
   s.log = s.log.filter(function (e) { return e && typeof e === 'object' && typeof e.text === 'string'; });
   if (s.log.length > CAPOPS_PARAMS.logCap) s.log = s.log.slice(s.log.length - CAPOPS_PARAMS.logCap);
@@ -208,6 +243,7 @@ function capopsRestore() {
   var s = _coPeek();
   if (!s) return false; /* 没这个键就不落键，开局样子照旧 */
   _coHeal(s);
+  _coSyncEquity(s); /* 旧档此前未写回的转股/回购/注销/划转在此补记一次 */
   return true;
 }
 function _coLog(s, day, text, amount) {
@@ -216,18 +252,268 @@ function _coLog(s, day, text, amount) {
   if (s.log.length > CAPOPS_PARAMS.logCap) s.log.splice(0, s.log.length - CAPOPS_PARAMS.logCap);
 }
 
-/* ---- 守卫读取：持股 / 估值 / 员工名单，读不到返回 null 不编数 ---- */
-function _coEquity() {
+
+/* ================= 持股结构回写 =================
+ * 事实源只有一本账：GAME.state.capital.equityStruct。分红读
+ * founderPct、估值拆分读各占比、每份价读 regCapitalC 折的总
+ * 份额，所以回写这本账后全账自动一致，不另设第二本。
+ * 份额一律整数：eq.shares 记各股东整数份额，占比由整数份额
+ * 按最大余数法分到 0.0001% 单位、合计恒 100%，不用浮点凑。
+ * 本域计数（convertedShares 等）与 equityApplied 的差额就是
+ * 待写回量；写回后两者相等，重复 restore/tick 不再重放。
+ * 只读投影 _coProjectedEquity 把待写回量算进眼下持股供展示
+ * 与定价，不落键、不改对方的账。 */
+var CO_HOLDERS = [
+  { key: 'founder', pct: 'founderPct', label: '创始人' },
+  { key: 'family', pct: 'familyPct', label: '家族' },
+  { key: 'platform', pct: 'platformPct', label: '员工持股平台' },
+  { key: 'investor', pct: 'investorPct', label: '早期投资人' },
+  { key: 'optionPool', pct: 'optionPoolPct', label: '期权池' },
+  { key: 'employee', pct: 'employeePct', label: '员工行权持股' },
+  { key: 'bondholder', pct: 'bondholderPct', label: '可转债转股股东' },
+  { key: 'treasury', pct: 'treasuryPct', label: '库存股（公司持有）' },
+  { key: 'esop2', pct: 'esop2Pct', label: '员工持股计划二期' }
+];
+function _coEqRaw() {
   var st = _coState();
-  var eq = (st && st.capital && st.capital.equityStruct && typeof st.capital.equityStruct === 'object')
+  var eq = (st && st.capital && st.capital.equityStruct &&
+    typeof st.capital.equityStruct === 'object' && !Array.isArray(st.capital.equityStruct))
     ? st.capital.equityStruct : null;
+  return eq;
+}
+function _coLargestRemainder(weights, total) {
+  var n = weights.length, out = [], sum = 0, i;
+  for (i = 0; i < n; i++) { weights[i] = Math.max(0, +weights[i] || 0); sum += weights[i]; out.push(0); }
+  if (total <= 0) return out;
+  if (sum <= 0) return null;
+  var assigned = 0, frac = [];
+  for (i = 0; i < n; i++) {
+    var quota = total * weights[i] / sum;
+    out[i] = Math.floor(quota);
+    assigned += out[i];
+    frac.push({ i: i, f: quota - out[i] });
+  }
+  frac.sort(function (a, b) { return (b.f - a.f) || (a.i - b.i); });
+  for (i = 0; assigned < total && i < frac.length; i++, assigned++) out[frac[i].i] += 1;
+  return out;
+}
+function _coPctOf(shares, total) {
+  /* 各占比（%）由整数份额分 1,000,000 个 0.0001% 单位，合计恒 100 */
+  var weights = CO_HOLDERS.map(function (h) { return shares[h.key] || 0; });
+  var units = _coLargestRemainder(weights, 1000000);
+  var pcts = {};
+  CO_HOLDERS.forEach(function (h, i) { pcts[h.key] = units ? units[i] / 10000 : 0; });
+  return pcts;
+}
+function _coHoldersList(shares, total) {
+  var pcts = _coPctOf(shares, total);
+  return CO_HOLDERS.map(function (h) {
+    return { key: h.key, label: h.label, shares: shares[h.key] || 0, pct: pcts[h.key] };
+  });
+}
+function _coSharesFromEq(eq) {
   if (!eq) return null;
   var regC = _coNum(eq.regCapitalC);
+  if (regC == null || regC <= 0) return null;
+  var total = Math.round(regC / 100); /* 每份面值 ¥1 */
+  if (total <= 0) return null;
+  /* 已有整数份额账且与各占比对得上就用它；对不上说明别处改过占比
+   * （注资/转让/期权池等），以眼下占比为准重新折整数份额，
+   * 不把别处的改动冲掉。 */
+  if (eq.shares && typeof eq.shares === 'object' && !Array.isArray(eq.shares)) {
+    var shares = {}, sum = 0, ok = true;
+    CO_HOLDERS.forEach(function (h) {
+      var v = eq.shares[h.key];
+      if (_coNum(v) == null || v < 0 || Math.round(v) !== v) { if (v != null) ok = false; v = 0; }
+      shares[h.key] = v; sum += v;
+    });
+    if (ok && sum === total) {
+      var pcts = _coPctOf(shares, total), consistent = true;
+      CO_HOLDERS.forEach(function (h) {
+        var pv = _coNum(eq[h.pct]);
+        if (pv != null && Math.abs(pv - pcts[h.key]) > 0.00011) consistent = false;
+      });
+      if (consistent) return { total: total, shares: shares };
+    }
+  }
+  var weights = CO_HOLDERS.map(function (h) {
+    var pv = _coNum(eq[h.pct]);
+    return pv == null ? 0 : Math.max(0, pv);
+  });
+  var parts = _coLargestRemainder(weights, total);
+  if (!parts) return null;
+  var derived = {};
+  CO_HOLDERS.forEach(function (h, i) { derived[h.key] = parts[i]; });
+  return { total: total, shares: derived };
+}
+function _coPendingDeltas(s) {
+  if (!s) return { converted: 0, bought: 0, cancelled: 0, allocated: 0, esopIssued: 0 };
+  var a = s.equityApplied || {};
+  var allocated = s.esop2 ? s.esop2.treasuryBackedShares : 0;
   return {
-    founderPct: _coNum(eq.founderPct), familyPct: _coNum(eq.familyPct),
-    platformPct: _coNum(eq.platformPct), investorPct: _coNum(eq.investorPct),
-    optionPoolPct: _coNum(eq.optionPoolPct), employeePct: _coNum(eq.employeePct),
-    baseShares: (regC != null && regC > 0) ? Math.round(regC / 100) : null /* 每份面值 ¥1 */
+    converted: Math.max(0, s.convertedShares - (a.converted || 0)),
+    bought: Math.max(0, s.totalBoughtShares - (a.bought || 0)),
+    cancelled: Math.max(0, s.cancelledShares - (a.cancelled || 0)),
+    allocated: Math.max(0, allocated - (a.allocated || 0)),
+    esopIssued: Math.max(0, (s.esop2IssuedShares || 0) - (a.esopIssued || 0))
+  };
+}
+function _coHasPending(d) {
+  return d.converted > 0 || d.bought > 0 || d.cancelled > 0 || d.allocated > 0 || d.esopIssued > 0;
+}
+/* 把待写回量逐笔落到份额表（副本）上，返回新表与每步留痕。
+ * 顺序：先回购进库存，再注销、划转，最后转股与二期认购新发，
+ * 与旧档补记时各计数之间的包含关系对得上。 */
+function _coApplyDeltas(sharesIn, totalIn, d) {
+  var shares = {}, total = totalIn, steps = [];
+  CO_HOLDERS.forEach(function (h) { shares[h.key] = sharesIn[h.key] || 0; });
+  function reduceProportionally(amount, excludeKey) {
+    var keys = CO_HOLDERS.filter(function (h) { return h.key !== excludeKey; });
+    var weights = keys.map(function (h) { return shares[h.key]; });
+    var parts = _coLargestRemainder(weights, amount);
+    if (!parts) return false;
+    keys.forEach(function (h, i) { shares[h.key] -= Math.min(parts[i], shares[h.key]); });
+    return true;
+  }
+  function step(kind, n) {
+    if (n <= 0) return;
+    var pcts = _coPctOf(shares, total);
+    steps.push({ kind: kind, shares: n, totalAfter: total,
+      founderPctAfter: pcts.founder, treasuryAfter: shares.treasury });
+  }
+  if (d.bought > 0) {
+    var buy = Math.min(d.bought, total - shares.treasury);
+    if (buy > 0 && reduceProportionally(buy, 'treasury')) shares.treasury += buy;
+    step('回购', d.bought);
+  }
+  if (d.cancelled > 0) {
+    var fromTreasury = Math.min(d.cancelled, shares.treasury);
+    shares.treasury -= fromTreasury;
+    var rest = d.cancelled - fromTreasury;
+    if (rest > 0) reduceProportionally(Math.min(rest, total - d.cancelled), 'treasury');
+    total = Math.max(1, total - d.cancelled);
+    step('注销', d.cancelled);
+  }
+  if (d.allocated > 0) {
+    var move = Math.min(d.allocated, shares.treasury);
+    shares.treasury -= move;
+    shares.esop2 += d.allocated;
+    total += (d.allocated - move); /* 库存不够的残档差额按新发补齐，不吞份额 */
+    step('划转', d.allocated);
+  }
+  if (d.converted > 0) {
+    shares.bondholder += d.converted;
+    total += d.converted;
+    step('转股', d.converted);
+  }
+  if (d.esopIssued > 0) {
+    shares.esop2 += d.esopIssued;
+    total += d.esopIssued;
+    step('二期认购', d.esopIssued);
+  }
+  return { shares: shares, total: total, steps: steps };
+}
+function _coProjectedEquity() {
+  var eq = _coEqRaw();
+  var base = _coSharesFromEq(eq);
+  if (!base) return null;
+  var s = _coPeek();
+  var d = s ? _coPendingDeltas(s) : _coPendingDeltas(null);
+  var applied = _coHasPending(d) ? _coApplyDeltas(base.shares, base.total, d)
+    : { shares: base.shares, total: base.total, steps: [] };
+  var holders = _coHoldersList(applied.shares, applied.total);
+  var pcts = _coPctOf(applied.shares, applied.total);
+  return { eq: eq, totalShares: applied.total, shares: applied.shares,
+    holders: holders, pcts: pcts, pending: d,
+    outstandingShares: applied.total - (applied.shares.treasury || 0),
+    founderPct: pcts.founder,
+    familyPct: pcts.family,
+    controlWarning: pcts.founder < CAPOPS_PARAMS.founderControlPct,
+    controlNear: pcts.founder >= CAPOPS_PARAMS.founderControlPct &&
+      pcts.founder < CAPOPS_PARAMS.founderWarnPct };
+}
+function _coWriteEq(eq, shares, total) {
+  var pcts = _coPctOf(shares, total);
+  eq.shares = {};
+  CO_HOLDERS.forEach(function (h) {
+    eq.shares[h.key] = shares[h.key] || 0;
+    eq[h.pct] = pcts[h.key];
+  });
+  eq.totalShares = total;
+  eq.regCapitalC = total * 100; /* 每份面值 ¥1，注册资本随总份额走 */
+  return pcts;
+}
+var CO_STEP_NOTES = {
+  '回购': function (st) { return '按各股东现有份额比例买回 ' + st.shares.toLocaleString('en-US') + ' 份记为库存股，总份额仍 ' + st.totalAfter.toLocaleString('en-US') + ' 份，创始人占 ' + _coPctTxt(st.founderPctAfter) + '%'; },
+  '注销': function (st) { return '注销库存股 ' + st.shares.toLocaleString('en-US') + ' 份，总份额降到 ' + st.totalAfter.toLocaleString('en-US') + ' 份，创始人占 ' + _coPctTxt(st.founderPctAfter) + '%'; },
+  '划转': function (st) { return '把 ' + st.shares.toLocaleString('en-US') + ' 份库存股划给员工持股计划二期，总份额仍 ' + st.totalAfter.toLocaleString('en-US') + ' 份，创始人占 ' + _coPctTxt(st.founderPctAfter) + '%'; },
+  '转股': function (st) { return '可转债转股新发 ' + st.shares.toLocaleString('en-US') + ' 份给债主，总份额升到 ' + st.totalAfter.toLocaleString('en-US') + ' 份，创始人占 ' + _coPctTxt(st.founderPctAfter) + '%' + (st.founderPctAfter < CAPOPS_PARAMS.founderControlPct ? '，已跌破 51% 控股线' : ''); },
+  '二期认购': function (st) { return '员工持股计划二期认购新发 ' + st.shares.toLocaleString('en-US') + ' 份，总份额升到 ' + st.totalAfter.toLocaleString('en-US') + ' 份，创始人占 ' + _coPctTxt(st.founderPctAfter) + '%' + (st.founderPctAfter < CAPOPS_PARAMS.founderControlPct ? '，已跌破 51% 控股线' : ''); }
+};
+function _coPctTxt(pct) {
+  if (pct == null) return '暂无';
+  return String(Math.round(pct * 100) / 100);
+}
+/* 真写回：待写回量落进 equityStruct 并在 history 留痕。
+ * 没待写回量就不碰持股账（默认开局零变化）；持股账读不到
+ * 返回 null，差额留着待读得到时补记。 */
+function _coSyncEquity(s) {
+  if (!s) return null;
+  var d = _coPendingDeltas(s);
+  if (!_coHasPending(d)) return { synced: false, pending: d };
+  var eq = _coEqRaw();
+  var base = _coSharesFromEq(eq);
+  if (!base) return null;
+  var beforePcts = _coPctOf(base.shares, base.total);
+  var applied = _coApplyDeltas(base.shares, base.total, d);
+  var pcts = _coWriteEq(eq, applied.shares, applied.total);
+  if (!Array.isArray(eq.history)) eq.history = [];
+  applied.steps.forEach(function (st) {
+    eq.history.push({ day: _coDay(), kind: st.kind,
+      note: CO_STEP_NOTES[st.kind](st), shares: st.shares,
+      totalSharesAfter: st.totalAfter, founderPctAfter: st.founderPctAfter });
+  });
+  s.equityApplied = {
+    converted: s.convertedShares, bought: s.totalBoughtShares,
+    cancelled: s.cancelledShares,
+    allocated: s.esop2 ? s.esop2.treasuryBackedShares : 0,
+    esopIssued: s.esop2IssuedShares || 0
+  };
+  return { synced: true, steps: applied.steps,
+    totalBefore: base.total, totalAfter: applied.total,
+    founderPctBefore: beforePcts.founder, founderPctAfter: pcts.founder,
+    holders: _coHoldersList(applied.shares, applied.total),
+    outstandingAfter: applied.total - (applied.shares.treasury || 0),
+    controlWarning: pcts.founder < CAPOPS_PARAMS.founderControlPct,
+    controlNear: pcts.founder >= CAPOPS_PARAMS.founderControlPct &&
+      pcts.founder < CAPOPS_PARAMS.founderWarnPct };
+}
+function _coControlTxt(projOrSync) {
+  if (!projOrSync) return '';
+  var f = projOrSync.founderPctAfter != null ? projOrSync.founderPctAfter : projOrSync.founderPct;
+  if (f == null) return '';
+  if (f < CAPOPS_PARAMS.founderControlPct) {
+    return '提醒：创始人持股已降到 ' + _coPctTxt(f) + '%，跌破 51% 控股线——往后重大事项表决、再融资摊薄时，控股地位守不守得住要格外当心。这笔没有强行拦下，但风险已经摆在明面上。';
+  }
+  if (f < CAPOPS_PARAMS.founderWarnPct) {
+    return '提醒：创始人持股 ' + _coPctTxt(f) + '%，离 51% 控股线不远了，再摊薄几轮就要守不住控股。';
+  }
+  return '';
+}
+
+/* ---- 守卫读取：持股 / 估值 / 员工名单，读不到返回 null 不编数 ---- */
+function _coEquity() {
+  var proj = _coProjectedEquity();
+  if (!proj) return null;
+  return {
+    founderPct: proj.pcts.founder, familyPct: proj.pcts.family,
+    platformPct: proj.pcts.platform, investorPct: proj.pcts.investor,
+    optionPoolPct: proj.pcts.optionPool, employeePct: proj.pcts.employee,
+    bondholderPct: proj.pcts.bondholder, treasuryPct: proj.pcts.treasury,
+    esop2Pct: proj.pcts.esop2,
+    baseShares: proj.totalShares, /* 总份额（含库存股） */
+    outstandingShares: proj.outstandingShares, /* 扣除库存股，每股收益/净资产分母 */
+    holders: proj.holders, controlWarning: proj.controlWarning
   };
 }
 /* 公司估值（元）+ 每份价（分）。先看最近一份企业估值报告的股权
@@ -259,9 +545,12 @@ function _coValuation() {
       if (_coNum(gv) != null && gv > 0) { valuationC = gv; source = '公司眼下的估值参考数'; }
     } catch (e) {}
   }
-  if (valuationC == null) return null;
+  if (valuationC == null || !eq.outstandingShares || eq.outstandingShares <= 0) return null;
+  /* 每份价按扣除库存股后的份额算，与每股收益、每股净资产同一分母；
+   * 转股/注销写回后总份额变了，这里自动跟着变，不双计。 */
   return { valuationYuan: Math.round(valuationC / 100), baseShares: eq.baseShares,
-    perShareC: Math.max(1, Math.round(valuationC / eq.baseShares)), source: source, equity: eq };
+    outstandingShares: eq.outstandingShares,
+    perShareC: Math.max(1, Math.round(valuationC / eq.outstandingShares)), source: source, equity: eq };
 }
 function _coEmployees() {
   var st = _coState();
@@ -283,6 +572,7 @@ function capopsIssueBond(amountYuan) {
     return { ok: false, reason: '一笔可转债要在 ' + _coMoney(CAPOPS_PARAMS.cbMinYuan) + ' 到 ' +
       _coMoney(CAPOPS_PARAMS.cbMaxYuan) + ' 之间。' };
   }
+  if (_coPeek()) _coSyncEquity(_coEnsure()); /* 先补记此前待写回的，再按新总份额定价 */
   var val = _coValuation();
   if (!val) {
     return { ok: false, reason: '公司估值与持股账眼下读不到（暂无），转股价定不下来，这笔可转债先不发行。先有一份企业估值报告再来。' };
@@ -323,7 +613,7 @@ function _coFindBond(s, bondId) {
   for (var i = 0; i < s.bonds.length; i++) if (s.bonds[i].id === bondId) return s.bonds[i];
   return null;
 }
-/* 转股：只记本域份额账，明示与现有持股的关系，不改持股结构那本账。 */
+/* 转股：新份额真实写回持股结构，债主入账为新股东，原股东等比摊薄。 */
 function capopsConvertBond(bondId) {
   var peek = _coPeek();
   var bond = _coFindBond(peek, bondId);
@@ -338,27 +628,42 @@ function capopsConvertBond(bondId) {
   }
   var shares = Math.floor(bond.principalYuan * 100 / bond.convPriceC);
   if (shares <= 0) return { ok: false, reason: '本金按转股价折不出一份，先不转。' };
-  var eq = _coEquity();
   var s = _coEnsure();
+  _coSyncEquity(s); /* 先补记此前待写回的，本笔摊薄才算得准 */
+  var eqBefore = _coEquity();
   bond = _coFindBond(s, bondId);
   bond.status = '已转股';
   bond.convertedShares = shares;
   bond.settledDay = day;
   s.convertedShares += shares;
   s.lastDay = day;
-  var dilutionPct = (eq && eq.baseShares)
-    ? Math.round(shares / (eq.baseShares + s.convertedShares) * 10000) / 100 : null;
-  var relText = (eq && eq.baseShares)
-    ? '现有总份额 ' + eq.baseShares.toLocaleString('en-US') + ' 份，这笔转出 ' + shares.toLocaleString('en-US') +
-      ' 份；把两边并起来看，债主约占 ' + dilutionPct + '%，原股东的占比会被摊薄这么多（创始人眼下登记的是 ' +
-      (eq.founderPct != null ? eq.founderPct + '%' : '暂无') + '）。这笔份额先记在这本账上，与现有持股并列，持股结构那本账没有动。'
-    : '持股账眼下读不到（暂无），摊薄多少先标暂无；转出的 ' + shares.toLocaleString('en-US') + ' 份先记在这本账上，不硬改持股结构。';
+  var sync = _coSyncEquity(s);
+  var dilutionPct = (sync && sync.synced)
+    ? Math.round(shares / sync.totalAfter * 10000) / 100 : null;
+  var controlTxt = sync && sync.synced ? _coControlTxt(sync) : '';
+  var relText = (sync && sync.synced)
+    ? '新发的 ' + shares.toLocaleString('en-US') + ' 份已经写进持股结构：总份额从 ' +
+      sync.totalBefore.toLocaleString('en-US') + ' 份升到 ' + sync.totalAfter.toLocaleString('en-US') +
+      ' 份，债主作为新股东约占 ' + dilutionPct + '%，原股东的占比被摊薄这么多，创始人从 ' +
+      _coPctTxt(sync.founderPctBefore) + '% 降到 ' + _coPctTxt(sync.founderPctAfter) +
+      '%。往后分红按新占比分、每份估值价按新总份额算。' + controlTxt
+    : '持股账眼下读不到（暂无），摊薄多少先标暂无；转出的 ' + shares.toLocaleString('en-US') +
+      ' 份先记在这本账上，持股账读得到时马上补记进去，不会漏。';
   _coLog(s, day, '一笔 ' + _coMoney(bond.principalYuan) + ' 的可转债转成了份额：按每份 ' + _coPrice(bond.convPriceC) +
     ' 折出 ' + shares.toLocaleString('en-US') + ' 份，不再还本、不再付息' +
     (bond.couponOwedYuan > 0 ? '（还欠着的利息 ' + _coMoney(bond.couponOwedYuan) + ' 照旧要付清）' : '') +
     '。' + relText + '公司还没上市，这份份额不能拿去市场上买卖。', 0);
+  if (sync && sync.synced && sync.controlWarning) {
+    _coFeed('创始人持股跌破控股线', '可转债转股后创始人持股 ' + _coPctTxt(sync.founderPctAfter) +
+      '%，已跌破 51% 控股线，重大事项表决与再融资摊薄时要格外当心。');
+  }
   _coBump();
   return { ok: true, bond: bond, shares: shares, dilutionPct: dilutionPct,
+    totalSharesAfter: sync && sync.synced ? sync.totalAfter : null,
+    founderPctBefore: eqBefore ? eqBefore.founderPct : null,
+    founderPctAfter: sync && sync.synced ? sync.founderPctAfter : null,
+    controlWarning: !!(sync && sync.synced && sync.controlWarning),
+    equitySynced: !!(sync && sync.synced),
     text: '转股了：' + _coMoney(bond.principalYuan) + ' 折成 ' + shares.toLocaleString('en-US') + ' 份。' + relText };
 }
 /* 到期还本：本金加欠息整笔真扣，现金不够整笔拒绝。 */
@@ -470,6 +775,7 @@ function _coBondDay(s, bond, day) {
 function capopsBuyback(sharesWanted) {
   var shares = Math.round(+sharesWanted || 0);
   if (shares <= 0) return { ok: false, reason: '先定要买回多少份。' };
+  if (_coPeek()) _coSyncEquity(_coEnsure());
   var val = _coValuation();
   if (!val) {
     return { ok: false, reason: '公司估值眼下读不到（暂无），每份值多少钱定不下来，回购先不办。先有一份企业估值报告再来，不编一个回购价。' };
@@ -480,6 +786,10 @@ function capopsBuyback(sharesWanted) {
   if (bought + shares > capShares) {
     return { ok: false, reason: '累计已经买回 ' + bought.toLocaleString('en-US') + ' 份，再买这笔就超过总份额的一成（上限 ' +
       capShares.toLocaleString('en-US') + ' 份）了。买回太多，留给原股东的份额就太薄，这笔先不办。' };
+  }
+  if (shares > val.outstandingShares) {
+    return { ok: false, reason: '扣除库存股后在外面的份额只有 ' + val.outstandingShares.toLocaleString('en-US') +
+      ' 份，买回不了 ' + shares.toLocaleString('en-US') + ' 份。' };
   }
   var cost = Math.round(shares * val.perShareC / 100);
   var cash = _coCash();
@@ -498,14 +808,23 @@ function capopsBuyback(sharesWanted) {
   s.treasuryCostYuan += cost;
   s.totalBoughtShares += shares;
   s.lastDay = day;
+  var sync = _coSyncEquity(s);
+  var eqTxt = (sync && sync.synced)
+    ? '按各股东现有份额比例买回并写进持股结构：总份额仍 ' + sync.totalAfter.toLocaleString('en-US') +
+      ' 份，库存股单列，创始人占 ' + _coPctTxt(sync.founderPctAfter) +
+      '%；算每股收益、每股净资产时分母按扣除库存股后的 ' + sync.outstandingAfter.toLocaleString('en-US') + ' 份算。'
+    : '持股账眼下读不到（暂无），这笔回购先记在这本账上，读得到时补记进持股结构。';
   _coLog(s, day, '按' + val.source + '折出的每份 ' + _coPrice(val.perShareC) + '，买回了 ' +
     shares.toLocaleString('en-US') + ' 份，一共花了 ' + _coMoney(cost) + '。买回的份额记为库存股，眼下共 ' +
-    s.treasuryShares.toLocaleString('en-US') + ' 份，可以注销，也可以划给员工持股计划二期。', -cost);
+    s.treasuryShares.toLocaleString('en-US') + ' 份，可以注销，也可以划给员工持股计划二期。' + eqTxt, -cost);
   _coBump();
   return { ok: true, buyback: rec, costYuan: cost, treasuryShares: s.treasuryShares,
-    text: '买回了 ' + shares.toLocaleString('en-US') + ' 份，花了 ' + _coMoney(cost) + '，记为库存股。' };
+    totalSharesAfter: sync && sync.synced ? sync.totalAfter : null,
+    founderPctAfter: sync && sync.synced ? sync.founderPctAfter : null,
+    equitySynced: !!(sync && sync.synced),
+    text: '买回了 ' + shares.toLocaleString('en-US') + ' 份，花了 ' + _coMoney(cost) + '，记为库存股。' + eqTxt };
 }
-/* 注销库存股：不动现金；明示每股分母变化，只记本域账。 */
+/* 注销库存股：不动现金；总份额真减少并写回持股结构，占比重算恒 100%。 */
 function capopsCancelTreasury(sharesWanted) {
   var peek = _coPeek();
   if (!peek || peek.treasuryShares <= 0) return { ok: false, reason: '眼下没有库存股可注销。先回购，才有得注销。' };
@@ -515,26 +834,33 @@ function capopsCancelTreasury(sharesWanted) {
     return { ok: false, reason: '库存股只有 ' + peek.treasuryShares.toLocaleString('en-US') + ' 份，注销不了 ' +
       shares.toLocaleString('en-US') + ' 份。' };
   }
-  var eq = _coEquity();
   var s = _coEnsure();
+  _coSyncEquity(s);
   var avgCost = s.treasuryShares > 0 ? Math.round(s.treasuryCostYuan * shares / s.treasuryShares) : 0;
   s.treasuryShares -= shares;
   s.treasuryCostYuan = Math.max(0, s.treasuryCostYuan - avgCost);
   s.cancelledShares += shares;
   s.lastDay = _coDay();
-  var denomText = (eq && eq.baseShares)
-    ? '现有总份额 ' + eq.baseShares.toLocaleString('en-US') + ' 份，累计注销 ' + s.cancelledShares.toLocaleString('en-US') +
-      ' 份后，算每股收益、每股净资产时分母按 ' + (eq.baseShares - s.cancelledShares).toLocaleString('en-US') +
-      ' 份算，同一笔利润摊到每份上就厚些。这笔注销先记在这本账上，持股结构那本账没有动。'
+  var sync = _coSyncEquity(s);
+  var denomText = (sync && sync.synced)
+    ? '已经写进持股结构：总份额从 ' + sync.totalBefore.toLocaleString('en-US') + ' 份降到 ' +
+      sync.totalAfter.toLocaleString('en-US') + ' 份，各股东占比重算、合计仍是 100%，创始人占 ' +
+      _coPctTxt(sync.founderPctAfter) + '%。算每股收益、每股净资产时分母按扣除库存股后的 ' +
+      sync.outstandingAfter.toLocaleString('en-US') + ' 份算，同一笔利润摊到每份上就厚些。'
     : '持股账眼下读不到（暂无），总份额先标暂无；注销的 ' + shares.toLocaleString('en-US') +
-      ' 份记在这本账上，往后算每股收益、每股净资产时分母要把它们扣掉。';
+      ' 份先记在这本账上，持股账读得到时补记，往后算每股收益、每股净资产时分母要把它们扣掉。';
   _coLog(s, _coDay(), '注销了 ' + shares.toLocaleString('en-US') + ' 份库存股（当初买回花了约 ' + _coMoney(avgCost) +
     '，注销本身不再花钱）。' + denomText, 0);
   _coBump();
   return { ok: true, cancelledShares: shares, totalCancelledShares: s.cancelledShares,
-    treasuryShares: s.treasuryShares, text: '注销了 ' + shares.toLocaleString('en-US') + ' 份库存股。' + denomText };
+    treasuryShares: s.treasuryShares,
+    totalSharesAfter: sync && sync.synced ? sync.totalAfter : null,
+    outstandingAfter: sync && sync.synced ? sync.outstandingAfter : null,
+    founderPctAfter: sync && sync.synced ? sync.founderPctAfter : null,
+    equitySynced: !!(sync && sync.synced),
+    text: '注销了 ' + shares.toLocaleString('en-US') + ' 份库存股。' + denomText };
 }
-/* 库存股划给员工持股计划二期：不动现金，份额进二期池子。 */
+/* 库存股划给员工持股计划二期：不动现金，库存股转为二期持有并写回持股结构。 */
 function capopsAllocateTreasuryToEsop2(sharesWanted) {
   var peek = _coPeek();
   if (!peek || !peek.esop2) return { ok: false, reason: '员工持股计划二期还没设立，库存股先没处划。先设立二期。' };
@@ -546,18 +872,27 @@ function capopsAllocateTreasuryToEsop2(sharesWanted) {
       shares.toLocaleString('en-US') + ' 份。' };
   }
   var s = _coEnsure();
+  _coSyncEquity(s);
   var avgCost = s.treasuryShares > 0 ? Math.round(s.treasuryCostYuan * shares / s.treasuryShares) : 0;
   s.treasuryShares -= shares;
   s.treasuryCostYuan = Math.max(0, s.treasuryCostYuan - avgCost);
   s.esop2.poolShares += shares;
   s.esop2.treasuryBackedShares += shares;
   s.lastDay = _coDay();
+  var sync = _coSyncEquity(s);
+  var eqTxt = (sync && sync.synced)
+    ? '持股结构里这批份额已从库存股转到员工持股计划二期名下，总份额仍 ' +
+      sync.totalAfter.toLocaleString('en-US') + ' 份，创始人占 ' + _coPctTxt(sync.founderPctAfter) + '%。'
+    : '持股账眼下读不到（暂无），这笔划转先记在这本账上，读得到时补记进持股结构。';
   _coLog(s, _coDay(), '把 ' + shares.toLocaleString('en-US') + ' 份库存股划给了员工持股计划二期，二期池子涨到 ' +
-    s.esop2.poolShares.toLocaleString('en-US') + ' 份。员工认购时先认这批已经买回来的份额，不用再另外增发。', 0);
+    s.esop2.poolShares.toLocaleString('en-US') + ' 份。员工认购时先认这批已经买回来的份额，不用再另外增发。' + eqTxt, 0);
   _coBump();
   return { ok: true, shares: shares, poolShares: s.esop2.poolShares, treasuryShares: s.treasuryShares,
+    totalSharesAfter: sync && sync.synced ? sync.totalAfter : null,
+    founderPctAfter: sync && sync.synced ? sync.founderPctAfter : null,
+    equitySynced: !!(sync && sync.synced),
     text: '划了 ' + shares.toLocaleString('en-US') + ' 份库存股进二期池子，池子现有 ' +
-      s.esop2.poolShares.toLocaleString('en-US') + ' 份。' };
+      s.esop2.poolShares.toLocaleString('en-US') + ' 份。' + eqTxt };
 }
 
 /* ================= 3) 员工持股计划二期 ================= */
@@ -567,6 +902,7 @@ function capopsSetupEsop2(opts) {
   if (peek && peek.esop2) return { ok: false, reason: '员工持股计划二期已经设立了，不用再设一遍。' };
   var names = _coEmployees();
   if (!names) return { ok: false, reason: '在职员工名单眼下读不到（暂无），二期先不设立——份额要认到具体的人头上。' };
+  if (_coPeek()) _coSyncEquity(_coEnsure());
   var val = _coValuation();
   if (!val) {
     return { ok: false, reason: '公司估值眼下读不到（暂无），员工认购价定不下来，二期先不设立。先有一份企业估值报告再来。' };
@@ -636,17 +972,33 @@ function capopsSubscribeEsop2(name, sharesWanted) {
       repurchasedShares: 0, status: '在职持有', joinDay: _coDay() };
     e.members.push(member);
   }
+  _coSyncEquity(s); /* 先补记此前待写回的 */
   member.shares += shares;
   member.paidYuan += amount;
   e.subscribedShares += shares;
   e.totalSubscribedYuan += amount;
   s.lastDay = _coDay();
+  /* 认购份额先用划进来的库存股顶，顶不住的那截才新发进持股
+   * 结构；已经顶住的不重复发，总份额不虚增。 */
+  var needIssued = Math.max(0, e.subscribedShares - e.treasuryBackedShares - (s.esop2IssuedShares || 0));
+  s.esop2IssuedShares = (s.esop2IssuedShares || 0) + needIssued;
+  var sync = needIssued > 0 ? _coSyncEquity(s) : null;
+  var eqTxt = needIssued > 0
+    ? (sync && sync.synced
+      ? '其中 ' + needIssued.toLocaleString('en-US') + ' 份是新发的，已经写进持股结构，总份额升到 ' +
+        sync.totalAfter.toLocaleString('en-US') + ' 份，创始人占 ' + _coPctTxt(sync.founderPctAfter) + '%。' + _coControlTxt(sync)
+      : '其中 ' + needIssued.toLocaleString('en-US') + ' 份要新发，持股账眼下读不到（暂无），先记在这本账上，读得到时补记。')
+    : '这批份额用划进来的库存股顶，不用另外新发，总份额不变。';
   _coLog(s, _coDay(), name + '认购了二期份额 ' + shares.toLocaleString('en-US') + ' 份，按每份 ' + _coPrice(e.priceC) +
     ' 出了 ' + _coMoney(amount) + '，钱已进公司账。这批份额锁定期到第 ' + (e.setupDay + CAPOPS_PARAMS.esop2LockDays) +
-    ' 天，之后分三批解锁。', amount);
+    ' 天，之后分三批解锁。' + eqTxt, amount);
   _coBump();
   return { ok: true, member: member, shares: shares, paidYuan: amount,
-    text: name + '认购了 ' + shares.toLocaleString('en-US') + ' 份，出资 ' + _coMoney(amount) + ' 已进账。' };
+    issuedShares: needIssued,
+    totalSharesAfter: sync && sync.synced ? sync.totalAfter : null,
+    founderPctAfter: sync && sync.synced ? sync.founderPctAfter : null,
+    controlWarning: !!(sync && sync.synced && sync.controlWarning),
+    text: name + '认购了 ' + shares.toLocaleString('en-US') + ' 份，出资 ' + _coMoney(amount) + ' 已进账。' + eqTxt };
 }
 /* 离职回购：按原认购价整笔买回，真扣；现金不够拒绝/记待回购。 */
 function _coEsop2Repurchase(s, member, day, quiet) {
@@ -674,7 +1026,7 @@ function _coEsop2Repurchase(s, member, day, quiet) {
   e.totalRepurchasedYuan += amount;
   e.leftCount += 1;
   _coLog(s, day, member.name + '离职了，公司按原认购价把他在二期的 ' + shares.toLocaleString('en-US') +
-    ' 份全数买回，付了 ' + _coMoney(amount) + '。份额回到二期池子，等下一个人认购。', -amount);
+    ' 份全数买回，付了 ' + _coMoney(amount) + '。份额回到二期池子、仍记在二期名下，等下一个人认购，总份额不变。', -amount);
   return { ok: true, amountYuan: amount, shares: shares };
 }
 function capopsEsop2Leave(name) {
@@ -745,9 +1097,10 @@ function capopsV255Tick(day) {
   var s = _coPeek();
   if (!s) return { ok: true, changed: false }; /* 没动过就零变化 */
   _coHeal(s);
+  var sync = _coSyncEquity(s); /* 待写回的持股变动在日界补记一次 */
   var target = _coNum(day) != null ? Math.floor(day) : _coDay();
-  if (target <= s.lastTickDay) return { ok: true, changed: false };
-  var changed = false;
+  if (target <= s.lastTickDay) return { ok: true, changed: !!(sync && sync.synced) };
+  var changed = !!(sync && sync.synced);
   while (s.lastTickDay < target) {
     var d = s.lastTickDay + 1;
     s.bonds.forEach(function (b) { if (_coBondDay(s, b, d)) changed = true; });
@@ -772,7 +1125,9 @@ function capopsOverview() {
     valuationSource: val ? val.source : null,
     perShareC: val ? val.perShareC : null,
     baseShares: eq ? eq.baseShares : null,
+    outstandingShares: eq ? eq.outstandingShares : null,
     founderPct: eq ? eq.founderPct : null,
+    equity: _coEquityView(),
     employees: names,
     bonds: [], bondsOutstandingYuan: 0,
     buybacks: [], treasuryShares: 0, treasuryCostYuan: 0,
@@ -814,6 +1169,33 @@ function capopsOverview() {
   }
   return ov;
 }
+/* 持股结构视图（只读）：各股东份额/占比/变动记录。
+ * 读不到标暂无不编数；占比由整数份额算、合计恒 100。 */
+function _coEquityView() {
+  var proj = _coProjectedEquity();
+  if (!proj) {
+    return { available: false, totalShares: null, outstandingShares: null,
+      holders: [], totalPct: null, founderPct: null, familyPct: null,
+      controlWarning: false, controlNear: false, history: [],
+      note: '持股账眼下读不到（暂无），各股东份额先标暂无。' };
+  }
+  var kinds = ['转股', '回购', '注销', '划转', '二期认购'];
+  var hist = (proj.eq && Array.isArray(proj.eq.history)) ? proj.eq.history : [];
+  return { available: true, totalShares: proj.totalShares,
+    outstandingShares: proj.outstandingShares,
+    treasuryShares: proj.shares.treasury || 0,
+    holders: proj.holders,
+    totalPct: Math.round(proj.holders.reduce(function (sum, h) { return sum + h.pct; }, 0) * 10000) / 10000,
+    founderPct: proj.founderPct, familyPct: proj.familyPct,
+    controlWarning: proj.controlWarning, controlNear: proj.controlNear,
+    pending: proj.pending,
+    history: hist.filter(function (x) { return x && kinds.indexOf(x.kind) >= 0; })
+      .map(function (x) { return { day: x.day, kind: x.kind, note: x.note,
+        shares: x.shares != null ? x.shares : null,
+        totalSharesAfter: x.totalSharesAfter != null ? x.totalSharesAfter : null,
+        founderPctAfter: x.founderPctAfter != null ? x.founderPctAfter : null }; }),
+    note: '' };
+}
 
 /* ================= 界面 ================= */
 function capopsHTML() {
@@ -824,14 +1206,14 @@ function capopsHTML() {
   if (ov.valuationYuan != null) {
     h += '眼下公司估值 ' + _coMoney(ov.valuationYuan) + '（' + _coEsc(ov.valuationSource) + '），总份额 ' +
       ov.baseShares.toLocaleString('en-US') + ' 份，每份约 ' + _coPrice(ov.perShareC) +
-      (ov.founderPct != null ? '，创始人登记持股 ' + ov.founderPct + '%' : '') + '。';
+      (ov.founderPct != null ? '，创始人持股 ' + _coPctTxt(ov.founderPct) + '%' : '') + '。';
   } else {
     h += '公司估值眼下暂无，转股价、回购价、认购价都定不下来，先有一份企业估值报告再来办这三件事。';
   }
   h += '</p>';
 
   h += '<h4>可转债</h4>';
-  h += '<p>发行可转债，钱先真进公司账，票面年息 1.2%，比普通公司债约 4.2% 便宜——便宜是因为债主将来能按事先定好的转股价换成公司份额。期限三年，每半年付一次息；满半年后可转股，到期由你定转股还是还本，到期前也可付 3% 溢价提前赎回。转出的份额记在这本账上与现有持股并列，原股东占比会被摊薄；公司还没上市，这份份额不能拿去市场上买卖。</p>';
+  h += '<p>发行可转债，钱先真进公司账，票面年息 1.2%，比普通公司债约 4.2% 便宜——便宜是因为债主将来能按事先定好的转股价换成公司份额。期限三年，每半年付一次息；满半年后可转股，到期由你定转股还是还本，到期前也可付 3% 溢价提前赎回。转股时新份额写进持股结构，债主成为新股东，原股东占比被摊薄，创始人跌破 51% 会明示控股风险；公司还没上市，这份份额不能拿去市场上买卖。</p>';
   if (ov.valuationYuan != null) {
     h += '<p>' + CAPOPS_PARAMS.cbTiersYuan.map(function (amt) {
       return '<button onclick="GAME.mut.capops.issueBond(' + amt + ')">发行 ' + _coMoney(amt) + ' 可转债</button>';
@@ -860,7 +1242,7 @@ function capopsHTML() {
   }
 
   h += '<h4>股份回购</h4>';
-  h += '<p>按估值折出的每份价格用公司现金买回份额，记为库存股；累计买回不超过总份额的一成。库存股可以注销——总份额变少，往后算每股收益、每股净资产时分母变小，同一笔利润摊到每份上就厚些；也可以划给员工持股计划二期。</p>';
+  h += '<p>按估值折出的每份价格用公司现金、按各股东现有份额比例买回份额，记为库存股并写进持股结构；累计买回不超过总份额的一成。库存股可以注销——总份额真变少、占比重算，往后算每股收益、每股净资产时分母按扣除库存股后的份额算，同一笔利润摊到每份上就厚些；也可以划给员工持股计划二期，转到二期名下。</p>';
   if (ov.valuationYuan != null) {
     h += '<p><button onclick="GAME.mut.capops.buyback(10000)">按每份 ' + _coPrice(ov.perShareC) + ' 回购 10,000 份</button></p>';
   }
@@ -876,7 +1258,7 @@ function capopsHTML() {
   }
 
   h += '<h4>员工持股计划二期</h4>';
-  h += '<p>这是第二期，与先前的期权（要另外出钱行权才成份额）、与员工持股信托（信托持有、按信托份额分红）是三笔不同的账，不重复计算。员工出钱认购，钱真进公司账；锁定期一年，之后分三批解锁；离职时公司按原认购价把份额买回。</p>';
+  h += '<p>这是第二期，与先前的期权（要另外出钱行权才成份额）、与员工持股信托（信托持有、按信托份额分红）是三笔不同的账，不重复计算。员工出钱认购，钱真进公司账，认购份额先用划进来的库存股顶、顶不住的才新发进持股结构；锁定期一年，之后分三批解锁；离职时公司按原认购价把份额买回，份额回池仍记在二期名下。</p>';
   if (!ov.esop2) {
     if (ov.valuationYuan != null) {
       h += '<p>设立费 ' + _coMoney(CAPOPS_PARAMS.esop2SetupFeeYuan) + '，池子 ' +
@@ -909,6 +1291,38 @@ function capopsHTML() {
     }
   }
 
+  h += '<h4>持股结构</h4>';
+  if (!ov.equity || !ov.equity.available) {
+    h += '<p>持股账眼下暂无，各股东份额与占比先标暂无，不编数。</p>';
+  } else {
+    var evw = ov.equity;
+    h += '<p>总份额 ' + evw.totalShares.toLocaleString('en-US') + ' 份' +
+      (evw.treasuryShares > 0 ? '，其中库存股 ' + evw.treasuryShares.toLocaleString('en-US') +
+        ' 份，算每股收益、每股净资产时分母按 ' + evw.outstandingShares.toLocaleString('en-US') + ' 份算' : '') +
+      '。转股、回购、注销、划转都会写进这张表，分红按表里的占比分。</p>';
+    if (evw.controlWarning) {
+      h += '<p>提醒：创始人持股 ' + _coPctTxt(evw.founderPct) + '%，已跌破 51% 控股线，重大事项表决与再融资摊薄时要格外当心。</p>';
+    } else if (evw.controlNear) {
+      h += '<p>提醒：创始人持股 ' + _coPctTxt(evw.founderPct) + '%，离 51% 控股线不远了。</p>';
+    }
+    h += '<table><tr><th>股东</th><th>份额</th><th>占比</th></tr>';
+    evw.holders.forEach(function (holder) {
+      if (!holder.shares) return;
+      h += '<tr><td>' + _coEsc(holder.label) + '</td><td>' + holder.shares.toLocaleString('en-US') +
+        ' 份</td><td>' + _coPctTxt(holder.pct) + '%</td></tr>';
+    });
+    h += '<tr><td>合计</td><td>' + evw.totalShares.toLocaleString('en-US') + ' 份</td><td>100%</td></tr></table>';
+    if (evw.history.length) {
+      h += '<ul>';
+      evw.history.slice(-8).reverse().forEach(function (x) {
+        h += '<li>第 ' + _coEsc(x.day) + ' 天 · ' + _coEsc(x.kind) + '：' + _coEsc(x.note) + '</li>';
+      });
+      h += '</ul>';
+    } else {
+      h += '<p>还没有转股、回购、注销或划转的变动记录。</p>';
+    }
+  }
+
   h += '<h4>往来记录</h4>';
   if (!ov.log.length) {
     h += '<p>还没有记录。发行、付息、转股、回购、认购的每一笔都会记在这里。</p>';
@@ -927,6 +1341,7 @@ function capopsHTML() {
 try {
   if (typeof GAME !== 'undefined' && GAME) {
     if (GAME.sel && !GAME.sel.capopsOverview) GAME.sel.capopsOverview = capopsOverview;
+    if (GAME.sel && !GAME.sel.capopsEquityView) GAME.sel.capopsEquityView = _coEquityView;
     if (GAME.mut && !GAME.mut.capops) {
       GAME.mut.capops = { issueBond: capopsIssueBond, convertBond: capopsConvertBond,
         repayBond: capopsRepayBond, redeemBond: capopsRedeemBond,
@@ -946,10 +1361,13 @@ try {
  *    动过时零变化）。可转债半年付息与欠息补付、到期转待处理、
  *    二期分批解锁与离职回购重试都在里面；到期转股还是还本等
  *    老板亲手选，tick 不替他选、不自动扣本金。
- * 3) save.js 恢复段加一行（format 仍为 1）：
- *      if (g && g.capops) { try { GAME.state.capops = _saveClone(g.capops);
- *        if (typeof capopsRestore === 'function') capopsRestore(); } catch (e) {} }
- *    需持久化的状态键只有 GAME.state.capops 一个。
+ * 3) save.js 恢复段（format 仍为 1，已有接线）：capital 先恢复、
+ *    capops 后恢复并调 capopsRestore()；旧档此前未写回持股的
+ *    转股/回购/注销/划转在 restore 时按 equityApplied 差额
+ *    补记一次，重复恢复不重放（防双计、防串档）。新增字段都
+ *    在既有键内：capops.equityApplied / esop2IssuedShares，
+ *    equityStruct.shares / totalShares / bondholderPct /
+ *    treasuryPct / esop2Pct。
  * 4) 界面挂载：财务或总览拼 capopsHTML()；按钮 onclick 直调
  *    GAME.mut.capops.*（issueBond / convertBond / repayBond /
  *    redeemBond / buyback / cancelTreasury /
@@ -958,11 +1376,13 @@ try {
  *    reason 显示给老板。按钮上的预设数（发行三档、回购与认购
  *    各 10,000 份、二期池子 100,000 份）只是按钮上的数，函数
  *    本身接受任意合规数额。
- * 5) 守卫读取（只读，绝不改对方的账）：持股
- *    GAME.state.capital.equityStruct（总份额按注册资本每份 ¥1 折）、
- *    估值 GAME.state.valuation.reports 最近一份的股权价值（没有
- *    报告时才请资本那边的估值参考数 capGroupValuationC，且资本账
- *    完整时才请）、在职员工 GAME.state.employees.list。读不到
- *    分别拒绝/标暂无。转股与注销只记本域份额账并明示与现有
- *    持股的关系，不改 equityStruct；与期权池/已行权持股、员工
- *    持股信托三笔账互不重复。 */
+ * 5) 持股事实源 GAME.state.capital.equityStruct：转股/回购/
+ *    注销/划转/二期认购新发都真实写回它（整数份额 eq.shares
+ *    + 各占比 + regCapitalC + history 留痕），分红读新
+ *    founderPct、估值每份价读新总份额（扣库存股），全账
+ *    一致不双计。估值读 valuation.reports 最近一份股权价值
+ *    （没有报告时才请 capGroupValuationC）、员工名单读
+ *    employees.list；读不到分别拒绝/标暂无，持股账读不到时
+ *    变动先记本域、读得到时补记。与期权池/已行权持股、员工
+ *    持股信托三笔账互不重复。持股视图入口 capopsOverview()
+ *    的 equity 字段 / GAME.sel.capopsEquityView()。 */

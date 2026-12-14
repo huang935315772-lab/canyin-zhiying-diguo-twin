@@ -178,7 +178,7 @@ function capSeedState() {
        * 其他股东应付；设了家族信托就进信托，没设先进这个家族账户单独留存。 */
       family: { bankC: 0, divTaxHist: [], divTotalC: 0 },
     },
-    equityStruct: { founderPct: CAP_PARAMS.equity.founderPct, familyPct: 0, platformPct: CAP_PARAMS.equity.platformPct, investorPct: CAP_PARAMS.equity.investorPct, optionPoolPct: 0, employeePct: 0, regCapitalC: CAP_PARAMS.regCapitalC, history: [{ day: day, kind: '开局', note: '创始人 78% · 员工持股平台 12% · 早期投资人 10%' }] },
+    equityStruct: { founderPct: CAP_PARAMS.equity.founderPct, familyPct: 0, platformPct: CAP_PARAMS.equity.platformPct, investorPct: CAP_PARAMS.equity.investorPct, optionPoolPct: 0, employeePct: 0, bondholderPct: 0, treasuryPct: 0, esop2Pct: 0, regCapitalC: CAP_PARAMS.regCapitalC, history: [{ day: day, kind: '开局', note: '创始人 78% · 员工持股平台 12% · 早期投资人 10%' }] },
     listingPrep: null,               // v2.43 上市后市值管理预备（投资者关系/股权激励/并购基金），capListingPrepNormalize 懒补齐；开局全零、不动任何既有数字
     payablesC: 0,                    // 分红时其他股东应付份额（稿 §3.2 通道一：不进任何个人账户）
     taxPayableC: 0,                  // 公司代扣个税待缴（分红/薪酬代扣，备忘）
@@ -235,6 +235,9 @@ function capState() {
   if (typeof st.equityStruct.familyPct !== 'number' || !isFinite(st.equityStruct.familyPct)) st.equityStruct.familyPct = 0; // v2.38 旧档无家族持股按 0
   if (typeof st.equityStruct.optionPoolPct !== 'number' || !isFinite(st.equityStruct.optionPoolPct)) st.equityStruct.optionPoolPct = 0; // v2.43 旧档无期权池按 0
   if (typeof st.equityStruct.employeePct !== 'number' || !isFinite(st.equityStruct.employeePct)) st.equityStruct.employeePct = 0; // v2.43 旧档无员工行权持股按 0
+  ['bondholderPct', 'treasuryPct', 'esop2Pct'].forEach(function (k) { // 持股回写新增三类股东，旧档按 0
+    if (typeof st.equityStruct[k] !== 'number' || !isFinite(st.equityStruct[k])) st.equityStruct[k] = 0;
+  });
   if (typeof capListingPrepNormalize === 'function') capListingPrepNormalize(st); // v2.43 旧档补预备域（全零，不改既有数字）
   if (!Array.isArray(st.orders)) st.orders = [];
   if (!Array.isArray(st.trades)) st.trades = [];
@@ -1106,10 +1109,10 @@ function _capExecInject(st, amountC, opts) {
    * 不再只重算平台与投资人——否则设了期权池或家族持股后注资会把总和算穿。
    * 开局口径（家族/期权池/员工皆 0）下与旧公式结果一致（平台:投资人仍 12:10）。 */
   var _othersOld = 100 - _founderOldPct, _scale = _othersOld > 0 ? (100 - eq.founderPct) / _othersOld : 0;
-  ['familyPct', 'platformPct', 'optionPoolPct', 'employeePct'].forEach(function (k) {
+  ['familyPct', 'platformPct', 'optionPoolPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct'].forEach(function (k) {
     eq[k] = Math.round((+eq[k] || 0) * _scale * 10000) / 10000;
   });
-  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct) * 10000) / 10000;
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - (eq.bondholderPct || 0) - (eq.treasuryPct || 0) - (eq.esop2Pct || 0)) * 10000) / 10000;
   eq.history.push({ day: capDay(), kind: '注资', note: '创始人注资 ' + capMoneyC(paidC) + '，持股升至 ' + eq.founderPct + '%' });
   _capLedger(st, 'founderBank', '注资', -paidC, '注资行无疆餐饮管理有限公司（不可撤回）', 'inject');
   _capLedger(st, 'company', '注资', paidC, '创始人注资到账', 'inject');
@@ -2663,9 +2666,13 @@ function capEsopOverview() {
     founderPct: eq.founderPct, familyPct: _capPrepNum(eq.familyPct, 0),
     platformPct: eq.platformPct, investorPct: eq.investorPct,
     optionPoolPct: poolPct, employeePct: _capPrepNum(eq.employeePct, 0),
+    bondholderPct: _capPrepNum(eq.bondholderPct, 0),
+    treasuryPct: _capPrepNum(eq.treasuryPct, 0),
+    esop2Pct: _capPrepNum(eq.esop2Pct, 0),
   };
   breakdown.totalPct = Math.round((breakdown.founderPct + breakdown.familyPct + breakdown.platformPct +
-    breakdown.investorPct + breakdown.optionPoolPct + breakdown.employeePct) * 10000) / 10000;
+    breakdown.investorPct + breakdown.optionPoolPct + breakdown.employeePct +
+    breakdown.bondholderPct + breakdown.treasuryPct + breakdown.esop2Pct) * 10000) / 10000;
   return { poolPct: poolPct, grantedPct: grantedPct,
     availablePct: Math.round(Math.max(0, poolPct - grantedPct) * 10000) / 10000,
     grants: prep.esop.grants, spentC: prep.esop.spentC, poolSetupDay: prep.esop.poolSetupDay,
@@ -2691,12 +2698,12 @@ function capEsopSetupPool(addPct) {
   var pay = _capPrepSpend(st, cost, first ? '设立股权激励期权池（律师与持股平台手续）' : '扩充股权激励期权池（手续）', prep.esop);
   if (!pay.ok) return pay;
   var founderBefore = eq.founderPct, familyBefore = _capPrepNum(eq.familyPct, 0);
-  ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'employeePct'].forEach(function (k) {
+  ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct'].forEach(function (k) {
     eq[k] = Math.round(_capPrepNum(eq[k], 0) * scale * 10000) / 10000;
   });
   eq.optionPoolPct = Math.round(poolAfter * 10000) / 10000;
   /* 尾差归投资人，保证总和恒 100（对账不双计） */
-  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct) * 10000) / 10000;
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - _capPrepNum(eq.bondholderPct, 0) - _capPrepNum(eq.treasuryPct, 0) - _capPrepNum(eq.esop2Pct, 0)) * 10000) / 10000;
   if (first) prep.esop.poolSetupDay = capDay();
   if (!Array.isArray(eq.history)) eq.history = [];
   eq.history.push({ day: capDay(), kind: '期权池', note: '期权池' + (first ? '设立' : '扩充') + '至 ' + eq.optionPoolPct + '%，创始人持股 ' + founderBefore + '% → ' + eq.founderPct + '%' });
@@ -3078,7 +3085,11 @@ function capListingPrepHtml(st) {
   var bd = es.breakdown;
   h += '<h4 style="margin-top:12px">把核心员工绑在一起</h4>' +
     '<div style="font-size:12.5px;line-height:1.8">眼下持股：创始人 ' + bd.founderPct + '% · 家族 ' + bd.familyPct + '% · 员工持股平台 ' + bd.platformPct +
-    '% · 早期投资人 ' + bd.investorPct + '% · 期权池 ' + bd.optionPoolPct + '% · 员工已行权 ' + bd.employeePct + '%，合计 ' + bd.totalPct + '%。' +
+    '% · 早期投资人 ' + bd.investorPct + '% · 期权池 ' + bd.optionPoolPct + '% · 员工已行权 ' + bd.employeePct + '%' +
+    (bd.bondholderPct ? ' · 可转债转股股东 ' + bd.bondholderPct + '%' : '') +
+    (bd.treasuryPct ? ' · 库存股 ' + bd.treasuryPct + '%' : '') +
+    (bd.esop2Pct ? ' · 员工持股计划二期 ' + bd.esop2Pct + '%' : '') +
+    '，合计 ' + bd.totalPct + '%。' +
     (es.poolPct ? '期权池里还剩 ' + es.availablePct + '% 没授出去。' : '还没有期权池，设立时全体原股东等比稀释，创始人也一样。') + '</div>' +
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0">' +
     '<input id="capEsopPoolPct" type="number" step="0.5" min="0.5" max="15" value="8" style="' + _capPrepInputStyle + '"> % ' +

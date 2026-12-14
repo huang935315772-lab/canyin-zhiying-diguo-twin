@@ -9,6 +9,21 @@
  *     对手贴身压力、食材占营收几成等），找不到就直说暂未找到。
  *  3) 门店比一比：同城 / 同业态 / 规模相近三组可比门店，现算营收、
  *     健康、每座营收、评分的名次与跟中间那家的差距。
+ *  4) 海外板块（遗留收尾）：海外首店开业后在经营总览里单独列一
+ *     块——在营家数、最近逐日净额、开业以来累计盈亏。只读现算
+ *     （overseasOverview 只读口 + 已关店留档），不落键；海外店
+ *     不算进国内门店总数与各店营收，钱只按人民币净额进出公司
+ *     现金，单独列免得一笔钱算两遍。没开过海外店整块不显示，
+ *     开局样子照旧。
+ *  5) 食安与口碑读数（遗留收尾）：dbRiskReadings() 只读窥视真实
+ *     字段——食安星级在 GAME.state.kitchen.v248.stars[店id].stars
+ *     （公示档案，满分 5；还没公示时退回门店健康/评分并如实标
+ *     明是哪一种），口碑在 GAME.state.customers.rep[店id][客层]
+ *     （每店每层一个数），供应商只窥视 kitchen.suppliers 名册、
+ *     对手只窥视 rivals 的 brands/stores 家数。读不到一律 null
+ *     （调用方标暂无），不编数；窥视不触发各域懒种子、不落键。
+ *     风险地图那边的守卫读取按同一字段路径修正（补丁说明见
+ *     文件末尾接线说明第 4 条）。
  * 本文件不动现金、不动人、不推进日子；唯一的写操作是存玩家挑的布局。
  * 界面文案只写游戏世界里的事（营收、账目、门店），不写系统怎么算。
  * 加载位置建议：store.js 之后、hq.js 之前或之后均可（只依赖 GAME 与
@@ -448,6 +463,228 @@ function dbBenchmark(storeId) {
   return { ready: true, note: '', store: { id: mine.id, name: _dbStoreName(mine), city: mine.city || '', kind: mine.kind || '', mgr: mine.mgr || '' }, groups: groups };
 }
 
+/* ---------------- 海外板块：只读现算，不与国内门店双计 ---------------- */
+/* 已关店留档只在原始状态里（overseasOverview 不外露），只读窥视，
+ * 不改、不落键；当前店优先走 overseasOverview 只读口。 */
+function _dbOverseasPeek() {
+  var st = _dbState();
+  return (st && st.overseas && typeof st.overseas === 'object' && !Array.isArray(st.overseas))
+    ? st.overseas : null;
+}
+function _dbOvTotals(s) {
+  var t = (s && s.totals && typeof s.totals === 'object') ? s.totals : null;
+  if (t && _dbNum(t.days) != null) {
+    return { days: t.days || 0, revenueCny: t.revenueCny || 0, costCny: t.costCny || 0,
+      netCny: t.netCny || 0, cashDeltaCny: t.cashDeltaCny || 0 };
+  }
+  var out = { days: 0, revenueCny: 0, costCny: 0, netCny: 0, cashDeltaCny: 0 };
+  ((s && Array.isArray(s.ledger)) ? s.ledger : []).forEach(function (e) {
+    if (!e || _dbNum(e.netCny) == null) return;
+    out.days += 1;
+    out.revenueCny += Math.round(+e.revenueCny || 0);
+    out.netCny += Math.round(e.netCny);
+    out.cashDeltaCny += Math.round(+e.cashDeltaCny || 0);
+  });
+  out.costCny = out.revenueCny - out.netCny;
+  return out;
+}
+function dbOverseasSummary() {
+  var ov = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.overseasOverview === 'function') ov = GAME.sel.overseasOverview();
+    else if (typeof overseasOverview === 'function') ov = overseasOverview();
+  } catch (e) { ov = null; }
+  var raw = _dbOverseasPeek();
+  var cur = (ov && ov.store) ? ov.store : ((raw && raw.store) ? raw.store : null);
+  var history = (raw && Array.isArray(raw.storeHistory))
+    ? raw.storeHistory.filter(function (s) { return s && typeof s === 'object'; }) : [];
+  if (!cur && !history.length) {
+    /* 没开过海外店：整块不显示，开局零变化。 */
+    return { hasStore: false, operatingCount: 0, closedCount: 0, openedCount: 0,
+      store: null, recent: [], lastSettledDay: null, lastDayNetCny: null,
+      lastDayCashDeltaCny: null, last7NetCny: null, last7CashDeltaCny: null,
+      totals: null, debtCny: 0, receivableCny: 0 };
+  }
+  var totals = { days: 0, revenueCny: 0, costCny: 0, netCny: 0, cashDeltaCny: 0 };
+  var debtCny = 0, receivableCny = 0;
+  [cur].concat(history).forEach(function (s) {
+    if (!s) return;
+    var t = _dbOvTotals(s);
+    totals.days += t.days; totals.revenueCny += t.revenueCny;
+    totals.costCny += t.costCny; totals.netCny += t.netCny;
+    totals.cashDeltaCny += t.cashDeltaCny;
+    debtCny += Math.max(0, _dbNum(s.debtCny) || 0);
+    receivableCny += Math.max(0, _dbNum(s.receivableCny) || 0);
+  });
+  var ledger = ((cur && Array.isArray(cur.ledger)) ? cur.ledger : [])
+    .filter(function (e) { return e && _dbNum(e.day) != null && _dbNum(e.netCny) != null; })
+    .slice().sort(function (a, b) { return a.day - b.day; });
+  var recent = ledger.slice(-7).map(function (e) {
+    return { day: e.day, kind: e.kind || 'open', netCny: Math.round(e.netCny),
+      cashDeltaCny: Math.round(+e.cashDeltaCny || 0),
+      revenueCny: Math.round(+e.revenueCny || 0) };
+  });
+  var last = recent.length ? recent[recent.length - 1] : null;
+  var operatingCount = (cur && (cur.status === 'open' || cur.status === 'paused')) ? 1 : 0;
+  var closedCount = ((cur && cur.status === 'closed') ? 1 : 0) + history.length;
+  return {
+    hasStore: true,
+    operatingCount: operatingCount, closedCount: closedCount,
+    openedCount: operatingCount + closedCount,
+    store: cur ? {
+      marketId: cur.marketId || '', marketName: cur.marketName || cur.marketId || '海外',
+      status: cur.status || '', openedDay: _dbNum(cur.openedDay),
+      pausedDay: _dbNum(cur.pausedDay), closedDay: _dbNum(cur.closedDay),
+      currencyLabel: cur.currencyLabel || ''
+    } : null,
+    recent: recent,
+    lastSettledDay: last ? last.day : null,
+    lastDayNetCny: last ? last.netCny : null,
+    lastDayCashDeltaCny: last ? last.cashDeltaCny : null,
+    last7NetCny: recent.length ? recent.reduce(function (n, e) { return n + e.netCny; }, 0) : null,
+    last7CashDeltaCny: recent.length ? recent.reduce(function (n, e) { return n + e.cashDeltaCny; }, 0) : null,
+    totals: totals, debtCny: debtCny, receivableCny: receivableCny
+  };
+}
+function _dbOverseasHTML() {
+  var s = dbOverseasSummary();
+  if (!s.hasStore) return '';
+  var st = s.store;
+  var statusText = !st ? '眼下没有在营的海外店，之前的账留档在下面'
+    : st.status === 'open' ? st.marketName + '首店正在营业'
+    : st.status === 'paused' ? st.marketName + '首店暂停营业，租金照付'
+    : st.marketName + '首店已经关了，账留档在下面';
+  var h = '<h4 style="margin-top:14px">海外门店</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+    '海外店不算进上面的门店总数和各店营收，它的钱只按人民币净额进出公司现金，' +
+    '这里单独列，免得一笔钱算两遍。</div>';
+  h += '<div class="kvR"><span>海外在营门店</span><b>' + s.operatingCount + ' 家</b></div>' +
+    '<div class="kvR"><span>' + _dbEsc(statusText) +
+    (st && st.openedDay != null ? '（第 ' + st.openedDay + ' 天开业）' : '') + '</span></div>';
+  if (s.lastSettledDay == null) {
+    h += '<div class="kvR"><span>逐日净额</span><b>暂无</b></div>' +
+      '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      '还没有结算过的日子，明日起逐日记账。</div>';
+  } else {
+    h += '<div class="kvR"><span>最近结算（第 ' + s.lastSettledDay + ' 天）净额</span><b>' +
+      _dbMoney(s.lastDayNetCny) + '</b></div>' +
+      '<div class="kvR"><span>近 ' + s.recent.length + ' 个结算日净额合计</span><b>' +
+      _dbMoney(s.last7NetCny) + '</b></div>' +
+      s.recent.slice().reverse().map(function (e) {
+        return '<div class="kvR"><span>第 ' + e.day + ' 天' +
+          (e.kind === 'paused' ? '（暂停营业）' : '') + '</span><b>' +
+          (e.netCny >= 0 ? '赚 ' : '亏 ') + _dbMoney(Math.abs(e.netCny)) +
+          ' · 现金' + (e.cashDeltaCny > 0 ? '进了 ' + _dbMoney(e.cashDeltaCny)
+            : e.cashDeltaCny < 0 ? '付了 ' + _dbMoney(-e.cashDeltaCny) : '没进没出') +
+          '</b></div>';
+      }).join('');
+  }
+  h += '<div class="kvR"><span>开业以来累计（结算 ' + s.totals.days + ' 天）</span><b>净额 ' +
+    _dbMoney(s.totals.netCny) + '</b></div>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+    '营收折人民币一共 ' + _dbMoney(s.totals.revenueCny) + '，各项花费一共 ' +
+    _dbMoney(s.totals.costCny) + '，实际进出公司现金 ' + _dbMoney(s.totals.cashDeltaCny) +
+    (s.closedCount ? '；关掉的海外店 ' + s.closedCount + ' 家，账也收在累计里' : '') + '。</div>';
+  if (s.debtCny > 0) {
+    h += '<div class="kvR"><span>海外店还欠着</span><b>' + _dbMoney(s.debtCny) +
+      '</b></div><div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      '亏损或关店时现金不够付的部分记在账上，往后盈利先还这笔。</div>';
+  }
+  if (s.receivableCny > 0) {
+    h += '<div class="kvR"><span>盈利还没进到公司现金</span><b>' +
+      _dbMoney(s.receivableCny) + '</b></div>';
+  }
+  return h;
+}
+
+/* ---------------- 食安与口碑读数：窥视真实字段，不触发懒种子 ---------------- */
+function _dbAvgMin(vals) {
+  var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+  return { avg: avg, min: Math.min.apply(null, vals), count: vals.length };
+}
+function dbRiskReadings() {
+  var st = _dbState();
+  /* 食安星级真路径：kitchen.v248.stars[店id].stars（公示档案，1–5 星）。
+   * 只窥视已有档案，不调 kitchenFoodSafetyStars()——那支会经
+   * kitchenState()/kitchenV248Ensure() 把中央厨房域懒种子落键，
+   * 只读地图不该顺手改开局样子。星还没公示时退回门店健康/评分，
+   * 并在 source 里如实标明读的是哪一种，不拿健康冒充星级。 */
+  var foodSafety = null;
+  var starsMap = (st && st.kitchen && st.kitchen.v248 &&
+    st.kitchen.v248.stars && typeof st.kitchen.v248.stars === 'object')
+    ? st.kitchen.v248.stars : null;
+  if (starsMap) {
+    var starVals = Object.keys(starsMap).map(function (k) {
+      var rec = starsMap[k];
+      return rec ? _dbNum(rec.stars) : null;
+    }).filter(function (v) { return v != null && v >= 1 && v <= 5; });
+    if (starVals.length) {
+      var sm = _dbAvgMin(starVals);
+      foodSafety = { avg: sm.avg, min: sm.min, count: sm.count, scale: 5, source: 'stars' };
+    }
+  }
+  if (!foodSafety) {
+    var stores = _dbStores();
+    var healthVals = stores.map(function (s) { return _dbNum(s.health); })
+      .filter(function (v) { return v != null; });
+    if (healthVals.length) {
+      var hm = _dbAvgMin(healthVals);
+      foodSafety = { avg: hm.avg, min: hm.min, count: hm.count, scale: 100, source: 'health' };
+    } else {
+      var ratingVals = stores.map(function (s) { return _dbNum(s.rating); })
+        .filter(function (v) { return v != null; });
+      if (ratingVals.length) {
+        var rm = _dbAvgMin(ratingVals);
+        foodSafety = { avg: rm.avg, min: rm.min, count: rm.count, scale: 5, source: 'rating' };
+      }
+    }
+  }
+  /* 口碑真路径：customers.rep[店id][客层]（office/student/family/
+   * tourist，每店每层一个数，约 25–95 分）。customers 还没种子
+   * （开局为 null）时如实 null，不调 custState() 触发懒种子。 */
+  var reputation = null;
+  var cust = (st && st.customers && typeof st.customers === 'object') ? st.customers : null;
+  if (cust && cust.rep && typeof cust.rep === 'object') {
+    var repVals = [], repStores = 0;
+    Object.keys(cust.rep).forEach(function (storeId) {
+      var per = cust.rep[storeId], got = 0;
+      if (_dbNum(per) != null) { repVals.push(per); got = 1; }
+      else if (per && typeof per === 'object') {
+        Object.keys(per).forEach(function (seg) {
+          if (_dbNum(per[seg]) != null) { repVals.push(per[seg]); got += 1; }
+        });
+      }
+      if (got) repStores += 1;
+    });
+    if (repVals.length) {
+      var pm = _dbAvgMin(repVals);
+      reputation = { avg: pm.avg, min: pm.min, count: pm.count, storeCount: repStores,
+        scale: pm.avg <= 5 ? 5 : 100, source: 'customers.rep' };
+    }
+  }
+  /* 供应商只窥视已有名册，不调 kitchenState() 摆名册（那会落键）。 */
+  var suppliers = null;
+  var supList = (st && st.kitchen && Array.isArray(st.kitchen.suppliers))
+    ? st.kitchen.suppliers : null;
+  if (supList && supList.length) {
+    var rels = supList.map(function (x) { return x ? _dbNum(x.rel) : null; })
+      .filter(function (v) { return v != null; });
+    suppliers = { count: supList.length,
+      avgRel: rels.length ? rels.reduce(function (a, b) { return a + b; }, 0) / rels.length : null,
+      minRel: rels.length ? Math.min.apply(null, rels) : null };
+  }
+  var rivals = null;
+  var riv = (st && st.rivals && typeof st.rivals === 'object') ? st.rivals : null;
+  if (riv) {
+    var brands = Array.isArray(riv.brands) ? riv.brands.length : null;
+    var rivStores = Array.isArray(riv.stores) ? riv.stores.length : null;
+    if (brands != null || rivStores != null) rivals = { brands: brands, stores: rivStores };
+  }
+  return { day: _dbDay(), foodSafety: foodSafety, reputation: reputation,
+    suppliers: suppliers, rivals: rivals };
+}
+
 /* ---------------- 界面（集成组挂载：按钮 data-db-* 由宿主页面接线） ---------------- */
 function dbBoardHTML() {
   var board = dbBoard();
@@ -461,6 +698,7 @@ function dbBoardHTML() {
       '<div style="font-size:20px;font-weight:900;margin:2px 0">' + _dbEsc(c.text) + '</div>' +
       '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6">' + _dbEsc(c.note) + '</div></div>';
   }).join('') + '</div>';
+  h += _dbOverseasHTML(); /* 没开过海外店返回空串，开局样子照旧 */
   h += '<h4 style="margin-top:14px">想看哪些数，自己挑</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
     (board.custom ? '这是你挑的排法，存好了，下次打开还是这样。点一下就能加上或拿掉，带勾的还能用左右箭头挪位置。'
@@ -527,6 +765,8 @@ try {
       GAME.sel.dbAnomalies = dbAnomalies;
       GAME.sel.dbBenchmark = dbBenchmark;
     }
+    if (GAME.sel && !GAME.sel.dbOverseasSummary) GAME.sel.dbOverseasSummary = dbOverseasSummary;
+    if (GAME.sel && !GAME.sel.dbRiskReadings) GAME.sel.dbRiskReadings = dbRiskReadings;
     if (GAME.mut && !GAME.mut.databoard) {
       GAME.mut.databoard = { setLayout: dbSetLayout, toggle: dbToggleMetric, move: dbMoveMetric,
         reset: dbResetLayout, setBenchStore: dbSetBenchStore };
@@ -544,4 +784,31 @@ try {
  * 3) 界面挂载：CEO 经营总览（hq.js ceohub 分支）或财务页 renderMod 里拼
  *    dbBoardHTML()；宿主页面给 [data-db-toggle] / [data-db-reset] /
  *    [data-db-bench] 接点击，分别调 GAME.mut.databoard.toggle(id) /
- *    .reset() / .setBenchStore(id) 后重渲染本卡片，失败时把 reason 写进 #dbMsg。 */
+ *    .reset() / .setBenchStore(id) 后重渲染本卡片，失败时把 reason 写进 #dbMsg。
+ *    海外板块已在 dbBoardHTML() 内（没开过海外店不显示），只读口
+ *    GAME.sel.dbOverseasSummary / GAME.sel.dbRiskReadings 已薄注册，
+ *    无新状态键、无 tick、存档格式不变。
+ * 4) 风险地图字段对齐补丁（交 riskmgmt.js 负责人/集成组，本文件
+ *    未改 riskmgmt.js）：现守卫读取与真实字段对不上——
+ *    a) _riskFoodSafety() 读门店档案 foodStar/safetyStar/health/
+ *       rating，真实食安星级不在门店档案上，在公示档案
+ *       GAME.state.kitchen.v248.stars[店id].stars（1–5 星，
+ *       GAME.sel.kitchenFoodSafetyStars() 即由此而来）；改法：先
+ *       窥视该档案算平均/最低/家数（scale 5，依据文案写「食安
+ *       平均 X 星」），档案还没有时退回 health 并在依据里如实写
+ *       「门店健康平均 X 分，食安星还没公示」，再退 rating；
+ *       都没有标暂无。不要直接调 kitchenFoodSafetyStars()：
+ *       它经 kitchenState()/kitchenV248Ensure() 懒种子落键，
+ *       只读地图会顺手改开局样子（银行 ESG 那处调用同理留意）。
+ *    b) _riskReputation() 递归找 rep/reputation/repScore 数值，
+ *       真实口碑是 GAME.state.customers.rep[店id][客层] 嵌套
+ *       （office/student/family/tourist），现写法永远读不到、
+ *       恒标暂无；改法：遍历 rep 每店每层数值算平均/最低，
+ *       count 记读数处数并另记店数，scale 100（开局 customers
+ *       为 null、还没种子时如实暂无，不调 custState() 落键）。
+ *    c) _riskSuppliers() 名册为空时调 kitchenState() 摆名册，
+ *       只读地图会把中央厨房域懒种子落键；改法：只窥视
+ *       GAME.state.kitchen.suppliers，没有就标暂无。
+ *    上面三处与本文件 dbRiskReadings() 同一读法，可直接照抄
+ *    或改调 GAME.sel.dbRiskReadings()（需保证 databoard 先于
+ *    风险卡渲染加载；照抄则无加载顺序依赖，推荐照抄）。 */

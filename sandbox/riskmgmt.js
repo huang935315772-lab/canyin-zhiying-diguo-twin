@@ -23,6 +23,17 @@
  *     出险损失可打折的比例（封顶三成），供别处消费；能力随时间
  *     衰减（每满 30 天降一截），要复演才补得回来。演练记录留档。
  *
+ *  4) 出险自动登记（v2.56）：事件侧真金损失结算处守卫式一行调用
+ *     riskmgmtAutoClaim(...)，先按演练本事把损失打折（单一出口
+ *     riskmgmtMitigation，封顶七折，同一事件只打一次），再按打折后
+ *     损失自动登记理赔单（类别、日期、来源事件都记下）。投了保的
+ *     进「待审」，赔付 = 损失 − 免赔、保额封顶（待审金额先占保额），
+ *     审核 7 天后在日界真进现金；没投保 / 保单到期 / 没过免赔 /
+ *     保额赔满 / 不在保障里的，登记为「拒赔」并写明缘由，只登记
+ *     不赔付。同一事件编号防重复登记、防重复打折。手动 fileClaim
+ *     沿用旧口径即时赔付，同样进台账。理赔台账分待审 / 已赔 / 拒赔
+ *     三列，逐笔写依据。没出事就不登记，开局零变化照旧。
+ *
  * 现金进出全走公司总账（GAME.mut.money.spend / earn），整笔办、
  * 办不动整笔拒绝、零副作用。日界推进走 riskmgmtV255Tick(day)，
  * 幂等（保单到期与续保提醒、演练完成、能力衰减）；没这个键时
@@ -39,10 +50,11 @@ var RISK_PARAMS = {
     public:      { name: '公众责任险', premiumPerStoreYuan: 1200, coverPerStoreYuan: 300000, deductibleYuan: 3000,
                    covers: ['食安', '顾客受伤', '顾客财产损失'], desc: '顾客吃出问题、店里摔伤、财物受损，要赔给顾客的钱走这份保单。' },
     interruption:{ name: '营业中断险', premiumPerStoreYuan: 1500, coverPerStoreYuan: 200000, deductibleYuan: 10000,
-                   covers: ['停业', '断供停业', '封路停业'], desc: '被迫关门停业期间少赚的钱与固定开支，走这份保单补一截。' }
+                   covers: ['停业', '断供停业', '封路停业', '断供'], desc: '被迫关门停业期间少赚的钱与固定开支、断供时多花的钱，走这份保单补一截。' }
   },
   policyTermDays: 365,         // 一年期
   renewRemindDays: 30,         // 到期前多少天提醒续保
+  claimReviewDays: 7,          // 自动登记理赔的审核期：登记后 7 天赔款进账
   drills: {
     foodsafety: { name: '食安事件预案',   baseYuan: 20000, perStoreYuan: 500, days: 3,
                   desc: '一批食材查出问题时怎么封存、召回、对外说明，整套走一遍。' },
@@ -66,6 +78,32 @@ var RISK_KIND_ALIAS = {
   opinion: 'public', '舆情': 'public',
   system: 'system', '收银点单故障': 'system', '系统故障': 'system',
   property: 'property', '火灾': 'property', '水损': 'property', '设备损坏': 'property'
+};
+/* 出险事件 → 走哪份保单、记哪个保障名、吃哪套演练的本事。
+ * insurance 为 null 的（舆情、收银点单故障）只吃演练打折，
+ * 理赔登记为拒赔并写明不在保障里；罚款由调用方传 claim:false。 */
+var RISK_EVENT_MAP = {
+  '食安':       { insurance: 'public',       cover: '食安',         drill: 'foodsafety' },
+  '顾客受伤':   { insurance: 'public',       cover: '顾客受伤',     drill: null },
+  '顾客财产损失': { insurance: 'public',     cover: '顾客财产损失', drill: null },
+  '火灾':       { insurance: 'property',     cover: '火灾',         drill: null },
+  '水损':       { insurance: 'property',     cover: '水损',         drill: null },
+  '设备损坏':   { insurance: 'property',     cover: '设备损坏',     drill: null },
+  '盗抢':       { insurance: 'property',     cover: '盗抢',         drill: null },
+  '停业':       { insurance: 'interruption', cover: '停业',         drill: null },
+  '断供停业':   { insurance: 'interruption', cover: '断供停业',     drill: 'supply' },
+  '断供':       { insurance: 'interruption', cover: '断供',         drill: 'supply' },
+  '封路停业':   { insurance: 'interruption', cover: '封路停业',     drill: null },
+  '舆情':       { insurance: null,           cover: '舆情',         drill: 'public' },
+  '投诉发酵':   { insurance: null,           cover: '舆情',         drill: 'public' },
+  '抹黑':       { insurance: null,           cover: '舆情',         drill: 'public' },
+  '收银点单故障': { insurance: null,         cover: '收银点单故障', drill: 'system' },
+  '系统故障':   { insurance: null,           cover: '收银点单故障', drill: 'system' },
+  foodsafety:   { insurance: 'public',       cover: '食安',         drill: 'foodsafety' },
+  supply:       { insurance: 'interruption', cover: '断供',         drill: 'supply' },
+  opinion:      { insurance: null,           cover: '舆情',         drill: 'public' },
+  system:       { insurance: null,           cover: '收银点单故障', drill: 'system' },
+  property:     { insurance: 'property',     cover: '设备损坏',     drill: null }
 };
 
 function _riskState() {
@@ -132,51 +170,72 @@ function _riskStoreList() {
   var st = _riskState();
   return (st && st.stores && Array.isArray(st.stores.list)) ? st.stores.list : null;
 }
-/* 食安读数：门店档案里的健康/评分字段，有几家读几家。 */
+/* 食安读数：先窥视公示档案 kitchen.v248.stars[店id].stars（1–5 星），
+ * 不调 kitchenFoodSafetyStars()——那支会懒种子落键，只读地图不该
+ * 顺手改开局样子。星还没公示时退回门店健康/评分，并在 source 里
+ * 如实标明读的是哪一种，不拿健康冒充星级（同 databoard 读法）。 */
 function _riskFoodSafety() {
+  var st = _riskState();
+  var starsMap = (st && st.kitchen && st.kitchen.v248 &&
+    st.kitchen.v248.stars && typeof st.kitchen.v248.stars === 'object')
+    ? st.kitchen.v248.stars : null;
+  if (starsMap) {
+    var starVals = Object.keys(starsMap).map(function (k) {
+      var rec = starsMap[k];
+      return rec ? _riskNum(rec.stars) : null;
+    }).filter(function (v) { return v != null && v >= 1 && v <= 5; });
+    if (starVals.length) {
+      return { avg: starVals.reduce(function (a, b) { return a + b; }, 0) / starVals.length,
+        min: Math.min.apply(null, starVals), count: starVals.length, scale: 5, source: 'stars' };
+    }
+  }
   var list = _riskStoreList();
   if (!list || !list.length) return null;
-  var vals = [], field = null;
-  ['foodStar', 'safetyStar', 'health', 'rating'].forEach(function (k) {
-    if (vals.length) return;
-    var got = list.map(function (s) { return s ? _riskNum(s[k]) : null; }).filter(function (v) { return v != null; });
-    if (got.length) { vals = got; field = k; }
-  });
-  if (!vals.length) return null;
-  var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
-  var min = Math.min.apply(null, vals);
-  return { avg: avg, min: min, count: vals.length,
-    scale: (field === 'foodStar' || field === 'safetyStar' || avg <= 5) ? 5 : 100 };
+  var healthVals = list.map(function (x) { return x ? _riskNum(x.health) : null; })
+    .filter(function (v) { return v != null; });
+  if (healthVals.length) {
+    return { avg: healthVals.reduce(function (a, b) { return a + b; }, 0) / healthVals.length,
+      min: Math.min.apply(null, healthVals), count: healthVals.length, scale: 100, source: 'health' };
+  }
+  var ratingVals = list.map(function (x) { return x ? _riskNum(x.rating) : null; })
+    .filter(function (v) { return v != null; });
+  if (ratingVals.length) {
+    return { avg: ratingVals.reduce(function (a, b) { return a + b; }, 0) / ratingVals.length,
+      min: Math.min.apply(null, ratingVals), count: ratingVals.length, scale: 5, source: 'rating' };
+  }
+  return null;
 }
 function _riskSuppliers() {
+  /* 只窥视已有名册，不调 kitchenState() 摆名册（那会懒种子落键）。 */
   var st = _riskState();
   var list = (st && st.kitchen && Array.isArray(st.kitchen.suppliers)) ? st.kitchen.suppliers : null;
-  if ((!list || !list.length) && typeof kitchenState === 'function') {
-    try { var ks = kitchenState(); if (ks && Array.isArray(ks.suppliers)) list = ks.suppliers; } catch (e) {}
-  }
   if (!list || !list.length) return null;
   var rels = list.map(function (x) { return x ? _riskNum(x.rel) : null; }).filter(function (v) { return v != null; });
   return { count: list.length,
     avgRel: rels.length ? rels.reduce(function (a, b) { return a + b; }, 0) / rels.length : null,
     minRel: rels.length ? Math.min.apply(null, rels) : null };
 }
-/* 口碑读数：顾客那边的口碑分（每店每层），能读到多少算多少。 */
+/* 口碑读数：customers.rep[店id][客层] 每店每层一个数。customers 还没
+ * 种子（开局为 null）时如实 null，不调 custState() 触发懒种子。 */
 function _riskReputation() {
   var st = _riskState();
-  var c = st ? st.customers : null;
-  if (!c || typeof c !== 'object') return null;
-  var vals = [];
-  (function walk(o, depth) {
-    if (!o || typeof o !== 'object' || depth > 4 || vals.length > 500) return;
-    Object.keys(o).forEach(function (k) {
-      var v = o[k];
-      if ((k === 'rep' || k === 'reputation' || k === 'repScore') && _riskNum(v) != null) vals.push(v);
-      else if (v && typeof v === 'object') walk(v, depth + 1);
-    });
-  })(c, 0);
+  var cust = (st && st.customers && typeof st.customers === 'object') ? st.customers : null;
+  if (!cust || !cust.rep || typeof cust.rep !== 'object') return null;
+  var vals = [], repStores = 0;
+  Object.keys(cust.rep).forEach(function (storeId) {
+    var per = cust.rep[storeId], got = 0;
+    if (_riskNum(per) != null) { vals.push(per); got = 1; }
+    else if (per && typeof per === 'object') {
+      Object.keys(per).forEach(function (seg) {
+        if (_riskNum(per[seg]) != null) { vals.push(per[seg]); got += 1; }
+      });
+    }
+    if (got) repStores += 1;
+  });
   if (!vals.length) return null;
   var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
-  return { avg: avg, min: Math.min.apply(null, vals), count: vals.length, scale: avg <= 5 ? 5 : 100 };
+  return { avg: avg, min: Math.min.apply(null, vals), count: vals.length,
+    storeCount: repStores, scale: avg <= 5 ? 5 : 100, source: 'customers.rep' };
 }
 function _riskRivals() {
   var st = _riskState();
@@ -221,12 +280,41 @@ function _riskHealPolicy(p) {
 }
 function _riskHealClaim(c) {
   if (!c || typeof c !== 'object' || typeof c.eventId !== 'string' || !c.eventId) return null;
-  if (!RISK_PARAMS.insurance[c.kind]) return null;
+  /* kind 可以是 null（舆情、罚款这类不在保障里的登记，拒赔留痕）；
+   * 认不出的险种名也收回 null，记录本身留着防重复登记。 */
+  if (!RISK_PARAMS.insurance[c.kind]) c.kind = null;
   if (typeof c.eventKind !== 'string') c.eventKind = '';
   if (_riskNum(c.lossYuan) == null || c.lossYuan < 0) c.lossYuan = 0;
   if (_riskNum(c.payoutYuan) == null || c.payoutYuan < 0) c.payoutYuan = 0;
   if (_riskNum(c.day) == null) c.day = _riskDay();
   c.lossYuan = Math.round(c.lossYuan); c.payoutYuan = Math.round(c.payoutYuan);
+  if (_riskNum(c.rawLossYuan) == null || c.rawLossYuan < c.lossYuan) c.rawLossYuan = c.lossYuan;
+  c.rawLossYuan = Math.round(c.rawLossYuan);
+  if (_riskNum(c.savedYuan) == null || c.savedYuan < 0) c.savedYuan = c.rawLossYuan - c.lossYuan;
+  c.savedYuan = Math.round(c.savedYuan);
+  if (_riskNum(c.mitigationRate) == null || c.mitigationRate < 0) c.mitigationRate = 0;
+  if (c.mitigationRate > RISK_PARAMS.mitigationCap) c.mitigationRate = RISK_PARAMS.mitigationCap;
+  c.auto = !!c.auto;
+  if (typeof c.source !== 'string' || !c.source) c.source = c.auto ? '出事登记' : '手动登记';
+  if (['待审', '已赔', '拒赔'].indexOf(c.status) < 0) {
+    /* 旧档记录没有状态：赔过的算已赔，没赔的算拒赔。 */
+    c.status = c.payoutYuan > 0 ? '已赔' : '拒赔';
+  }
+  if (c.status === '拒赔') c.payoutYuan = 0;
+  if (_riskNum(c.dueDay) == null) {
+    c.dueDay = c.status === '待审' ? c.day + RISK_PARAMS.claimReviewDays : c.day;
+  }
+  if (_riskNum(c.paidDay) == null) c.paidDay = c.status === '已赔' ? c.day : null;
+  if (_riskNum(c.deductibleYuan) == null || c.deductibleYuan < 0) {
+    c.deductibleYuan = c.kind ? RISK_PARAMS.insurance[c.kind].deductibleYuan : 0;
+  }
+  c.deductibleYuan = Math.round(c.deductibleYuan);
+  if (_riskNum(c.policyEndDay) == null) c.policyEndDay = null;
+  if (typeof c.reason !== 'string' || !c.reason) {
+    c.reason = c.status === '已赔' ? '赔款已进账。'
+      : (c.status === '待审' ? '保险公司审核中，赔款到第 ' + c.dueDay + ' 天进账。'
+        : '这次没有赔付。');
+  }
   return c;
 }
 function _riskHealDrill(d, kind) {
@@ -253,7 +341,12 @@ function _riskHeal(s) {
     if (p && p.kind === k) s.policies[k] = p; else delete s.policies[k];
   });
   if (!Array.isArray(s.claims)) s.claims = [];
-  s.claims = s.claims.map(_riskHealClaim).filter(Boolean);
+  var seenClaim = {};
+  s.claims = s.claims.map(_riskHealClaim).filter(function (c) {
+    if (!c || seenClaim[c.eventId]) return false; /* 同一事件只留第一笔 */
+    seenClaim[c.eventId] = true;
+    return true;
+  });
   if (!s.drills || typeof s.drills !== 'object' || Array.isArray(s.drills)) s.drills = {};
   Object.keys(s.drills).forEach(function (k) {
     var d = _riskHealDrill(s.drills[k], k);
@@ -277,6 +370,17 @@ function _riskLog(s, day, text, amount) {
   s.seq += 1;
   s.log.push({ id: 'risk' + s.seq, day: day, text: text, amount: Math.round(+amount || 0) });
   if (s.log.length > RISK_PARAMS.logCap) s.log.splice(0, s.log.length - RISK_PARAMS.logCap);
+}
+/* 待审理赔先占着保额：新理赔算剩余保额时要把它们扣掉，免得超赔。
+ * 只占登记时那份保单的保额（policyEndDay 对得上才算），续保后的
+ * 新保单不被旧单的待审拖住。 */
+function _riskPendingReserved(s, kind, policyEndDay) {
+  if (!s || !Array.isArray(s.claims)) return 0;
+  return s.claims.reduce(function (sum, c) {
+    if (!c || c.status !== '待审' || c.kind !== kind) return sum;
+    if (policyEndDay != null && c.policyEndDay !== policyEndDay) return sum;
+    return sum + Math.max(0, Math.round(+c.payoutYuan || 0));
+  }, 0);
 }
 
 /* ================= 1) 全面风险地图（只读现算，不落键） ================= */
@@ -313,9 +417,15 @@ function riskmgmtMap() {
   } else {
     var pct = food.avg / food.scale * 100, minPct = food.min / food.scale * 100;
     var lv3 = (pct < 70 || minPct < 60) ? 2 : ((pct < 85 || minPct < 75) ? 1 : 0);
-    items.push({ key: 'foodsafety', name: '食安', level: _riskLevel(lv3),
-      basis: '读到 ' + food.count + ' 家店的食安读数，平均 ' + food.avg.toFixed(1) + '（满分 ' + food.scale +
-        '），最低一家 ' + food.min.toFixed(1) + '。最低的那家就是最容易出事的那家。' });
+    var foodBasis = food.source === 'stars'
+      ? '食安公示平均 ' + food.avg.toFixed(1) + ' 星（' + food.count + ' 家店），最低一家 ' +
+        food.min.toFixed(1) + ' 星。最低的那家就是最容易出事的那家。'
+      : (food.source === 'health'
+        ? '门店健康平均 ' + food.avg.toFixed(1) + ' 分（' + food.count + ' 家店，满分 100），最低一家 ' +
+          food.min.toFixed(1) + ' 分。食安星还没公示，先按健康看，最低的那家就是最容易出事的那家。'
+        : '门店评分平均 ' + food.avg.toFixed(1) + '（' + food.count + ' 家店，满分 5），最低一家 ' +
+          food.min.toFixed(1) + '。食安星还没公示，先按评分看，最低的那家就是最容易出事的那家。');
+    items.push({ key: 'foodsafety', name: '食安', level: _riskLevel(lv3), basis: foodBasis });
   }
 
   if (!sup) {
@@ -335,7 +445,8 @@ function riskmgmtMap() {
     var rpct = rep.avg / rep.scale * 100;
     var lv5 = rpct < 60 ? 2 : (rpct < 75 ? 1 : 0);
     items.push({ key: 'reputation', name: '舆情', level: _riskLevel(lv5),
-      basis: '顾客口碑平均 ' + rep.avg.toFixed(1) + '（满分 ' + rep.scale + '，读到 ' + rep.count +
+      basis: '顾客口碑平均 ' + rep.avg.toFixed(1) + '（满分 ' + rep.scale + '，' +
+        (rep.storeCount ? rep.storeCount + ' 家店、' : '') + '读到 ' + rep.count +
         ' 处），最低 ' + rep.min.toFixed(1) + '。口碑越低，一次投诉越容易发酵成一波差评。' });
   }
 
@@ -454,29 +565,200 @@ function riskFileClaim(kind, eventId, lossYuan, eventKind) {
   if (dup) {
     return { ok: false, payoutYuan: 0, reason: '事件 ' + eventId + ' 已经登记理赔过了，同一件事不能赔两遍。' };
   }
-  var remaining = Math.max(0, policy.coverYuan - policy.paidTotalYuan);
+  var remaining = Math.max(0, policy.coverYuan - policy.paidTotalYuan -
+    _riskPendingReserved(peek, kind, policy.endDay));
   var payout = Math.min(remaining, Math.max(0, loss - policy.deductibleYuan));
   if (payout > 0 && !_riskEarn(payout, cfg.name + '理赔 · ' + ek)) {
     return { ok: false, payoutYuan: 0, reason: '理赔款没进账，这次先不登记，回头再办。' };
   }
   var s = _riskEnsure();
   var claim = { eventId: eventId, kind: kind, eventKind: ek, lossYuan: loss,
-    payoutYuan: payout, day: day };
+    rawLossYuan: loss, savedYuan: 0, mitigationRate: 0,
+    payoutYuan: payout, day: day, auto: false, source: '手动登记',
+    status: payout > 0 ? '已赔' : '拒赔',
+    reason: payout > 0
+      ? '损失 ' + _riskMoney(loss) + ' 扣免赔额 ' + _riskMoney(policy.deductibleYuan) +
+        '，赔款 ' + _riskMoney(payout) + ' 已进账。'
+      : (loss <= policy.deductibleYuan
+        ? '损失 ' + _riskMoney(loss) + ' 没过免赔额 ' + _riskMoney(policy.deductibleYuan) + '，这次不赔。'
+        : '保额已经赔满，这次不赔。'),
+    dueDay: day, paidDay: payout > 0 ? day : null,
+    deductibleYuan: policy.deductibleYuan, policyEndDay: policy.endDay };
   s.claims.push(claim);
   s.policies[kind].paidTotalYuan += payout;
   s.lastDay = day;
   _riskLog(s, day, '出险理赔：' + ek + '损失 ' + _riskMoney(loss) + '，' + cfg.name + '扣掉免赔额 ' +
     _riskMoney(policy.deductibleYuan) + ' 后赔付 ' + _riskMoney(payout) +
-    (payout > 0 ? '，已进账' : '（损失没过免赔额，这次不赔）') + '。保期内已累计赔付 ' +
+    (payout > 0 ? '，已进账' : '（' + claim.reason + '）') + '。保期内已累计赔付 ' +
     _riskMoney(s.policies[kind].paidTotalYuan) + '，保额还剩 ' +
-    _riskMoney(Math.max(0, policy.coverYuan - s.policies[kind].paidTotalYuan)) + '。', payout);
+    _riskMoney(Math.max(0, policy.coverYuan - s.policies[kind].paidTotalYuan -
+      _riskPendingReserved(s, kind, policy.endDay))) + '。', payout);
   if (payout > 0) _riskFeed(cfg.name + '理赔到账', ek + '损失 ' + _riskMoney(loss) + '，赔付 ' + _riskMoney(payout) + ' 已进账。');
   _riskBump();
-  return { ok: true, claim: claim, payoutYuan: payout,
+  return { ok: true, claim: claim, payoutYuan: payout, status: claim.status,
     text: payout > 0
       ? cfg.name + '赔付 ' + _riskMoney(payout) + ' 已进账（损失 ' + _riskMoney(loss) + ' 减免赔额 ' +
         _riskMoney(policy.deductibleYuan) + '）。'
-      : '这次损失 ' + _riskMoney(loss) + ' 没过免赔额 ' + _riskMoney(policy.deductibleYuan) + '，不赔，已登记留痕。' };
+      : claim.reason + '已登记留痕。' };
+}
+
+/* ================= 出险自动登记（v2.56） =================
+ * 事件侧在真金损失结算处守卫式一行调用，两种用法：
+ *  1) 扣钱前（默认）：lossYuan 传原始损失，返回值 lossYuan 是演练
+ *     打折后实际要付的钱，调用方按它扣款。账上现金连打折后的钱都
+ *     不够时不登记、原样返回原始损失，调用方照旧扣不动、回头还能
+ *     再来，不会留下一笔没真发生的理赔。guardCashBaseYuan 是这笔
+ *     扣款里不算损失的那部分（如应急采购的货款），一并算进现金门槛。
+ *  2) 钱已扣掉（opts.settled）：少花的钱当场退回账上，理赔按打折
+ *     后的实际损失登记。
+ * 登记结果：投了保进待审（审核 claimReviewDays 天，日界到账）；
+ * 没投保 / 到期 / 没过免赔 / 保额赔满 / 不在保障里进拒赔并写明
+ * 缘由。同一 eventId 只登记一次、只打一次折，重复调用原样返回
+ * 原始损失、不再少花钱。认不出的事件类别不登记、原样返回，
+ * 不给事件侧添乱。opts 可覆盖 insuranceKind / drillKind / coverKind，
+ * claim:false 表示只吃演练打折、不走保险（如罚款）。 */
+function _riskAutoClaimFail(raw, reason) {
+  return { ok: false, registered: false, duplicate: false, status: null,
+    rawLossYuan: raw, lossYuan: raw, savedYuan: 0, mitigationRate: 0,
+    payoutYuan: 0, dueDay: null, claim: null, reason: reason, text: reason };
+}
+function _riskAutoClaimInner(opts) {
+  var raw = Math.round(+(opts.lossYuan != null ? opts.lossYuan
+    : (opts.rawLossYuan != null ? opts.rawLossYuan : opts.amount)) || 0);
+  var eventId = typeof opts.eventId === 'string' && opts.eventId ? opts.eventId
+    : (typeof opts.id === 'string' && opts.id ? opts.id : '');
+  var eventKind = typeof opts.eventKind === 'string' && opts.eventKind ? opts.eventKind
+    : (typeof opts.kind === 'string' && opts.kind ? opts.kind : '');
+  if (!eventId || raw <= 0 || !eventKind) {
+    return _riskAutoClaimFail(Math.max(0, raw), '这次损失没登记理赔。');
+  }
+  var info = RISK_EVENT_MAP[eventKind] || null;
+  var insuranceKind = opts.claim === false ? null
+    : (RISK_PARAMS.insurance[opts.insuranceKind] ? opts.insuranceKind
+      : (info ? info.insurance : null));
+  var coverKind = typeof opts.coverKind === 'string' && opts.coverKind ? opts.coverKind
+    : (info ? info.cover : eventKind);
+  var drillKind = RISK_PARAMS.drills[opts.drillKind] ? opts.drillKind
+    : (info ? info.drill : null);
+  if (!info && !insuranceKind && !drillKind) {
+    return _riskAutoClaimFail(raw, '这类事不在保险保障里，也没有对应的演练预案。');
+  }
+  var peek = _riskPeek();
+  var dup = peek && Array.isArray(peek.claims)
+    ? peek.claims.filter(function (c) { return c && c.eventId === eventId; })[0] : null;
+  if (dup) {
+    return { ok: true, registered: false, duplicate: true, status: dup.status,
+      rawLossYuan: raw, lossYuan: raw, savedYuan: 0, mitigationRate: 0,
+      payoutYuan: dup.payoutYuan || 0, dueDay: dup.dueDay != null ? dup.dueDay : null,
+      claim: dup, reason: '这件事已经登记过理赔了，同一件事只登记一次、只打一次折。',
+      text: '这件事已经登记过理赔了，同一件事只登记一次、只打一次折。' };
+  }
+  var rate = drillKind ? riskmgmtMitigation(drillKind) : 0;
+  if (!(rate > 0)) rate = 0;
+  if (rate > RISK_PARAMS.mitigationCap) rate = RISK_PARAMS.mitigationCap;
+  var saved = Math.round(raw * rate);
+  var net = raw - saved;
+  if (!opts.settled && opts.requireCash !== false) {
+    var cash = _riskCash();
+    var need = Math.max(0, Math.round(+opts.guardCashBaseYuan || 0)) + net;
+    if (cash != null && cash < need) {
+      return _riskAutoClaimFail(raw, '账上现金不够付这笔损失，理赔先不登记，等真付出去再说。');
+    }
+  }
+  if (opts.settled && saved > 0 &&
+      !_riskEarn(saved, coverKind + '处置得当少花的钱')) {
+    saved = 0; net = raw; rate = 0; /* 退不回来就不算打过折，账要对得上 */
+  }
+  var day = _riskDay();
+  var source = typeof opts.source === 'string' && opts.source ? opts.source
+    : (typeof opts.title === 'string' && opts.title ? opts.title : coverKind + '出事');
+  var status = '拒赔', payout = 0, reason = '', dueDay = day;
+  var deductible = 0, policyEndDay = null, uninsured = false;
+  if (!insuranceKind) {
+    reason = typeof opts.rejectReason === 'string' && opts.rejectReason ? opts.rejectReason
+      : '这类损失不在财产险、公众责任险、营业中断险的保障里，这笔只能自己扛。';
+  } else {
+    var cfg = RISK_PARAMS.insurance[insuranceKind];
+    deductible = cfg.deductibleYuan;
+    var policy = peek && peek.policies ? peek.policies[insuranceKind] : null;
+    if (cfg.covers.indexOf(coverKind) < 0) {
+      reason = '「' + coverKind + '」不在' + cfg.name + '的保障里（保的是' +
+        cfg.covers.join('、') + '），这笔赔不了。';
+    } else if (!policy) {
+      uninsured = true;
+      reason = '还没投保' + cfg.name + '，这次只登记、没有赔付，损失 ' +
+        _riskMoney(net) + ' 只能自己扛。';
+    } else if (policy.status !== '生效中' || day > policy.endDay) {
+      uninsured = true;
+      reason = cfg.name + '已经到期了，这次只登记、没有赔付，损失 ' +
+        _riskMoney(net) + ' 只能自己扛。';
+    } else if (day < policy.startDay) {
+      uninsured = true;
+      reason = cfg.name + '还没生效，这次只登记、没有赔付，损失 ' +
+        _riskMoney(net) + ' 只能自己扛。';
+    } else {
+      deductible = policy.deductibleYuan;
+      policyEndDay = policy.endDay;
+      var remaining = Math.max(0, policy.coverYuan - policy.paidTotalYuan -
+        _riskPendingReserved(peek, insuranceKind, policy.endDay));
+      if (net <= deductible) {
+        reason = '损失 ' + _riskMoney(net) + ' 没过免赔额 ' + _riskMoney(deductible) +
+          '，这次不赔。';
+      } else if (remaining <= 0) {
+        reason = cfg.name + '的保额已经赔满，这次不赔，损失 ' + _riskMoney(net) +
+          ' 只能自己扛。';
+      } else {
+        payout = Math.min(remaining, net - deductible);
+        status = '待审';
+        dueDay = day + RISK_PARAMS.claimReviewDays;
+        reason = '损失 ' + _riskMoney(net) + ' 扣免赔额 ' + _riskMoney(deductible) +
+          '，预计赔 ' + _riskMoney(payout) +
+          (payout < net - deductible
+            ? '（保额只剩 ' + _riskMoney(remaining) + '，赔付封顶到这个数）' : '') +
+          '。保险公司审核到第 ' + dueDay + ' 天，赔款那天进账。';
+      }
+    }
+  }
+  var s = _riskEnsure();
+  if (!s) return _riskAutoClaimFail(raw, '这次损失没登记理赔。');
+  var claim = { eventId: eventId, kind: insuranceKind, eventKind: coverKind,
+    lossYuan: net, rawLossYuan: raw, savedYuan: saved, mitigationRate: rate,
+    payoutYuan: payout, day: day, auto: true, source: source,
+    status: status, reason: reason, dueDay: dueDay, paidDay: null,
+    deductibleYuan: deductible, policyEndDay: policyEndDay };
+  s.claims.push(claim);
+  s.lastDay = Math.max(s.lastDay || day, day);
+  var drillText = saved > 0
+    ? RISK_PARAMS.drills[drillKind].name + '演练过，处置顺手，这笔损失少了 ' +
+      _riskMoney(saved) + '（原 ' + _riskMoney(raw) + '，实际 ' + _riskMoney(net) + '）。'
+    : '';
+  var claimText = status === '待审'
+    ? '理赔已登记：' + RISK_PARAMS.insurance[insuranceKind].name + '预计赔 ' +
+      _riskMoney(payout) + '，审核到第 ' + dueDay + ' 天进账，这几天账上先按没这笔钱算。'
+    : '理赔已登记为拒赔：' + reason;
+  _riskLog(s, day, source + '：' + coverKind + '损失 ' + _riskMoney(net) +
+    (saved > 0 ? '（原 ' + _riskMoney(raw) + '，演练处置少花 ' + _riskMoney(saved) + '）' : '') +
+    '。' + claimText, opts.settled ? saved : 0);
+  if (status === '待审') {
+    _riskFeed('理赔已登记', source + '损失 ' + _riskMoney(net) + '，预计赔 ' +
+      _riskMoney(payout) + '，第 ' + dueDay + ' 天进账。');
+  } else if (uninsured) {
+    _riskFeed('这次出事没有赔付', source + '损失 ' + _riskMoney(net) + '。' + reason);
+  }
+  _riskBump();
+  return { ok: true, registered: true, duplicate: false, status: status,
+    rawLossYuan: raw, lossYuan: net, savedYuan: saved, mitigationRate: rate,
+    payoutYuan: payout, dueDay: status === '待审' ? dueDay : null,
+    claim: claim, reason: reason, text: drillText + claimText };
+}
+function riskmgmtAutoClaim(a, b, c, d) {
+  var opts = (a && typeof a === 'object' && !Array.isArray(a)) ? a
+    : { eventKind: a, eventId: b, lossYuan: c, source: d };
+  try { return _riskAutoClaimInner(opts); } catch (e) {
+    var raw = Math.max(0, Math.round(+(opts.lossYuan != null ? opts.lossYuan
+      : (opts.rawLossYuan != null ? opts.rawLossYuan : opts.amount)) || 0));
+    return _riskAutoClaimFail(raw, '这次损失没登记理赔。');
+  }
 }
 
 /* ================= 3) 应急预案演练 ================= */
@@ -542,13 +824,47 @@ function riskStartDrill(kind) {
     text: cfg.name + '演练开场了，花费 ' + _riskMoney(cost) + '，第 ' + (day + cfg.days) + ' 天结束。' };
 }
 
+/* 待审理赔到期结算：审核期满赔款真进现金，状态转已赔。
+ * 出事时保单在保就赔，哪怕审核期间保单到期；赔款只记回登记时
+ * 那份保单的累计（续保后的新单不背旧账）。进账失败就留在待审，
+ * 下个日界再试，不假装到账。 */
+function _riskSettleDueClaims(s, upToDay) {
+  var changed = false;
+  s.claims.forEach(function (c) {
+    if (!c || c.status !== '待审' || c.dueDay > upToDay) return;
+    var cfg = c.kind ? RISK_PARAMS.insurance[c.kind] : null;
+    if (!cfg || !(c.payoutYuan > 0)) return;
+    if (!_riskEarn(c.payoutYuan, cfg.name + '理赔 · ' + c.eventKind)) return;
+    c.status = '已赔';
+    c.paidDay = c.dueDay;
+    c.reason = '损失 ' + _riskMoney(c.lossYuan) + ' 扣免赔额 ' +
+      _riskMoney(c.deductibleYuan) + '，审核通过，赔款 ' +
+      _riskMoney(c.payoutYuan) + ' 已进账。';
+    var p = s.policies[c.kind];
+    if (p && p.endDay === c.policyEndDay) p.paidTotalYuan += c.payoutYuan;
+    _riskLog(s, c.dueDay, cfg.name + '理赔到账：' + c.source + '损失 ' +
+      _riskMoney(c.lossYuan) + '，赔款 ' + _riskMoney(c.payoutYuan) +
+      ' 已进公司账上。', c.payoutYuan);
+    _riskFeed(cfg.name + '理赔到账', c.source + '的赔款 ' +
+      _riskMoney(c.payoutYuan) + ' 已进账。');
+    changed = true;
+  });
+  return changed;
+}
+
 /* ================= 日界推进（幂等） ================= */
 function riskmgmtV255Tick(day) {
   var s = _riskPeek();
   if (!s) return { ok: true, changed: false }; /* 没动过就零变化 */
   _riskHeal(s);
   var target = _riskNum(day) != null ? Math.floor(day) : _riskDay();
-  if (target <= s.lastTickDay) return { ok: true, changed: false };
+  if (target <= s.lastTickDay) {
+    /* 日子没往前走也把到期的待审结了（旧档待审可能已经过期），
+     * 结过就转已赔，重复调用零变化。 */
+    var settledOnly = _riskSettleDueClaims(s, target);
+    if (settledOnly) _riskBump();
+    return { ok: true, changed: settledOnly };
+  }
   var changed = false;
   while (s.lastTickDay < target) {
     var d = s.lastTickDay + 1;
@@ -592,6 +908,7 @@ function riskmgmtV255Tick(day) {
         }
       }
     });
+    if (_riskSettleDueClaims(s, d)) changed = true;
     s.lastTickDay = d;
   }
   s.lastDay = Math.max(s.lastDay, target);
@@ -605,7 +922,9 @@ function riskmgmtOverview() {
   var day = _riskDay();
   var ov = {
     started: !!s, day: day, map: riskmgmtMap(),
-    policies: {}, claims: [], drills: {}, log: []
+    policies: {}, claims: [], drills: {}, log: [],
+    claimSummary: { pendingCount: 0, pendingYuan: 0, paidCount: 0,
+      paidYuan: 0, rejectedCount: 0, nextDueDay: null }
   };
   Object.keys(RISK_PARAMS.insurance).forEach(function (k) {
     var cfg = RISK_PARAMS.insurance[k];
@@ -616,7 +935,9 @@ function riskmgmtOverview() {
         deductibleYuan: p.deductibleYuan, storeCount: p.storeCount,
         startDay: p.startDay, endDay: p.endDay, status: p.status,
         paidTotalYuan: p.paidTotalYuan,
-        coverLeftYuan: Math.max(0, p.coverYuan - p.paidTotalYuan),
+        pendingYuan: _riskPendingReserved(s, k, p.endDay),
+        coverLeftYuan: Math.max(0, p.coverYuan - p.paidTotalYuan -
+          _riskPendingReserved(s, k, p.endDay)),
         daysLeft: p.endDay - day } : null };
   });
   Object.keys(RISK_PARAMS.drills).forEach(function (k) {
@@ -631,12 +952,38 @@ function riskmgmtOverview() {
       active: d && d.active ? { startDay: d.active.startDay, finishDay: d.active.finishDay,
         costYuan: d.active.costYuan } : null };
   });
-  if (s) {
+  if (s && Array.isArray(s.claims)) {
     ov.claims = s.claims.map(function (c) {
-      return { eventId: c.eventId, kind: c.kind, eventKind: c.eventKind,
-        lossYuan: c.lossYuan, payoutYuan: c.payoutYuan, day: c.day };
+      var status = ['待审', '已赔', '拒赔'].indexOf(c.status) >= 0 ? c.status
+        : (c.payoutYuan > 0 ? '已赔' : '拒赔');
+      return { eventId: c.eventId, kind: c.kind || null,
+        insuranceName: c.kind && RISK_PARAMS.insurance[c.kind]
+          ? RISK_PARAMS.insurance[c.kind].name : '',
+        eventKind: c.eventKind || '', lossYuan: c.lossYuan,
+        rawLossYuan: _riskNum(c.rawLossYuan) != null ? c.rawLossYuan : c.lossYuan,
+        savedYuan: _riskNum(c.savedYuan) != null ? c.savedYuan : 0,
+        mitigationRate: _riskNum(c.mitigationRate) != null ? c.mitigationRate : 0,
+        payoutYuan: status === '拒赔' ? 0 : c.payoutYuan, day: c.day,
+        auto: !!c.auto, source: c.source || (c.auto ? '出事登记' : '手动登记'),
+        status: status, reason: c.reason || '',
+        dueDay: _riskNum(c.dueDay) != null ? c.dueDay : null,
+        paidDay: _riskNum(c.paidDay) != null ? c.paidDay : null,
+        deductibleYuan: _riskNum(c.deductibleYuan) != null ? c.deductibleYuan : 0 };
     });
-    ov.log = s.log.slice();
+    ov.claims.forEach(function (c) {
+      if (c.status === '待审') {
+        ov.claimSummary.pendingCount += 1;
+        ov.claimSummary.pendingYuan += c.payoutYuan;
+        if (c.dueDay != null && (ov.claimSummary.nextDueDay == null ||
+            c.dueDay < ov.claimSummary.nextDueDay)) {
+          ov.claimSummary.nextDueDay = c.dueDay;
+        }
+      } else if (c.status === '已赔') {
+        ov.claimSummary.paidCount += 1;
+        ov.claimSummary.paidYuan += c.payoutYuan;
+      } else ov.claimSummary.rejectedCount += 1;
+    });
+    ov.log = Array.isArray(s.log) ? s.log.slice() : [];
   }
   return ov;
 }
@@ -661,6 +1008,7 @@ function riskmgmtHTML() {
     h += '<div><b>' + _riskEsc(e.name) + '</b>：' + _riskEsc(e.desc) + '保的是' + _riskEsc(e.covers.join('、')) + '。';
     if (p && p.status === '生效中') {
       h += '眼下在保：保额 ' + _riskMoney(p.coverYuan) + '（还剩 ' + _riskMoney(p.coverLeftYuan) +
+        (p.pendingYuan > 0 ? '，其中 ' + _riskMoney(p.pendingYuan) + ' 已留给待审理赔' : '') +
         '），免赔额 ' + _riskMoney(p.deductibleYuan) + '，保到第 ' + p.endDay + ' 天（还剩 ' + p.daysLeft + ' 天）。';
       if (p.daysLeft <= RISK_PARAMS.renewRemindDays) {
         h += ' 快到期了，记得续保。 <button onclick="GAME.mut.riskmgmt.buyInsurance(\'' + k + '\')">续保一年' +
@@ -678,14 +1026,42 @@ function riskmgmtHTML() {
     }
     h += '</div>';
   });
-  h += '<p>真出事时按事件登记理赔：损失减免赔额、封顶保额，赔款进公司账上；同一件事只赔一次，没投保的那类零赔付。</p>';
-  if (ov.claims.length) {
-    h += '<ul>';
-    ov.claims.slice(-8).reverse().forEach(function (c) {
-      h += '<li>第 ' + c.day + ' 天 ' + _riskEsc(c.eventKind) + '损失 ' + _riskMoney(c.lossYuan) + '，' +
-        _riskEsc(RISK_PARAMS.insurance[c.kind].name) + '赔付 ' + _riskMoney(c.payoutYuan) + '。</li>';
+  h += '<p>真出事时理赔会自己登记下来：投了保的先待审，损失减免赔额、封顶保额，审核 ' +
+    RISK_PARAMS.claimReviewDays + ' 天后赔款进公司账上；同一件事只赔一次。没投保的那类只登记、没有赔付，缘由都写在台账里。</p>';
+  h += '<h4>理赔台账</h4>';
+  if (!ov.claims.length) {
+    h += '<p>还没有理赔记录。食安、财产、停业这类事真造成损失时，这里会记下每一笔：损失多少、赔不赔、为什么。</p>';
+  } else {
+    var cs = ov.claimSummary;
+    h += '<p>待审 ' + cs.pendingCount + ' 笔' +
+      (cs.pendingCount ? '（预计到账 ' + _riskMoney(cs.pendingYuan) +
+        (cs.nextDueDay != null ? '，最近一笔第 ' + cs.nextDueDay + ' 天进账' : '') + '）' : '') +
+      '，已赔 ' + cs.paidCount + ' 笔（共 ' + _riskMoney(cs.paidYuan) +
+      '），拒赔 ' + cs.rejectedCount + ' 笔。</p>';
+    ['待审', '已赔', '拒赔'].forEach(function (status) {
+      var rows = ov.claims.filter(function (c) { return c.status === status; });
+      if (!rows.length) return;
+      h += '<div><b>' + status + '</b>' +
+        (rows.length > 8 ? '（最近 8 笔）' : '') + '</div><ul>';
+      rows.slice(-8).reverse().forEach(function (c) {
+        h += '<li>第 ' + c.day + ' 天 · ' + _riskEsc(c.source) + '（' + _riskEsc(c.eventKind) +
+          '）损失 ' + _riskMoney(c.lossYuan) +
+          (c.savedYuan > 0 ? '（原 ' + _riskMoney(c.rawLossYuan) + '，演练处置少花 ' +
+            _riskMoney(c.savedYuan) + '）' : '') + '。';
+        if (status === '待审') {
+          h += _riskEsc(c.insuranceName) + '预计赔 ' + _riskMoney(c.payoutYuan) +
+            '，审核到第 ' + c.dueDay + ' 天进账。' + _riskEsc(c.reason);
+        } else if (status === '已赔') {
+          h += _riskEsc(c.insuranceName) + '赔付 ' + _riskMoney(c.payoutYuan) +
+            (c.paidDay != null ? '，第 ' + c.paidDay + ' 天已进账' : '，已进账') +
+            '。' + _riskEsc(c.reason);
+        } else {
+          h += '拒赔：' + _riskEsc(c.reason);
+        }
+        h += '</li>';
+      });
+      h += '</ul>';
     });
-    h += '</ul>';
   }
 
   h += '<h4>应急预案演练</h4>';
@@ -726,6 +1102,7 @@ try {
     if (GAME.sel && !GAME.sel.riskmgmtMap) GAME.sel.riskmgmtMap = riskmgmtMap;
     if (GAME.mut && !GAME.mut.riskmgmt) {
       GAME.mut.riskmgmt = { buyInsurance: riskBuyInsurance, fileClaim: riskFileClaim,
+        autoClaim: riskmgmtAutoClaim,
         startDrill: riskStartDrill, mitigation: riskmgmtMitigation, tick: riskmgmtV255Tick };
     }
   }
@@ -738,7 +1115,7 @@ try {
  *    riskmgmtOverview / riskmgmtMap / riskmgmtMitigation。
  * 2) 日界 tick：在日界推进处调 riskmgmtV255Tick(day)（幂等；玩家
  *    没动过时零变化）。保单续保提醒与到期、演练完成、处置能力
- *    衰减都在里面。
+ *    衰减、待审理赔审核期满到账都在里面（sim.js 已接）。
  * 3) save.js 恢复段加一行（format 仍为 1）：
  *      if (g && g.riskmgmt) { try { GAME.state.riskmgmt = _saveClone(g.riskmgmt);
  *        if (typeof riskmgmtRestore === 'function') riskmgmtRestore(); } catch (e) {} }
@@ -746,14 +1123,17 @@ try {
  * 4) 界面挂载：质量安全或总览拼 riskmgmtHTML()；按钮 onclick 直调
  *    GAME.mut.riskmgmt.*（buyInsurance / startDrill），宿主在调用后
  *    重渲染本卡片，失败时把返回的 reason 显示给老板。
- * 5) 事件侧接线（出险理赔与损失打折）：游戏内事件发生时，先取
- *    riskmgmtMitigation(事件类别)（认 '食安'/'断供'/'舆情'/
- *    '收银点单故障' 及 foodsafety/supply/public/system，返回 0–0.30），
- *    实际损失按 (1 − 该比例) 打折后再结算；若事件属于已投保类别，
- *    调 GAME.mut.riskmgmt.fileClaim(险种, 事件唯一编号, 打折后损失,
- *    事件类别) 登记理赔（险种 property/public/interruption，事件
- *    类别须在该险种保障清单内），赔款真进现金、同一编号防重复。
- *    本文件不主动监听事件，避免与事件侧重复结算。
+ * 5) 事件侧接线（v2.56 已接）：真金损失结算处守卫式一行
+ *      损失变量 = globalThis.riskmgmtAutoClaim
+ *        ? riskmgmtAutoClaim({ eventKind, eventId, lossYuan, source }).lossYuan
+ *        : 损失变量;
+ *    打折（单一出口 riskmgmtMitigation，封顶七折）与理赔登记都在
+ *    riskmgmtAutoClaim 里一次办完，同一 eventId 防重复。已接的点：
+ *    crisis 安抚赔偿与结案罚款（罚款 claim:false 只打折）、kitchen
+ *    批次召回 / 精准召回 / 断供应急采购溢价、cross 真实召回。
+ *    游戏内暂无火灾 / 水损 / 停业的金额结算点，财产险与营业中断险
+ *    的自动登记入口已备（eventKind 传 '火灾'/'停业' 等），出现
+ *    结算点时照上面一行接入即可。本文件不主动监听事件。
  * 6) 守卫读取（只读，不改对方的账）：门店数与门店档案
  *    GAME.state.stores（total/list）、现金与借款 GAME.state.money
  *    （cash/loan/loans）、供应商 GAME.state.kitchen.suppliers

@@ -1282,6 +1282,7 @@ function qaStartRecall(categoryId) {
   if (!quote) return { ok: false, reason: 'none' };
   const busy = qaState(false).recalls.some(r => r.kind === '真实' && r.categoryId === categoryId && r.status === '进行中');
   if (busy) { _qaToast(quote.name + ' 正在召回中，先把这一批收干净。'); return { ok: false, reason: 'busy' }; }
+  quote.total = globalThis.riskmgmtAutoClaim ? riskmgmtAutoClaim({ eventKind: '食安', eventId: 'qa-recall-' + categoryId + '-' + _qaDay(), lossYuan: quote.total, source: quote.name + '真实召回' }).lossYuan : quote.total;
   const cash = _qaCash();
   if (cash == null || cash < quote.total) { _qaToast('现金不够召回 ' + quote.name + '：可用 ' + _qaMoney(cash || 0) + '，下架退款赔偿一共要 ' + _qaMoney(quote.total) + '。'); return { ok: false, reason: 'cash', cost: quote.total, quote: quote }; }
   if (!_qaSpend(quote.total, '食品召回：' + quote.name + '（退款 ' + _qaMoney(quote.refund) + ' + 赔偿 ' + _qaMoney(quote.comp) + ' + 物流 ' + _qaMoney(quote.logistics) + '）')) {

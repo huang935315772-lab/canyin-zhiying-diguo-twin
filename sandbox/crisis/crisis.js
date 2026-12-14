@@ -1004,6 +1004,7 @@ function crisisClose(caseId, how) {
   var fakeCleared = (c.kind === '监管' && c.sub === '职业打假' && (c.fakeSettled || c.litigateWon));
   if (c.level >= 4 && !c.finePaid && !fakeCleared) {
     c.fineAmount = crisisFineAmount(c);
+    if (c.kind === '食安' || c.kind === '投诉发酵' || c.kind === '抹黑') c.fineAmount = globalThis.riskmgmtAutoClaim ? riskmgmtAutoClaim({ eventKind: c.kind, eventId: 'crisis-fine-' + c.id, lossYuan: c.fineAmount, source: (c.sub || c.kind) + '罚款', claim: false, requireCash: false, rejectReason: '罚款不在保险保障里，这笔只能自己扛。' }).lossYuan : c.fineAmount;
     var paid = false;
     try { if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) paid = GAME.mut.money.spend(c.fineAmount, '危机处理罚款：' + (c.sub || c.kind)); } catch (e) {}
     c.finePaid = !!paid;
@@ -1406,6 +1407,7 @@ function crisisAct(targetId, actId, opts) {
     if (actId === 'counterClaim' && c.claimDone) return { ok: false, reason: '已经索赔过了' };
   }
   var cost = crisisActCost(actId, c, opts);
+  if (actId === 'compensate' && cost > 0 && (c.kind === '食安' || c.kind === '投诉发酵')) cost = globalThis.riskmgmtAutoClaim ? riskmgmtAutoClaim({ eventKind: c.kind, eventId: 'crisis-comp-' + c.id, lossYuan: cost, source: (c.sub || c.kind) + '安抚赔偿' }).lossYuan : cost;
   if (cost > 0) {
     var paid = false;
     try { paid = GAME.mut.money.spend(cost, '危机处置：' + a.label + '（' + (c.sub || c.kind) + '）'); } catch (e) {}

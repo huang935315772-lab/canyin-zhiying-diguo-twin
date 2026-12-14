@@ -28,7 +28,7 @@ function newGame() {
     GAME.state.kitchen = { suppliers: [
       { id: 'sup1', name: '华南食材', rel: 70 }, { id: 'sup2', name: '珠江冷链', rel: 50 },
       { id: 'sup3', name: '岭南冻品', rel: 60 } ] };
-    GAME.state.customers = { stores: { s1: { rep: 80 }, s2: { rep: 60 } } };
+    GAME.state.customers = { rep: { s1: { office: 80 }, s2: { office: 60 } } }; // 真实字段 customers.rep[店id][客层]（v2.56 对齐）
     GAME.state.rivals = { brands: [{ id: 'r1' }, { id: 'r2' }, { id: 'r3' }],
       stores: [{ id: 'rs1' }, { id: 'rs2' }, { id: 'rs3' }] };`);
   return g;
