@@ -31,7 +31,13 @@
  *     严重偏离并明示依据数字；严重偏离亲手追加投入（真扣）、
  *     调整目标（留痕）、更换责任人（留痕）。季度评分留档，
  *     达标奖金真扣、现金不够记待发，未达标记本域考核台账
- *     并明示不与既有奖金、绩效重复计算。
+ *     并明示不与既有奖金、绩效重复计算。决议跨了年，营收
+ *     与利润按年分段读真实账目再合起来对总目标，逐年摆出
+ *     总目标、这一年实际与占总目标多少，读不到的年份标暂无、
+ *     不拿别的年份顶替；规划里还没到的年份可以提前看目标、
+ *     责任人、距那一年还有多少天与眼下家底的差距，不下达成
+ *     判定、不发奖金、不记考核。季度节点快到、到日子与逾期
+ *     时在卡片与日界提醒里明说，只提醒，不替老板追踪。
  *
  * 现金进出全走公司总账（GAME.mut.money.spend），整笔办、
  * 办不动整笔拒绝、零副作用。日界推进走 summitV260Tick(day)，
@@ -53,6 +59,7 @@ var SUMMIT_PARAMS = {
   brandAuditCooldownDays: 90, // 两次梳理至少隔这么多天
   brandTaskOverdueDays: 90,   // 台账事项拖过这么多天提醒
   quarterDays: 90,            // 战略执行追踪一个季度节点
+  trackRemindAheadDays: 14,   // 季度节点提前这么多天开始提醒
   trackBonusYuan: 50000,      // 季度考核达标奖金（责任人一份）
   trackNormalDev: -0.05,      // 完成进度落后应到进度不超过 5 个百分点为正常
   trackWatchDev: -0.20,       // 落后 5—20 个百分点为留意，超过为严重偏离
@@ -111,6 +118,12 @@ function _smDateText(day) {
   var dt = _smDateOfDay(day);
   return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
+/* 年月日换回游戏日：锚点第 214 天 = 2026-12-03，按天数差算。 */
+function _smDayOfDate(year, month, date) {
+  return 214 + Math.round((Date.UTC(year, month - 1, date) -
+    Date.UTC(2026, 11, 3)) / 86400000);
+}
+function _smYearStartDay(year) { return _smDayOfDate(year, 1, 1); }
 
 /* ---- 只读现有状态（不落键）；第一次成功办事时才 _smEnsure 落键 ---- */
 function _smPeek() {
@@ -1029,20 +1042,202 @@ function _smBandOf(dev) {
   if (dev >= SUMMIT_PARAMS.trackWatchDev) return '留意';
   return '严重偏离';
 }
+function _smTrackValue(metric, v) {
+  if (v == null) return '暂无';
+  if (metric === 'rev' || metric === 'profit') return _smMoney(v);
+  return v + (metric === 'stores' ? ' 家' : ' 分');
+}
+/* 决议逐年分段：从立下那年到约定了结那年逐年摆开。
+ * 营收与利润是攒着往总目标走的数，每一年读那一年的真实
+ * 账目（企业档案年度账目 → 月账 → 每日总账 → 每日营业
+ * 留存），完成多少按这一年实际占总目标算，合起来才是
+ * 这条决议眼下的实际；已经走过的年份里有哪一年账读不到，
+ * 合计就标暂无，不拿读得到的年份冒充全部。还没到的年份
+ * 实际标暂无，也不挡着眼下对账。门店与口碑看的是当下
+ * 多少家、多少分，逐年摆年末留存与眼下数，不相加。 */
+function _smResolutionSegments(item, day) {
+  if (!item || item.kind !== 'resolution') return [];
+  var metric = item.metric;
+  var targetKey = { rev: 'revYuan', profit: 'profitYuan',
+    stores: 'stores', reputation: 'reputation' }[metric];
+  var target = item.targets[targetKey];
+  var startYear = _smYearOfDay(item.anchorDay);
+  var dueYear = _smYearOfDay(item.dueDay || item.anchorDay + 360);
+  var curYear = _smYearOfDay(day);
+  var rep = metric === 'reputation' ? _smReputation() : null;
+  var out = [];
+  for (var year = startYear; year <= dueYear; year++) {
+    var actual = null, note = '';
+    var state = year > curYear ? '还没到' : year === curYear ? '今年' : '已过完';
+    if (year <= curYear) {
+      if (metric === 'rev' || metric === 'profit') {
+        var fin = _smYearFinance(year);
+        actual = metric === 'rev' ? fin.revYuan : fin.profitYuan;
+        note = fin.note;
+      } else if (metric === 'stores') {
+        actual = year < curYear ? _smStoresEndOf(year) : _smStoreTotal();
+        note = year < curYear
+          ? (actual == null ? '这一年末门店数没有留档。' : '按这一年末留存的门店数。')
+          : '按眼下门店数。';
+      } else {
+        actual = year < curYear ? null : rep.score;
+        note = year < curYear ? '往年口碑没有留档。' : rep.note;
+      }
+    } else {
+      note = '这一年还没到，实际先标暂无。';
+    }
+    var done = (actual == null || !(target > 0)) ? null : actual / target;
+    var text;
+    if (metric === 'rev' || metric === 'profit') {
+      text = year + ' 年：总目标 ' + _smTrackValue(metric, target) +
+        '，这一年实际 ' + _smTrackValue(metric, actual) +
+        (done == null ? '，占总目标多少暂无' : '，占总目标 ' + _smPct(done));
+    } else {
+      text = year + ' 年：目标 ' + _smTrackValue(metric, target) +
+        (metric === 'stores' && year < curYear ? '，年末门店 ' : '，实际 ') +
+        _smTrackValue(metric, actual) +
+        (done == null ? '，完成暂无' : '，完成 ' + _smPct(done));
+    }
+    out.push({ year: year, state: state, target: target, actual: actual,
+      done: done == null ? null : Math.round(done * 1000) / 1000,
+      note: note, text: text });
+  }
+  return out;
+}
+/* 决议逐年账目（只读现算，不落键、不动现金）。 */
+function summitResolutionYearSegments(itemId, atDay) {
+  var item = _smFindTrackItem(itemId);
+  if (!item || item.kind !== 'resolution') return null;
+  var day = _smNum(atDay) != null ? Math.floor(atDay) : _smDay();
+  return _smResolutionSegments(item, day);
+}
+/* 规划未来年份提前看：目标、责任人、距那一年还有多少天、
+ * 眼下家底离目标还差多少。只看不判：不下达成判定、不发
+ * 奖金、不记考核，也不落键。家底营收与利润读今年账目，
+ * 今年读不到退到去年并明说，两年都读不到标暂无。 */
+function summitPlanYearPreview(itemIdOrYear, atDay) {
+  var item = typeof itemIdOrYear === 'number'
+    ? _smFindTrackItem('plan-' + Math.round(itemIdOrYear))
+    : _smFindTrackItem(itemIdOrYear);
+  if (!item || item.kind !== 'plan') {
+    return { ok: false, reason: '没有这一年的规划目标，先定三年规划。' };
+  }
+  var day = _smNum(atDay) != null ? Math.floor(atDay) : _smDay();
+  var curYear = _smYearOfDay(day);
+  if (item.year <= curYear) {
+    return { ok: false, reason: item.year + ' 年已经到了，这一年按季追踪对账，不用提前看。' };
+  }
+  var fin = _smYearFinance(curYear);
+  var baseYear = curYear;
+  if (fin.revYuan == null && fin.profitYuan == null) {
+    fin = _smYearFinance(curYear - 1);
+    baseYear = curYear - 1;
+  }
+  var current = { revYuan: fin.revYuan, profitYuan: fin.profitYuan,
+    stores: _smStoreTotal(), baseYear: baseYear };
+  function gap(target, now) {
+    return (target == null || now == null) ? null : target - now;
+  }
+  var gaps = { revYuan: gap(item.targets.revYuan, current.revYuan),
+    profitYuan: gap(item.targets.profitYuan, current.profitYuan),
+    stores: gap(item.targets.stores, current.stores) };
+  var daysUntil = _smYearStartDay(item.year) - day;
+  var parts = [];
+  function part(metric, label, target, now, g) {
+    if (target == null) return;
+    parts.push(label + '目标 ' + _smTrackValue(metric, target) +
+      '，眼下家底 ' + _smTrackValue(metric, now) +
+      (g == null ? '，还差多少暂无'
+        : g > 0 ? '，还差 ' + _smTrackValue(metric, g)
+        : g < 0 ? '，已超过目标 ' + _smTrackValue(metric, -g)
+        : '，正好够着目标'));
+  }
+  part('rev', '营收', item.targets.revYuan, current.revYuan, gaps.revYuan);
+  part('profit', '利润', item.targets.profitYuan, current.profitYuan, gaps.profitYuan);
+  part('stores', '门店', item.targets.stores, current.stores, gaps.stores);
+  var baseNote = (current.revYuan == null && current.profitYuan == null)
+    ? '营收与利润家底暂无。'
+    : baseYear !== curYear
+      ? '营收与利润家底按 ' + baseYear + ' 年账目，今年的账暂无。' : '';
+  var text = item.year + ' 年规划目标提前看：' +
+    (parts.length ? parts.join('；') + '。' : '这一年还没有定下能对着账看的目标。') +
+    _smOwnerText(item.owner) + '。距 ' + item.year + ' 年还有 ' + daysUntil + ' 天。' +
+    baseNote + '这一年还没到，先看看家底离目标还差多少，不下达成判定、不发奖金、不记考核。';
+  return { ok: true, preview: true, itemId: item.id, year: item.year,
+    title: item.title, owner: item.owner, targets: item.targets,
+    daysUntilYearStart: daysUntil, current: current, gaps: gaps,
+    band: null, verdict: null, text: text };
+}
+/* 季度节点提醒（只读现算）：快到了、到日子了、逾期了各
+ * 一句人话。规划未来年份、已复盘年份与已了结决议不提醒。 */
+function _smTrackReminder(item, day, nextDueDay, checkpointCount) {
+  if (!item || item.reviewedDay || item.status === '已了结') return null;
+  if (item.kind === 'plan' && item.year > _smYearOfDay(day)) return null;
+  var daysUntil = nextDueDay - day;
+  if (daysUntil > SUMMIT_PARAMS.trackRemindAheadDays) return null;
+  var overdueDays = Math.max(0, -daysUntil);
+  var state = daysUntil > 0 ? '快到了' : overdueDays > 0 ? '逾期了' : '到日子了';
+  var text = daysUntil > 0
+    ? '「' + item.title + '」再过 ' + daysUntil + ' 天到季度追踪的日子了（第 ' +
+      nextDueDay + ' 天），' + _smOwnerText(item.owner) +
+      '，到日子把这一季的账摆出来对一对。'
+    : overdueDays > 0
+      ? '「' + item.title + '」到季度追踪的日子了，已经逾期 ' + overdueDays + ' 天，' +
+        _smOwnerText(item.owner) + '，把这一季的账摆出来对一对，别再拖了。'
+      : '「' + item.title + '」今天到季度追踪的日子了，' + _smOwnerText(item.owner) +
+        '，把这一季的账摆出来对一对。';
+  return { itemId: item.id, kind: item.kind, title: item.title,
+    year: item.year, owner: item.owner, quarterNo: checkpointCount + 1,
+    nextDueDay: nextDueDay, daysUntil: daysUntil, overdueDays: overdueDays,
+    state: state, text: text };
+}
+function _smSortReminders(list) {
+  return list.sort(function (a, b) {
+    return b.overdueDays - a.overdueDays || a.daysUntil - b.daysUntil;
+  });
+}
+/* 眼下该提醒的季度节点（只读现算，不落键、不动现金；
+ * 没办过峰会就没有条目，自然没有提醒）。 */
+function summitTrackReminders(atDay) {
+  var day = _smNum(atDay) != null ? Math.floor(atDay) : _smDay();
+  return _smSortReminders(_smTrackItems().map(function (it) {
+    var prog = summitTrackProgress(it.id, day);
+    return prog ? prog.reminder : null;
+  }).filter(Boolean));
+}
 /* 一条目标眼下的进度：实际读真实账目，应到进度按时间份额。
- * 规划年份看那一年的账（今年就是今年以来），决议看今年以来
- * 的账与眼下的门店、口碑；哪样读不到哪样标暂无、不参与判定。 */
+ * 规划年份看那一年的账（今年就是今年以来），还没到的年份
+ * 只提前看家底差距、不判定；决议营收与利润跨年分段合起来
+ * 对总目标，门店与口碑看眼下数；哪样读不到哪样标暂无、
+ * 不参与判定。 */
 function summitTrackProgress(itemId, atDay) {
   var item = _smFindTrackItem(itemId);
   if (!item) return null;
   var day = _smNum(atDay) != null ? Math.floor(atDay) : _smDay();
-  var year = item.kind === 'plan' ? item.year : _smYearOfDay(day);
-  var fin = _smYearFinance(year);
+  var curYear = _smYearOfDay(day);
+  var futurePlan = item.kind === 'plan' && item.year > curYear;
+  var year = item.kind === 'plan' ? item.year : curYear;
+  /* 还没到的规划年份不读那一年的账，免得把将来的数当实际。 */
+  var fin = futurePlan ? { revYuan: null, profitYuan: null, note: '' }
+    : _smYearFinance(year);
   var rep = _smReputation();
   var actuals = { revYuan: fin.revYuan, profitYuan: fin.profitYuan,
-    stores: item.kind === 'plan' && year < _smYearOfDay(day)
+    stores: item.kind === 'plan' && year < curYear
       ? _smStoresEndOf(year) : _smStoreTotal(),
     reputation: rep.score };
+  var segments = item.kind === 'resolution' ? _smResolutionSegments(item, day) : [];
+  if (item.kind === 'resolution' &&
+      (item.metric === 'rev' || item.metric === 'profit')) {
+    /* 跨年合起来对总目标：走过的年份逐年相加，有一年账
+     * 读不到合计就标暂无，还没到的年份不挡眼下对账。 */
+    var elapsed = segments.filter(function (sg) { return sg.year <= curYear; });
+    var total = (day >= item.anchorDay && elapsed.length &&
+        elapsed.every(function (sg) { return sg.actual != null; }))
+      ? elapsed.reduce(function (n, sg) { return n + sg.actual; }, 0) : null;
+    if (item.metric === 'rev') actuals.revYuan = total;
+    else actuals.profitYuan = total;
+  }
+  var preview = futurePlan ? summitPlanYearPreview(item.id, day) : null;
   var expected;
   if (item.kind === 'plan') {
     var jan1 = _smDateOfDay(day);
@@ -1066,10 +1261,12 @@ function summitTrackProgress(itemId, atDay) {
         (done == null ? '，完成进度暂无'
           : '，完成 ' + _smPct(done) + '，' + _smDevText(done - expected)) });
   }
-  part('rev', '营收', item.targets.revYuan, actuals.revYuan, true);
-  part('profit', '利润', item.targets.profitYuan, actuals.profitYuan, true);
-  part('stores', '门店', item.targets.stores, actuals.stores, false);
-  part('reputation', '口碑', item.targets.reputation, actuals.reputation, false);
+  if (!futurePlan) {
+    part('rev', '营收', item.targets.revYuan, actuals.revYuan, true);
+    part('profit', '利润', item.targets.profitYuan, actuals.profitYuan, true);
+    part('stores', '门店', item.targets.stores, actuals.stores, false);
+    part('reputation', '口碑', item.targets.reputation, actuals.reputation, false);
+  }
   var scored = parts.filter(function (p) { return p.dev != null; });
   var doneAvg = scored.length
     ? scored.reduce(function (n, p) { return n + p.done; }, 0) / scored.length : null;
@@ -1078,20 +1275,29 @@ function summitTrackProgress(itemId, atDay) {
   var checks = t && Array.isArray(t.checkpoints)
     ? t.checkpoints.filter(function (c) { return c.itemId === item.id; }) : [];
   var nextDueDay = item.anchorDay + SUMMIT_PARAMS.quarterDays * (checks.length + 1);
-  var band = _smBandOf(dev);
-  var text = item.title + '，' + _smOwnerText(item.owner) + '。' +
-    (parts.length ? parts.map(function (p) { return p.text; }).join('；') + '。'
-      : '这条还没有定下能对着账看的目标。') +
-    '眼下应到进度 ' + _smPct(expected) +
-    (doneAvg == null ? '，完成进度暂无，账齐了再判定。'
-      : '，完成进度 ' + _smPct(doneAvg) + '，' + _smDevText(dev) + '，判定：' + band + '。');
+  var band = futurePlan ? '还没到' : _smBandOf(dev);
+  var segText = (segments.length > 1 &&
+      (item.metric === 'rev' || item.metric === 'profit'))
+    ? '逐年看：' + segments.map(function (sg) { return sg.text; }).join('；') + '。'
+    : '';
+  var text = futurePlan ? preview.text
+    : item.title + '，' + _smOwnerText(item.owner) + '。' +
+      (parts.length ? parts.map(function (p) { return p.text; }).join('；') + '。'
+        : '这条还没有定下能对着账看的目标。') + segText +
+      '眼下应到进度 ' + _smPct(expected) +
+      (doneAvg == null ? '，完成进度暂无，账齐了再判定。'
+        : '，完成进度 ' + _smPct(doneAvg) + '，' + _smDevText(dev) + '，判定：' + band + '。');
+  var reminder = _smTrackReminder(item, day, nextDueDay, checks.length);
   return { itemId: item.id, kind: item.kind, title: item.title, year: item.year,
     owner: item.owner, targets: item.targets, actuals: actuals, parts: parts,
+    segments: segments, preview: preview, reminder: reminder,
     expected: Math.round(expected * 1000) / 1000,
     done: doneAvg == null ? null : Math.round(doneAvg * 1000) / 1000,
     dev: dev == null ? null : Math.round(dev * 1000) / 1000, band: band,
     checkpointCount: checks.length, nextDueDay: nextDueDay,
-    quarterDue: day >= nextDueDay, text: text };
+    daysUntilQuarter: nextDueDay - day,
+    overdueDays: Math.max(0, day - nextDueDay),
+    quarterDue: !futurePlan && day >= nextDueDay, text: text };
 }
 /* 指定责任人：只能从真实名单里选，名单暂无就明说。 */
 function summitAssignTrackOwner(itemId, ownerId) {
@@ -1393,6 +1599,9 @@ function summitTrackingOverview() {
     adjustments: t && Array.isArray(t.adjustments) ? t.adjustments.slice() : [],
     pendingBonuses: t && Array.isArray(t.assessments)
       ? t.assessments.filter(function (a) { return a.bonusStatus === '待发'; }) : [],
+    reminders: _smSortReminders(items.map(function (p) { return p.reminder; })
+      .filter(Boolean)),
+    remindAheadDays: SUMMIT_PARAMS.trackRemindAheadDays,
     bonusYuan: SUMMIT_PARAMS.trackBonusYuan, quarterDays: SUMMIT_PARAMS.quarterDays };
 }
 
@@ -1430,11 +1639,30 @@ function summitV260Tick(day) {
   }
   _smTrackItems().forEach(function (it) {
     if (it.kind === 'plan' && it.year > year) return;
+    if (it.reviewedDay || it.status === '已了结') return;
     var prog = summitTrackProgress(it.id, target);
-    if (prog && target >= prog.nextDueDay) {
-      notice('track-quarter:' + it.id + ':' + (prog.checkpointCount + 1),
-        '「' + it.title + '」到季度追踪的日子了，' + _smOwnerText(it.owner) +
-        '，把这一季的账摆出来对一对。');
+    var rem = prog && prog.reminder;
+    if (rem && rem.state === '快到了') {
+      notice('track-quarter-soon:' + it.id + ':' + rem.quarterNo, rem.text);
+    }
+    if (rem && target >= prog.nextDueDay) {
+      var dueKey = 'track-quarter:' + it.id + ':' + rem.quarterNo;
+      if (!s.notices[dueKey]) {
+        notice(dueKey, rem.text);
+      } else if (rem.overdueDays >= 30) {
+        /* 到日子提醒过后还拖着，距上次提醒满 30 天再提醒
+         * 一次，把逾期多少天说清；只提醒，不替老板追踪。 */
+        var prefix = 'track-quarter-overdue:' + it.id + ':' + rem.quarterNo + ':';
+        var lastNoticeDay = s.notices[dueKey] || 0;
+        Object.keys(s.notices).forEach(function (k) {
+          if (k.indexOf(prefix) === 0 && s.notices[k] > lastNoticeDay) {
+            lastNoticeDay = s.notices[k];
+          }
+        });
+        if (target - lastNoticeDay >= 30) {
+          notice(prefix + target, rem.text);
+        }
+      }
     }
     if (prog && prog.band === '严重偏离') {
       notice('track-severe:' + it.id + ':' + prog.checkpointCount + ':' + Math.floor(target / SUMMIT_PARAMS.quarterDays),
@@ -1520,6 +1748,13 @@ function _smTrackingHTML(ov) {
   if (!tr.owners.length) {
     h += '<p>各中心负责人名单暂无，责任人先标暂无，等名单齐了再指定。</p>';
   }
+  if (tr.reminders && tr.reminders.length) {
+    h += '<p><strong>该追踪了</strong></p><ul>';
+    tr.reminders.forEach(function (r) {
+      h += '<li>' + _smEsc(r.text) + '</li>';
+    });
+    h += '</ul>';
+  }
   if (!tr.items.length) {
     h += '<p>眼下还没有要追踪的决议或规划目标。定下三年规划后，逐年目标会自动摆到这里逐季对账；' +
       '也可以先在下面立一条决议。</p>';
@@ -1527,9 +1762,26 @@ function _smTrackingHTML(ov) {
     h += '<ul>';
     tr.items.forEach(function (p) {
       var dom = _smTrackDomId(p.itemId);
-      h += '<li>' + _smEsc(p.text) +
-        '下一季追踪在第 ' + p.nextDueDay + ' 天' +
-        (p.quarterDue ? '，已经到日子了。' : '。');
+      if (p.preview) {
+        h += '<li>' + _smEsc(p.title) + '，' + _smEsc(_smOwnerText(p.owner)) +
+          '。距 ' + p.year + ' 年还有 ' + p.preview.daysUntilYearStart + ' 天。' +
+          '<details><summary>提前看看这一年离目标还差多少</summary><p>' +
+          _smEsc(p.preview.text) + '</p></details>';
+      } else {
+        h += '<li>' + _smEsc(p.text) +
+          '下一季追踪在第 ' + p.nextDueDay + ' 天' +
+          (p.overdueDays > 0 ? '，已经逾期 ' + p.overdueDays + ' 天。'
+            : p.quarterDue ? '，今天到日子了。'
+            : '，还差 ' + p.daysUntilQuarter + ' 天。');
+        if (p.segments && p.segments.length > 1) {
+          h += '<details><summary>逐年看看这条决议的账</summary><ul>';
+          p.segments.forEach(function (sg) {
+            h += '<li>' + _smEsc(sg.text) + '。' +
+              (sg.note ? _smEsc(sg.note) : '') + '</li>';
+          });
+          h += '</ul></details>';
+        }
+      }
       if (tr.owners.length) {
         h += ' <label>责任人<select id="summitTrackOwner-' + dom + '">' +
           _smOwnerOptions(tr.owners, p.owner && p.owner.id) + '</select></label>' +
@@ -1746,6 +1998,9 @@ try {
       GAME.sel.summitTrackingOverview = summitTrackingOverview;
       GAME.sel.summitTrackProgress = summitTrackProgress;
       GAME.sel.summitTrackOwners = summitTrackOwners;
+      GAME.sel.summitResolutionYearSegments = summitResolutionYearSegments;
+      GAME.sel.summitPlanYearPreview = summitPlanYearPreview;
+      GAME.sel.summitTrackReminders = summitTrackReminders;
     }
     if (GAME.mut) {
       if (!GAME.mut.summit) GAME.mut.summit = {};
@@ -1780,7 +2035,9 @@ try {
  *    summitCompleteBrandTask / summitV260Tick / summitRestore /
  *    summitOverview / summitReviewMaterial / summitBrandMap /
  *    summitTrackingOverview / summitTrackProgress /
- *    summitTrackOwners / summitAssignTrackOwner /
+ *    summitTrackOwners / summitResolutionYearSegments /
+ *    summitPlanYearPreview / summitTrackReminders /
+ *    summitAssignTrackOwner /
  *    summitAddResolution / summitRunQuarterCheck /
  *    summitPayTrackBonus / summitTrackInvest /
  *    summitTrackAdjustTarget / summitTrackReplaceOwner /
@@ -1788,8 +2045,9 @@ try {
  *    由 summitRestore() 懒补齐，format 不用升。
  * 2) 日界 tick：在日界推进处调 summitV260Tick(day)（幂等；
  *    没办过时零变化，只提醒复盘未开、规划年份到复盘时候、
- *    修编窗口开了、台账事项拖久了、季度追踪到日子、
- *    严重偏离与奖金待发，不自动开会不自动扣钱）。
+ *    修编窗口开了、台账事项拖久了、季度节点快到与到日子
+ *    （含逾期多少天）、严重偏离与奖金待发，不自动开会、
+ *    不自动追踪、不自动扣钱）。
  * 3) save.js：白名单加 summit 一键，恢复段调 summitRestore()
  *    （没这个键不落键；只自愈自己的台账，不重放纪要进企业
  *    档案，防串档）。format 不用升。

@@ -99,6 +99,19 @@
  *     75% / 68% / 64%，都在 55%–85% 里大致均衡
  *     （riskmgmtExpectedPayout().aggregateTiers 复算）。
  *
+ * 12) 保险旧记录参算迁移（v2.62）：v2.61 前聚合店停业损失
+ *     一律按 ¥6,000 日营收折算的旧记录，不再与按真实/校准
+ *     日营收折算的记录同等参算。记录字段能还原真实停业
+ *     损失的（记着当时日营收、理赔单损失与天数对得上、或
+ *     折回日营收明显不是 ¥6,000）按真实数全额参算；还原
+ *     不了的在台账里记作早先按 ¥6,000 折算，往后每多一
+ *     起按真实数折算的记录，每起旧记录参算时减半，真实
+ *     记录满三起后旧记录退出参算。参算构成（几起、各自
+ *     占多少）在报价与界面明示。迁移只给记录添记号，绝不
+ *     改历史损失与已赔金额、不追溯已赔款；降权按眼下记录
+ *     现算、不落账，重复读档不重复迁移、不重复降权。旧档
+ *     没记号的记录按早先折算处理并明示。
+ *
  * 现金进出全走公司总账（GAME.mut.money.spend / earn），整笔办、
  * 办不动整笔拒绝、零副作用。日界推进走 riskmgmtV255Tick(day)，
  * 幂等（保单到期与续保提醒、演练完成、能力衰减）；没这个键时
@@ -152,10 +165,17 @@ var RISK_PARAMS = {
      * 一两家详细店的极端营收把估算带飞。聚合店以往出险满
      * claimMinIncidents 起时，按实际停业损失折回的日营收
      * 参 claimBlendWeight 一截。各档期望赔付率测算落在
-     * payoutRatioBand 里算大致均衡。 */
+     * payoutRatioBand 里算大致均衡。
+     * 旧记录迁移（v2.62）：v2.61 前按 ¥6,000 折算、又还原
+     * 不出真实停业损失的旧记录，每多一起按真实/校准日营收
+     * 折算的记录就减半参算（legacyClaimDecayPerTrueIncident），
+     * 真实记录满 legacyClaimRetireAfterTrueIncidents 起后旧
+     * 记录退出参算；真实记录本身恒全额。降权现算不落账。 */
     calibration: {
       anchorRatioMin: 0.5, anchorRatioMax: 2,
       claimMinIncidents: 3, claimBlendWeight: 0.3,
+      legacyClaimDecayPerTrueIncident: 0.5,
+      legacyClaimRetireAfterTrueIncidents: 3,
       payoutRatioBand: [0.55, 0.85]
     }
   },
@@ -485,6 +505,12 @@ function _riskHealClaim(c) {
   if (typeof c.city !== 'string') c.city = '';
   if (typeof c.incidentType !== 'string') c.incidentType = '';
   if (_riskNum(c.affectedDays) == null || c.affectedDays < 0) c.affectedDays = null;
+  /* 聚合店停业理赔的参算记号（v2.62）：只留认得出的记号，
+   * 没记号的旧单由迁移按字段判读后补记，不在这里乱添键。 */
+  if (['current', 'restored', 'legacy'].indexOf(c.claimBasis) < 0) delete c.claimBasis;
+  if (_riskNum(c.dailyRevenueYuan) != null && c.dailyRevenueYuan > 0) {
+    c.dailyRevenueYuan = Math.round(c.dailyRevenueYuan);
+  } else delete c.dailyRevenueYuan;
   return c;
 }
 function _riskHealIncident(x) {
@@ -510,6 +536,11 @@ function _riskHealIncident(x) {
   } else x.dailyRevenueYuan = Math.round(x.dailyRevenueYuan);
   x.dailyRevenueEstimated = !!x.dailyRevenueEstimated;
   x.aggregate = !!x.aggregate;
+  /* 参算记号只挂聚合店记录；详细店不参这份估算，记号清掉
+   * 免得串档。没记号的旧聚合记录由迁移补记（见下）。 */
+  if (!x.aggregate || ['current', 'restored', 'legacy'].indexOf(x.claimBasis) < 0) {
+    delete x.claimBasis;
+  }
   var tfCfg = RISK_PARAMS.incidents[x.type];
   if (_riskNum(x.trafficFactor) == null || x.trafficFactor < 0 || x.trafficFactor > 1) {
     x.trafficFactor = (tfCfg.trafficFactorMin + tfCfg.trafficFactorMax) / 2;
@@ -581,6 +612,9 @@ function _riskHeal(s) {
   if (_riskNum(s.lastDay) == null) s.lastDay = _riskDay();
   if (_riskNum(s.lastTickDay) == null) s.lastTickDay = _riskDay();
   if (_riskNum(s.seq) == null) s.seq = 0;
+  /* 旧记录参算迁移：只给聚合店记录补记号，幂等（有记号的
+   * 原样留着），不改损失与赔付。函数在下方定义（声明提升）。 */
+  _riskMigrateAggregateClaimBasis(s);
   return s;
 }
 function riskmgmtRestore() {
@@ -739,13 +773,24 @@ function _riskCleanEstimateBasis(b) {
   var numOrNull = function (v) {
     return (_riskNum(v) != null && v >= 0) ? Math.round(v) : null;
   };
+  var shareOrNull = function (v) {
+    return (_riskNum(v) != null && v >= 0 && v <= 1) ? v : null;
+  };
   return { count: Math.round(b.count),
     estimatedAvgDailyRevenueYuan: numOrNull(b.estimatedAvgDailyRevenueYuan),
     previousAvgDailyRevenueYuan: numOrNull(b.previousAvgDailyRevenueYuan),
     detailedStoreCount: numOrNull(b.detailedStoreCount),
     claimsIncidentCount: numOrNull(b.claimsIncidentCount),
     claimsPayoutYuan: numOrNull(b.claimsPayoutYuan),
-    text: typeof b.text === 'string' ? b.text.slice(0, 400) : '' };
+    /* 参算构成（v2.62）：投保时记下的新旧几起与各自占多少
+     * 原样留着，旧保单没有这几项读作暂无，保费不回改。 */
+    claimsCurrentCount: numOrNull(b.claimsCurrentCount),
+    claimsRestoredCount: numOrNull(b.claimsRestoredCount),
+    claimsLegacyCount: numOrNull(b.claimsLegacyCount),
+    claimsNewShare: shareOrNull(b.claimsNewShare),
+    claimsLegacyShare: shareOrNull(b.claimsLegacyShare),
+    claimsBlendWeight: shareOrNull(b.claimsBlendWeight),
+    text: typeof b.text === 'string' ? b.text.slice(0, 900) : '' };
 }
 function _riskAggregateScaleFactor(store) {
   var cfg = RISK_PARAMS.aggregatePremiumEstimate;
@@ -797,48 +842,347 @@ function _riskDetailedRevenueAnchors() {
     overallMeanDailyRevenueYuan: totalCount
       ? Math.round(totalSum / totalCount) : null };
 }
-/* 聚合店以往出险理赔实际记录：停业损失按受影响天数与固定
- * 开支比例折回日营收，理赔金额照台账加。记录不够三起只
- * 明示、不拿来改估算，免得一两起事故带偏整份报价。 */
-function _riskAggregateClaimAnchor() {
-  var peek = _riskPeek();
-  var incidents = peek && Array.isArray(peek.incidents) ? peek.incidents : [];
-  var claims = peek && Array.isArray(peek.claims) ? peek.claims : [];
-  var aggIncidents = incidents.filter(function (x) {
-    return x && x.aggregate && RISK_PARAMS.incidents[x.type];
-  });
-  var implied = [];
-  var claimIds = {};
-  aggIncidents.forEach(function (x) {
-    (Array.isArray(x.claimEventIds) ? x.claimEventIds : []).forEach(function (id) {
-      claimIds[id] = true;
-    });
-    var cfg = RISK_PARAMS.incidents[x.type];
-    if (_riskNum(x.interruptionLossYuan) != null && x.interruptionLossYuan > 0 &&
-        _riskNum(x.affectedDays) != null && x.affectedDays > 0 &&
-        cfg.interruptionRevenueRate > 0) {
-      implied.push(x.interruptionLossYuan /
-        (x.affectedDays * cfg.interruptionRevenueRate));
+/* 聚合店以往出险理赔记录的参算判读（v2.62 旧记录迁移）：
+ * 每起记录分三类——
+ *  current：出事时就按真实日营收或校准估算日营收折算
+ *    （记录里记着当时日营收，或文案里写着校准估算日营收）；
+ *  restored：旧记录，但台账字段能算回真实停业损失——记着
+ *    当时日营收而损失还是按 ¥6,000 折的、理赔单损失与天数
+ *    对得上、或折回日营收明显不是 ¥6,000（按 ¥6,000 折的
+ *    只会折回 ¥6,000），按真实数全额参算；
+ *  legacy：还原不了的旧记录（没记号、折回正好 ¥6,000，
+ *    或损失/天数记不清），记作早先按 ¥6,000 折算，逐步
+ *    降权、真实记录满三起后退出参算。
+ * 判读只读字段、不改历史损失与赔付；记号由迁移补记，
+ * 降权按眼下记录现算，重复读档不重复降。 */
+function _riskClaimBasisLabel(basis) {
+  if (basis === 'current') return '按当时真实或校准估算日营收折算';
+  if (basis === 'restored') return '旧记录，已按台账记下的真实停业损失算回';
+  if (basis === 'legacy') return '早先按 ¥6,000 日营收折算的旧记录';
+  return '';
+}
+function _riskPctText(share) {
+  var pct = Math.round((+share || 0) * 1000) / 10;
+  return (pct % 1 === 0 ? String(Math.round(pct)) : pct.toFixed(1)) + '%';
+}
+function _riskClassifyAggregateRecord(src, linkedClaim) {
+  var baseline = RISK_PARAMS.incidentFallbackDailyRevenueYuan;
+  var type = RISK_PARAMS.incidents[src.type] ? src.type
+    : (linkedClaim && RISK_PARAMS.incidents[linkedClaim.incidentType]
+      ? linkedClaim.incidentType : null);
+  var cfg = type ? RISK_PARAMS.incidents[type] : null;
+  var rate = cfg ? cfg.interruptionRevenueRate : 0;
+  var days = (_riskNum(src.affectedDays) != null && src.affectedDays > 0)
+    ? src.affectedDays
+    : (linkedClaim && _riskNum(linkedClaim.affectedDays) != null &&
+        linkedClaim.affectedDays > 0 ? linkedClaim.affectedDays
+      : ((_riskNum(src.untilDay) != null && _riskNum(src.day) != null &&
+          src.untilDay > src.day) ? src.untilDay - src.day : null));
+  var loss = (_riskNum(src.interruptionLossYuan) != null &&
+      src.interruptionLossYuan > 0) ? src.interruptionLossYuan
+    : (linkedClaim && _riskNum(linkedClaim.lossYuan) != null &&
+        linkedClaim.lossYuan > 0 ? linkedClaim.lossYuan : null);
+  var daily = (_riskNum(src.dailyRevenueYuan) != null && src.dailyRevenueYuan > 0)
+    ? src.dailyRevenueYuan
+    : (linkedClaim && _riskNum(linkedClaim.dailyRevenueYuan) != null &&
+        linkedClaim.dailyRevenueYuan > 0 ? linkedClaim.dailyRevenueYuan : null);
+  var textDaily = null;
+  if (typeof src.text === 'string') {
+    var m = src.text.match(/校准估算日营收\s*¥\s*([\d,]+)/);
+    if (m) textDaily = parseInt(m[1].replace(/,/g, ''), 10) || null;
+  }
+  var marked = ['current', 'restored', 'legacy'].indexOf(src.claimBasis) >= 0
+    ? src.claimBasis
+    : (linkedClaim &&
+        ['current', 'restored', 'legacy'].indexOf(linkedClaim.claimBasis) >= 0
+        ? linkedClaim.claimBasis : null);
+  var impliedFromLoss = (loss != null && days != null && rate > 0)
+    ? loss / (days * rate) : null;
+  /* 损失按百元取整，折回日营收的容差随天数与比例放宽。 */
+  var tol = (days != null && rate > 0) ? 50 / (days * rate) + 0.5 : 0.5;
+  var isBaselineLoss = impliedFromLoss != null &&
+    Math.abs(impliedFromLoss - baseline) <= tol;
+  var basis, implied;
+  if (marked) {
+    basis = marked;
+    if (basis === 'legacy') {
+      implied = impliedFromLoss != null ? baseline : null;
+    } else if (daily != null && (loss == null || isBaselineLoss)) {
+      implied = daily;
+    } else if (impliedFromLoss != null) {
+      implied = impliedFromLoss;
+    } else {
+      implied = daily != null ? daily : textDaily;
     }
+  } else if (daily != null) {
+    /* 记着当时日营收：损失与它对得上是当时就按这个数折的；
+     * 损失还是 ¥6,000 折的、或与日营收对不上但真实损失在
+     * 台账里，都按真实数算回。 */
+    var matchesDaily = (loss != null && days != null && rate > 0)
+      ? Math.abs(loss - Math.round(days * daily * rate / 100) * 100) <= 50
+      : false;
+    if (loss == null || matchesDaily) {
+      basis = 'current'; implied = daily;
+    } else {
+      basis = 'restored';
+      implied = isBaselineLoss ? daily : impliedFromLoss;
+    }
+  } else if (textDaily != null) {
+    if (loss != null && !isBaselineLoss) {
+      basis = 'current'; implied = impliedFromLoss;
+    } else if (isBaselineLoss && Math.abs(textDaily - baseline) > tol) {
+      basis = 'restored'; implied = textDaily;
+    } else {
+      basis = 'current'; implied = textDaily;
+    }
+  } else if (impliedFromLoss != null) {
+    if (isBaselineLoss) {
+      basis = 'legacy'; implied = baseline;
+    } else {
+      basis = 'restored'; implied = impliedFromLoss;
+    }
+  } else {
+    basis = 'legacy'; implied = null;
+  }
+  return { type: type, basis: basis, marked: !!marked,
+    impliedDailyRevenueYuan: implied != null && implied > 0
+      ? Math.round(implied) : null,
+    interruptionLossYuan: loss != null ? Math.round(loss) : null,
+    affectedDays: days != null ? Math.round(days) : null,
+    eligible: implied != null && implied > 0 };
+}
+/* 逐起聚合店出险记录（含出事记录已滚出留存、只剩理赔单的
+ * 孤单：按理赔单的损失与天数判读，不与出事记录重复算）。 */
+function _riskAggregateClaimRecords(state) {
+  var incidents = state && Array.isArray(state.incidents) ? state.incidents : [];
+  var claims = state && Array.isArray(state.claims) ? state.claims : [];
+  var claimById = {};
+  claims.forEach(function (c) {
+    if (c && typeof c.eventId === 'string') claimById[c.eventId] = c;
+  });
+  var linkedIds = {};
+  var records = [];
+  incidents.filter(function (x) {
+    return x && x.aggregate && RISK_PARAMS.incidents[x.type];
+  }).forEach(function (x) {
+    var ids = Array.isArray(x.claimEventIds) ? x.claimEventIds.slice() : [];
+    ids.push(x.id + '-interruption');
+    ids.forEach(function (id) { linkedIds[id] = true; });
+    var linked = null;
+    ids.forEach(function (id) {
+      var c = claimById[id];
+      if (!linked && c && (c.kind === 'interruption' ||
+          (typeof id === 'string' && /-interruption$/.test(id)))) linked = c;
+    });
+    var judged = _riskClassifyAggregateRecord(x, linked);
+    /* 记号齐全才算迁移过：出事记录与停业理赔单都要有记号。 */
+    judged.marked = ['current', 'restored', 'legacy'].indexOf(x.claimBasis) >= 0 &&
+      (!linked ||
+        ['current', 'restored', 'legacy'].indexOf(linked.claimBasis) >= 0);
+    records.push({ id: x.id, incidentId: x.id,
+      claimEventId: linked ? linked.eventId : null,
+      day: _riskNum(x.day) != null ? x.day : null,
+      storeName: typeof x.storeName === 'string' ? x.storeName : '',
+      city: typeof x.city === 'string' ? x.city : '',
+      type: judged.type, basis: judged.basis, marked: judged.marked,
+      basisLabel: _riskClaimBasisLabel(judged.basis),
+      impliedDailyRevenueYuan: judged.impliedDailyRevenueYuan,
+      interruptionLossYuan: judged.interruptionLossYuan,
+      affectedDays: judged.affectedDays, eligible: judged.eligible,
+      totalLossYuan: Math.max(0, Math.round(+x.totalLossYuan || 0)) });
+  });
+  claims.forEach(function (c) {
+    if (!c || typeof c.eventId !== 'string' || linkedIds[c.eventId]) return;
+    if (c.eventId.indexOf('INCAGG-') !== 0 ||
+        !/-interruption$/.test(c.eventId)) return;
+    if (c.kind !== 'interruption' && c.eventKind !== '停业') return;
+    var judged = _riskClassifyAggregateRecord({
+      type: c.incidentType, day: c.day, affectedDays: c.affectedDays,
+      interruptionLossYuan: c.lossYuan,
+      dailyRevenueYuan: c.dailyRevenueYuan, claimBasis: c.claimBasis }, c);
+    records.push({ id: c.eventId, incidentId: null,
+      claimEventId: c.eventId,
+      day: _riskNum(c.day) != null ? c.day : null,
+      storeName: typeof c.storeName === 'string' ? c.storeName : '',
+      city: typeof c.city === 'string' ? c.city : '',
+      type: judged.type, basis: judged.basis, marked: judged.marked,
+      basisLabel: _riskClaimBasisLabel(judged.basis),
+      impliedDailyRevenueYuan: judged.impliedDailyRevenueYuan,
+      interruptionLossYuan: judged.interruptionLossYuan,
+      affectedDays: judged.affectedDays, eligible: judged.eligible,
+      totalLossYuan: Math.max(0, Math.round(+c.lossYuan || 0)) });
   });
   var payoutYuan = claims.reduce(function (sum, c) {
     if (!c || c.status === '拒赔') return sum;
-    if (!claimIds[c.eventId] &&
+    if (!linkedIds[c.eventId] &&
         !(typeof c.eventId === 'string' && c.eventId.indexOf('INCAGG-') === 0)) {
       return sum;
     }
     return sum + Math.max(0, Math.round(+c.payoutYuan || 0));
   }, 0);
+  return { records: records, payoutYuan: payoutYuan };
+}
+function _riskAggregateClaimCompositionText(a) {
+  if (!a || !a.incidentCount) return '';
+  var text = '参算构成：能折算的 ' + a.eligibleCount + ' 起里，按真实停业损失折算的 ' +
+    a.newCount + ' 起占 ' + _riskPctText(a.newShare) +
+    (a.blended ? '（占估算 ' + _riskPctText(a.blendWeight * a.newShare) + '）' : '') +
+    '，早先按 ¥6,000 日营收折算的 ' + a.legacyCount + ' 起占 ' +
+    _riskPctText(a.legacyShare) +
+    (a.blended ? '（占估算 ' + _riskPctText(a.blendWeight * a.legacyShare) + '）' : '');
+  if (a.restoredCount > 0) {
+    text += '；按真实数算的里面有 ' + a.restoredCount +
+      ' 起是旧记录，台账记下的真实停业损失还在，按真实数算回来了';
+  }
+  if (a.legacyCount > 0) {
+    if (a.legacyRetired) {
+      text += '；按真实数折算的记录已经满 ' +
+        RISK_PARAMS.aggregatePremiumEstimate.calibration
+          .legacyClaimRetireAfterTrueIncidents +
+        ' 起，早先按 ¥6,000 折算的旧记录已经退出参算，台账与已赔的钱都不回头改';
+    } else if (a.newCount > 0) {
+      text += '；每起旧记录眼下按 ' + _riskPctText(a.legacyWeightPerIncident) +
+        ' 参算，往后每多一起按真实数折算的记录再减半，满 ' +
+        RISK_PARAMS.aggregatePremiumEstimate.calibration
+          .legacyClaimRetireAfterTrueIncidents + ' 起后旧记录退出参算';
+    } else {
+      text += '；眼下还没有按真实数折算的记录，旧记录先全额参算，往后每多一起' +
+        '按真实数折算的记录，旧记录参算就减半，满 ' +
+        RISK_PARAMS.aggregatePremiumEstimate.calibration
+          .legacyClaimRetireAfterTrueIncidents + ' 起后退出参算';
+    }
+  }
+  if (a.unusableCount > 0) {
+    text += '；另有 ' + a.unusableCount +
+      ' 起旧记录记不清停业损失或天数，算不回真实数，不拿来参算';
+  }
+  return text;
+}
+/* 聚合店以往出险理赔实际记录：停业损失按受影响天数与固定
+ * 开支比例折回日营收，理赔金额照台账加。记录不够三起只
+ * 明示、不拿来改估算，免得一两起事故带偏整份报价。旧记录
+ * 按上方判读分新旧加权：真实记录全额，旧记录逐步降权，
+ * 参算总截数仍封顶 claimBlendWeight。只读，不落键。 */
+function _riskAggregateClaimAnchor() {
   var cal = RISK_PARAMS.aggregatePremiumEstimate.calibration;
-  return { incidentCount: aggIncidents.length,
-    totalLossYuan: aggIncidents.reduce(function (sum, x) {
-      return sum + Math.max(0, Math.round(+x.totalLossYuan || 0));
+  var found = _riskAggregateClaimRecords(_riskPeek());
+  var records = found.records;
+  var eligible = records.filter(function (r) { return r.eligible; });
+  var currentCount = eligible.filter(function (r) {
+    return r.basis === 'current';
+  }).length;
+  var restoredCount = eligible.filter(function (r) {
+    return r.basis === 'restored';
+  }).length;
+  var legacyCount = eligible.filter(function (r) {
+    return r.basis === 'legacy';
+  }).length;
+  var newCount = currentCount + restoredCount;
+  var legacyRetired = legacyCount > 0 &&
+    newCount >= cal.legacyClaimRetireAfterTrueIncidents;
+  var legacyWeightPerIncident = legacyRetired ? 0
+    : Math.pow(cal.legacyClaimDecayPerTrueIncident, newCount);
+  var newWeight = newCount;
+  var legacyWeight = legacyCount * legacyWeightPerIncident;
+  var totalWeight = newWeight + legacyWeight;
+  var blended = eligible.length >= cal.claimMinIncidents && totalWeight > 0;
+  var blendWeight = blended ? cal.claimBlendWeight : 0;
+  var weightedSum = 0, newSum = 0, legacySum = 0;
+  eligible.forEach(function (r) {
+    r.weight = r.basis === 'legacy' ? legacyWeightPerIncident : 1;
+    r.shareOfClaims = totalWeight > 0 ? r.weight / totalWeight : 0;
+    r.shareOfEstimate = blendWeight * r.shareOfClaims;
+    weightedSum += r.weight * r.impliedDailyRevenueYuan;
+    if (r.basis === 'legacy') legacySum += r.impliedDailyRevenueYuan;
+    else newSum += r.impliedDailyRevenueYuan;
+  });
+  records.forEach(function (r) {
+    if (!r.eligible) {
+      r.weight = 0; r.shareOfClaims = 0; r.shareOfEstimate = 0;
+    }
+  });
+  var anchor = { incidentCount: records.length,
+    eligibleCount: eligible.length,
+    unusableCount: records.length - eligible.length,
+    currentCount: currentCount, restoredCount: restoredCount,
+    legacyCount: legacyCount, newCount: newCount,
+    newWeight: newWeight, legacyWeight: legacyWeight,
+    totalWeight: totalWeight,
+    legacyWeightPerIncident: legacyWeightPerIncident,
+    legacyRetired: legacyRetired,
+    newShare: totalWeight > 0 ? newWeight / totalWeight : 0,
+    legacyShare: totalWeight > 0 ? legacyWeight / totalWeight : 0,
+    blendWeight: blendWeight,
+    totalLossYuan: records.reduce(function (sum, r) {
+      return sum + r.totalLossYuan;
     }, 0),
-    payoutYuan: payoutYuan,
-    impliedDailyRevenueMeanYuan: implied.length
-      ? Math.round(implied.reduce(function (a, b) { return a + b; }, 0) / implied.length)
-      : null,
-    blended: implied.length >= cal.claimMinIncidents };
+    payoutYuan: found.payoutYuan,
+    impliedDailyRevenueMeanYuan: totalWeight > 0
+      ? Math.round(weightedSum / totalWeight) : null,
+    newImpliedDailyRevenueMeanYuan: newCount
+      ? Math.round(newSum / newCount) : null,
+    legacyImpliedDailyRevenueMeanYuan: legacyCount
+      ? Math.round(legacySum / legacyCount) : null,
+    blended: blended,
+    records: records };
+  anchor.compositionText = _riskAggregateClaimCompositionText(anchor);
+  return anchor;
+}
+/* 参算构成只读出口：新旧几起、各自占多少、旧记录降到几成。
+ * 只读不落键不动现金，没投保没理赔就是全零。 */
+function riskmgmtAggregateClaimComposition() {
+  return _riskAggregateClaimAnchor();
+}
+/* 旧记录迁移落记号：只给还没记号的聚合店出事记录与停业
+ * 理赔单补记号，有记号的原样留着（幂等）；不改任何损失、
+ * 赔付与日期。降权不落账、按眼下记录现算，重复迁移不会
+ * 重复降权。返回这次新补了几起的记号。 */
+function _riskMigrateAggregateClaimBasis(s) {
+  if (!s || typeof s !== 'object') return 0;
+  var found = _riskAggregateClaimRecords(s);
+  var incidentById = {}, claimById = {};
+  (Array.isArray(s.incidents) ? s.incidents : []).forEach(function (x) {
+    if (x && x.id) incidentById[x.id] = x;
+  });
+  (Array.isArray(s.claims) ? s.claims : []).forEach(function (c) {
+    if (c && c.eventId) claimById[c.eventId] = c;
+  });
+  var migrated = 0;
+  found.records.forEach(function (r) {
+    var stamped = false;
+    var inc = r.incidentId ? incidentById[r.incidentId] : null;
+    if (inc && inc.aggregate &&
+        ['current', 'restored', 'legacy'].indexOf(inc.claimBasis) < 0) {
+      inc.claimBasis = r.basis; stamped = true;
+    }
+    var claim = r.claimEventId ? claimById[r.claimEventId] : null;
+    if (claim &&
+        ['current', 'restored', 'legacy'].indexOf(claim.claimBasis) < 0) {
+      claim.claimBasis = r.basis; stamped = true;
+    }
+    if (stamped) migrated += 1;
+  });
+  return migrated;
+}
+function riskmgmtMigrateAggregateClaims() {
+  var s = _riskPeek();
+  if (!s) {
+    return { ok: true, changed: false, migratedCount: 0,
+      composition: _riskAggregateClaimAnchor(),
+      text: '还没有聚合店出险理赔记录，没有旧记录要迁移。' };
+  }
+  var unstamped = _riskAggregateClaimRecords(s).records
+    .filter(function (r) { return !r.marked; }).length;
+  _riskHeal(s);
+  var composition = _riskAggregateClaimAnchor();
+  return { ok: true, changed: unstamped > 0, migratedCount: unstamped,
+    composition: composition,
+    text: unstamped > 0
+      ? '旧记录已经按台账字段判读并记下：' + composition.compositionText +
+        '。历史损失与已赔的钱都没有改。'
+      : '旧记录此前已经迁移过了，这次没有重复迁移，参算也没有重复降。' +
+        (composition.compositionText
+          ? composition.compositionText + '。' : '') };
 }
 /* 一家聚合店的校准估算明细：估算值、校准前估算值、依据都
  * 明示。锚点优先同城详细店真实日营收均值（城市影响已经在
@@ -879,12 +1223,16 @@ function _riskAggregateEstimateDetail(store, anchors, claimAnchor) {
       '（基准日营收 ' + _riskMoney(cfg.baseDailyRevenueYuan) + '）';
   }
   if (claimAnchor.blended && claimAnchor.impliedDailyRevenueMeanYuan != null) {
-    anchorRaw = anchorRaw * (1 - cal.claimBlendWeight) +
-      claimAnchor.impliedDailyRevenueMeanYuan * cal.claimBlendWeight;
+    anchorRaw = anchorRaw * (1 - claimAnchor.blendWeight) +
+      claimAnchor.impliedDailyRevenueMeanYuan * claimAnchor.blendWeight;
     basisLabel += '，并参了聚合店以往 ' + claimAnchor.incidentCount +
-      ' 起出险理赔记录（实际停业损失折回日营收约 ' +
-      _riskMoney(claimAnchor.impliedDailyRevenueMeanYuan) + '）';
+      ' 起出险理赔记录（停业损失折回日营收约 ' +
+      _riskMoney(claimAnchor.impliedDailyRevenueMeanYuan) + '；' +
+      claimAnchor.compositionText + '）';
     if (basis === 'fallback') basis = 'claims';
+  } else if (claimAnchor.incidentCount > 0) {
+    basisLabel += '；聚合店以往出险理赔记录还少，先不拿来改估算（' +
+      claimAnchor.compositionText + '）';
   }
   var anchorYuan = Math.round(Math.max(
     cfg.baseDailyRevenueYuan * cal.anchorRatioMin,
@@ -903,6 +1251,16 @@ function _riskAggregateEstimateDetail(store, anchors, claimAnchor) {
     scaleFactor: Math.round(scale * 10000) / 10000,
     cityFactor: cityApplied,
     claimsIncidentCount: claimAnchor.incidentCount,
+    claimsCurrentCount: claimAnchor.currentCount,
+    claimsRestoredCount: claimAnchor.restoredCount,
+    claimsLegacyCount: claimAnchor.legacyCount,
+    claimsNewCount: claimAnchor.newCount,
+    claimsNewShare: claimAnchor.newShare,
+    claimsLegacyShare: claimAnchor.legacyShare,
+    claimsBlendWeight: claimAnchor.blendWeight,
+    claimsLegacyWeightPerIncident: claimAnchor.legacyWeightPerIncident,
+    claimsLegacyRetired: claimAnchor.legacyRetired,
+    claimsCompositionText: claimAnchor.compositionText,
     claimsBlended: !!claimAnchor.blended };
 }
 function _riskAggregateEstimateSummary(details, anchors, claimAnchor) {
@@ -937,10 +1295,11 @@ function _riskAggregateEstimateSummary(details, anchors, claimAnchor) {
   if (claimAnchor.incidentCount > 0 && !claimAnchor.blended) {
     text += '；聚合店以往出险 ' + claimAnchor.incidentCount +
       ' 起、理赔预计与已赔一共 ' + _riskMoney(claimAnchor.payoutYuan) +
-      '，记录还少，先不拿来改估算';
+      '，记录还少，先不拿来改估算；' + claimAnchor.compositionText;
   } else if (claimAnchor.blended) {
     text += '；聚合店以往出险 ' + claimAnchor.incidentCount +
-      ' 起、理赔预计与已赔一共 ' + _riskMoney(claimAnchor.payoutYuan) + '，已经参进估算';
+      ' 起、理赔预计与已赔一共 ' + _riskMoney(claimAnchor.payoutYuan) +
+      '，已经参进估算；' + claimAnchor.compositionText;
   }
   return { count: count,
     estimatedAvgDailyRevenueYuan: estAvg,
@@ -948,6 +1307,12 @@ function _riskAggregateEstimateSummary(details, anchors, claimAnchor) {
     detailedStoreCount: anchors.detailedStoreCount,
     claimsIncidentCount: claimAnchor.incidentCount,
     claimsPayoutYuan: claimAnchor.payoutYuan,
+    claimsCurrentCount: claimAnchor.currentCount,
+    claimsRestoredCount: claimAnchor.restoredCount,
+    claimsLegacyCount: claimAnchor.legacyCount,
+    claimsNewShare: claimAnchor.newShare,
+    claimsLegacyShare: claimAnchor.legacyShare,
+    claimsBlendWeight: claimAnchor.blendWeight,
     basisCounts: byBasis, text: text };
 }
 /* 聚合店估算日营收（校准后）：同城详细店真实日营收均值回锚
@@ -1309,6 +1674,14 @@ function _riskAutoClaimInner(opts) {
     city: typeof opts.city === 'string' ? opts.city : '',
     incidentType: typeof opts.incidentType === 'string' ? opts.incidentType : '',
     affectedDays: _riskNum(opts.affectedDays) != null ? Math.round(opts.affectedDays) : null };
+  /* 聚合店停业理赔带参算记号与当时日营收，往后参算不用再猜
+   * 这笔是按真实数还是按 ¥6,000 折的。 */
+  if (['current', 'restored', 'legacy'].indexOf(opts.claimBasis) >= 0) {
+    claim.claimBasis = opts.claimBasis;
+  }
+  if (_riskNum(opts.dailyRevenueYuan) != null && opts.dailyRevenueYuan > 0) {
+    claim.dailyRevenueYuan = Math.round(opts.dailyRevenueYuan);
+  }
   s.claims.push(claim);
   s.lastDay = Math.max(s.lastDay || day, day);
   var drillText = saved > 0
@@ -1574,7 +1947,8 @@ function riskmgmtAggregateIncidentsForDay(day) {
         totalLossYuan: propertyLoss + interruptionLoss,
         affectedDays: affectedDays, untilDay: at + affectedDays,
         dailyRevenueYuan: Math.round(dailyRevenue),
-        dailyRevenueEstimated: !hasRealRevenue });
+        dailyRevenueEstimated: !hasRealRevenue,
+        claimBasis: 'current' });
       break; /* 一家店一次抽查最多出一件事 */
     }
   }
@@ -1747,9 +2121,13 @@ function riskmgmtAggregateCalibration() {
     note: details.length
       ? '聚合店估算日营收先按同城详细店真实日营收均值对照估算，' +
         '同城没有用全部详细店均值，都读不到维持按城市与规模估算；' +
-        '出险理赔记录够三起时再参一截实际停业损失。' +
+        '出险理赔记录够三起时再参一截停业损失。' +
+        (claimAnchor.compositionText
+          ? claimAnchor.compositionText + '。' : '') +
         '已投保的保单不回改，续保时才按眼下真实数重算。'
-      : '眼下没有需要估算日营收的聚合店。' };
+      : '眼下没有需要估算日营收的聚合店。' +
+        (claimAnchor.compositionText
+          ? claimAnchor.compositionText + '。' : '') };
 }
 function _riskIncidentClaimText(name, r) {
   if (!r || !r.registered) return name + '这次没有登记上理赔。';
@@ -1795,7 +2173,9 @@ function _riskApplyIncidents(day) {
       source: x.storeName + x.label + '停业损失', day: x.day,
       requireCash: false, storeName: x.storeName, city: x.city || '',
       incidentType: x.type,
-      affectedDays: x.affectedDays });
+      affectedDays: x.affectedDays,
+      claimBasis: x.aggregate ? 'current' : null,
+      dailyRevenueYuan: x.aggregate ? x.dailyRevenueYuan : null });
     var s = _riskEnsure();
     if (!s) return;
     var cash = _riskCash();
@@ -1835,6 +2215,7 @@ function _riskApplyIncidents(day) {
         ? Math.round(x.dailyRevenueYuan) : null,
       dailyRevenueEstimated: !!x.dailyRevenueEstimated,
       claimEventIds: [x.id + '-property', x.id + '-interruption'], text: text };
+    if (x.aggregate) rec.claimBasis = 'current';
     s.incidents.push(rec);
     if (s.incidents.length > RISK_PARAMS.incidentLogCap) {
       s.incidents.splice(0, s.incidents.length - RISK_PARAMS.incidentLogCap);
@@ -2020,6 +2401,13 @@ function riskmgmtOverview() {
         costYuan: d.active.costYuan } : null };
   });
   if (s && Array.isArray(s.claims)) {
+    /* 参算判读现算明示：旧档还没补记号也照样写清新旧，
+     * 只读总览不顺手改档（补记号走读档自愈）。 */
+    var basisByClaim = {}, basisByIncident = {};
+    (ov.aggregateCalibration.claims.records || []).forEach(function (r) {
+      if (r.claimEventId) basisByClaim[r.claimEventId] = r;
+      if (r.incidentId) basisByIncident[r.incidentId] = r;
+    });
     ov.claims = s.claims.map(function (c) {
       var status = ['待审', '已赔', '拒赔'].indexOf(c.status) >= 0 ? c.status
         : (c.payoutYuan > 0 ? '已赔' : '拒赔');
@@ -2039,7 +2427,11 @@ function riskmgmtOverview() {
         storeName: typeof c.storeName === 'string' ? c.storeName : '',
         city: typeof c.city === 'string' ? c.city : '',
         incidentType: typeof c.incidentType === 'string' ? c.incidentType : '',
-        affectedDays: _riskNum(c.affectedDays) != null ? c.affectedDays : null };
+        affectedDays: _riskNum(c.affectedDays) != null ? c.affectedDays : null,
+        claimBasis: basisByClaim[c.eventId] ? basisByClaim[c.eventId].basis : null,
+        claimBasisLabel: basisByClaim[c.eventId]
+          ? basisByClaim[c.eventId].basisLabel : '',
+        claimWeight: basisByClaim[c.eventId] ? basisByClaim[c.eventId].weight : null };
     });
     ov.claims.forEach(function (c) {
       if (c.status === '待审') {
@@ -2075,6 +2467,10 @@ function riskmgmtOverview() {
         dailyRevenueYuan: _riskNum(x.dailyRevenueYuan) != null
           ? Math.round(x.dailyRevenueYuan) : null,
         dailyRevenueEstimated: !!x.dailyRevenueEstimated,
+        claimBasis: basisByIncident[x.id] ? basisByIncident[x.id].basis : null,
+        claimBasisLabel: basisByIncident[x.id]
+          ? basisByIncident[x.id].basisLabel : '',
+        claimWeight: basisByIncident[x.id] ? basisByIncident[x.id].weight : null,
         text: x.text || '',
         claims: (x.claimEventIds || []).map(function (id) {
           var c = claimById[id];
@@ -2212,6 +2608,12 @@ function riskmgmtHTML() {
         } else {
           h += '拒赔：' + _riskEsc(c.reason);
         }
+        if (c.claimBasisLabel) {
+          h += '这笔停业损失是' + _riskEsc(c.claimBasisLabel) +
+            (c.claimBasis === 'legacy'
+              ? '，往后参算估算时会逐步退下去；已经赔的钱不回头改。'
+              : '，参算估算时按真实数算。');
+        }
         h += '</li>';
       });
       h += '</ul>';
@@ -2292,10 +2694,15 @@ try {
     if (GAME.sel && !GAME.sel.riskmgmtAggregateCalibration) {
       GAME.sel.riskmgmtAggregateCalibration = riskmgmtAggregateCalibration;
     }
+    if (GAME.sel && !GAME.sel.riskmgmtAggregateClaimComposition) {
+      GAME.sel.riskmgmtAggregateClaimComposition =
+        riskmgmtAggregateClaimComposition;
+    }
     if (GAME.mut && !GAME.mut.riskmgmt) {
       GAME.mut.riskmgmt = { buyInsurance: riskBuyInsurance, fileClaim: riskFileClaim,
         autoClaim: riskmgmtAutoClaim, payIncidentArrears: riskPayIncidentArrears,
-        startDrill: riskStartDrill, mitigation: riskmgmtMitigation, tick: riskmgmtV255Tick };
+        startDrill: riskStartDrill, mitigation: riskmgmtMitigation, tick: riskmgmtV255Tick,
+        migrateAggregateClaims: riskmgmtMigrateAggregateClaims };
     }
   }
 } catch (e) {}
@@ -2398,4 +2805,19 @@ try {
  *    GAME.sel.riskmgmtAggregateCalibration，overview 带
  *    aggregateCalibration）。状态仍只有
  *    GAME.state.riskmgmt 一键，save.js 不用改，存档格式
- *    仍为 1，集成组无需新增接线。 */
+ *    仍为 1，集成组无需新增接线。
+ * 14) 保险旧记录参算迁移（v2.62）：v2.61 前按 ¥6,000
+ *    折算的聚合店旧记录，能从台账字段算回真实停业损失的
+ *    按真实数全额参算，还原不了的记作旧记录逐步降权
+ *    （每多一起真实记录减半，满三起退出），参数在
+ *    calibration.legacyClaim*。迁移在 riskmgmtRestore()
+ *    自愈里自动补记号（出事记录与停业理赔单新增
+ *    claimBasis，理赔单另带 dailyRevenueYuan），幂等、
+ *    不改历史损失与已赔金额，降权现算不落账；报价与
+ *    界面明示参算构成。新增只读
+ *    riskmgmtAggregateClaimComposition()（亦挂
+ *    GAME.sel 同名）与 riskmgmtMigrateAggregateClaims()
+ *    （亦挂 GAME.mut.riskmgmt.migrateAggregateClaims，
+ *    无需界面按钮）。状态仍只有 GAME.state.riskmgmt
+ *    一键，save.js 不用改，存档格式仍为 1，集成组无需
+ *    新增接线。 */

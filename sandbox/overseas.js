@@ -92,15 +92,26 @@
  *     亲手母公司注资补欠（真扣公司现金、记母公司往来，欠账
  *     全清或先清一截，不与逐日净额双计），也可花谈判费跟
  *     本地供应商与房东谈展期（45 天内不添罚息、本地信誉
- *     先不收紧，谈判费越谈越贵、展期中不能重复谈）；暂停
+ *     慢慢缓回来，谈判费越谈越贵、展期中不能重复谈）；暂停
  *     营业止损照旧可用，欠账时联动提示租金与账龄照走。
  *     欠满 30 天的那截逐日添罚息（每日万分之五，只算欠满
  *     30 天的部分），本地信誉受损：来客按账龄档位变少
  *     （最多少 15%，单一出口 overseasDebtTrafficFactor
- *     封顶）、当地采购差价跟着抬高，还清或谈妥展期即恢复。
+ *     封顶）、当地采购差价跟着抬高。
  *     现金不够整笔拒绝、零副作用；没欠账零变化。旧档欠账
  *     没记欠下日子的，从第一次读到这笔账那天起算账龄并
  *     明示，不回头编日子。
+ * 13) 海外信誉恢复（v2.62）：欠账还清或谈妥展期后，本地
+ *     信誉不马上全回来，按还清/谈妥那天的档位每 7 天缓
+ *     一档，来客与当地采购差价同步慢慢回到平常，店卡上
+ *     明示眼下信誉档位与还差多少天完全恢复；还没满 30 天
+ *     就还清的，信誉本来没收紧，不用等。恢复这段日子里
+ *     再欠上新账，旧的恢复就作罢，按新欠账的账龄重新
+ *     收紧，不跟旧档叠着算。谈判费改按欠账多少分档算：
+ *     低底数加分段比例，小额欠账谈判费明显降下来，大额
+ *     相应抬高，封顶明示，谈得越多越贵照旧；店卡上明示
+ *     本档谈判费与怎么算出来的。现金不够整笔拒绝、零
+ *     副作用照旧；没欠账、没在恢复的店不落新键。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -198,16 +209,25 @@ var OVERSEAS_LOCAL_SUPPLY_KINDS = [
 var OVERSEAS_WORKING_CAP_MONTHS = 3;   // 每家店欠着的预拨最多几个月租金工资
 var OVERSEAS_WORKING_PRESET = 50000;   // 界面一键预拨/收回的金额
 var OVERSEAS_WORKING_RECORD_CAP = 30;  // 每家店留多少笔预拨往来记录
-/* ---- 海外欠账催收（v2.61，数值集中于此可调） ---- */
+/* ---- 海外欠账催收（v2.61）与信誉恢复（v2.62，数值集中于此可调） ---- */
 var OVERSEAS_DEBT_PARAMS = {
   bandDays: [30, 60, 90],              // 账龄三档门槛（天）
   trafficFactors: [1, 0.95, 0.90, 0.85], // 各档来客比例（未满30/30/60/90天），封顶少 15%
   penaltyDailyRate: 0.0005,            // 罚息：欠满 30 天的那截每日万分之五
-  extensionDays: 45,                   // 谈妥展期后冻结罚息与信誉收紧的日子
-  negotiateBaseFeeCny: 8000,           // 谈判费底数
-  negotiateRate: 0.01,                 // 谈判费另按欠账的这个比例
-  negotiateRateCapCny: 22000,          // 按比例那截封顶
-  negotiateFeeCapCny: 60000,           // 谈判费总封顶
+  extensionDays: 45,                   // 谈妥展期后冻结罚息的日子
+  recoveryDaysPerBand: 7,              // 还清/谈妥展期后，信誉每这么多天缓一档
+  negotiateBaseFeeCny: 1000,           // 谈判费低底数（v2.62 起不再一刀切 ¥8,000）
+  /* 谈判费分段比例：欠账从低到高逐段按比例算（像分段计价，
+   * 跨档不跳价）；小额段比例虽高、金额小，谈判费明显降下来，
+   * 大额段比例抬高，欠得越多谈判费越贵。upToCny 为该段上限。 */
+  negotiateFeeBrackets: [
+    { upToCny: 20000, rate: 0.05 },
+    { upToCny: 50000, rate: 0.03 },
+    { upToCny: 150000, rate: 0.02 },
+    { upToCny: 500000, rate: 0.025 },
+    { upToCny: null, rate: 0.035 }
+  ],
+  negotiateFeeCapCny: 75000,           // 谈判费总封顶
   negotiateEscalation: 1.5,            // 每多谈一次，谈判费乘这个倍数
   premiumUpliftShare: 0.5,             // 信誉受损时当地采购差价抬高：来客少几成、差价抬其一半
   recordCap: 30                        // 每家店留多少笔催收记录
@@ -686,6 +706,26 @@ function _ovHeal(o) {
         ['injection', 'extension'].indexOf(e.kind) >= 0 &&
         _ovNum(e.amountCny) != null && e.amountCny >= 0;
     }).slice(-OVERSEAS_DEBT_PARAMS.recordCap);
+    /* 信誉恢复（v2.62）：只在还清/谈妥展期且信誉真收紧过时
+     * 才落这个键，没欠账、没在恢复的店不补键、不编恢复；
+     * 旧档没有这个键就是没在恢复。残缺的整笔丢掉，不拿
+     * 猜的档位顶替；已经缓完的由日界/动手时顺手清掉，
+     * 这里不按眼下日子删，免得补算前几天的账时把那几天
+     * 还在恢复的样子抹掉。 */
+    if (st2.debtReputationRecovery != null) {
+      var _rec = st2.debtReputationRecovery;
+      if (!_rec || typeof _rec !== 'object' || Array.isArray(_rec) ||
+          _ovNum(_rec.startDay) == null ||
+          _ovNum(_rec.fromBand) == null || _rec.fromBand < 1) {
+        delete st2.debtReputationRecovery;
+      } else {
+        st2.debtReputationRecovery = {
+          startDay: Math.floor(_rec.startDay),
+          fromBand: Math.min(3, Math.floor(_rec.fromBand)),
+          reason: _rec.reason === 'extension' ? 'extension' : 'cleared'
+        };
+      }
+    }
     ['workingCashCny', 'advanceOutstandingCny', 'advanceGivenCny',
      'advanceRecalledCny', 'advanceAutoRepaidCny'].forEach(function (k) {
       if (_ovNum(st2[k]) == null || st2[k] < 0) st2[k] = 0;
@@ -1310,13 +1350,17 @@ function overseasResumeSupply(marketId) {
     text: '线路恢复了，一个月维护费 ' + _ovMoney(s.monthlyFee) + '：' + feePay.text };
 }
 
-/* ================= 海外欠账催收（v2.61） =================
+/* ================= 海外欠账催收（v2.61）与信誉恢复（v2.62） =================
  * 欠账逐笔记日子、还账先还最久的；账龄 30 / 60 / 90 天三档。
  * 欠满 30 天的那截逐日添罚息，本地信誉受损走单一出口
  * overseasDebtTrafficFactor（来客比例封顶少 15%，当地采购
- * 差价按同一出口抬高），还清或谈妥展期即恢复。注资补欠记
- * 母公司往来（与集团账下拨同一本账，不双计）；谈判费与罚息
- * 累计记在店账上，累计贡献里扣，贡献对平不破。 */
+ * 差价按同一出口抬高）。还清或谈妥展期后信誉不马上全回来：
+ * 按那天的档位每 7 天缓一档（debtReputationRecovery 记开始
+ * 日子与起始档，只在真收紧过时落键）；恢复中再欠新账，旧
+ * 恢复作罢、按新账龄重新收紧不叠加。谈判费按欠账分档算
+ * （低底数加分段比例、封顶、越谈越贵），依据明示。注资补
+ * 欠记母公司往来（与集团账下拨同一本账，不双计）；谈判费
+ * 与罚息累计记在店账上，累计贡献里扣，贡献对平不破。 */
 function _ovDebtBand(ageDays) {
   if (ageDays == null || ageDays < OVERSEAS_DEBT_PARAMS.bandDays[0]) return 0;
   if (ageDays < OVERSEAS_DEBT_PARAMS.bandDays[1]) return 1;
@@ -1348,15 +1392,108 @@ function _ovDebtTranchesView(store, day) {
   }
   return list;
 }
-function _ovDebtNegotiationFee(store) {
+/* 谈判费分档（v2.62）：低底数 + 欠账逐段按比例，封顶；
+ * 谈过几回再乘倍数。返回本档、逐段明细与一句人话依据，
+ * 界面照着明示，老板看得清这笔钱怎么算出来的。 */
+function _ovDebtNegotiationFeeInfo(store) {
   var debt = Math.max(0, Math.round(_ovNum(store && store.debtCny) || 0));
-  if (!debt) return 0;
   var p = OVERSEAS_DEBT_PARAMS;
-  var count = Math.max(0, Math.floor(_ovNum(store.debtNegotiationCount) || 0));
-  var base = p.negotiateBaseFeeCny +
-    Math.min(p.negotiateRateCapCny, Math.round(debt * p.negotiateRate));
-  return Math.min(p.negotiateFeeCapCny,
-    Math.round(base * Math.pow(p.negotiateEscalation, count)));
+  var count = Math.max(0, Math.floor(_ovNum(store && store.debtNegotiationCount) || 0));
+  if (!debt) {
+    return { feeCny: 0, debtCny: 0, tierLabel: null, baseFeeCny: 0,
+      proportionalFeeCny: 0, subtotalCny: 0, brackets: [],
+      negotiationCount: count, escalationMultiplier: 1,
+      capCny: p.negotiateFeeCapCny, capped: false, basisText: '' };
+  }
+  var brackets = [], proportional = 0, prevUpTo = 0, tierLabel = null;
+  p.negotiateFeeBrackets.forEach(function (b, idx) {
+    var upTo = b.upToCny == null ? null : b.upToCny;
+    if (tierLabel == null && (upTo == null || debt <= upTo)) {
+      tierLabel = prevUpTo > 0
+        ? '欠账超过 ' + _ovMoney(prevUpTo) +
+          (upTo == null ? ' 这一档' : '、不超过 ' + _ovMoney(upTo) + ' 这一档')
+        : '欠账不超过 ' + _ovMoney(upTo) + ' 这一档';
+    }
+    var segTop = upTo == null ? debt : Math.min(debt, upTo);
+    var segAmount = Math.max(0, segTop - prevUpTo);
+    if (segAmount > 0) {
+      var segFee = Math.round(segAmount * b.rate);
+      proportional += segFee;
+      brackets.push({ fromCny: prevUpTo, toCny: upTo, amountCny: segAmount,
+        rate: b.rate, feeCny: segFee,
+        partLabel: idx === 0 ? '头' : (segTop === debt ? '余下' : '接着') });
+    }
+    if (upTo != null) prevUpTo = upTo;
+  });
+  if (brackets.length === 1) brackets[0].partLabel = '这笔';
+  var subtotal = p.negotiateBaseFeeCny + proportional;
+  var multiplier = Math.pow(p.negotiateEscalation, count);
+  var uncapped = Math.round(subtotal * multiplier);
+  var fee = Math.min(p.negotiateFeeCapCny, uncapped);
+  var basis = '欠账 ' + _ovMoney(debt) + '，落在' + tierLabel +
+    '：底数 ' + _ovMoney(p.negotiateBaseFeeCny) + '，' +
+    brackets.map(function (s) {
+      return s.partLabel + ' ' + _ovMoney(s.amountCny) + ' 按 ' +
+        Math.round(s.rate * 1000) / 10 + '% 算 ' + _ovMoney(s.feeCny);
+    }).join('，') + '，一共 ' + _ovMoney(subtotal);
+  if (count > 0) {
+    basis += '；前面已经谈过 ' + count + ' 回，本地人开价更硬，' +
+      '这回按约 ' + (Math.round(multiplier * 100) / 100) + ' 倍算，' +
+      '是 ' + _ovMoney(uncapped);
+  }
+  if (uncapped > p.negotiateFeeCapCny) {
+    basis += '；超过 ' + _ovMoney(p.negotiateFeeCapCny) +
+      ' 的部分不收，封顶按 ' + _ovMoney(p.negotiateFeeCapCny) + ' 收';
+  }
+  basis += '。';
+  return { feeCny: fee, debtCny: debt, tierLabel: tierLabel,
+    baseFeeCny: p.negotiateBaseFeeCny, proportionalFeeCny: proportional,
+    subtotalCny: subtotal, brackets: brackets,
+    negotiationCount: count,
+    escalationMultiplier: Math.round(multiplier * 10000) / 10000,
+    capCny: p.negotiateFeeCapCny, capped: uncapped > p.negotiateFeeCapCny,
+    basisText: basis };
+}
+function _ovDebtNegotiationFee(store) {
+  return _ovDebtNegotiationFeeInfo(store).feeCny;
+}
+/* 本地信誉档位的人话（界面明示用，只写店里眼下的样子）。 */
+function _ovReputationLabel(band) {
+  return ['本地信誉回到平常', '本地信誉有点紧', '本地信誉收得紧',
+    '本地信誉收得很紧'][Math.max(0, Math.min(3, band || 0))];
+}
+/* 信誉恢复眼下走到哪一档：还清/谈妥那天起，每 7 天缓一档。
+ * 只在欠账已清、或谈妥的展期还走着时才算数；还欠着账又没
+ * 展期的（恢复中又欠了新账、或展期到期还没还清），按眼下
+ * 欠账的账龄收紧，旧恢复不叠加。只读现算，不落键。 */
+function _ovDebtRecoveryView(store, day, debt, extensionActive) {
+  var rec = store && store.debtReputationRecovery;
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec) ||
+      _ovNum(rec.startDay) == null || _ovNum(rec.fromBand) == null ||
+      rec.fromBand < 1) return null;
+  var per = OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand;
+  var startDay = Math.floor(rec.startDay);
+  var fromBand = Math.min(3, Math.floor(rec.fromBand));
+  var reason = rec.reason === 'extension' ? 'extension' : 'cleared';
+  var elapsed = Math.max(0, day - startDay);
+  var currentBand = Math.max(0, fromBand - Math.floor(elapsed / per));
+  var fullRecoveryDay = startDay + fromBand * per;
+  var applicable = debt <= 0 || (extensionActive && reason === 'extension');
+  return { startDay: startDay, fromBand: fromBand, reason: reason,
+    currentBand: currentBand, daysPerBand: per,
+    fullRecoveryDay: fullRecoveryDay,
+    daysRemaining: Math.max(0, fullRecoveryDay - day),
+    applicable: applicable,
+    active: applicable && currentBand > 0 };
+}
+/* 缓完的恢复顺手清掉（日界与动手时调用，只读不删）。 */
+function _ovClearExpiredDebtRecovery(store, day) {
+  var rec = store && store.debtReputationRecovery;
+  if (!rec || _ovNum(rec.startDay) == null || _ovNum(rec.fromBand) == null) return;
+  var fullDay = Math.floor(rec.startDay) +
+    Math.min(3, Math.max(0, Math.floor(rec.fromBand))) *
+    OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand;
+  if (day >= fullDay) delete store.debtReputationRecovery;
 }
 function _ovDebtInfo(store, day) {
   var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
@@ -1379,8 +1516,20 @@ function _ovDebtInfo(store, day) {
   var extensionUntilDay = store && _ovNum(store.debtExtensionUntilDay) != null
     ? Math.floor(store.debtExtensionUntilDay) : null;
   var extensionActive = debt > 0 && extensionUntilDay != null && at <= extensionUntilDay;
-  var trafficFactor = (!debt || extensionActive)
-    ? 1 : OVERSEAS_DEBT_PARAMS.trafficFactors[band];
+  /* 信誉眼下收紧到哪一档：还欠着账又没展期，按账龄档；
+   * 还清了或展期走着，按恢复进度慢慢缓；其余回到平常。 */
+  var recovery = _ovDebtRecoveryView(store, at, debt, extensionActive);
+  var reputationBand = (debt > 0 && !extensionActive) ? band
+    : (recovery && recovery.active ? recovery.currentBand : 0);
+  var trafficFactor = OVERSEAS_DEBT_PARAMS.trafficFactors[reputationBand];
+  var recoveryText = '';
+  if (recovery && recovery.active) {
+    recoveryText = '眼下' + _ovReputationLabel(recovery.currentBand) +
+      '，来客约少 ' + Math.round((1 - trafficFactor) * 100) +
+      '%，当地采购差价还高着；每 ' + recovery.daysPerBand +
+      ' 天缓一档，还差 ' + recovery.daysRemaining + ' 天，到第 ' +
+      recovery.fullRecoveryDay + ' 天完全回到平常。';
+  }
   var penaltyPerDayCny = (debt > 0 && !extensionActive && agedCny > 0)
     ? Math.round(agedCny * OVERSEAS_DEBT_PARAMS.penaltyDailyRate) : 0;
   var bandLabels = ['还没满 30 天', '欠满 30 天', '欠满 60 天', '欠满 90 天'];
@@ -1388,8 +1537,12 @@ function _ovDebtInfo(store, day) {
   if (debt > 0) {
     if (extensionActive) {
       reminder = '已经跟本地供应商和房东谈妥展期，到第 ' + extensionUntilDay +
-        ' 天为止这段日子不添罚息，本地人先不催、来客也不受影响；' +
-        '展期一过还没还清，罚息和信誉收紧照旧接着算。';
+        ' 天为止这段日子不添罚息，本地人先不催。' +
+        (recovery && recovery.active
+          ? '信誉还没全缓过来：' + recoveryText
+          : '本地信誉已经回到平常，来客与采购差价不受影响。') +
+        '展期一过还没还清，罚息照旧接着添，本地人又会催紧、' +
+        '信誉按账龄重新收紧。';
     } else if (band === 0) {
       reminder = '最久一笔欠了 ' + ageDays + ' 天，还没满 30 天；' +
         '拖满 30 天起，欠满的那截逐日添罚息，本地信誉受损、来客也会变少，' +
@@ -1400,12 +1553,18 @@ function _ovDebtInfo(store, day) {
         Math.round((1 - trafficFactor) * 100) +
         '%，当地采购差价跟着抬高，欠满 30 天的那截 ' + _ovMoney(agedCny) +
         ' 逐日添罚息（眼下约每天 ' + _ovMoney(penaltyPerDayCny) +
-        '）。注资还清就恢复，谈妥展期能先冻结一段日子。';
+        '）。注资还清后信誉也不会马上全回来，要每 ' +
+        OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand +
+        ' 天缓一档慢慢恢复；谈妥展期能先停罚息，信誉同样慢慢缓。';
     }
     if (legacyCny > 0) {
       reminder += '其中 ' + _ovMoney(legacyCny) +
         ' 是旧账，没记下欠下的日子，账龄从记上这笔账那天起算。';
     }
+  } else if (recovery && recovery.active) {
+    reminder = '欠账已经还清了，但本地供应商和房东还盯着这家店，' +
+      '信誉要慢慢缓回来。' + recoveryText +
+      '这段日子再欠上新账，就按新欠账的账龄重新收紧，不跟这回叠着算。';
   }
   var pauseHint = '';
   if (debt > 0 && store && store.status === 'open') {
@@ -1415,10 +1574,23 @@ function _ovDebtInfo(store, day) {
     pauseHint = '这家店已经暂停营业止损：工资食材不花了，但铺面租金照付，' +
       '欠账的账龄也照样往前走，拖久了罚息与信誉收紧照旧。';
   }
+  var feeInfo = _ovDebtNegotiationFeeInfo(store);
   return { debtCny: debt, sinceDay: sinceDay, ageDays: ageDays,
     band: band, bandLabel: debt > 0 ? bandLabels[band] : '没有欠账',
     buckets: buckets, agedCny: agedCny, legacyCny: legacyCny,
     tranches: tranches,
+    reputationBand: reputationBand,
+    reputationLabel: _ovReputationLabel(reputationBand),
+    recoveryActive: !!(recovery && recovery.active),
+    recoveryFromBand: recovery ? recovery.fromBand : null,
+    recoveryBand: recovery && recovery.active ? recovery.currentBand : 0,
+    recoveryStartDay: recovery ? recovery.startDay : null,
+    recoveryReason: recovery ? recovery.reason : null,
+    recoveryDaysPerBand: OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand,
+    recoveryFullDay: recovery ? recovery.fullRecoveryDay : null,
+    recoveryDaysRemaining: recovery && recovery.active
+      ? recovery.daysRemaining : 0,
+    recoveryText: recoveryText,
     trafficFactor: trafficFactor,
     premiumUpliftRate: Math.round((1 - trafficFactor) *
       OVERSEAS_DEBT_PARAMS.premiumUpliftShare * 10000) / 10000,
@@ -1429,14 +1601,18 @@ function _ovDebtInfo(store, day) {
       Math.round(_ovNum(store && store.debtNegotiationFeesCny) || 0)),
     negotiationCount: Math.max(0,
       Math.floor(_ovNum(store && store.debtNegotiationCount) || 0)),
-    negotiationFeeCny: _ovDebtNegotiationFee(store),
+    negotiationFeeCny: feeInfo.feeCny,
+    negotiationFeeTierLabel: feeInfo.tierLabel,
+    negotiationFeeBasis: feeInfo.basisText,
+    negotiationFeeBreakdown: feeInfo,
     extensionDays: OVERSEAS_DEBT_PARAMS.extensionDays,
     extensionUntilDay: extensionUntilDay, extensionActive: extensionActive,
     reminder: reminder, pauseHint: pauseHint,
     records: store && Array.isArray(store.debtRecords) ? store.debtRecords.slice() : [] };
 }
-/* 单一出口：欠账拖久了本地信誉受损，来客还剩几成。没欠账、
- * 还没满 30 天、谈妥展期中、查无此店，恒为 1；最多少 15%。
+/* 单一出口：本地信誉收紧时来客还剩几成。欠账拖满 30 天起
+ * 按账龄档收紧；还清/谈妥展期后每 7 天缓一档，缓完才回到
+ * 1；没欠账也没在恢复、查无此店，恒为 1；最多少 15%。
  * 只读不落键。storeId 不填默认第一家未关的店。 */
 function overseasDebtTrafficFactor(storeId, day) {
   var o = _ovPeek();
@@ -1451,6 +1627,8 @@ function overseasStoreDebt(storeId, day) {
   if (!store) {
     return { available: false, storeId: storeId || null, label: null,
       debtCny: null, ageDays: null, band: null, trafficFactor: 1,
+      reputationBand: 0, reputationLabel: _ovReputationLabel(0),
+      recoveryActive: false, recoveryDaysRemaining: 0,
       reminder: '', notes: ['这家海外店的欠账暂无。'] };
   }
   var info = _ovDebtInfo(store, day);
@@ -1460,10 +1638,45 @@ function overseasStoreDebt(storeId, day) {
   info.status = store.status || null;
   return info;
 }
+/* 只读出口（v2.62）：这家店眼下本地信誉收紧到哪一档、恢复
+ * 还差多少天。不落键、不动现金；查无此店标暂无。 */
+function overseasStoreReputation(storeId, day) {
+  var info = overseasStoreDebt(storeId, day);
+  if (!info.available) {
+    return { available: false, storeId: storeId || null, label: null,
+      reputationBand: 0, reputationLabel: _ovReputationLabel(0),
+      trafficFactor: 1, premiumUpliftRate: 0, recoveryActive: false,
+      recoveryDaysRemaining: 0, recoveryFullDay: null,
+      text: '', notes: ['这家海外店的本地信誉暂无。'] };
+  }
+  return { available: true, storeId: info.storeId, label: info.label,
+    status: info.status, debtCny: info.debtCny,
+    reputationBand: info.reputationBand,
+    reputationLabel: info.reputationLabel,
+    trafficFactor: info.trafficFactor,
+    premiumUpliftRate: info.premiumUpliftRate,
+    recoveryActive: info.recoveryActive,
+    recoveryFromBand: info.recoveryFromBand,
+    recoveryBand: info.recoveryBand,
+    recoveryStartDay: info.recoveryStartDay,
+    recoveryReason: info.recoveryReason,
+    recoveryDaysPerBand: info.recoveryDaysPerBand,
+    recoveryFullDay: info.recoveryFullDay,
+    recoveryDaysRemaining: info.recoveryDaysRemaining,
+    extensionActive: info.extensionActive,
+    text: info.recoveryActive ? info.recoveryText
+      : (info.reputationBand > 0 ? info.reminder
+        : '本地信誉回到平常，来客与当地采购差价不受影响。') };
+}
 function _ovAddDebt(store, amount, day, kind) {
   amount = Math.round(+amount || 0);
   if (amount <= 0) return 0;
   var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
+  /* 恢复中又欠上新账：旧恢复作罢，往后按新欠账的账龄重新
+   * 收紧，不跟旧档叠着算（罚息添在已有欠账上不算新欠）。 */
+  if (!(Math.max(0, Math.round(_ovNum(store.debtCny) || 0)) > 0)) {
+    delete store.debtReputationRecovery;
+  }
   if (!Array.isArray(store.debtTranches)) store.debtTranches = [];
   var last = store.debtTranches[store.debtTranches.length - 1];
   if (last && last.day === at && (last.kind || 'debt') === (kind || 'debt') && !last.legacy) {
@@ -1476,11 +1689,15 @@ function _ovAddDebt(store, amount, day, kind) {
   store.debtSinceDay = store.debtTranches[0].day;
   return amount;
 }
-/* 还账先还最久的那笔；还清后账龄与展期一并清掉，信誉恢复。 */
-function _ovRepayDebt(store, amount) {
+/* 还账先还最久的那笔；还清后账龄与展期一并清掉，信誉按
+ * 还清那天的档位每 7 天缓一档（展期里已经在缓的照原日子
+ * 接着缓，不重新计时；还没满 30 天就还清的不用等）。 */
+function _ovRepayDebt(store, amount, day) {
   var debt = Math.max(0, Math.round(_ovNum(store.debtCny) || 0));
   var paid = Math.max(0, Math.min(debt, Math.round(+amount || 0)));
   if (paid <= 0) return 0;
+  var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
+  var infoBefore = _ovDebtInfo(store, at);
   if (!Array.isArray(store.debtTranches) ||
       store.debtTranches.reduce(function (a, e) {
         return a + (Math.round(+e.amountCny) || 0);
@@ -1500,6 +1717,22 @@ function _ovRepayDebt(store, amount) {
     store.debtTranches = [];
     store.debtExtensionUntilDay = null;
     store.debtRemindedBand = 0;
+    if (infoBefore.extensionActive) {
+      /* 展期走着时还清：信誉自谈妥那天起已经在慢慢缓（或
+       * 已经缓完、或谈妥时本就没收紧），照原日子接着缓，
+       * 只把缘由记成已经还清，免得展期没了恢复跟着断掉，
+       * 也免得缓完了又按账龄重新计时。 */
+      if (infoBefore.recoveryActive && store.debtReputationRecovery) {
+        store.debtReputationRecovery.reason = 'cleared';
+      } else {
+        delete store.debtReputationRecovery;
+      }
+    } else if (infoBefore.band > 0) {
+      store.debtReputationRecovery = { startDay: at,
+        fromBand: infoBefore.band, reason: 'cleared' };
+    } else {
+      delete store.debtReputationRecovery;
+    }
   }
   store.debtSinceDay = store.debtTranches.length ? store.debtTranches[0].day : null;
   return paid;
@@ -1560,7 +1793,7 @@ function overseasInjectDebtCapital(storeId, amount) {
   _ovHeal(o);
   var day = _ovDay();
   var infoBefore = _ovDebtInfo(store, day);
-  _ovRepayDebt(store, amt);
+  _ovRepayDebt(store, amt, day);
   store.transferInCny = Math.max(0, Math.round(_ovNum(store.transferInCny) || 0)) + amt;
   if (!Array.isArray(store.transfers)) store.transfers = [];
   store.transfers.push({ id: 'ov-debt-inject-' + day + '-' + store.transfers.length,
@@ -1575,24 +1808,39 @@ function overseasInjectDebtCapital(storeId, amount) {
     store.debtRecords.splice(0, store.debtRecords.length - OVERSEAS_DEBT_PARAMS.recordCap);
   }
   var cleared = store.debtCny <= 0;
+  var infoAfter = _ovDebtInfo(store, day);
   _ovLog(o, day, '母公司注资 ' + _ovMoney(amt) + ' 补' + label + '的欠账，' +
     '现金真从公司账上扣了，记母公司往来，不算这家店的营收。' +
     (cleared
-      ? '欠账全清了，本地供应商和房东那边信誉恢复，来客与采购差价回到平常。'
+      ? (infoAfter.recoveryActive
+        ? '欠账全清了，但本地供应商和房东还盯着，信誉不会马上全回来：' +
+          infoAfter.recoveryText
+        : '欠账全清了，本地信誉回到平常，来客与采购差价不受影响。')
       : '还欠 ' + _ovMoney(store.debtCny) + '，最久一笔欠了 ' +
-        _ovDebtInfo(store, day).ageDays + ' 天，账龄照旧往前走。'), amt);
+        infoAfter.ageDays + ' 天，账龄照旧往前走。'), amt);
   _ovBump();
   return { ok: true, storeId: store.id, label: label, amountCny: amt,
     debtBeforeCny: debt, debtCny: store.debtCny, cleared: cleared,
     ageDaysBefore: infoBefore.ageDays,
-    trafficFactor: _ovDebtInfo(store, day).trafficFactor,
+    trafficFactor: infoAfter.trafficFactor,
+    reputationBand: infoAfter.reputationBand,
+    reputationLabel: infoAfter.reputationLabel,
+    recoveryActive: infoAfter.recoveryActive,
+    recoveryDaysRemaining: infoAfter.recoveryDaysRemaining,
+    recoveryFullDay: infoAfter.recoveryFullDay,
     text: '已注资 ' + _ovMoney(amt) + ' 补' + label + '的欠账，' +
-      (cleared ? '欠账全清了，本地信誉恢复。'
+      (cleared
+        ? (infoAfter.recoveryActive
+          ? '欠账全清了，本地信誉每 ' + infoAfter.recoveryDaysPerBand +
+            ' 天缓一档，还差 ' + infoAfter.recoveryDaysRemaining +
+            ' 天完全回到平常。'
+          : '欠账全清了，本地信誉回到平常。')
         : '还欠 ' + _ovMoney(store.debtCny) + '。') };
 }
-/* 跟本地供应商与房东谈判展期：真扣谈判费，往后 45 天不添
- * 罚息、本地信誉先不收紧；欠账本身一分不少，展期中不能
- * 重复谈，谈得越多谈判费越贵。现金不够整笔拒绝、零副作用。 */
+/* 跟本地供应商与房东谈判展期：真扣谈判费（按欠账分档算，
+ * 依据明示），往后 45 天不添罚息，本地信誉从谈妥那天的
+ * 档位每 7 天缓一档；欠账本身一分不少，展期中不能重复
+ * 谈，谈得越多谈判费越贵。现金不够整笔拒绝、零副作用。 */
 function overseasNegotiateDebtExtension(storeId) {
   var o = _ovPeek();
   if (!o) return { ok: false, reason: '眼下没有海外门店，没有欠账可谈。' };
@@ -1620,6 +1868,14 @@ function overseasNegotiateDebtExtension(storeId) {
   _ovHeal(o);
   var untilDay = day + OVERSEAS_DEBT_PARAMS.extensionDays;
   store.debtExtensionUntilDay = untilDay;
+  /* 谈妥那天信誉收紧到哪一档，就从哪一档开始每 7 天缓一档；
+   * 还没满 30 天就谈妥的信誉本来没收紧，不落恢复键。 */
+  if (info.band > 0) {
+    store.debtReputationRecovery = { startDay: day,
+      fromBand: info.band, reason: 'extension' };
+  } else {
+    delete store.debtReputationRecovery;
+  }
   store.debtNegotiationCount =
     Math.max(0, Math.floor(_ovNum(store.debtNegotiationCount) || 0)) + 1;
   store.debtNegotiationFeesCny =
@@ -1630,22 +1886,39 @@ function overseasNegotiateDebtExtension(storeId) {
   if (store.debtRecords.length > OVERSEAS_DEBT_PARAMS.recordCap) {
     store.debtRecords.splice(0, store.debtRecords.length - OVERSEAS_DEBT_PARAMS.recordCap);
   }
+  var infoAfter = _ovDebtInfo(store, day);
   _ovLog(o, day, '跟' + label + '的本地供应商和房东谈妥了展期，谈判费 ' +
-    _ovMoney(fee) + ' 已付：欠账 ' + _ovMoney(store.debtCny) +
+    _ovMoney(fee) + ' 已付（' + info.negotiationFeeBasis + '）欠账 ' +
+    _ovMoney(store.debtCny) +
     ' 一分不少，但到第 ' + untilDay + ' 天为止这 ' +
     OVERSEAS_DEBT_PARAMS.extensionDays +
-    ' 天不添罚息，本地人先不催、来客与采购差价回到平常。' +
-    '展期里把欠账还上最好，拖过展期罚息与信誉收紧照旧接着算，' +
-    '再谈一轮谈判费更贵。', fee);
+    ' 天不添罚息，本地人先不催。' +
+    (infoAfter.recoveryActive
+      ? '信誉不会马上全回来：' + infoAfter.recoveryText
+      : '本地信誉回到平常，来客与采购差价不受影响。') +
+    '展期里把欠账还上最好，拖过展期还没还清，罚息照旧接着添、' +
+    '信誉按账龄重新收紧，再谈一轮谈判费更贵。', fee);
   _ovBump();
   return { ok: true, storeId: store.id, label: label, feeCny: fee,
+    feeBasis: info.negotiationFeeBasis,
+    feeTierLabel: info.negotiationFeeTierLabel,
     debtCny: store.debtCny, extensionUntilDay: untilDay,
     extensionDays: OVERSEAS_DEBT_PARAMS.extensionDays,
     negotiationCount: store.debtNegotiationCount,
     nextNegotiationFeeCny: _ovDebtNegotiationFee(store),
-    trafficFactor: 1,
+    trafficFactor: infoAfter.trafficFactor,
+    reputationBand: infoAfter.reputationBand,
+    reputationLabel: infoAfter.reputationLabel,
+    recoveryActive: infoAfter.recoveryActive,
+    recoveryDaysRemaining: infoAfter.recoveryDaysRemaining,
+    recoveryFullDay: infoAfter.recoveryFullDay,
     text: '已跟本地供应商和房东谈妥展期到第 ' + untilDay + ' 天，谈判费 ' +
-      _ovMoney(fee) + ' 已付，这段日子不添罚息、本地人先不催。' };
+      _ovMoney(fee) + ' 已付，这段日子不添罚息、本地人先不催' +
+      (infoAfter.recoveryActive
+        ? '，本地信誉每 ' + infoAfter.recoveryDaysPerBand +
+          ' 天缓一档，还差 ' + infoAfter.recoveryDaysRemaining +
+          ' 天完全回到平常。'
+        : '。') };
 }
 
 /* ================= 首店开业与经营（v2.55） ================= */
@@ -1750,7 +2023,7 @@ function _ovApplyNetCny(store, netCny, why, day) {
     receivableAddedCny: 0, pocketUsedCny: 0, advanceRepaidCny: 0 };
   netCny = Math.round(+netCny || 0);
   if (netCny > 0) {
-    out.debtRepaidCny = _ovRepayDebt(store, Math.min(store.debtCny, netCny));
+    out.debtRepaidCny = _ovRepayDebt(store, Math.min(store.debtCny, netCny), day);
     var rest = netCny - out.debtRepaidCny;
     if (rest > 0) {
       var advancePart = Math.min(
@@ -2314,7 +2587,9 @@ function overseasResumeLocalSupply(storeId) {
  * 当地买。区域协同节省从成本里减，封顶在日界处算好传进来。
  * 暂停日只有租金（协同照样省租金的一小部分）。欠账拖满
  * 30 天起先添当日罚息，本地信誉受损再压来客、抬当地采购
- * 差价（单一出口封顶，见欠账催收段）；没欠账时一分不变。 */
+ * 差价（单一出口封顶，见欠账催收段）；还清/谈妥展期后
+ * 信誉每 7 天缓一档，来客与差价同步慢慢回到平常；没欠账
+ * 也没在恢复时一分不变。 */
 function _ovSettleStoreDay(o, day, s, regionSavingCny) {
   if (!s || (s.status !== 'open' && s.status !== 'paused')) return null;
   if (day <= s.openedDay || day <= s.lastSettledDay) return null;
@@ -2406,6 +2681,8 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
     debtRepaidCny: applied.debtRepaidCny, receivableAddedCny: applied.receivableAddedCny,
     pocketUsedCny: applied.pocketUsedCny, advanceRepaidCny: applied.advanceRepaidCny,
     debtAgeDays: debtInfo.ageDays, debtBand: debtInfo.band,
+    debtReputationBand: debtInfo.reputationBand,
+    debtRecoveryDaysRemaining: debtInfo.recoveryDaysRemaining,
     debtTrafficFactor: debtInfo.trafficFactor, debtPenaltyCny: debtPenaltyCny,
     workingCashCny: Math.max(0, Math.round(_ovNum(s.workingCashCny) || 0)),
     advanceOutstandingCny: Math.max(0, Math.round(_ovNum(s.advanceOutstandingCny) || 0)),
@@ -2432,6 +2709,13 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
       '（折人民币），账上现金只够付 ' + _ovMoney(-applied.cashDeltaCny) +
       '，还欠 ' + _ovMoney(applied.debtAddedCny) + ' 记在账上，一共欠 ' +
       _ovMoney(s.debtCny) + '，往后盈利先还这笔。', -applied.cashDeltaCny);
+  }
+  if (applied.debtRepaidCny > 0 && !(s.debtCny > 0)) {
+    var afterClear = _ovDebtInfo(s, day);
+    if (afterClear.recoveryActive) {
+      _ovLog(o, day, label + '这天盈利先把欠账还清了，本地信誉不会马上' +
+        '全回来：' + afterClear.recoveryText, 0);
+    }
   }
   return entry;
 }
@@ -2582,6 +2866,13 @@ function overseasV256Tick(day) {
       if (st.closedDay != null && d <= st.closedDay) return;
       var pen = _ovAccrueDebtPenalty(o, st, d);
       if (pen > 0) { debtPenaltyCny += pen; changed = true; }
+    });
+    /* 信誉已经缓完的店，把恢复记录清掉，不留旧键。 */
+    _ovStores(o).forEach(function (st) {
+      if (st.debtReputationRecovery) {
+        _ovClearExpiredDebtRecovery(st, d);
+        if (!st.debtReputationRecovery) changed = true;
+      }
     });
   }
 
@@ -3071,7 +3362,7 @@ function overseasRecordTransfer(storeId, direction, amountCny, opts) {
   }
   var day = _ovDay();
   if (dir === 'in') {
-    _ovRepayDebt(store, amount);
+    _ovRepayDebt(store, amount, day);
     store.transferInCny += amount;
   } else {
     store.receivableCny -= amount;
@@ -3082,9 +3373,12 @@ function overseasRecordTransfer(storeId, direction, amountCny, opts) {
     debtAfterCny: store.debtCny, receivableAfterCny: store.receivableCny,
     note: (opts && typeof opts.note === 'string') ? opts.note.slice(0, 120) : '' };
   store.transfers.push(rec);
+  var debtAfter = _ovDebtInfo(store, day);
   _ovLog(o, day, dir === 'in'
     ? '母公司往' + label + '拨了 ' + _ovMoney(amount) + ' 补欠账，店里还欠 ' +
-      _ovMoney(store.debtCny) + '。现金在集团账那边已经出去，这边只记店里的账，不重复扣。'
+      _ovMoney(store.debtCny) + '。现金在集团账那边已经出去，这边只记店里的账，不重复扣。' +
+      (debtAfter.recoveryActive && !(store.debtCny > 0)
+        ? '欠账还清了，本地信誉不会马上全回来：' + debtAfter.recoveryText : '')
     : label + '把盈利待收 ' + _ovMoney(amount) + ' 上划母公司，还剩待收 ' +
       _ovMoney(store.receivableCny) + '。现金在集团账那边已经进来，这边只记店里的账，不重复进。',
     0);
@@ -3093,9 +3387,17 @@ function overseasRecordTransfer(storeId, direction, amountCny, opts) {
     transferId: rec.id, direction: dir, amountCny: amount, day: day,
     debtCny: store.debtCny, receivableCny: store.receivableCny,
     transferInCny: store.transferInCny, transferOutCny: store.transferOutCny,
+    trafficFactor: debtAfter.trafficFactor,
+    reputationBand: debtAfter.reputationBand,
+    recoveryActive: debtAfter.recoveryActive,
+    recoveryDaysRemaining: debtAfter.recoveryDaysRemaining,
+    recoveryFullDay: debtAfter.recoveryFullDay,
     text: dir === 'in'
       ? '母公司下拨 ' + _ovMoney(amount) + ' 已记在' + label + '账上，欠账还剩 ' +
-        _ovMoney(store.debtCny) + '。'
+        _ovMoney(store.debtCny) + '。' +
+        (debtAfter.recoveryActive && !(store.debtCny > 0)
+          ? '本地信誉每 ' + debtAfter.recoveryDaysPerBand + ' 天缓一档，还差 ' +
+            debtAfter.recoveryDaysRemaining + ' 天完全回到平常。' : '')
       : label + '上划 ' + _ovMoney(amount) + ' 已记账，盈利待收还剩 ' +
         _ovMoney(store.receivableCny) + '。' };
 }
@@ -3674,12 +3976,27 @@ function overseasHTML() {
             _ovMoney(OVERSEAS_WORKING_PRESET) + '</button> 先清一截，最久的那笔先还。'
           : '') + '</p>';
       if (!di.extensionActive) {
+        h += '<p>这回谈判费按欠账多少算：' +
+          _ovEsc(di.negotiationFeeBasis) + '</p>';
         h += '<p><button onclick="GAME.mut.overseas.negotiateDebtExtension(\'' + so.id +
           '\')">跟本地供应商和房东谈展期（谈判费 ' + _ovMoney(di.negotiationFeeCny) +
           '）</button> 谈妥后 ' + di.extensionDays +
-          ' 天不添罚息、本地人先不催、来客回到平常；欠账一分不少，' +
-          '谈得越多谈判费越贵。</p>';
+          ' 天不添罚息、本地人先不催，本地信誉每 ' +
+          di.recoveryDaysPerBand +
+          ' 天缓一档慢慢回来；欠账一分不少，谈得越多谈判费越贵。</p>';
       }
+    } else if (so.debt && so.debt.recoveryActive) {
+      var rdi = so.debt;
+      h += '<p><b>本地信誉还在慢慢缓过来：</b>这家店欠账已经还清了，' +
+        '但本地供应商和房东还盯着。眼下' + _ovEsc(rdi.reputationLabel) +
+        '，来客约少 ' + Math.round((1 - rdi.trafficFactor) * 100) +
+        '%，当地采购差价还高约 ' +
+        (Math.round(rdi.premiumUpliftRate * 1000) / 10) +
+        ' 个百分点；每 ' + rdi.recoveryDaysPerBand +
+        ' 天缓一档，还差 ' + rdi.recoveryDaysRemaining +
+        ' 天，到第 ' + rdi.recoveryFullDay +
+        ' 天完全回到平常。这段日子再欠上新账，就按新欠账的账龄' +
+        '重新收紧，不跟这回叠着算。</p>';
     }
     if (so.receivableCny > 0) {
       h += '<p>还有 ' + _ovMoney(so.receivableCny) + ' 盈利没能进到公司现金，记在账上等着收。</p>';
@@ -4028,6 +4345,9 @@ try {
       if (!GAME.sel.overseasDebtTrafficFactor) {
         GAME.sel.overseasDebtTrafficFactor = overseasDebtTrafficFactor;
       }
+      if (!GAME.sel.overseasStoreReputation) {
+        GAME.sel.overseasStoreReputation = overseasStoreReputation;
+      }
     }
     if (GAME.mut) {
       if (!GAME.mut.overseas) GAME.mut.overseas = {};
@@ -4133,4 +4453,15 @@ try {
  *    debtPenaltyCny / debtNegotiationFeesCny。tick 返回新增
  *    debtPenaltyCny。状态仍只有 GAME.state.overseas 一键
  *    （店账内 debtTranches / debtRecords 等懒补齐），
- *    save.js 不用改，存档格式仍为 1。 */
+ *    save.js 不用改，存档格式仍为 1。
+ * 8) 信誉恢复与谈判费分档（v2.62）：还清/谈妥展期后信誉
+ *    每 7 天缓一档（店账内 debtReputationRecovery 懒落键，
+ *    没欠账没在恢复不落键，旧档缺键即没在恢复），单一出口
+ *    overseasDebtTrafficFactor 已含恢复进度，逐日结算来客
+ *    与采购差价同步；新增只读 overseasStoreReputation
+ *    (storeId, day?)（亦挂 GAME.sel.overseasStoreReputation），
+ *    overseasStoreDebt / overview 每家店 debt 带 reputationBand /
+ *    recoveryActive / recoveryDaysRemaining / recoveryFullDay 与
+ *    negotiationFeeTierLabel / negotiationFeeBasis /
+ *    negotiationFeeBreakdown。谈判费改低底数加分段比例封顶，
+ *    集成组无需新增接线，save.js 不用改。 */

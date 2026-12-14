@@ -2196,18 +2196,39 @@ function _fdr2NormSuccession(raw) {
         startDay: (typeof p.startDay === 'number') ? p.startDay : _fdrDay(),
         dueDay: (typeof p.dueDay === 'number') ? p.dueDay : _fdrDay(),
         endDay: (typeof p.endDay === 'number') ? p.endDay : null,
+        /* v2.62 多期代管：这是他第几期、这一摊的第几任、上一期/上一任是谁。
+         * 旧档没有这些字段，下面按留档顺序补齐，不串人、不串摊子。 */
+        termForCandidate: (typeof p.termForCandidate === 'number' && p.termForCandidate >= 1) ? Math.round(p.termForCandidate) : null,
+        termForTarget: (typeof p.termForTarget === 'number' && p.termForTarget >= 1) ? Math.round(p.termForTarget) : null,
+        prevCandidatePilotId: p.prevCandidatePilotId ? String(p.prevCandidatePilotId) : null,
+        prevTargetPilotId: p.prevTargetPilotId ? String(p.prevTargetPilotId) : null,
+        settledDay: (typeof p.settledDay === 'number') ? p.settledDay : null,
         status: p.status, feeYuan: Math.max(0, Math.round(+p.feeYuan || 0)),
         refundYuan: Math.max(0, Math.round(+p.refundYuan || 0)),
+        /* 导师与审计费派出去时一次付清，期满收尾没有尾款要另扣（既有口径） */
+        feeTailYuan: (typeof p.feeTailYuan === 'number') ? Math.max(0, Math.round(p.feeTailYuan)) : (p.status === '代管中' ? null : 0),
         before: normSnap(p.before), after: normSnap(p.after),
         report: (p.report && typeof p.report === 'object') ? {
           score: (typeof p.report.score === 'number') ? p.report.score : null,
           headlineDeltaYuan: (typeof p.report.headlineDeltaYuan === 'number') ? Math.round(p.report.headlineDeltaYuan) : null,
           abilityGain: (typeof p.report.abilityGain === 'number') ? p.report.abilityGain : 0,
           horizonGain: (typeof p.report.horizonGain === 'number') ? p.report.horizonGain : 0,
+          feeTailYuan: (typeof p.report.feeTailYuan === 'number') ? Math.max(0, Math.round(p.report.feeTailYuan)) : 0,
           note: String(p.report.note || ''),
         } : null,
       };
-    }).slice(-20);
+    }).slice(-100); // 多期成绩单要留档对照，留存期数放宽（存档仍挂同一子键）
+    var candTerms = {}, targetTerms = {}, lastByCand = {}, lastByTarget = {};
+    out.pilots.forEach(function (p) {
+      candTerms[p.candidateId] = (candTerms[p.candidateId] || 0) + 1;
+      targetTerms[p.targetId] = (targetTerms[p.targetId] || 0) + 1;
+      if (p.termForCandidate == null) p.termForCandidate = candTerms[p.candidateId];
+      if (p.termForTarget == null) p.termForTarget = targetTerms[p.targetId];
+      if (!p.prevCandidatePilotId && lastByCand[p.candidateId]) p.prevCandidatePilotId = lastByCand[p.candidateId];
+      if (!p.prevTargetPilotId && lastByTarget[p.targetId]) p.prevTargetPilotId = lastByTarget[p.targetId];
+      lastByCand[p.candidateId] = p.id;
+      lastByTarget[p.targetId] = p.id;
+    });
   }
   if (Array.isArray(raw.boardEvals)) {
     out.boardEvals = raw.boardEvals.filter(function (e) {
@@ -2421,8 +2442,16 @@ function _fdr2SuccessionView(v) {
       var active = _fdr2ActivePilot(succ, c.id, null);
       var latest = _fdr2LatestPilot(succ, c.id);
       var ev = _fdr2LatestEval(succ, c.id);
-      view.activePilot = active ? { pilotId: active.id, targetName: active.targetName, dueDay: active.dueDay } : null;
-      view.latestPilot = latest ? { pilotId: latest.id, targetName: latest.targetName, status: latest.status, report: latest.report } : null;
+      view.activePilot = active ? { pilotId: active.id, targetName: active.targetName, dueDay: active.dueDay, termForCandidate: active.termForCandidate } : null;
+      view.latestPilot = latest ? { pilotId: latest.id, targetName: latest.targetName, status: latest.status, termForCandidate: latest.termForCandidate, report: latest.report } : null;
+      /* v2.62 累计代管留档：派过几期、结了几期、成绩单合计与平均 */
+      var pilotSum = _fdr2PilotSummary(succ, c.id);
+      view.pilotTermCount = pilotSum.termCount;
+      view.pilotSettledCount = pilotSum.settledCount;
+      view.pilotTotalScore = pilotSum.totalScore;
+      view.pilotAvgScore = pilotSum.avgScore;
+      view.pilotBestScore = pilotSum.bestScore;
+      view.pilotHistory = pilotSum.history;
       view.latestEval = ev ? { day: ev.day, mode: ev.mode, score: ev.score, conclusion: ev.conclusion } : null;
       view.pilotEligible = _fdr2GradeRank(c.grade) >= _fdr2GradeRank('可担一面') && !active;
       return view;
@@ -2440,6 +2469,8 @@ function _fdr2SuccessionView(v) {
     familyMeetingFeeYuan: P.familyMeetingFeeYuan,
     pilotTargets: fdr2PilotTargetsView(),
     pilots: succ.pilots.slice(-8),
+    /* v2.62 每个摊子的历任代管留档，前后任成绩摆在一起对照（摊子停了也留着） */
+    pilotHistoryByTarget: _fdr2PilotHistoryByTarget(succ),
     board: _fdr2BoardState(),
     boardEvals: succ.boardEvals.slice(-8),
     familyMeetings: succ.familyMeetings.slice(-4),
@@ -2447,7 +2478,12 @@ function _fdr2SuccessionView(v) {
       ? succ.familyMeetings[succ.familyMeetings.length - 1].day + P.familyMeetingCooldownDays : null,
   };
 }
-function fdr2SuccessionOverview() { return _fdr2SuccessionView(_fdr2Peek()); }
+/* 查看传承/代管总览时，先把已到期还没出成绩单的代管结算掉（v2.62）：
+ * 没有到期的照旧只读构造、不落键；有到期的才落键结算，重复查看不重复算。 */
+function fdr2SuccessionOverview() {
+  fdr2LazySettleDuePilots();
+  return _fdr2SuccessionView(_fdr2Peek());
+}
 
 /* ---- ① 接班人培养计划动作 ---- */
 function fdr2StartSuccessionPlan() {
@@ -2495,6 +2531,7 @@ function fdr2EnrollSuccessor(candidateId) {
   return { ok: true, candidateId: entry.id, name: entry.name, kind: entry.kind, feeYuan: fee, note: entry.name + '进了培养名单，接下来安排轮岗' };
 }
 function fdr2StartRotation(candidateId, stageId) {
+  fdr2LazySettleDuePilots(); // 代管已到期就先出成绩单，别误拦轮岗
   var peek = _fdr2Peek();
   var cand = _fdr2FindCandidate(peek.legacy.succession, candidateId);
   if (!cand) return { ok: false, reason: '这个人不在培养名单里' };
@@ -2533,7 +2570,7 @@ function _fdr2TickSuccession(v, day, summary) {
   var pilotSettled = [];
   (succ.pilots || []).forEach(function (pilot) {
     if (pilot.status !== '代管中' || day < pilot.dueDay) return;
-    _fdr2SettlePilot(v, pilot, pilot.dueDay, false);
+    _fdr2SettlePilot(v, pilot, pilot.dueDay, false, day);
     pilotSettled.push({ pilotId: pilot.id, candidateId: pilot.candidateId, name: pilot.candidateName, targetName: pilot.targetName, score: pilot.report ? pilot.report.score : null });
   });
   if (pilotSettled.length) summary.successionPilots = pilotSettled;
@@ -2707,15 +2744,99 @@ function _fdr2PilotTargets() {
   });
   return out;
 }
+/* 一期代管的留档行：每期独立快照与成绩单，累计与对照都从这里派生 */
+function _fdr2PilotHistoryRow(p) {
+  return {
+    pilotId: p.id, candidateId: p.candidateId, candidateName: p.candidateName,
+    targetId: p.targetId, targetName: p.targetName,
+    termForCandidate: p.termForCandidate, termForTarget: p.termForTarget,
+    prevCandidatePilotId: p.prevCandidatePilotId || null,
+    prevTargetPilotId: p.prevTargetPilotId || null,
+    startDay: p.startDay, dueDay: p.dueDay, endDay: p.endDay, settledDay: p.settledDay,
+    status: p.status, feeYuan: p.feeYuan, refundYuan: p.refundYuan,
+    feeTailYuan: p.feeTailYuan,
+    before: p.before, after: p.after,
+    score: p.report ? p.report.score : null,
+    headlineDeltaYuan: p.report ? p.report.headlineDeltaYuan : null,
+    abilityGain: p.report ? p.report.abilityGain : 0,
+    horizonGain: p.report ? p.report.horizonGain : 0,
+    report: p.report,
+  };
+}
+function _fdr2PilotSummary(succ, candidateId) {
+  var history = (succ.pilots || []).filter(function (p) { return p.candidateId === candidateId; })
+    .map(_fdr2PilotHistoryRow);
+  var settled = history.filter(function (r) { return r.status !== '代管中' && r.score != null; });
+  var total = settled.reduce(function (n, r) { return n + r.score; }, 0);
+  return {
+    termCount: history.length,
+    settledCount: settled.length,
+    totalScore: total,
+    avgScore: settled.length ? Math.round(total / settled.length * 10) / 10 : null,
+    bestScore: settled.length ? Math.max.apply(null, settled.map(function (r) { return r.score; })) : null,
+    history: history,
+  };
+}
+function _fdr2PilotHistoryByTarget(succ) {
+  var byTarget = {}, order = [];
+  (succ.pilots || []).forEach(function (p) {
+    if (!byTarget[p.targetId]) {
+      byTarget[p.targetId] = { targetId: p.targetId, targetName: p.targetName, terms: [] };
+      order.push(p.targetId);
+    }
+    byTarget[p.targetId].targetName = p.targetName;
+    byTarget[p.targetId].terms.push(_fdr2PilotHistoryRow(p));
+  });
+  return order.map(function (id) { return byTarget[id]; });
+}
 function fdr2PilotTargetsView() {
+  fdr2LazySettleDuePilots(); // 到期的先出成绩单，这一摊才看得出眼下归谁担
   var peek = _fdr2Peek();
   return _fdr2PilotTargets().map(function (t) {
     var busy = null;
+    var history = [];
     peek.legacy.succession.pilots.forEach(function (p) {
-      if (p.status === '代管中' && p.targetId === t.id) busy = p;
+      if (p.targetId !== t.id) return;
+      history.push(_fdr2PilotHistoryRow(p));
+      if (p.status === '代管中') busy = p;
     });
-    return { id: t.id, kind: t.kind, kindName: t.kindName, name: t.name, snapshot: t.snapshot, busyBy: busy ? busy.candidateName : null };
+    var settled = history.filter(function (r) { return r.status !== '代管中'; });
+    return {
+      id: t.id, kind: t.kind, kindName: t.kindName, name: t.name, snapshot: t.snapshot,
+      busyBy: busy ? busy.candidateName : null,
+      termCount: history.length, history: history,
+      lastPilot: settled.length ? settled[settled.length - 1] : null,
+    };
   });
+}
+/* v2.62 懒结算：已到期、还没出成绩单的代管，在查看总览（或再派下一期）时
+ * 就地结算——成绩单、本事与见识涨幅都按期满口径；导师与审计费派出去时
+ * 已一次付清，收尾没有尾款、绝不重复扣钱，更不动公司现金。没有到期的
+ * 直接返回、不落键（默认开局与平常查看零变化）；状态翻过去后重复调用
+ * 找不到待结算的，自然幂等。 */
+function fdr2LazySettleDuePilots() {
+  var today = _fdrDay();
+  var peek = _fdr2Peek();
+  var due = (peek.legacy.succession.pilots || []).some(function (p) {
+    return p.status === '代管中' && today >= p.dueDay;
+  });
+  if (!due) return [];
+  var v = _fdr2Ensure();
+  var settled = [];
+  (v.legacy.succession.pilots || []).forEach(function (pilot) {
+    if (pilot.status !== '代管中' || today < pilot.dueDay) return;
+    _fdr2SettlePilot(v, pilot, pilot.dueDay, false, today);
+    settled.push({
+      pilotId: pilot.id, candidateId: pilot.candidateId, name: pilot.candidateName,
+      targetId: pilot.targetId, targetName: pilot.targetName,
+      termForCandidate: pilot.termForCandidate, termForTarget: pilot.termForTarget,
+      score: pilot.report ? pilot.report.score : null,
+      abilityGain: pilot.report ? pilot.report.abilityGain : 0,
+      horizonGain: pilot.report ? pilot.report.horizonGain : 0,
+      feeTailYuan: 0,
+    });
+  });
+  return settled;
 }
 function _fdr2ActivePilot(succ, candidateId, targetId) {
   var found = null;
@@ -2739,6 +2860,7 @@ function _fdr2LatestEval(succ, candidateId) {
   return found;
 }
 function fdr2StartSuccessionPilot(candidateId, targetId) {
+  fdr2LazySettleDuePilots(); // 上一期到期了先出成绩单，再派下一期不被误拦
   var peek = _fdr2Peek();
   var succ = peek.legacy.succession;
   var cand = _fdr2FindCandidate(succ, candidateId);
@@ -2767,28 +2889,76 @@ function fdr2StartSuccessionPilot(candidateId, targetId) {
   if (short) return short;
   var today = _fdrDay();
   var dueDay = today + FDR2_PARAMS.succession.pilotDays;
+  /* v2.62 多期：这是他第几期、这一摊的第几任，上一期与上一任的成绩单
+   * 都留着对照；每一期单独记派出去那天的经营数，单独出成绩单。 */
+  var prevCandidatePilot = null, prevTargetPilot = null, candTerms = 0, targetTerms = 0;
+  succ.pilots.forEach(function (p) {
+    if (p.candidateId === candidateId) { candTerms++; prevCandidatePilot = p; }
+    if (p.targetId === targetId) { targetTerms++; prevTargetPilot = p; }
+  });
+  var termForCandidate = candTerms + 1, termForTarget = targetTerms + 1;
   var v = _fdr2Ensure();
   if (!_fdrBankAddC(-_fdrC(fee))) return { ok: false, reason: '个人账户这笔钱划不出去' };
   var pilot = {
-    id: 'pilot-' + today + '-' + (v.legacy.succession.pilots.length + 1) + '-' + (_fdrHash('pilot:' + candidateId + ':' + targetId + ':' + today) % 10000),
+    id: 'pilot-' + today + '-' + (v.legacy.succession.pilots.length + 1) + '-' + (_fdrHash('pilot:' + candidateId + ':' + targetId + ':' + today + ':' + termForCandidate + ':' + termForTarget) % 10000),
     candidateId: candidateId, candidateName: cand.name,
     targetId: target.id, targetKind: target.kind, targetName: target.name,
-    startDay: today, dueDay: dueDay, endDay: null, status: '代管中',
-    feeYuan: fee, refundYuan: 0, before: target.snapshot, after: null, report: null,
+    startDay: today, dueDay: dueDay, endDay: null, settledDay: null, status: '代管中',
+    termForCandidate: termForCandidate, termForTarget: termForTarget,
+    prevCandidatePilotId: prevCandidatePilot ? prevCandidatePilot.id : null,
+    prevTargetPilotId: prevTargetPilot ? prevTargetPilot.id : null,
+    feeYuan: fee, refundYuan: 0, feeTailYuan: null, before: target.snapshot, after: null, report: null,
   };
   v.legacy.succession.pilots.push(pilot);
-  _fdrLedger(v.st, today, 'succession', -_fdrC(fee), cand.name + '（考核定级「' + cand.grade + '」）派去代管' + target.name + '了，为期 ' + FDR2_PARAMS.succession.pilotDays + ' 天。导师陪跑与审计费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出，公司账上不动——练接班人是家里的事，不占公司的钱。派出去那天' + target.snapshot.headlineLabel + '是 ' + (target.snapshot.headlineYuan == null ? '暂无记录' : _fdrMoneyTxt(target.snapshot.headlineYuan)) + '，到期拿成绩单对照。');
+  _fdrLedger(v.st, today, 'succession', -_fdrC(fee), cand.name + '（考核定级「' + cand.grade + '」）派去代管' + target.name + '了' +
+    (termForCandidate > 1 ? '，这是他代管的第 ' + termForCandidate + ' 期' : '') +
+    (prevTargetPilot && prevTargetPilot.candidateId !== candidateId ? '，上一任是' + prevTargetPilot.candidateName + '（成绩单 ' + (prevTargetPilot.report ? prevTargetPilot.report.score : '暂无') + ' 分）' : '') +
+    '，为期 ' + FDR2_PARAMS.succession.pilotDays + ' 天。导师陪跑与审计费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出，公司账上不动——练接班人是家里的事，不占公司的钱。派出去那天' + target.snapshot.headlineLabel + '是 ' + (target.snapshot.headlineYuan == null ? '暂无记录' : _fdrMoneyTxt(target.snapshot.headlineYuan)) + '，到期拿成绩单对照。');
   _fdrEmit();
-  return { ok: true, pilotId: pilot.id, candidateId: candidateId, name: cand.name, targetId: target.id, targetName: target.name, dueDay: dueDay, feeYuan: fee, before: target.snapshot, note: cand.name + '去代管' + target.name + '了，' + FDR2_PARAMS.succession.pilotDays + ' 天后出成绩单' };
+  return {
+    ok: true, pilotId: pilot.id, candidateId: candidateId, name: cand.name,
+    targetId: target.id, targetName: target.name, dueDay: dueDay, feeYuan: fee,
+    termForCandidate: termForCandidate, termForTarget: termForTarget,
+    prevCandidatePilot: prevCandidatePilot ? _fdr2PilotHistoryRow(prevCandidatePilot) : null,
+    prevTargetPilot: prevTargetPilot ? _fdr2PilotHistoryRow(prevTargetPilot) : null,
+    before: target.snapshot,
+    note: cand.name + '去代管' + target.name + '了' + (termForCandidate > 1 ? '（第 ' + termForCandidate + ' 期）' : '') + '，' + FDR2_PARAMS.succession.pilotDays + ' 天后出成绩单',
+  };
+}
+/* v2.62 续期：上一期出完成绩单后，再派同一摊子接着担，或换一个真在
+ * 运作的摊子轮换着练。摊子没了/眼下没有真摊子，照旧明说拒绝、不编；
+ * 每一期的导师与审计费照旧只从个人账户出。 */
+function fdr2RenewSuccessionPilot(pilotId, targetId) {
+  fdr2LazySettleDuePilots();
+  var peek = _fdr2Peek();
+  var prev = null;
+  peek.legacy.succession.pilots.forEach(function (p) { if (p.id === pilotId) prev = p; });
+  if (!prev) return { ok: false, reason: '没有这一期代管，续期无从谈起' };
+  if (prev.status === '代管中') {
+    return { ok: false, reason: prev.candidateName + '这一期代管还没到期，等成绩单出来再续下一期' };
+  }
+  var nextTargetId = targetId || prev.targetId;
+  var r = fdr2StartSuccessionPilot(prev.candidateId, nextTargetId);
+  if (!r.ok) return r;
+  r.renewedFromPilotId = prev.id;
+  r.previousScore = prev.report ? prev.report.score : null;
+  r.rotated = nextTargetId !== prev.targetId;
+  r.note = prev.candidateName + (r.rotated ? '换到' + r.targetName + '接着代管' : '再派' + r.targetName + '接着代管') +
+    '，这是第 ' + r.termForCandidate + ' 期，' + FDR2_PARAMS.succession.pilotDays + ' 天后出这一期的成绩单' +
+    (r.previousScore != null ? '（上一期成绩单 ' + r.previousScore + ' 分，留着对照）' : '');
+  return r;
 }
 /* 代管收尾：读对象眼下的真实数与派出去那天对照，成绩单留档，人真长本事。
  * 对象中途停了/账读不到了，after 明示暂无，不拿旧数冒充。 */
-function _fdr2SettlePilot(v, pilot, endDay, stopped) {
+function _fdr2SettlePilot(v, pilot, endDay, stopped, settledDay) {
+  if (pilot.status !== '代管中') return pilot; // 已出过成绩单，绝不重复结算、重复涨本事
   var target = null;
   _fdr2PilotTargets().forEach(function (t) { if (t.id === pilot.targetId) target = t; });
   pilot.after = target ? target.snapshot : null;
   pilot.endDay = endDay;
+  pilot.settledDay = (typeof settledDay === 'number') ? settledDay : endDay;
   pilot.status = stopped ? '已叫停' : '已期满';
+  pilot.feeTailYuan = 0; // 导师与审计费派出去时一次付清，收尾没有尾款另扣
   var served = Math.max(0, Math.min(FDR2_PARAMS.succession.pilotDays, endDay - pilot.startDay));
   var ratio = served / FDR2_PARAMS.succession.pilotDays;
   var cand = _fdr2FindCandidate(v.legacy.succession, pilot.candidateId);
@@ -2821,8 +2991,12 @@ function _fdr2SettlePilot(v, pilot, endDay, stopped) {
     : headlineTxt + '从 ' + _fdrMoneyTxt(pilot.before.headlineYuan) + ' 变成 ' + _fdrMoneyTxt(pilot.after.headlineYuan) + '（' + (delta >= 0 ? '多了 ' : '少了 ') + _fdrMoneyTxt(Math.abs(delta)) + '）';
   pilot.report = {
     score: score, headlineDeltaYuan: delta, abilityGain: abilityGain, horizonGain: horizonGain,
-    note: pilot.candidateName + '代管' + pilot.targetName + (stopped ? '提前叫停' : '期满') + '，实际担了 ' + served + ' 天。' + compareTxt + '。成绩单 ' + score + ' 分' +
-      (score >= 80 ? '，这一摊交到手里让人放心。' : score >= 60 ? '，担得起事，还有要磨的地方。' : '，这一摊担得吃力，往后派活要掂量。'),
+    feeTailYuan: 0,
+    note: pilot.candidateName + '代管' + pilot.targetName + (stopped ? '提前叫停' : '期满') +
+      (pilot.termForCandidate > 1 ? '（第 ' + pilot.termForCandidate + ' 期）' : '') +
+      '，实际担了 ' + served + ' 天。' + compareTxt + '。成绩单 ' + score + ' 分' +
+      (score >= 80 ? '，这一摊交到手里让人放心。' : score >= 60 ? '，担得起事，还有要磨的地方。' : '，这一摊担得吃力，往后派活要掂量。') +
+      (!stopped && pilot.feeYuan > 0 ? '导师与审计费派出去时已一次付清，这一期收尾不再另扣。' : ''),
   };
   _fdrLedger(v.st, endDay, 'succession', 0, pilot.report.note + '本事' + (abilityGain ? '涨了 ' + abilityGain + ' 分' : '没怎么涨') + (horizonGain ? '，见识涨了 ' + horizonGain + ' 分' : '') + '。');
   return pilot;
@@ -2866,6 +3040,7 @@ function _fdr2BoardState() {
  * 家里长辈加顾问看人，分量不如董事会，结论最高到「接班梯队」，
  * 「可接班」这一档要等董事会立起来再评。结论直接改接班定级，留档。 */
 function fdr2BoardEvalSuccessor(candidateId) {
+  fdr2LazySettleDuePilots(); // 代管到期先出成绩单，评估才有这一期的实事可看
   var peek = _fdr2Peek();
   var succ = peek.legacy.succession;
   var cand = _fdr2FindCandidate(succ, candidateId);
@@ -3204,6 +3379,7 @@ function fdr2Rebalance() {
 /* ---- 挂载用卡片（财富传承页签追加；按钮 data-fdr-act 由界面层绑定） ---- */
 function _fdr2SuccEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function fdr2SuccessionHTML() {
+  fdr2LazySettleDuePilots(); // 打开传承页先把到期代管的成绩单结算出来
   var o = fdr2SuccessionOverview();
   var h = '<div class="miniCard glass"><h4>接班人培养</h4>';
   if (!o.planStarted) {
@@ -3242,12 +3418,14 @@ function fdr2SuccessionHTML() {
   /* v2.61 代管试点：真派去担一摊生意，成绩单对照派出去那天 */
   var pilotReady = o.candidates.filter(function (c) { return c.pilotEligible; });
   h += '<div class="miniCard glass"><h4>代管试点</h4><div class="cpNote">' +
-    '考核到「可担一面」以上的人，可以真派去代管一个区域总部、子公司或海外店，担满 ' + o.pilotDays + ' 天出成绩单。导师陪跑与审计费 ' + _fdrMoneyTxt(o.pilotFeeYuan) + ' 从个人账户出；提前叫停按担过的天数结算，没走完的退回。</div>';
+    '考核到「可担一面」以上的人，可以真派去代管一个区域总部、子公司或海外店，担满 ' + o.pilotDays + ' 天出成绩单。一期期满后可以再派同一摊子接着担，也可以换一摊子接着练；换个人代管同一摊子，前后任的成绩单都留着对照。每期的导师陪跑与审计费 ' + _fdrMoneyTxt(o.pilotFeeYuan) + ' 从个人账户出；提前叫停按担过的天数结算，没走完的退回。</div>';
   if (!o.pilotTargets.length) {
     h += '<div class="cpNote">眼下没有真能派去代管的摊子：还没有设立区域总部、没有登记子公司、也没有开业的海外店。先把这些生意办起来，再派人去练。</div>';
   } else {
     h += o.pilotTargets.map(function (t) {
-      return '<div class="kvR"><span>' + _fdr2SuccEsc(t.name) + (t.busyBy ? ' · 正由' + _fdr2SuccEsc(t.busyBy) + '代管' : '') + '</span><b>' +
+      return '<div class="kvR"><span>' + _fdr2SuccEsc(t.name) + (t.busyBy ? ' · 正由' + _fdr2SuccEsc(t.busyBy) + '代管' : '') +
+        (t.termCount ? ' · 已有 ' + t.termCount + ' 任代管过' : '') +
+        (t.lastPilot && t.lastPilot.score != null ? '，上一任' + _fdr2SuccEsc(t.lastPilot.candidateName) + '成绩单 ' + t.lastPilot.score + ' 分' : '') + '</span><b>' +
         _fdr2SuccEsc(t.snapshot.headlineLabel) + ' ' + (t.snapshot.headlineYuan == null ? '暂无' : _fdrMoneyTxt(t.snapshot.headlineYuan)) + '</b></div>';
     }).join('');
     if (pilotReady.length) {
@@ -3260,11 +3438,31 @@ function fdr2SuccessionHTML() {
       h += '<div class="cpNote">培养名单里还没人考核到「可担一面」，先轮岗考核，够格了再派出去。</div>';
     }
   }
+  h += o.candidates.filter(function (c) { return c.pilotTermCount > 0; }).map(function (c) {
+    return '<div class="cpNote">' + _fdr2SuccEsc(c.name) + '已代管 ' + c.pilotTermCount + ' 期' +
+      (c.pilotSettledCount ? '，出过 ' + c.pilotSettledCount + ' 张成绩单，合计 ' + c.pilotTotalScore + ' 分，平均 ' + c.pilotAvgScore + ' 分' : '，这一期还没到期') + '。</div>';
+  }).join('');
+  if (!o.pilots.length && o.pilotTargets.length) {
+    h += '<div class="cpNote">还没有人真正代管过一摊生意，派出去的第一期期满后，成绩单会留在这里。</div>';
+  }
   h += o.pilots.slice().reverse().map(function (p) {
-    return '<div class="kvR"><span>' + _fdr2SuccEsc(p.candidateName) + '代管' + _fdr2SuccEsc(p.targetName) + ' · ' + _fdr2SuccEsc(p.status) +
+    var targetNow = null;
+    o.pilotTargets.forEach(function (t) { if (t.id === p.targetId) targetNow = t; });
+    var canRenew = p.status !== '代管中' && targetNow && !targetNow.busyBy &&
+      pilotReady.some(function (c) { return c.id === p.candidateId; });
+    return '<div class="kvR"><span>' + _fdr2SuccEsc(p.candidateName) + '代管' + _fdr2SuccEsc(p.targetName) +
+      ' · 第 ' + p.termForCandidate + ' 期 · ' + _fdr2SuccEsc(p.status) +
       (p.report ? ' · 成绩单 ' + p.report.score + ' 分' : '') + '</span>' +
-      (p.status === '代管中' ? '<button class="actBtn" data-fdr-act="succ-pilot-stop" data-fdr-id="' + _fdr2SuccEsc(p.id) + '">提前叫停</button>' : '') + '</div>' +
+      (p.status === '代管中'
+        ? '<button class="actBtn" data-fdr-act="succ-pilot-stop" data-fdr-id="' + _fdr2SuccEsc(p.id) + '">提前叫停</button>'
+        : (canRenew ? '<button class="actBtn" data-fdr-act="succ-pilot-renew" data-fdr-id="' + _fdr2SuccEsc(p.id) + '">再派一期到同一摊子</button>' : '')) + '</div>' +
       (p.report ? '<div class="cpNote">' + _fdr2SuccEsc(p.report.note) + '</div>' : '');
+  }).join('');
+  h += o.pilotHistoryByTarget.filter(function (g) { return g.terms.length > 1; }).map(function (g) {
+    return '<div class="cpNote">' + _fdr2SuccEsc(g.targetName) + '前后任对照：' + g.terms.map(function (r) {
+      return '第 ' + r.termForTarget + ' 任' + _fdr2SuccEsc(r.candidateName) +
+        (r.score != null ? '成绩单 ' + r.score + ' 分' : '还在代管中');
+    }).join('；') + '。</div>';
   }).join('') + '</div>';
   /* v2.61 董事会评估：没立董事会明示改走家族评估 */
   h += '<div class="miniCard glass"><h4>请人评估接班人</h4><div class="cpNote">' +
@@ -3353,6 +3551,7 @@ function fdr2Install() {
       if (!m.rebalance) m.rebalance = function () { return fdr2Rebalance(); };
       if (!m.startSuccessionPilot) m.startSuccessionPilot = function (candidateId, targetId) { return fdr2StartSuccessionPilot(candidateId, targetId); };
       if (!m.stopSuccessionPilot) m.stopSuccessionPilot = function (pilotId) { return fdr2StopSuccessionPilot(pilotId); };
+      if (!m.renewSuccessionPilot) m.renewSuccessionPilot = function (pilotId, targetId) { return fdr2RenewSuccessionPilot(pilotId, targetId); };
       if (!m.boardEvalSuccessor) m.boardEvalSuccessor = function (candidateId) { return fdr2BoardEvalSuccessor(candidateId); };
       if (!m.holdFamilyMeeting) m.holdFamilyMeeting = function () { return fdr2HoldFamilyMeeting(); };
     }

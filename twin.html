@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.61）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.62）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -10325,15 +10325,26 @@ try {
  *     亲手母公司注资补欠（真扣公司现金、记母公司往来，欠账
  *     全清或先清一截，不与逐日净额双计），也可花谈判费跟
  *     本地供应商与房东谈展期（45 天内不添罚息、本地信誉
- *     先不收紧，谈判费越谈越贵、展期中不能重复谈）；暂停
+ *     慢慢缓回来，谈判费越谈越贵、展期中不能重复谈）；暂停
  *     营业止损照旧可用，欠账时联动提示租金与账龄照走。
  *     欠满 30 天的那截逐日添罚息（每日万分之五，只算欠满
  *     30 天的部分），本地信誉受损：来客按账龄档位变少
  *     （最多少 15%，单一出口 overseasDebtTrafficFactor
- *     封顶）、当地采购差价跟着抬高，还清或谈妥展期即恢复。
+ *     封顶）、当地采购差价跟着抬高。
  *     现金不够整笔拒绝、零副作用；没欠账零变化。旧档欠账
  *     没记欠下日子的，从第一次读到这笔账那天起算账龄并
  *     明示，不回头编日子。
+ * 13) 海外信誉恢复（v2.62）：欠账还清或谈妥展期后，本地
+ *     信誉不马上全回来，按还清/谈妥那天的档位每 7 天缓
+ *     一档，来客与当地采购差价同步慢慢回到平常，店卡上
+ *     明示眼下信誉档位与还差多少天完全恢复；还没满 30 天
+ *     就还清的，信誉本来没收紧，不用等。恢复这段日子里
+ *     再欠上新账，旧的恢复就作罢，按新欠账的账龄重新
+ *     收紧，不跟旧档叠着算。谈判费改按欠账多少分档算：
+ *     低底数加分段比例，小额欠账谈判费明显降下来，大额
+ *     相应抬高，封顶明示，谈得越多越贵照旧；店卡上明示
+ *     本档谈判费与怎么算出来的。现金不够整笔拒绝、零
+ *     副作用照旧；没欠账、没在恢复的店不落新键。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -10431,16 +10442,25 @@ var OVERSEAS_LOCAL_SUPPLY_KINDS = [
 var OVERSEAS_WORKING_CAP_MONTHS = 3;   // 每家店欠着的预拨最多几个月租金工资
 var OVERSEAS_WORKING_PRESET = 50000;   // 界面一键预拨/收回的金额
 var OVERSEAS_WORKING_RECORD_CAP = 30;  // 每家店留多少笔预拨往来记录
-/* ---- 海外欠账催收（v2.61，数值集中于此可调） ---- */
+/* ---- 海外欠账催收（v2.61）与信誉恢复（v2.62，数值集中于此可调） ---- */
 var OVERSEAS_DEBT_PARAMS = {
   bandDays: [30, 60, 90],              // 账龄三档门槛（天）
   trafficFactors: [1, 0.95, 0.90, 0.85], // 各档来客比例（未满30/30/60/90天），封顶少 15%
   penaltyDailyRate: 0.0005,            // 罚息：欠满 30 天的那截每日万分之五
-  extensionDays: 45,                   // 谈妥展期后冻结罚息与信誉收紧的日子
-  negotiateBaseFeeCny: 8000,           // 谈判费底数
-  negotiateRate: 0.01,                 // 谈判费另按欠账的这个比例
-  negotiateRateCapCny: 22000,          // 按比例那截封顶
-  negotiateFeeCapCny: 60000,           // 谈判费总封顶
+  extensionDays: 45,                   // 谈妥展期后冻结罚息的日子
+  recoveryDaysPerBand: 7,              // 还清/谈妥展期后，信誉每这么多天缓一档
+  negotiateBaseFeeCny: 1000,           // 谈判费低底数（v2.62 起不再一刀切 ¥8,000）
+  /* 谈判费分段比例：欠账从低到高逐段按比例算（像分段计价，
+   * 跨档不跳价）；小额段比例虽高、金额小，谈判费明显降下来，
+   * 大额段比例抬高，欠得越多谈判费越贵。upToCny 为该段上限。 */
+  negotiateFeeBrackets: [
+    { upToCny: 20000, rate: 0.05 },
+    { upToCny: 50000, rate: 0.03 },
+    { upToCny: 150000, rate: 0.02 },
+    { upToCny: 500000, rate: 0.025 },
+    { upToCny: null, rate: 0.035 }
+  ],
+  negotiateFeeCapCny: 75000,           // 谈判费总封顶
   negotiateEscalation: 1.5,            // 每多谈一次，谈判费乘这个倍数
   premiumUpliftShare: 0.5,             // 信誉受损时当地采购差价抬高：来客少几成、差价抬其一半
   recordCap: 30                        // 每家店留多少笔催收记录
@@ -10919,6 +10939,26 @@ function _ovHeal(o) {
         ['injection', 'extension'].indexOf(e.kind) >= 0 &&
         _ovNum(e.amountCny) != null && e.amountCny >= 0;
     }).slice(-OVERSEAS_DEBT_PARAMS.recordCap);
+    /* 信誉恢复（v2.62）：只在还清/谈妥展期且信誉真收紧过时
+     * 才落这个键，没欠账、没在恢复的店不补键、不编恢复；
+     * 旧档没有这个键就是没在恢复。残缺的整笔丢掉，不拿
+     * 猜的档位顶替；已经缓完的由日界/动手时顺手清掉，
+     * 这里不按眼下日子删，免得补算前几天的账时把那几天
+     * 还在恢复的样子抹掉。 */
+    if (st2.debtReputationRecovery != null) {
+      var _rec = st2.debtReputationRecovery;
+      if (!_rec || typeof _rec !== 'object' || Array.isArray(_rec) ||
+          _ovNum(_rec.startDay) == null ||
+          _ovNum(_rec.fromBand) == null || _rec.fromBand < 1) {
+        delete st2.debtReputationRecovery;
+      } else {
+        st2.debtReputationRecovery = {
+          startDay: Math.floor(_rec.startDay),
+          fromBand: Math.min(3, Math.floor(_rec.fromBand)),
+          reason: _rec.reason === 'extension' ? 'extension' : 'cleared'
+        };
+      }
+    }
     ['workingCashCny', 'advanceOutstandingCny', 'advanceGivenCny',
      'advanceRecalledCny', 'advanceAutoRepaidCny'].forEach(function (k) {
       if (_ovNum(st2[k]) == null || st2[k] < 0) st2[k] = 0;
@@ -11543,13 +11583,17 @@ function overseasResumeSupply(marketId) {
     text: '线路恢复了，一个月维护费 ' + _ovMoney(s.monthlyFee) + '：' + feePay.text };
 }
 
-/* ================= 海外欠账催收（v2.61） =================
+/* ================= 海外欠账催收（v2.61）与信誉恢复（v2.62） =================
  * 欠账逐笔记日子、还账先还最久的；账龄 30 / 60 / 90 天三档。
  * 欠满 30 天的那截逐日添罚息，本地信誉受损走单一出口
  * overseasDebtTrafficFactor（来客比例封顶少 15%，当地采购
- * 差价按同一出口抬高），还清或谈妥展期即恢复。注资补欠记
- * 母公司往来（与集团账下拨同一本账，不双计）；谈判费与罚息
- * 累计记在店账上，累计贡献里扣，贡献对平不破。 */
+ * 差价按同一出口抬高）。还清或谈妥展期后信誉不马上全回来：
+ * 按那天的档位每 7 天缓一档（debtReputationRecovery 记开始
+ * 日子与起始档，只在真收紧过时落键）；恢复中再欠新账，旧
+ * 恢复作罢、按新账龄重新收紧不叠加。谈判费按欠账分档算
+ * （低底数加分段比例、封顶、越谈越贵），依据明示。注资补
+ * 欠记母公司往来（与集团账下拨同一本账，不双计）；谈判费
+ * 与罚息累计记在店账上，累计贡献里扣，贡献对平不破。 */
 function _ovDebtBand(ageDays) {
   if (ageDays == null || ageDays < OVERSEAS_DEBT_PARAMS.bandDays[0]) return 0;
   if (ageDays < OVERSEAS_DEBT_PARAMS.bandDays[1]) return 1;
@@ -11581,15 +11625,108 @@ function _ovDebtTranchesView(store, day) {
   }
   return list;
 }
-function _ovDebtNegotiationFee(store) {
+/* 谈判费分档（v2.62）：低底数 + 欠账逐段按比例，封顶；
+ * 谈过几回再乘倍数。返回本档、逐段明细与一句人话依据，
+ * 界面照着明示，老板看得清这笔钱怎么算出来的。 */
+function _ovDebtNegotiationFeeInfo(store) {
   var debt = Math.max(0, Math.round(_ovNum(store && store.debtCny) || 0));
-  if (!debt) return 0;
   var p = OVERSEAS_DEBT_PARAMS;
-  var count = Math.max(0, Math.floor(_ovNum(store.debtNegotiationCount) || 0));
-  var base = p.negotiateBaseFeeCny +
-    Math.min(p.negotiateRateCapCny, Math.round(debt * p.negotiateRate));
-  return Math.min(p.negotiateFeeCapCny,
-    Math.round(base * Math.pow(p.negotiateEscalation, count)));
+  var count = Math.max(0, Math.floor(_ovNum(store && store.debtNegotiationCount) || 0));
+  if (!debt) {
+    return { feeCny: 0, debtCny: 0, tierLabel: null, baseFeeCny: 0,
+      proportionalFeeCny: 0, subtotalCny: 0, brackets: [],
+      negotiationCount: count, escalationMultiplier: 1,
+      capCny: p.negotiateFeeCapCny, capped: false, basisText: '' };
+  }
+  var brackets = [], proportional = 0, prevUpTo = 0, tierLabel = null;
+  p.negotiateFeeBrackets.forEach(function (b, idx) {
+    var upTo = b.upToCny == null ? null : b.upToCny;
+    if (tierLabel == null && (upTo == null || debt <= upTo)) {
+      tierLabel = prevUpTo > 0
+        ? '欠账超过 ' + _ovMoney(prevUpTo) +
+          (upTo == null ? ' 这一档' : '、不超过 ' + _ovMoney(upTo) + ' 这一档')
+        : '欠账不超过 ' + _ovMoney(upTo) + ' 这一档';
+    }
+    var segTop = upTo == null ? debt : Math.min(debt, upTo);
+    var segAmount = Math.max(0, segTop - prevUpTo);
+    if (segAmount > 0) {
+      var segFee = Math.round(segAmount * b.rate);
+      proportional += segFee;
+      brackets.push({ fromCny: prevUpTo, toCny: upTo, amountCny: segAmount,
+        rate: b.rate, feeCny: segFee,
+        partLabel: idx === 0 ? '头' : (segTop === debt ? '余下' : '接着') });
+    }
+    if (upTo != null) prevUpTo = upTo;
+  });
+  if (brackets.length === 1) brackets[0].partLabel = '这笔';
+  var subtotal = p.negotiateBaseFeeCny + proportional;
+  var multiplier = Math.pow(p.negotiateEscalation, count);
+  var uncapped = Math.round(subtotal * multiplier);
+  var fee = Math.min(p.negotiateFeeCapCny, uncapped);
+  var basis = '欠账 ' + _ovMoney(debt) + '，落在' + tierLabel +
+    '：底数 ' + _ovMoney(p.negotiateBaseFeeCny) + '，' +
+    brackets.map(function (s) {
+      return s.partLabel + ' ' + _ovMoney(s.amountCny) + ' 按 ' +
+        Math.round(s.rate * 1000) / 10 + '% 算 ' + _ovMoney(s.feeCny);
+    }).join('，') + '，一共 ' + _ovMoney(subtotal);
+  if (count > 0) {
+    basis += '；前面已经谈过 ' + count + ' 回，本地人开价更硬，' +
+      '这回按约 ' + (Math.round(multiplier * 100) / 100) + ' 倍算，' +
+      '是 ' + _ovMoney(uncapped);
+  }
+  if (uncapped > p.negotiateFeeCapCny) {
+    basis += '；超过 ' + _ovMoney(p.negotiateFeeCapCny) +
+      ' 的部分不收，封顶按 ' + _ovMoney(p.negotiateFeeCapCny) + ' 收';
+  }
+  basis += '。';
+  return { feeCny: fee, debtCny: debt, tierLabel: tierLabel,
+    baseFeeCny: p.negotiateBaseFeeCny, proportionalFeeCny: proportional,
+    subtotalCny: subtotal, brackets: brackets,
+    negotiationCount: count,
+    escalationMultiplier: Math.round(multiplier * 10000) / 10000,
+    capCny: p.negotiateFeeCapCny, capped: uncapped > p.negotiateFeeCapCny,
+    basisText: basis };
+}
+function _ovDebtNegotiationFee(store) {
+  return _ovDebtNegotiationFeeInfo(store).feeCny;
+}
+/* 本地信誉档位的人话（界面明示用，只写店里眼下的样子）。 */
+function _ovReputationLabel(band) {
+  return ['本地信誉回到平常', '本地信誉有点紧', '本地信誉收得紧',
+    '本地信誉收得很紧'][Math.max(0, Math.min(3, band || 0))];
+}
+/* 信誉恢复眼下走到哪一档：还清/谈妥那天起，每 7 天缓一档。
+ * 只在欠账已清、或谈妥的展期还走着时才算数；还欠着账又没
+ * 展期的（恢复中又欠了新账、或展期到期还没还清），按眼下
+ * 欠账的账龄收紧，旧恢复不叠加。只读现算，不落键。 */
+function _ovDebtRecoveryView(store, day, debt, extensionActive) {
+  var rec = store && store.debtReputationRecovery;
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec) ||
+      _ovNum(rec.startDay) == null || _ovNum(rec.fromBand) == null ||
+      rec.fromBand < 1) return null;
+  var per = OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand;
+  var startDay = Math.floor(rec.startDay);
+  var fromBand = Math.min(3, Math.floor(rec.fromBand));
+  var reason = rec.reason === 'extension' ? 'extension' : 'cleared';
+  var elapsed = Math.max(0, day - startDay);
+  var currentBand = Math.max(0, fromBand - Math.floor(elapsed / per));
+  var fullRecoveryDay = startDay + fromBand * per;
+  var applicable = debt <= 0 || (extensionActive && reason === 'extension');
+  return { startDay: startDay, fromBand: fromBand, reason: reason,
+    currentBand: currentBand, daysPerBand: per,
+    fullRecoveryDay: fullRecoveryDay,
+    daysRemaining: Math.max(0, fullRecoveryDay - day),
+    applicable: applicable,
+    active: applicable && currentBand > 0 };
+}
+/* 缓完的恢复顺手清掉（日界与动手时调用，只读不删）。 */
+function _ovClearExpiredDebtRecovery(store, day) {
+  var rec = store && store.debtReputationRecovery;
+  if (!rec || _ovNum(rec.startDay) == null || _ovNum(rec.fromBand) == null) return;
+  var fullDay = Math.floor(rec.startDay) +
+    Math.min(3, Math.max(0, Math.floor(rec.fromBand))) *
+    OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand;
+  if (day >= fullDay) delete store.debtReputationRecovery;
 }
 function _ovDebtInfo(store, day) {
   var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
@@ -11612,8 +11749,20 @@ function _ovDebtInfo(store, day) {
   var extensionUntilDay = store && _ovNum(store.debtExtensionUntilDay) != null
     ? Math.floor(store.debtExtensionUntilDay) : null;
   var extensionActive = debt > 0 && extensionUntilDay != null && at <= extensionUntilDay;
-  var trafficFactor = (!debt || extensionActive)
-    ? 1 : OVERSEAS_DEBT_PARAMS.trafficFactors[band];
+  /* 信誉眼下收紧到哪一档：还欠着账又没展期，按账龄档；
+   * 还清了或展期走着，按恢复进度慢慢缓；其余回到平常。 */
+  var recovery = _ovDebtRecoveryView(store, at, debt, extensionActive);
+  var reputationBand = (debt > 0 && !extensionActive) ? band
+    : (recovery && recovery.active ? recovery.currentBand : 0);
+  var trafficFactor = OVERSEAS_DEBT_PARAMS.trafficFactors[reputationBand];
+  var recoveryText = '';
+  if (recovery && recovery.active) {
+    recoveryText = '眼下' + _ovReputationLabel(recovery.currentBand) +
+      '，来客约少 ' + Math.round((1 - trafficFactor) * 100) +
+      '%，当地采购差价还高着；每 ' + recovery.daysPerBand +
+      ' 天缓一档，还差 ' + recovery.daysRemaining + ' 天，到第 ' +
+      recovery.fullRecoveryDay + ' 天完全回到平常。';
+  }
   var penaltyPerDayCny = (debt > 0 && !extensionActive && agedCny > 0)
     ? Math.round(agedCny * OVERSEAS_DEBT_PARAMS.penaltyDailyRate) : 0;
   var bandLabels = ['还没满 30 天', '欠满 30 天', '欠满 60 天', '欠满 90 天'];
@@ -11621,8 +11770,12 @@ function _ovDebtInfo(store, day) {
   if (debt > 0) {
     if (extensionActive) {
       reminder = '已经跟本地供应商和房东谈妥展期，到第 ' + extensionUntilDay +
-        ' 天为止这段日子不添罚息，本地人先不催、来客也不受影响；' +
-        '展期一过还没还清，罚息和信誉收紧照旧接着算。';
+        ' 天为止这段日子不添罚息，本地人先不催。' +
+        (recovery && recovery.active
+          ? '信誉还没全缓过来：' + recoveryText
+          : '本地信誉已经回到平常，来客与采购差价不受影响。') +
+        '展期一过还没还清，罚息照旧接着添，本地人又会催紧、' +
+        '信誉按账龄重新收紧。';
     } else if (band === 0) {
       reminder = '最久一笔欠了 ' + ageDays + ' 天，还没满 30 天；' +
         '拖满 30 天起，欠满的那截逐日添罚息，本地信誉受损、来客也会变少，' +
@@ -11633,12 +11786,18 @@ function _ovDebtInfo(store, day) {
         Math.round((1 - trafficFactor) * 100) +
         '%，当地采购差价跟着抬高，欠满 30 天的那截 ' + _ovMoney(agedCny) +
         ' 逐日添罚息（眼下约每天 ' + _ovMoney(penaltyPerDayCny) +
-        '）。注资还清就恢复，谈妥展期能先冻结一段日子。';
+        '）。注资还清后信誉也不会马上全回来，要每 ' +
+        OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand +
+        ' 天缓一档慢慢恢复；谈妥展期能先停罚息，信誉同样慢慢缓。';
     }
     if (legacyCny > 0) {
       reminder += '其中 ' + _ovMoney(legacyCny) +
         ' 是旧账，没记下欠下的日子，账龄从记上这笔账那天起算。';
     }
+  } else if (recovery && recovery.active) {
+    reminder = '欠账已经还清了，但本地供应商和房东还盯着这家店，' +
+      '信誉要慢慢缓回来。' + recoveryText +
+      '这段日子再欠上新账，就按新欠账的账龄重新收紧，不跟这回叠着算。';
   }
   var pauseHint = '';
   if (debt > 0 && store && store.status === 'open') {
@@ -11648,10 +11807,23 @@ function _ovDebtInfo(store, day) {
     pauseHint = '这家店已经暂停营业止损：工资食材不花了，但铺面租金照付，' +
       '欠账的账龄也照样往前走，拖久了罚息与信誉收紧照旧。';
   }
+  var feeInfo = _ovDebtNegotiationFeeInfo(store);
   return { debtCny: debt, sinceDay: sinceDay, ageDays: ageDays,
     band: band, bandLabel: debt > 0 ? bandLabels[band] : '没有欠账',
     buckets: buckets, agedCny: agedCny, legacyCny: legacyCny,
     tranches: tranches,
+    reputationBand: reputationBand,
+    reputationLabel: _ovReputationLabel(reputationBand),
+    recoveryActive: !!(recovery && recovery.active),
+    recoveryFromBand: recovery ? recovery.fromBand : null,
+    recoveryBand: recovery && recovery.active ? recovery.currentBand : 0,
+    recoveryStartDay: recovery ? recovery.startDay : null,
+    recoveryReason: recovery ? recovery.reason : null,
+    recoveryDaysPerBand: OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand,
+    recoveryFullDay: recovery ? recovery.fullRecoveryDay : null,
+    recoveryDaysRemaining: recovery && recovery.active
+      ? recovery.daysRemaining : 0,
+    recoveryText: recoveryText,
     trafficFactor: trafficFactor,
     premiumUpliftRate: Math.round((1 - trafficFactor) *
       OVERSEAS_DEBT_PARAMS.premiumUpliftShare * 10000) / 10000,
@@ -11662,14 +11834,18 @@ function _ovDebtInfo(store, day) {
       Math.round(_ovNum(store && store.debtNegotiationFeesCny) || 0)),
     negotiationCount: Math.max(0,
       Math.floor(_ovNum(store && store.debtNegotiationCount) || 0)),
-    negotiationFeeCny: _ovDebtNegotiationFee(store),
+    negotiationFeeCny: feeInfo.feeCny,
+    negotiationFeeTierLabel: feeInfo.tierLabel,
+    negotiationFeeBasis: feeInfo.basisText,
+    negotiationFeeBreakdown: feeInfo,
     extensionDays: OVERSEAS_DEBT_PARAMS.extensionDays,
     extensionUntilDay: extensionUntilDay, extensionActive: extensionActive,
     reminder: reminder, pauseHint: pauseHint,
     records: store && Array.isArray(store.debtRecords) ? store.debtRecords.slice() : [] };
 }
-/* 单一出口：欠账拖久了本地信誉受损，来客还剩几成。没欠账、
- * 还没满 30 天、谈妥展期中、查无此店，恒为 1；最多少 15%。
+/* 单一出口：本地信誉收紧时来客还剩几成。欠账拖满 30 天起
+ * 按账龄档收紧；还清/谈妥展期后每 7 天缓一档，缓完才回到
+ * 1；没欠账也没在恢复、查无此店，恒为 1；最多少 15%。
  * 只读不落键。storeId 不填默认第一家未关的店。 */
 function overseasDebtTrafficFactor(storeId, day) {
   var o = _ovPeek();
@@ -11684,6 +11860,8 @@ function overseasStoreDebt(storeId, day) {
   if (!store) {
     return { available: false, storeId: storeId || null, label: null,
       debtCny: null, ageDays: null, band: null, trafficFactor: 1,
+      reputationBand: 0, reputationLabel: _ovReputationLabel(0),
+      recoveryActive: false, recoveryDaysRemaining: 0,
       reminder: '', notes: ['这家海外店的欠账暂无。'] };
   }
   var info = _ovDebtInfo(store, day);
@@ -11693,10 +11871,45 @@ function overseasStoreDebt(storeId, day) {
   info.status = store.status || null;
   return info;
 }
+/* 只读出口（v2.62）：这家店眼下本地信誉收紧到哪一档、恢复
+ * 还差多少天。不落键、不动现金；查无此店标暂无。 */
+function overseasStoreReputation(storeId, day) {
+  var info = overseasStoreDebt(storeId, day);
+  if (!info.available) {
+    return { available: false, storeId: storeId || null, label: null,
+      reputationBand: 0, reputationLabel: _ovReputationLabel(0),
+      trafficFactor: 1, premiumUpliftRate: 0, recoveryActive: false,
+      recoveryDaysRemaining: 0, recoveryFullDay: null,
+      text: '', notes: ['这家海外店的本地信誉暂无。'] };
+  }
+  return { available: true, storeId: info.storeId, label: info.label,
+    status: info.status, debtCny: info.debtCny,
+    reputationBand: info.reputationBand,
+    reputationLabel: info.reputationLabel,
+    trafficFactor: info.trafficFactor,
+    premiumUpliftRate: info.premiumUpliftRate,
+    recoveryActive: info.recoveryActive,
+    recoveryFromBand: info.recoveryFromBand,
+    recoveryBand: info.recoveryBand,
+    recoveryStartDay: info.recoveryStartDay,
+    recoveryReason: info.recoveryReason,
+    recoveryDaysPerBand: info.recoveryDaysPerBand,
+    recoveryFullDay: info.recoveryFullDay,
+    recoveryDaysRemaining: info.recoveryDaysRemaining,
+    extensionActive: info.extensionActive,
+    text: info.recoveryActive ? info.recoveryText
+      : (info.reputationBand > 0 ? info.reminder
+        : '本地信誉回到平常，来客与当地采购差价不受影响。') };
+}
 function _ovAddDebt(store, amount, day, kind) {
   amount = Math.round(+amount || 0);
   if (amount <= 0) return 0;
   var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
+  /* 恢复中又欠上新账：旧恢复作罢，往后按新欠账的账龄重新
+   * 收紧，不跟旧档叠着算（罚息添在已有欠账上不算新欠）。 */
+  if (!(Math.max(0, Math.round(_ovNum(store.debtCny) || 0)) > 0)) {
+    delete store.debtReputationRecovery;
+  }
   if (!Array.isArray(store.debtTranches)) store.debtTranches = [];
   var last = store.debtTranches[store.debtTranches.length - 1];
   if (last && last.day === at && (last.kind || 'debt') === (kind || 'debt') && !last.legacy) {
@@ -11709,11 +11922,15 @@ function _ovAddDebt(store, amount, day, kind) {
   store.debtSinceDay = store.debtTranches[0].day;
   return amount;
 }
-/* 还账先还最久的那笔；还清后账龄与展期一并清掉，信誉恢复。 */
-function _ovRepayDebt(store, amount) {
+/* 还账先还最久的那笔；还清后账龄与展期一并清掉，信誉按
+ * 还清那天的档位每 7 天缓一档（展期里已经在缓的照原日子
+ * 接着缓，不重新计时；还没满 30 天就还清的不用等）。 */
+function _ovRepayDebt(store, amount, day) {
   var debt = Math.max(0, Math.round(_ovNum(store.debtCny) || 0));
   var paid = Math.max(0, Math.min(debt, Math.round(+amount || 0)));
   if (paid <= 0) return 0;
+  var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
+  var infoBefore = _ovDebtInfo(store, at);
   if (!Array.isArray(store.debtTranches) ||
       store.debtTranches.reduce(function (a, e) {
         return a + (Math.round(+e.amountCny) || 0);
@@ -11733,6 +11950,22 @@ function _ovRepayDebt(store, amount) {
     store.debtTranches = [];
     store.debtExtensionUntilDay = null;
     store.debtRemindedBand = 0;
+    if (infoBefore.extensionActive) {
+      /* 展期走着时还清：信誉自谈妥那天起已经在慢慢缓（或
+       * 已经缓完、或谈妥时本就没收紧），照原日子接着缓，
+       * 只把缘由记成已经还清，免得展期没了恢复跟着断掉，
+       * 也免得缓完了又按账龄重新计时。 */
+      if (infoBefore.recoveryActive && store.debtReputationRecovery) {
+        store.debtReputationRecovery.reason = 'cleared';
+      } else {
+        delete store.debtReputationRecovery;
+      }
+    } else if (infoBefore.band > 0) {
+      store.debtReputationRecovery = { startDay: at,
+        fromBand: infoBefore.band, reason: 'cleared' };
+    } else {
+      delete store.debtReputationRecovery;
+    }
   }
   store.debtSinceDay = store.debtTranches.length ? store.debtTranches[0].day : null;
   return paid;
@@ -11793,7 +12026,7 @@ function overseasInjectDebtCapital(storeId, amount) {
   _ovHeal(o);
   var day = _ovDay();
   var infoBefore = _ovDebtInfo(store, day);
-  _ovRepayDebt(store, amt);
+  _ovRepayDebt(store, amt, day);
   store.transferInCny = Math.max(0, Math.round(_ovNum(store.transferInCny) || 0)) + amt;
   if (!Array.isArray(store.transfers)) store.transfers = [];
   store.transfers.push({ id: 'ov-debt-inject-' + day + '-' + store.transfers.length,
@@ -11808,24 +12041,39 @@ function overseasInjectDebtCapital(storeId, amount) {
     store.debtRecords.splice(0, store.debtRecords.length - OVERSEAS_DEBT_PARAMS.recordCap);
   }
   var cleared = store.debtCny <= 0;
+  var infoAfter = _ovDebtInfo(store, day);
   _ovLog(o, day, '母公司注资 ' + _ovMoney(amt) + ' 补' + label + '的欠账，' +
     '现金真从公司账上扣了，记母公司往来，不算这家店的营收。' +
     (cleared
-      ? '欠账全清了，本地供应商和房东那边信誉恢复，来客与采购差价回到平常。'
+      ? (infoAfter.recoveryActive
+        ? '欠账全清了，但本地供应商和房东还盯着，信誉不会马上全回来：' +
+          infoAfter.recoveryText
+        : '欠账全清了，本地信誉回到平常，来客与采购差价不受影响。')
       : '还欠 ' + _ovMoney(store.debtCny) + '，最久一笔欠了 ' +
-        _ovDebtInfo(store, day).ageDays + ' 天，账龄照旧往前走。'), amt);
+        infoAfter.ageDays + ' 天，账龄照旧往前走。'), amt);
   _ovBump();
   return { ok: true, storeId: store.id, label: label, amountCny: amt,
     debtBeforeCny: debt, debtCny: store.debtCny, cleared: cleared,
     ageDaysBefore: infoBefore.ageDays,
-    trafficFactor: _ovDebtInfo(store, day).trafficFactor,
+    trafficFactor: infoAfter.trafficFactor,
+    reputationBand: infoAfter.reputationBand,
+    reputationLabel: infoAfter.reputationLabel,
+    recoveryActive: infoAfter.recoveryActive,
+    recoveryDaysRemaining: infoAfter.recoveryDaysRemaining,
+    recoveryFullDay: infoAfter.recoveryFullDay,
     text: '已注资 ' + _ovMoney(amt) + ' 补' + label + '的欠账，' +
-      (cleared ? '欠账全清了，本地信誉恢复。'
+      (cleared
+        ? (infoAfter.recoveryActive
+          ? '欠账全清了，本地信誉每 ' + infoAfter.recoveryDaysPerBand +
+            ' 天缓一档，还差 ' + infoAfter.recoveryDaysRemaining +
+            ' 天完全回到平常。'
+          : '欠账全清了，本地信誉回到平常。')
         : '还欠 ' + _ovMoney(store.debtCny) + '。') };
 }
-/* 跟本地供应商与房东谈判展期：真扣谈判费，往后 45 天不添
- * 罚息、本地信誉先不收紧；欠账本身一分不少，展期中不能
- * 重复谈，谈得越多谈判费越贵。现金不够整笔拒绝、零副作用。 */
+/* 跟本地供应商与房东谈判展期：真扣谈判费（按欠账分档算，
+ * 依据明示），往后 45 天不添罚息，本地信誉从谈妥那天的
+ * 档位每 7 天缓一档；欠账本身一分不少，展期中不能重复
+ * 谈，谈得越多谈判费越贵。现金不够整笔拒绝、零副作用。 */
 function overseasNegotiateDebtExtension(storeId) {
   var o = _ovPeek();
   if (!o) return { ok: false, reason: '眼下没有海外门店，没有欠账可谈。' };
@@ -11853,6 +12101,14 @@ function overseasNegotiateDebtExtension(storeId) {
   _ovHeal(o);
   var untilDay = day + OVERSEAS_DEBT_PARAMS.extensionDays;
   store.debtExtensionUntilDay = untilDay;
+  /* 谈妥那天信誉收紧到哪一档，就从哪一档开始每 7 天缓一档；
+   * 还没满 30 天就谈妥的信誉本来没收紧，不落恢复键。 */
+  if (info.band > 0) {
+    store.debtReputationRecovery = { startDay: day,
+      fromBand: info.band, reason: 'extension' };
+  } else {
+    delete store.debtReputationRecovery;
+  }
   store.debtNegotiationCount =
     Math.max(0, Math.floor(_ovNum(store.debtNegotiationCount) || 0)) + 1;
   store.debtNegotiationFeesCny =
@@ -11863,22 +12119,39 @@ function overseasNegotiateDebtExtension(storeId) {
   if (store.debtRecords.length > OVERSEAS_DEBT_PARAMS.recordCap) {
     store.debtRecords.splice(0, store.debtRecords.length - OVERSEAS_DEBT_PARAMS.recordCap);
   }
+  var infoAfter = _ovDebtInfo(store, day);
   _ovLog(o, day, '跟' + label + '的本地供应商和房东谈妥了展期，谈判费 ' +
-    _ovMoney(fee) + ' 已付：欠账 ' + _ovMoney(store.debtCny) +
+    _ovMoney(fee) + ' 已付（' + info.negotiationFeeBasis + '）欠账 ' +
+    _ovMoney(store.debtCny) +
     ' 一分不少，但到第 ' + untilDay + ' 天为止这 ' +
     OVERSEAS_DEBT_PARAMS.extensionDays +
-    ' 天不添罚息，本地人先不催、来客与采购差价回到平常。' +
-    '展期里把欠账还上最好，拖过展期罚息与信誉收紧照旧接着算，' +
-    '再谈一轮谈判费更贵。', fee);
+    ' 天不添罚息，本地人先不催。' +
+    (infoAfter.recoveryActive
+      ? '信誉不会马上全回来：' + infoAfter.recoveryText
+      : '本地信誉回到平常，来客与采购差价不受影响。') +
+    '展期里把欠账还上最好，拖过展期还没还清，罚息照旧接着添、' +
+    '信誉按账龄重新收紧，再谈一轮谈判费更贵。', fee);
   _ovBump();
   return { ok: true, storeId: store.id, label: label, feeCny: fee,
+    feeBasis: info.negotiationFeeBasis,
+    feeTierLabel: info.negotiationFeeTierLabel,
     debtCny: store.debtCny, extensionUntilDay: untilDay,
     extensionDays: OVERSEAS_DEBT_PARAMS.extensionDays,
     negotiationCount: store.debtNegotiationCount,
     nextNegotiationFeeCny: _ovDebtNegotiationFee(store),
-    trafficFactor: 1,
+    trafficFactor: infoAfter.trafficFactor,
+    reputationBand: infoAfter.reputationBand,
+    reputationLabel: infoAfter.reputationLabel,
+    recoveryActive: infoAfter.recoveryActive,
+    recoveryDaysRemaining: infoAfter.recoveryDaysRemaining,
+    recoveryFullDay: infoAfter.recoveryFullDay,
     text: '已跟本地供应商和房东谈妥展期到第 ' + untilDay + ' 天，谈判费 ' +
-      _ovMoney(fee) + ' 已付，这段日子不添罚息、本地人先不催。' };
+      _ovMoney(fee) + ' 已付，这段日子不添罚息、本地人先不催' +
+      (infoAfter.recoveryActive
+        ? '，本地信誉每 ' + infoAfter.recoveryDaysPerBand +
+          ' 天缓一档，还差 ' + infoAfter.recoveryDaysRemaining +
+          ' 天完全回到平常。'
+        : '。') };
 }
 
 /* ================= 首店开业与经营（v2.55） ================= */
@@ -11983,7 +12256,7 @@ function _ovApplyNetCny(store, netCny, why, day) {
     receivableAddedCny: 0, pocketUsedCny: 0, advanceRepaidCny: 0 };
   netCny = Math.round(+netCny || 0);
   if (netCny > 0) {
-    out.debtRepaidCny = _ovRepayDebt(store, Math.min(store.debtCny, netCny));
+    out.debtRepaidCny = _ovRepayDebt(store, Math.min(store.debtCny, netCny), day);
     var rest = netCny - out.debtRepaidCny;
     if (rest > 0) {
       var advancePart = Math.min(
@@ -12547,7 +12820,9 @@ function overseasResumeLocalSupply(storeId) {
  * 当地买。区域协同节省从成本里减，封顶在日界处算好传进来。
  * 暂停日只有租金（协同照样省租金的一小部分）。欠账拖满
  * 30 天起先添当日罚息，本地信誉受损再压来客、抬当地采购
- * 差价（单一出口封顶，见欠账催收段）；没欠账时一分不变。 */
+ * 差价（单一出口封顶，见欠账催收段）；还清/谈妥展期后
+ * 信誉每 7 天缓一档，来客与差价同步慢慢回到平常；没欠账
+ * 也没在恢复时一分不变。 */
 function _ovSettleStoreDay(o, day, s, regionSavingCny) {
   if (!s || (s.status !== 'open' && s.status !== 'paused')) return null;
   if (day <= s.openedDay || day <= s.lastSettledDay) return null;
@@ -12639,6 +12914,8 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
     debtRepaidCny: applied.debtRepaidCny, receivableAddedCny: applied.receivableAddedCny,
     pocketUsedCny: applied.pocketUsedCny, advanceRepaidCny: applied.advanceRepaidCny,
     debtAgeDays: debtInfo.ageDays, debtBand: debtInfo.band,
+    debtReputationBand: debtInfo.reputationBand,
+    debtRecoveryDaysRemaining: debtInfo.recoveryDaysRemaining,
     debtTrafficFactor: debtInfo.trafficFactor, debtPenaltyCny: debtPenaltyCny,
     workingCashCny: Math.max(0, Math.round(_ovNum(s.workingCashCny) || 0)),
     advanceOutstandingCny: Math.max(0, Math.round(_ovNum(s.advanceOutstandingCny) || 0)),
@@ -12665,6 +12942,13 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
       '（折人民币），账上现金只够付 ' + _ovMoney(-applied.cashDeltaCny) +
       '，还欠 ' + _ovMoney(applied.debtAddedCny) + ' 记在账上，一共欠 ' +
       _ovMoney(s.debtCny) + '，往后盈利先还这笔。', -applied.cashDeltaCny);
+  }
+  if (applied.debtRepaidCny > 0 && !(s.debtCny > 0)) {
+    var afterClear = _ovDebtInfo(s, day);
+    if (afterClear.recoveryActive) {
+      _ovLog(o, day, label + '这天盈利先把欠账还清了，本地信誉不会马上' +
+        '全回来：' + afterClear.recoveryText, 0);
+    }
   }
   return entry;
 }
@@ -12815,6 +13099,13 @@ function overseasV256Tick(day) {
       if (st.closedDay != null && d <= st.closedDay) return;
       var pen = _ovAccrueDebtPenalty(o, st, d);
       if (pen > 0) { debtPenaltyCny += pen; changed = true; }
+    });
+    /* 信誉已经缓完的店，把恢复记录清掉，不留旧键。 */
+    _ovStores(o).forEach(function (st) {
+      if (st.debtReputationRecovery) {
+        _ovClearExpiredDebtRecovery(st, d);
+        if (!st.debtReputationRecovery) changed = true;
+      }
     });
   }
 
@@ -13304,7 +13595,7 @@ function overseasRecordTransfer(storeId, direction, amountCny, opts) {
   }
   var day = _ovDay();
   if (dir === 'in') {
-    _ovRepayDebt(store, amount);
+    _ovRepayDebt(store, amount, day);
     store.transferInCny += amount;
   } else {
     store.receivableCny -= amount;
@@ -13315,9 +13606,12 @@ function overseasRecordTransfer(storeId, direction, amountCny, opts) {
     debtAfterCny: store.debtCny, receivableAfterCny: store.receivableCny,
     note: (opts && typeof opts.note === 'string') ? opts.note.slice(0, 120) : '' };
   store.transfers.push(rec);
+  var debtAfter = _ovDebtInfo(store, day);
   _ovLog(o, day, dir === 'in'
     ? '母公司往' + label + '拨了 ' + _ovMoney(amount) + ' 补欠账，店里还欠 ' +
-      _ovMoney(store.debtCny) + '。现金在集团账那边已经出去，这边只记店里的账，不重复扣。'
+      _ovMoney(store.debtCny) + '。现金在集团账那边已经出去，这边只记店里的账，不重复扣。' +
+      (debtAfter.recoveryActive && !(store.debtCny > 0)
+        ? '欠账还清了，本地信誉不会马上全回来：' + debtAfter.recoveryText : '')
     : label + '把盈利待收 ' + _ovMoney(amount) + ' 上划母公司，还剩待收 ' +
       _ovMoney(store.receivableCny) + '。现金在集团账那边已经进来，这边只记店里的账，不重复进。',
     0);
@@ -13326,9 +13620,17 @@ function overseasRecordTransfer(storeId, direction, amountCny, opts) {
     transferId: rec.id, direction: dir, amountCny: amount, day: day,
     debtCny: store.debtCny, receivableCny: store.receivableCny,
     transferInCny: store.transferInCny, transferOutCny: store.transferOutCny,
+    trafficFactor: debtAfter.trafficFactor,
+    reputationBand: debtAfter.reputationBand,
+    recoveryActive: debtAfter.recoveryActive,
+    recoveryDaysRemaining: debtAfter.recoveryDaysRemaining,
+    recoveryFullDay: debtAfter.recoveryFullDay,
     text: dir === 'in'
       ? '母公司下拨 ' + _ovMoney(amount) + ' 已记在' + label + '账上，欠账还剩 ' +
-        _ovMoney(store.debtCny) + '。'
+        _ovMoney(store.debtCny) + '。' +
+        (debtAfter.recoveryActive && !(store.debtCny > 0)
+          ? '本地信誉每 ' + debtAfter.recoveryDaysPerBand + ' 天缓一档，还差 ' +
+            debtAfter.recoveryDaysRemaining + ' 天完全回到平常。' : '')
       : label + '上划 ' + _ovMoney(amount) + ' 已记账，盈利待收还剩 ' +
         _ovMoney(store.receivableCny) + '。' };
 }
@@ -13907,12 +14209,27 @@ function overseasHTML() {
             _ovMoney(OVERSEAS_WORKING_PRESET) + '</button> 先清一截，最久的那笔先还。'
           : '') + '</p>';
       if (!di.extensionActive) {
+        h += '<p>这回谈判费按欠账多少算：' +
+          _ovEsc(di.negotiationFeeBasis) + '</p>';
         h += '<p><button onclick="GAME.mut.overseas.negotiateDebtExtension(\'' + so.id +
           '\')">跟本地供应商和房东谈展期（谈判费 ' + _ovMoney(di.negotiationFeeCny) +
           '）</button> 谈妥后 ' + di.extensionDays +
-          ' 天不添罚息、本地人先不催、来客回到平常；欠账一分不少，' +
-          '谈得越多谈判费越贵。</p>';
+          ' 天不添罚息、本地人先不催，本地信誉每 ' +
+          di.recoveryDaysPerBand +
+          ' 天缓一档慢慢回来；欠账一分不少，谈得越多谈判费越贵。</p>';
       }
+    } else if (so.debt && so.debt.recoveryActive) {
+      var rdi = so.debt;
+      h += '<p><b>本地信誉还在慢慢缓过来：</b>这家店欠账已经还清了，' +
+        '但本地供应商和房东还盯着。眼下' + _ovEsc(rdi.reputationLabel) +
+        '，来客约少 ' + Math.round((1 - rdi.trafficFactor) * 100) +
+        '%，当地采购差价还高约 ' +
+        (Math.round(rdi.premiumUpliftRate * 1000) / 10) +
+        ' 个百分点；每 ' + rdi.recoveryDaysPerBand +
+        ' 天缓一档，还差 ' + rdi.recoveryDaysRemaining +
+        ' 天，到第 ' + rdi.recoveryFullDay +
+        ' 天完全回到平常。这段日子再欠上新账，就按新欠账的账龄' +
+        '重新收紧，不跟这回叠着算。</p>';
     }
     if (so.receivableCny > 0) {
       h += '<p>还有 ' + _ovMoney(so.receivableCny) + ' 盈利没能进到公司现金，记在账上等着收。</p>';
@@ -14261,6 +14578,9 @@ try {
       if (!GAME.sel.overseasDebtTrafficFactor) {
         GAME.sel.overseasDebtTrafficFactor = overseasDebtTrafficFactor;
       }
+      if (!GAME.sel.overseasStoreReputation) {
+        GAME.sel.overseasStoreReputation = overseasStoreReputation;
+      }
     }
     if (GAME.mut) {
       if (!GAME.mut.overseas) GAME.mut.overseas = {};
@@ -14366,7 +14686,18 @@ try {
  *    debtPenaltyCny / debtNegotiationFeesCny。tick 返回新增
  *    debtPenaltyCny。状态仍只有 GAME.state.overseas 一键
  *    （店账内 debtTranches / debtRecords 等懒补齐），
- *    save.js 不用改，存档格式仍为 1。 */
+ *    save.js 不用改，存档格式仍为 1。
+ * 8) 信誉恢复与谈判费分档（v2.62）：还清/谈妥展期后信誉
+ *    每 7 天缓一档（店账内 debtReputationRecovery 懒落键，
+ *    没欠账没在恢复不落键，旧档缺键即没在恢复），单一出口
+ *    overseasDebtTrafficFactor 已含恢复进度，逐日结算来客
+ *    与采购差价同步；新增只读 overseasStoreReputation
+ *    (storeId, day?)（亦挂 GAME.sel.overseasStoreReputation），
+ *    overseasStoreDebt / overview 每家店 debt 带 reputationBand /
+ *    recoveryActive / recoveryDaysRemaining / recoveryFullDay 与
+ *    negotiationFeeTierLabel / negotiationFeeBasis /
+ *    negotiationFeeBreakdown。谈判费改低底数加分段比例封顶，
+ *    集成组无需新增接线，save.js 不用改。 */
 /* ================= 资本运作深化（sandbox/capops.js）v2.55 =================
  * 老板亲手开的三件事，默认开局零变化，玩家第一次动手才落键
  * （GAME.state.capops），只读与渲染不落键、不动现金：
@@ -17112,6 +17443,19 @@ try {
  *     75% / 68% / 64%，都在 55%–85% 里大致均衡
  *     （riskmgmtExpectedPayout().aggregateTiers 复算）。
  *
+ * 12) 保险旧记录参算迁移（v2.62）：v2.61 前聚合店停业损失
+ *     一律按 ¥6,000 日营收折算的旧记录，不再与按真实/校准
+ *     日营收折算的记录同等参算。记录字段能还原真实停业
+ *     损失的（记着当时日营收、理赔单损失与天数对得上、或
+ *     折回日营收明显不是 ¥6,000）按真实数全额参算；还原
+ *     不了的在台账里记作早先按 ¥6,000 折算，往后每多一
+ *     起按真实数折算的记录，每起旧记录参算时减半，真实
+ *     记录满三起后旧记录退出参算。参算构成（几起、各自
+ *     占多少）在报价与界面明示。迁移只给记录添记号，绝不
+ *     改历史损失与已赔金额、不追溯已赔款；降权按眼下记录
+ *     现算、不落账，重复读档不重复迁移、不重复降权。旧档
+ *     没记号的记录按早先折算处理并明示。
+ *
  * 现金进出全走公司总账（GAME.mut.money.spend / earn），整笔办、
  * 办不动整笔拒绝、零副作用。日界推进走 riskmgmtV255Tick(day)，
  * 幂等（保单到期与续保提醒、演练完成、能力衰减）；没这个键时
@@ -17165,10 +17509,17 @@ var RISK_PARAMS = {
      * 一两家详细店的极端营收把估算带飞。聚合店以往出险满
      * claimMinIncidents 起时，按实际停业损失折回的日营收
      * 参 claimBlendWeight 一截。各档期望赔付率测算落在
-     * payoutRatioBand 里算大致均衡。 */
+     * payoutRatioBand 里算大致均衡。
+     * 旧记录迁移（v2.62）：v2.61 前按 ¥6,000 折算、又还原
+     * 不出真实停业损失的旧记录，每多一起按真实/校准日营收
+     * 折算的记录就减半参算（legacyClaimDecayPerTrueIncident），
+     * 真实记录满 legacyClaimRetireAfterTrueIncidents 起后旧
+     * 记录退出参算；真实记录本身恒全额。降权现算不落账。 */
     calibration: {
       anchorRatioMin: 0.5, anchorRatioMax: 2,
       claimMinIncidents: 3, claimBlendWeight: 0.3,
+      legacyClaimDecayPerTrueIncident: 0.5,
+      legacyClaimRetireAfterTrueIncidents: 3,
       payoutRatioBand: [0.55, 0.85]
     }
   },
@@ -17498,6 +17849,12 @@ function _riskHealClaim(c) {
   if (typeof c.city !== 'string') c.city = '';
   if (typeof c.incidentType !== 'string') c.incidentType = '';
   if (_riskNum(c.affectedDays) == null || c.affectedDays < 0) c.affectedDays = null;
+  /* 聚合店停业理赔的参算记号（v2.62）：只留认得出的记号，
+   * 没记号的旧单由迁移按字段判读后补记，不在这里乱添键。 */
+  if (['current', 'restored', 'legacy'].indexOf(c.claimBasis) < 0) delete c.claimBasis;
+  if (_riskNum(c.dailyRevenueYuan) != null && c.dailyRevenueYuan > 0) {
+    c.dailyRevenueYuan = Math.round(c.dailyRevenueYuan);
+  } else delete c.dailyRevenueYuan;
   return c;
 }
 function _riskHealIncident(x) {
@@ -17523,6 +17880,11 @@ function _riskHealIncident(x) {
   } else x.dailyRevenueYuan = Math.round(x.dailyRevenueYuan);
   x.dailyRevenueEstimated = !!x.dailyRevenueEstimated;
   x.aggregate = !!x.aggregate;
+  /* 参算记号只挂聚合店记录；详细店不参这份估算，记号清掉
+   * 免得串档。没记号的旧聚合记录由迁移补记（见下）。 */
+  if (!x.aggregate || ['current', 'restored', 'legacy'].indexOf(x.claimBasis) < 0) {
+    delete x.claimBasis;
+  }
   var tfCfg = RISK_PARAMS.incidents[x.type];
   if (_riskNum(x.trafficFactor) == null || x.trafficFactor < 0 || x.trafficFactor > 1) {
     x.trafficFactor = (tfCfg.trafficFactorMin + tfCfg.trafficFactorMax) / 2;
@@ -17594,6 +17956,9 @@ function _riskHeal(s) {
   if (_riskNum(s.lastDay) == null) s.lastDay = _riskDay();
   if (_riskNum(s.lastTickDay) == null) s.lastTickDay = _riskDay();
   if (_riskNum(s.seq) == null) s.seq = 0;
+  /* 旧记录参算迁移：只给聚合店记录补记号，幂等（有记号的
+   * 原样留着），不改损失与赔付。函数在下方定义（声明提升）。 */
+  _riskMigrateAggregateClaimBasis(s);
   return s;
 }
 function riskmgmtRestore() {
@@ -17752,13 +18117,24 @@ function _riskCleanEstimateBasis(b) {
   var numOrNull = function (v) {
     return (_riskNum(v) != null && v >= 0) ? Math.round(v) : null;
   };
+  var shareOrNull = function (v) {
+    return (_riskNum(v) != null && v >= 0 && v <= 1) ? v : null;
+  };
   return { count: Math.round(b.count),
     estimatedAvgDailyRevenueYuan: numOrNull(b.estimatedAvgDailyRevenueYuan),
     previousAvgDailyRevenueYuan: numOrNull(b.previousAvgDailyRevenueYuan),
     detailedStoreCount: numOrNull(b.detailedStoreCount),
     claimsIncidentCount: numOrNull(b.claimsIncidentCount),
     claimsPayoutYuan: numOrNull(b.claimsPayoutYuan),
-    text: typeof b.text === 'string' ? b.text.slice(0, 400) : '' };
+    /* 参算构成（v2.62）：投保时记下的新旧几起与各自占多少
+     * 原样留着，旧保单没有这几项读作暂无，保费不回改。 */
+    claimsCurrentCount: numOrNull(b.claimsCurrentCount),
+    claimsRestoredCount: numOrNull(b.claimsRestoredCount),
+    claimsLegacyCount: numOrNull(b.claimsLegacyCount),
+    claimsNewShare: shareOrNull(b.claimsNewShare),
+    claimsLegacyShare: shareOrNull(b.claimsLegacyShare),
+    claimsBlendWeight: shareOrNull(b.claimsBlendWeight),
+    text: typeof b.text === 'string' ? b.text.slice(0, 900) : '' };
 }
 function _riskAggregateScaleFactor(store) {
   var cfg = RISK_PARAMS.aggregatePremiumEstimate;
@@ -17810,48 +18186,347 @@ function _riskDetailedRevenueAnchors() {
     overallMeanDailyRevenueYuan: totalCount
       ? Math.round(totalSum / totalCount) : null };
 }
-/* 聚合店以往出险理赔实际记录：停业损失按受影响天数与固定
- * 开支比例折回日营收，理赔金额照台账加。记录不够三起只
- * 明示、不拿来改估算，免得一两起事故带偏整份报价。 */
-function _riskAggregateClaimAnchor() {
-  var peek = _riskPeek();
-  var incidents = peek && Array.isArray(peek.incidents) ? peek.incidents : [];
-  var claims = peek && Array.isArray(peek.claims) ? peek.claims : [];
-  var aggIncidents = incidents.filter(function (x) {
-    return x && x.aggregate && RISK_PARAMS.incidents[x.type];
-  });
-  var implied = [];
-  var claimIds = {};
-  aggIncidents.forEach(function (x) {
-    (Array.isArray(x.claimEventIds) ? x.claimEventIds : []).forEach(function (id) {
-      claimIds[id] = true;
-    });
-    var cfg = RISK_PARAMS.incidents[x.type];
-    if (_riskNum(x.interruptionLossYuan) != null && x.interruptionLossYuan > 0 &&
-        _riskNum(x.affectedDays) != null && x.affectedDays > 0 &&
-        cfg.interruptionRevenueRate > 0) {
-      implied.push(x.interruptionLossYuan /
-        (x.affectedDays * cfg.interruptionRevenueRate));
+/* 聚合店以往出险理赔记录的参算判读（v2.62 旧记录迁移）：
+ * 每起记录分三类——
+ *  current：出事时就按真实日营收或校准估算日营收折算
+ *    （记录里记着当时日营收，或文案里写着校准估算日营收）；
+ *  restored：旧记录，但台账字段能算回真实停业损失——记着
+ *    当时日营收而损失还是按 ¥6,000 折的、理赔单损失与天数
+ *    对得上、或折回日营收明显不是 ¥6,000（按 ¥6,000 折的
+ *    只会折回 ¥6,000），按真实数全额参算；
+ *  legacy：还原不了的旧记录（没记号、折回正好 ¥6,000，
+ *    或损失/天数记不清），记作早先按 ¥6,000 折算，逐步
+ *    降权、真实记录满三起后退出参算。
+ * 判读只读字段、不改历史损失与赔付；记号由迁移补记，
+ * 降权按眼下记录现算，重复读档不重复降。 */
+function _riskClaimBasisLabel(basis) {
+  if (basis === 'current') return '按当时真实或校准估算日营收折算';
+  if (basis === 'restored') return '旧记录，已按台账记下的真实停业损失算回';
+  if (basis === 'legacy') return '早先按 ¥6,000 日营收折算的旧记录';
+  return '';
+}
+function _riskPctText(share) {
+  var pct = Math.round((+share || 0) * 1000) / 10;
+  return (pct % 1 === 0 ? String(Math.round(pct)) : pct.toFixed(1)) + '%';
+}
+function _riskClassifyAggregateRecord(src, linkedClaim) {
+  var baseline = RISK_PARAMS.incidentFallbackDailyRevenueYuan;
+  var type = RISK_PARAMS.incidents[src.type] ? src.type
+    : (linkedClaim && RISK_PARAMS.incidents[linkedClaim.incidentType]
+      ? linkedClaim.incidentType : null);
+  var cfg = type ? RISK_PARAMS.incidents[type] : null;
+  var rate = cfg ? cfg.interruptionRevenueRate : 0;
+  var days = (_riskNum(src.affectedDays) != null && src.affectedDays > 0)
+    ? src.affectedDays
+    : (linkedClaim && _riskNum(linkedClaim.affectedDays) != null &&
+        linkedClaim.affectedDays > 0 ? linkedClaim.affectedDays
+      : ((_riskNum(src.untilDay) != null && _riskNum(src.day) != null &&
+          src.untilDay > src.day) ? src.untilDay - src.day : null));
+  var loss = (_riskNum(src.interruptionLossYuan) != null &&
+      src.interruptionLossYuan > 0) ? src.interruptionLossYuan
+    : (linkedClaim && _riskNum(linkedClaim.lossYuan) != null &&
+        linkedClaim.lossYuan > 0 ? linkedClaim.lossYuan : null);
+  var daily = (_riskNum(src.dailyRevenueYuan) != null && src.dailyRevenueYuan > 0)
+    ? src.dailyRevenueYuan
+    : (linkedClaim && _riskNum(linkedClaim.dailyRevenueYuan) != null &&
+        linkedClaim.dailyRevenueYuan > 0 ? linkedClaim.dailyRevenueYuan : null);
+  var textDaily = null;
+  if (typeof src.text === 'string') {
+    var m = src.text.match(/校准估算日营收\s*¥\s*([\d,]+)/);
+    if (m) textDaily = parseInt(m[1].replace(/,/g, ''), 10) || null;
+  }
+  var marked = ['current', 'restored', 'legacy'].indexOf(src.claimBasis) >= 0
+    ? src.claimBasis
+    : (linkedClaim &&
+        ['current', 'restored', 'legacy'].indexOf(linkedClaim.claimBasis) >= 0
+        ? linkedClaim.claimBasis : null);
+  var impliedFromLoss = (loss != null && days != null && rate > 0)
+    ? loss / (days * rate) : null;
+  /* 损失按百元取整，折回日营收的容差随天数与比例放宽。 */
+  var tol = (days != null && rate > 0) ? 50 / (days * rate) + 0.5 : 0.5;
+  var isBaselineLoss = impliedFromLoss != null &&
+    Math.abs(impliedFromLoss - baseline) <= tol;
+  var basis, implied;
+  if (marked) {
+    basis = marked;
+    if (basis === 'legacy') {
+      implied = impliedFromLoss != null ? baseline : null;
+    } else if (daily != null && (loss == null || isBaselineLoss)) {
+      implied = daily;
+    } else if (impliedFromLoss != null) {
+      implied = impliedFromLoss;
+    } else {
+      implied = daily != null ? daily : textDaily;
     }
+  } else if (daily != null) {
+    /* 记着当时日营收：损失与它对得上是当时就按这个数折的；
+     * 损失还是 ¥6,000 折的、或与日营收对不上但真实损失在
+     * 台账里，都按真实数算回。 */
+    var matchesDaily = (loss != null && days != null && rate > 0)
+      ? Math.abs(loss - Math.round(days * daily * rate / 100) * 100) <= 50
+      : false;
+    if (loss == null || matchesDaily) {
+      basis = 'current'; implied = daily;
+    } else {
+      basis = 'restored';
+      implied = isBaselineLoss ? daily : impliedFromLoss;
+    }
+  } else if (textDaily != null) {
+    if (loss != null && !isBaselineLoss) {
+      basis = 'current'; implied = impliedFromLoss;
+    } else if (isBaselineLoss && Math.abs(textDaily - baseline) > tol) {
+      basis = 'restored'; implied = textDaily;
+    } else {
+      basis = 'current'; implied = textDaily;
+    }
+  } else if (impliedFromLoss != null) {
+    if (isBaselineLoss) {
+      basis = 'legacy'; implied = baseline;
+    } else {
+      basis = 'restored'; implied = impliedFromLoss;
+    }
+  } else {
+    basis = 'legacy'; implied = null;
+  }
+  return { type: type, basis: basis, marked: !!marked,
+    impliedDailyRevenueYuan: implied != null && implied > 0
+      ? Math.round(implied) : null,
+    interruptionLossYuan: loss != null ? Math.round(loss) : null,
+    affectedDays: days != null ? Math.round(days) : null,
+    eligible: implied != null && implied > 0 };
+}
+/* 逐起聚合店出险记录（含出事记录已滚出留存、只剩理赔单的
+ * 孤单：按理赔单的损失与天数判读，不与出事记录重复算）。 */
+function _riskAggregateClaimRecords(state) {
+  var incidents = state && Array.isArray(state.incidents) ? state.incidents : [];
+  var claims = state && Array.isArray(state.claims) ? state.claims : [];
+  var claimById = {};
+  claims.forEach(function (c) {
+    if (c && typeof c.eventId === 'string') claimById[c.eventId] = c;
+  });
+  var linkedIds = {};
+  var records = [];
+  incidents.filter(function (x) {
+    return x && x.aggregate && RISK_PARAMS.incidents[x.type];
+  }).forEach(function (x) {
+    var ids = Array.isArray(x.claimEventIds) ? x.claimEventIds.slice() : [];
+    ids.push(x.id + '-interruption');
+    ids.forEach(function (id) { linkedIds[id] = true; });
+    var linked = null;
+    ids.forEach(function (id) {
+      var c = claimById[id];
+      if (!linked && c && (c.kind === 'interruption' ||
+          (typeof id === 'string' && /-interruption$/.test(id)))) linked = c;
+    });
+    var judged = _riskClassifyAggregateRecord(x, linked);
+    /* 记号齐全才算迁移过：出事记录与停业理赔单都要有记号。 */
+    judged.marked = ['current', 'restored', 'legacy'].indexOf(x.claimBasis) >= 0 &&
+      (!linked ||
+        ['current', 'restored', 'legacy'].indexOf(linked.claimBasis) >= 0);
+    records.push({ id: x.id, incidentId: x.id,
+      claimEventId: linked ? linked.eventId : null,
+      day: _riskNum(x.day) != null ? x.day : null,
+      storeName: typeof x.storeName === 'string' ? x.storeName : '',
+      city: typeof x.city === 'string' ? x.city : '',
+      type: judged.type, basis: judged.basis, marked: judged.marked,
+      basisLabel: _riskClaimBasisLabel(judged.basis),
+      impliedDailyRevenueYuan: judged.impliedDailyRevenueYuan,
+      interruptionLossYuan: judged.interruptionLossYuan,
+      affectedDays: judged.affectedDays, eligible: judged.eligible,
+      totalLossYuan: Math.max(0, Math.round(+x.totalLossYuan || 0)) });
+  });
+  claims.forEach(function (c) {
+    if (!c || typeof c.eventId !== 'string' || linkedIds[c.eventId]) return;
+    if (c.eventId.indexOf('INCAGG-') !== 0 ||
+        !/-interruption$/.test(c.eventId)) return;
+    if (c.kind !== 'interruption' && c.eventKind !== '停业') return;
+    var judged = _riskClassifyAggregateRecord({
+      type: c.incidentType, day: c.day, affectedDays: c.affectedDays,
+      interruptionLossYuan: c.lossYuan,
+      dailyRevenueYuan: c.dailyRevenueYuan, claimBasis: c.claimBasis }, c);
+    records.push({ id: c.eventId, incidentId: null,
+      claimEventId: c.eventId,
+      day: _riskNum(c.day) != null ? c.day : null,
+      storeName: typeof c.storeName === 'string' ? c.storeName : '',
+      city: typeof c.city === 'string' ? c.city : '',
+      type: judged.type, basis: judged.basis, marked: judged.marked,
+      basisLabel: _riskClaimBasisLabel(judged.basis),
+      impliedDailyRevenueYuan: judged.impliedDailyRevenueYuan,
+      interruptionLossYuan: judged.interruptionLossYuan,
+      affectedDays: judged.affectedDays, eligible: judged.eligible,
+      totalLossYuan: Math.max(0, Math.round(+c.lossYuan || 0)) });
   });
   var payoutYuan = claims.reduce(function (sum, c) {
     if (!c || c.status === '拒赔') return sum;
-    if (!claimIds[c.eventId] &&
+    if (!linkedIds[c.eventId] &&
         !(typeof c.eventId === 'string' && c.eventId.indexOf('INCAGG-') === 0)) {
       return sum;
     }
     return sum + Math.max(0, Math.round(+c.payoutYuan || 0));
   }, 0);
+  return { records: records, payoutYuan: payoutYuan };
+}
+function _riskAggregateClaimCompositionText(a) {
+  if (!a || !a.incidentCount) return '';
+  var text = '参算构成：能折算的 ' + a.eligibleCount + ' 起里，按真实停业损失折算的 ' +
+    a.newCount + ' 起占 ' + _riskPctText(a.newShare) +
+    (a.blended ? '（占估算 ' + _riskPctText(a.blendWeight * a.newShare) + '）' : '') +
+    '，早先按 ¥6,000 日营收折算的 ' + a.legacyCount + ' 起占 ' +
+    _riskPctText(a.legacyShare) +
+    (a.blended ? '（占估算 ' + _riskPctText(a.blendWeight * a.legacyShare) + '）' : '');
+  if (a.restoredCount > 0) {
+    text += '；按真实数算的里面有 ' + a.restoredCount +
+      ' 起是旧记录，台账记下的真实停业损失还在，按真实数算回来了';
+  }
+  if (a.legacyCount > 0) {
+    if (a.legacyRetired) {
+      text += '；按真实数折算的记录已经满 ' +
+        RISK_PARAMS.aggregatePremiumEstimate.calibration
+          .legacyClaimRetireAfterTrueIncidents +
+        ' 起，早先按 ¥6,000 折算的旧记录已经退出参算，台账与已赔的钱都不回头改';
+    } else if (a.newCount > 0) {
+      text += '；每起旧记录眼下按 ' + _riskPctText(a.legacyWeightPerIncident) +
+        ' 参算，往后每多一起按真实数折算的记录再减半，满 ' +
+        RISK_PARAMS.aggregatePremiumEstimate.calibration
+          .legacyClaimRetireAfterTrueIncidents + ' 起后旧记录退出参算';
+    } else {
+      text += '；眼下还没有按真实数折算的记录，旧记录先全额参算，往后每多一起' +
+        '按真实数折算的记录，旧记录参算就减半，满 ' +
+        RISK_PARAMS.aggregatePremiumEstimate.calibration
+          .legacyClaimRetireAfterTrueIncidents + ' 起后退出参算';
+    }
+  }
+  if (a.unusableCount > 0) {
+    text += '；另有 ' + a.unusableCount +
+      ' 起旧记录记不清停业损失或天数，算不回真实数，不拿来参算';
+  }
+  return text;
+}
+/* 聚合店以往出险理赔实际记录：停业损失按受影响天数与固定
+ * 开支比例折回日营收，理赔金额照台账加。记录不够三起只
+ * 明示、不拿来改估算，免得一两起事故带偏整份报价。旧记录
+ * 按上方判读分新旧加权：真实记录全额，旧记录逐步降权，
+ * 参算总截数仍封顶 claimBlendWeight。只读，不落键。 */
+function _riskAggregateClaimAnchor() {
   var cal = RISK_PARAMS.aggregatePremiumEstimate.calibration;
-  return { incidentCount: aggIncidents.length,
-    totalLossYuan: aggIncidents.reduce(function (sum, x) {
-      return sum + Math.max(0, Math.round(+x.totalLossYuan || 0));
+  var found = _riskAggregateClaimRecords(_riskPeek());
+  var records = found.records;
+  var eligible = records.filter(function (r) { return r.eligible; });
+  var currentCount = eligible.filter(function (r) {
+    return r.basis === 'current';
+  }).length;
+  var restoredCount = eligible.filter(function (r) {
+    return r.basis === 'restored';
+  }).length;
+  var legacyCount = eligible.filter(function (r) {
+    return r.basis === 'legacy';
+  }).length;
+  var newCount = currentCount + restoredCount;
+  var legacyRetired = legacyCount > 0 &&
+    newCount >= cal.legacyClaimRetireAfterTrueIncidents;
+  var legacyWeightPerIncident = legacyRetired ? 0
+    : Math.pow(cal.legacyClaimDecayPerTrueIncident, newCount);
+  var newWeight = newCount;
+  var legacyWeight = legacyCount * legacyWeightPerIncident;
+  var totalWeight = newWeight + legacyWeight;
+  var blended = eligible.length >= cal.claimMinIncidents && totalWeight > 0;
+  var blendWeight = blended ? cal.claimBlendWeight : 0;
+  var weightedSum = 0, newSum = 0, legacySum = 0;
+  eligible.forEach(function (r) {
+    r.weight = r.basis === 'legacy' ? legacyWeightPerIncident : 1;
+    r.shareOfClaims = totalWeight > 0 ? r.weight / totalWeight : 0;
+    r.shareOfEstimate = blendWeight * r.shareOfClaims;
+    weightedSum += r.weight * r.impliedDailyRevenueYuan;
+    if (r.basis === 'legacy') legacySum += r.impliedDailyRevenueYuan;
+    else newSum += r.impliedDailyRevenueYuan;
+  });
+  records.forEach(function (r) {
+    if (!r.eligible) {
+      r.weight = 0; r.shareOfClaims = 0; r.shareOfEstimate = 0;
+    }
+  });
+  var anchor = { incidentCount: records.length,
+    eligibleCount: eligible.length,
+    unusableCount: records.length - eligible.length,
+    currentCount: currentCount, restoredCount: restoredCount,
+    legacyCount: legacyCount, newCount: newCount,
+    newWeight: newWeight, legacyWeight: legacyWeight,
+    totalWeight: totalWeight,
+    legacyWeightPerIncident: legacyWeightPerIncident,
+    legacyRetired: legacyRetired,
+    newShare: totalWeight > 0 ? newWeight / totalWeight : 0,
+    legacyShare: totalWeight > 0 ? legacyWeight / totalWeight : 0,
+    blendWeight: blendWeight,
+    totalLossYuan: records.reduce(function (sum, r) {
+      return sum + r.totalLossYuan;
     }, 0),
-    payoutYuan: payoutYuan,
-    impliedDailyRevenueMeanYuan: implied.length
-      ? Math.round(implied.reduce(function (a, b) { return a + b; }, 0) / implied.length)
-      : null,
-    blended: implied.length >= cal.claimMinIncidents };
+    payoutYuan: found.payoutYuan,
+    impliedDailyRevenueMeanYuan: totalWeight > 0
+      ? Math.round(weightedSum / totalWeight) : null,
+    newImpliedDailyRevenueMeanYuan: newCount
+      ? Math.round(newSum / newCount) : null,
+    legacyImpliedDailyRevenueMeanYuan: legacyCount
+      ? Math.round(legacySum / legacyCount) : null,
+    blended: blended,
+    records: records };
+  anchor.compositionText = _riskAggregateClaimCompositionText(anchor);
+  return anchor;
+}
+/* 参算构成只读出口：新旧几起、各自占多少、旧记录降到几成。
+ * 只读不落键不动现金，没投保没理赔就是全零。 */
+function riskmgmtAggregateClaimComposition() {
+  return _riskAggregateClaimAnchor();
+}
+/* 旧记录迁移落记号：只给还没记号的聚合店出事记录与停业
+ * 理赔单补记号，有记号的原样留着（幂等）；不改任何损失、
+ * 赔付与日期。降权不落账、按眼下记录现算，重复迁移不会
+ * 重复降权。返回这次新补了几起的记号。 */
+function _riskMigrateAggregateClaimBasis(s) {
+  if (!s || typeof s !== 'object') return 0;
+  var found = _riskAggregateClaimRecords(s);
+  var incidentById = {}, claimById = {};
+  (Array.isArray(s.incidents) ? s.incidents : []).forEach(function (x) {
+    if (x && x.id) incidentById[x.id] = x;
+  });
+  (Array.isArray(s.claims) ? s.claims : []).forEach(function (c) {
+    if (c && c.eventId) claimById[c.eventId] = c;
+  });
+  var migrated = 0;
+  found.records.forEach(function (r) {
+    var stamped = false;
+    var inc = r.incidentId ? incidentById[r.incidentId] : null;
+    if (inc && inc.aggregate &&
+        ['current', 'restored', 'legacy'].indexOf(inc.claimBasis) < 0) {
+      inc.claimBasis = r.basis; stamped = true;
+    }
+    var claim = r.claimEventId ? claimById[r.claimEventId] : null;
+    if (claim &&
+        ['current', 'restored', 'legacy'].indexOf(claim.claimBasis) < 0) {
+      claim.claimBasis = r.basis; stamped = true;
+    }
+    if (stamped) migrated += 1;
+  });
+  return migrated;
+}
+function riskmgmtMigrateAggregateClaims() {
+  var s = _riskPeek();
+  if (!s) {
+    return { ok: true, changed: false, migratedCount: 0,
+      composition: _riskAggregateClaimAnchor(),
+      text: '还没有聚合店出险理赔记录，没有旧记录要迁移。' };
+  }
+  var unstamped = _riskAggregateClaimRecords(s).records
+    .filter(function (r) { return !r.marked; }).length;
+  _riskHeal(s);
+  var composition = _riskAggregateClaimAnchor();
+  return { ok: true, changed: unstamped > 0, migratedCount: unstamped,
+    composition: composition,
+    text: unstamped > 0
+      ? '旧记录已经按台账字段判读并记下：' + composition.compositionText +
+        '。历史损失与已赔的钱都没有改。'
+      : '旧记录此前已经迁移过了，这次没有重复迁移，参算也没有重复降。' +
+        (composition.compositionText
+          ? composition.compositionText + '。' : '') };
 }
 /* 一家聚合店的校准估算明细：估算值、校准前估算值、依据都
  * 明示。锚点优先同城详细店真实日营收均值（城市影响已经在
@@ -17892,12 +18567,16 @@ function _riskAggregateEstimateDetail(store, anchors, claimAnchor) {
       '（基准日营收 ' + _riskMoney(cfg.baseDailyRevenueYuan) + '）';
   }
   if (claimAnchor.blended && claimAnchor.impliedDailyRevenueMeanYuan != null) {
-    anchorRaw = anchorRaw * (1 - cal.claimBlendWeight) +
-      claimAnchor.impliedDailyRevenueMeanYuan * cal.claimBlendWeight;
+    anchorRaw = anchorRaw * (1 - claimAnchor.blendWeight) +
+      claimAnchor.impliedDailyRevenueMeanYuan * claimAnchor.blendWeight;
     basisLabel += '，并参了聚合店以往 ' + claimAnchor.incidentCount +
-      ' 起出险理赔记录（实际停业损失折回日营收约 ' +
-      _riskMoney(claimAnchor.impliedDailyRevenueMeanYuan) + '）';
+      ' 起出险理赔记录（停业损失折回日营收约 ' +
+      _riskMoney(claimAnchor.impliedDailyRevenueMeanYuan) + '；' +
+      claimAnchor.compositionText + '）';
     if (basis === 'fallback') basis = 'claims';
+  } else if (claimAnchor.incidentCount > 0) {
+    basisLabel += '；聚合店以往出险理赔记录还少，先不拿来改估算（' +
+      claimAnchor.compositionText + '）';
   }
   var anchorYuan = Math.round(Math.max(
     cfg.baseDailyRevenueYuan * cal.anchorRatioMin,
@@ -17916,6 +18595,16 @@ function _riskAggregateEstimateDetail(store, anchors, claimAnchor) {
     scaleFactor: Math.round(scale * 10000) / 10000,
     cityFactor: cityApplied,
     claimsIncidentCount: claimAnchor.incidentCount,
+    claimsCurrentCount: claimAnchor.currentCount,
+    claimsRestoredCount: claimAnchor.restoredCount,
+    claimsLegacyCount: claimAnchor.legacyCount,
+    claimsNewCount: claimAnchor.newCount,
+    claimsNewShare: claimAnchor.newShare,
+    claimsLegacyShare: claimAnchor.legacyShare,
+    claimsBlendWeight: claimAnchor.blendWeight,
+    claimsLegacyWeightPerIncident: claimAnchor.legacyWeightPerIncident,
+    claimsLegacyRetired: claimAnchor.legacyRetired,
+    claimsCompositionText: claimAnchor.compositionText,
     claimsBlended: !!claimAnchor.blended };
 }
 function _riskAggregateEstimateSummary(details, anchors, claimAnchor) {
@@ -17950,10 +18639,11 @@ function _riskAggregateEstimateSummary(details, anchors, claimAnchor) {
   if (claimAnchor.incidentCount > 0 && !claimAnchor.blended) {
     text += '；聚合店以往出险 ' + claimAnchor.incidentCount +
       ' 起、理赔预计与已赔一共 ' + _riskMoney(claimAnchor.payoutYuan) +
-      '，记录还少，先不拿来改估算';
+      '，记录还少，先不拿来改估算；' + claimAnchor.compositionText;
   } else if (claimAnchor.blended) {
     text += '；聚合店以往出险 ' + claimAnchor.incidentCount +
-      ' 起、理赔预计与已赔一共 ' + _riskMoney(claimAnchor.payoutYuan) + '，已经参进估算';
+      ' 起、理赔预计与已赔一共 ' + _riskMoney(claimAnchor.payoutYuan) +
+      '，已经参进估算；' + claimAnchor.compositionText;
   }
   return { count: count,
     estimatedAvgDailyRevenueYuan: estAvg,
@@ -17961,6 +18651,12 @@ function _riskAggregateEstimateSummary(details, anchors, claimAnchor) {
     detailedStoreCount: anchors.detailedStoreCount,
     claimsIncidentCount: claimAnchor.incidentCount,
     claimsPayoutYuan: claimAnchor.payoutYuan,
+    claimsCurrentCount: claimAnchor.currentCount,
+    claimsRestoredCount: claimAnchor.restoredCount,
+    claimsLegacyCount: claimAnchor.legacyCount,
+    claimsNewShare: claimAnchor.newShare,
+    claimsLegacyShare: claimAnchor.legacyShare,
+    claimsBlendWeight: claimAnchor.blendWeight,
     basisCounts: byBasis, text: text };
 }
 /* 聚合店估算日营收（校准后）：同城详细店真实日营收均值回锚
@@ -18322,6 +19018,14 @@ function _riskAutoClaimInner(opts) {
     city: typeof opts.city === 'string' ? opts.city : '',
     incidentType: typeof opts.incidentType === 'string' ? opts.incidentType : '',
     affectedDays: _riskNum(opts.affectedDays) != null ? Math.round(opts.affectedDays) : null };
+  /* 聚合店停业理赔带参算记号与当时日营收，往后参算不用再猜
+   * 这笔是按真实数还是按 ¥6,000 折的。 */
+  if (['current', 'restored', 'legacy'].indexOf(opts.claimBasis) >= 0) {
+    claim.claimBasis = opts.claimBasis;
+  }
+  if (_riskNum(opts.dailyRevenueYuan) != null && opts.dailyRevenueYuan > 0) {
+    claim.dailyRevenueYuan = Math.round(opts.dailyRevenueYuan);
+  }
   s.claims.push(claim);
   s.lastDay = Math.max(s.lastDay || day, day);
   var drillText = saved > 0
@@ -18587,7 +19291,8 @@ function riskmgmtAggregateIncidentsForDay(day) {
         totalLossYuan: propertyLoss + interruptionLoss,
         affectedDays: affectedDays, untilDay: at + affectedDays,
         dailyRevenueYuan: Math.round(dailyRevenue),
-        dailyRevenueEstimated: !hasRealRevenue });
+        dailyRevenueEstimated: !hasRealRevenue,
+        claimBasis: 'current' });
       break; /* 一家店一次抽查最多出一件事 */
     }
   }
@@ -18760,9 +19465,13 @@ function riskmgmtAggregateCalibration() {
     note: details.length
       ? '聚合店估算日营收先按同城详细店真实日营收均值对照估算，' +
         '同城没有用全部详细店均值，都读不到维持按城市与规模估算；' +
-        '出险理赔记录够三起时再参一截实际停业损失。' +
+        '出险理赔记录够三起时再参一截停业损失。' +
+        (claimAnchor.compositionText
+          ? claimAnchor.compositionText + '。' : '') +
         '已投保的保单不回改，续保时才按眼下真实数重算。'
-      : '眼下没有需要估算日营收的聚合店。' };
+      : '眼下没有需要估算日营收的聚合店。' +
+        (claimAnchor.compositionText
+          ? claimAnchor.compositionText + '。' : '') };
 }
 function _riskIncidentClaimText(name, r) {
   if (!r || !r.registered) return name + '这次没有登记上理赔。';
@@ -18808,7 +19517,9 @@ function _riskApplyIncidents(day) {
       source: x.storeName + x.label + '停业损失', day: x.day,
       requireCash: false, storeName: x.storeName, city: x.city || '',
       incidentType: x.type,
-      affectedDays: x.affectedDays });
+      affectedDays: x.affectedDays,
+      claimBasis: x.aggregate ? 'current' : null,
+      dailyRevenueYuan: x.aggregate ? x.dailyRevenueYuan : null });
     var s = _riskEnsure();
     if (!s) return;
     var cash = _riskCash();
@@ -18848,6 +19559,7 @@ function _riskApplyIncidents(day) {
         ? Math.round(x.dailyRevenueYuan) : null,
       dailyRevenueEstimated: !!x.dailyRevenueEstimated,
       claimEventIds: [x.id + '-property', x.id + '-interruption'], text: text };
+    if (x.aggregate) rec.claimBasis = 'current';
     s.incidents.push(rec);
     if (s.incidents.length > RISK_PARAMS.incidentLogCap) {
       s.incidents.splice(0, s.incidents.length - RISK_PARAMS.incidentLogCap);
@@ -19033,6 +19745,13 @@ function riskmgmtOverview() {
         costYuan: d.active.costYuan } : null };
   });
   if (s && Array.isArray(s.claims)) {
+    /* 参算判读现算明示：旧档还没补记号也照样写清新旧，
+     * 只读总览不顺手改档（补记号走读档自愈）。 */
+    var basisByClaim = {}, basisByIncident = {};
+    (ov.aggregateCalibration.claims.records || []).forEach(function (r) {
+      if (r.claimEventId) basisByClaim[r.claimEventId] = r;
+      if (r.incidentId) basisByIncident[r.incidentId] = r;
+    });
     ov.claims = s.claims.map(function (c) {
       var status = ['待审', '已赔', '拒赔'].indexOf(c.status) >= 0 ? c.status
         : (c.payoutYuan > 0 ? '已赔' : '拒赔');
@@ -19052,7 +19771,11 @@ function riskmgmtOverview() {
         storeName: typeof c.storeName === 'string' ? c.storeName : '',
         city: typeof c.city === 'string' ? c.city : '',
         incidentType: typeof c.incidentType === 'string' ? c.incidentType : '',
-        affectedDays: _riskNum(c.affectedDays) != null ? c.affectedDays : null };
+        affectedDays: _riskNum(c.affectedDays) != null ? c.affectedDays : null,
+        claimBasis: basisByClaim[c.eventId] ? basisByClaim[c.eventId].basis : null,
+        claimBasisLabel: basisByClaim[c.eventId]
+          ? basisByClaim[c.eventId].basisLabel : '',
+        claimWeight: basisByClaim[c.eventId] ? basisByClaim[c.eventId].weight : null };
     });
     ov.claims.forEach(function (c) {
       if (c.status === '待审') {
@@ -19088,6 +19811,10 @@ function riskmgmtOverview() {
         dailyRevenueYuan: _riskNum(x.dailyRevenueYuan) != null
           ? Math.round(x.dailyRevenueYuan) : null,
         dailyRevenueEstimated: !!x.dailyRevenueEstimated,
+        claimBasis: basisByIncident[x.id] ? basisByIncident[x.id].basis : null,
+        claimBasisLabel: basisByIncident[x.id]
+          ? basisByIncident[x.id].basisLabel : '',
+        claimWeight: basisByIncident[x.id] ? basisByIncident[x.id].weight : null,
         text: x.text || '',
         claims: (x.claimEventIds || []).map(function (id) {
           var c = claimById[id];
@@ -19225,6 +19952,12 @@ function riskmgmtHTML() {
         } else {
           h += '拒赔：' + _riskEsc(c.reason);
         }
+        if (c.claimBasisLabel) {
+          h += '这笔停业损失是' + _riskEsc(c.claimBasisLabel) +
+            (c.claimBasis === 'legacy'
+              ? '，往后参算估算时会逐步退下去；已经赔的钱不回头改。'
+              : '，参算估算时按真实数算。');
+        }
         h += '</li>';
       });
       h += '</ul>';
@@ -19305,10 +20038,15 @@ try {
     if (GAME.sel && !GAME.sel.riskmgmtAggregateCalibration) {
       GAME.sel.riskmgmtAggregateCalibration = riskmgmtAggregateCalibration;
     }
+    if (GAME.sel && !GAME.sel.riskmgmtAggregateClaimComposition) {
+      GAME.sel.riskmgmtAggregateClaimComposition =
+        riskmgmtAggregateClaimComposition;
+    }
     if (GAME.mut && !GAME.mut.riskmgmt) {
       GAME.mut.riskmgmt = { buyInsurance: riskBuyInsurance, fileClaim: riskFileClaim,
         autoClaim: riskmgmtAutoClaim, payIncidentArrears: riskPayIncidentArrears,
-        startDrill: riskStartDrill, mitigation: riskmgmtMitigation, tick: riskmgmtV255Tick };
+        startDrill: riskStartDrill, mitigation: riskmgmtMitigation, tick: riskmgmtV255Tick,
+        migrateAggregateClaims: riskmgmtMigrateAggregateClaims };
     }
   }
 } catch (e) {}
@@ -19411,7 +20149,22 @@ try {
  *    GAME.sel.riskmgmtAggregateCalibration，overview 带
  *    aggregateCalibration）。状态仍只有
  *    GAME.state.riskmgmt 一键，save.js 不用改，存档格式
- *    仍为 1，集成组无需新增接线。 */
+ *    仍为 1，集成组无需新增接线。
+ * 14) 保险旧记录参算迁移（v2.62）：v2.61 前按 ¥6,000
+ *    折算的聚合店旧记录，能从台账字段算回真实停业损失的
+ *    按真实数全额参算，还原不了的记作旧记录逐步降权
+ *    （每多一起真实记录减半，满三起退出），参数在
+ *    calibration.legacyClaim*。迁移在 riskmgmtRestore()
+ *    自愈里自动补记号（出事记录与停业理赔单新增
+ *    claimBasis，理赔单另带 dailyRevenueYuan），幂等、
+ *    不改历史损失与已赔金额，降权现算不落账；报价与
+ *    界面明示参算构成。新增只读
+ *    riskmgmtAggregateClaimComposition()（亦挂
+ *    GAME.sel 同名）与 riskmgmtMigrateAggregateClaims()
+ *    （亦挂 GAME.mut.riskmgmt.migrateAggregateClaims，
+ *    无需界面按钮）。状态仍只有 GAME.state.riskmgmt
+ *    一键，save.js 不用改，存档格式仍为 1，集成组无需
+ *    新增接线。 */
 /* ================= 集团财务深化（sandbox/groupfin.js）v2.57 =================
 /* ================= 集团财务深化（sandbox/groupfin.js）v2.58 =================
  * 老板亲手把已经在做的生意登记成子公司，再看一本合并账。
@@ -22580,7 +23333,13 @@ try {
  *     严重偏离并明示依据数字；严重偏离亲手追加投入（真扣）、
  *     调整目标（留痕）、更换责任人（留痕）。季度评分留档，
  *     达标奖金真扣、现金不够记待发，未达标记本域考核台账
- *     并明示不与既有奖金、绩效重复计算。
+ *     并明示不与既有奖金、绩效重复计算。决议跨了年，营收
+ *     与利润按年分段读真实账目再合起来对总目标，逐年摆出
+ *     总目标、这一年实际与占总目标多少，读不到的年份标暂无、
+ *     不拿别的年份顶替；规划里还没到的年份可以提前看目标、
+ *     责任人、距那一年还有多少天与眼下家底的差距，不下达成
+ *     判定、不发奖金、不记考核。季度节点快到、到日子与逾期
+ *     时在卡片与日界提醒里明说，只提醒，不替老板追踪。
  *
  * 现金进出全走公司总账（GAME.mut.money.spend），整笔办、
  * 办不动整笔拒绝、零副作用。日界推进走 summitV260Tick(day)，
@@ -22602,6 +23361,7 @@ var SUMMIT_PARAMS = {
   brandAuditCooldownDays: 90, // 两次梳理至少隔这么多天
   brandTaskOverdueDays: 90,   // 台账事项拖过这么多天提醒
   quarterDays: 90,            // 战略执行追踪一个季度节点
+  trackRemindAheadDays: 14,   // 季度节点提前这么多天开始提醒
   trackBonusYuan: 50000,      // 季度考核达标奖金（责任人一份）
   trackNormalDev: -0.05,      // 完成进度落后应到进度不超过 5 个百分点为正常
   trackWatchDev: -0.20,       // 落后 5—20 个百分点为留意，超过为严重偏离
@@ -22660,6 +23420,12 @@ function _smDateText(day) {
   var dt = _smDateOfDay(day);
   return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
+/* 年月日换回游戏日：锚点第 214 天 = 2026-12-03，按天数差算。 */
+function _smDayOfDate(year, month, date) {
+  return 214 + Math.round((Date.UTC(year, month - 1, date) -
+    Date.UTC(2026, 11, 3)) / 86400000);
+}
+function _smYearStartDay(year) { return _smDayOfDate(year, 1, 1); }
 
 /* ---- 只读现有状态（不落键）；第一次成功办事时才 _smEnsure 落键 ---- */
 function _smPeek() {
@@ -23578,20 +24344,202 @@ function _smBandOf(dev) {
   if (dev >= SUMMIT_PARAMS.trackWatchDev) return '留意';
   return '严重偏离';
 }
+function _smTrackValue(metric, v) {
+  if (v == null) return '暂无';
+  if (metric === 'rev' || metric === 'profit') return _smMoney(v);
+  return v + (metric === 'stores' ? ' 家' : ' 分');
+}
+/* 决议逐年分段：从立下那年到约定了结那年逐年摆开。
+ * 营收与利润是攒着往总目标走的数，每一年读那一年的真实
+ * 账目（企业档案年度账目 → 月账 → 每日总账 → 每日营业
+ * 留存），完成多少按这一年实际占总目标算，合起来才是
+ * 这条决议眼下的实际；已经走过的年份里有哪一年账读不到，
+ * 合计就标暂无，不拿读得到的年份冒充全部。还没到的年份
+ * 实际标暂无，也不挡着眼下对账。门店与口碑看的是当下
+ * 多少家、多少分，逐年摆年末留存与眼下数，不相加。 */
+function _smResolutionSegments(item, day) {
+  if (!item || item.kind !== 'resolution') return [];
+  var metric = item.metric;
+  var targetKey = { rev: 'revYuan', profit: 'profitYuan',
+    stores: 'stores', reputation: 'reputation' }[metric];
+  var target = item.targets[targetKey];
+  var startYear = _smYearOfDay(item.anchorDay);
+  var dueYear = _smYearOfDay(item.dueDay || item.anchorDay + 360);
+  var curYear = _smYearOfDay(day);
+  var rep = metric === 'reputation' ? _smReputation() : null;
+  var out = [];
+  for (var year = startYear; year <= dueYear; year++) {
+    var actual = null, note = '';
+    var state = year > curYear ? '还没到' : year === curYear ? '今年' : '已过完';
+    if (year <= curYear) {
+      if (metric === 'rev' || metric === 'profit') {
+        var fin = _smYearFinance(year);
+        actual = metric === 'rev' ? fin.revYuan : fin.profitYuan;
+        note = fin.note;
+      } else if (metric === 'stores') {
+        actual = year < curYear ? _smStoresEndOf(year) : _smStoreTotal();
+        note = year < curYear
+          ? (actual == null ? '这一年末门店数没有留档。' : '按这一年末留存的门店数。')
+          : '按眼下门店数。';
+      } else {
+        actual = year < curYear ? null : rep.score;
+        note = year < curYear ? '往年口碑没有留档。' : rep.note;
+      }
+    } else {
+      note = '这一年还没到，实际先标暂无。';
+    }
+    var done = (actual == null || !(target > 0)) ? null : actual / target;
+    var text;
+    if (metric === 'rev' || metric === 'profit') {
+      text = year + ' 年：总目标 ' + _smTrackValue(metric, target) +
+        '，这一年实际 ' + _smTrackValue(metric, actual) +
+        (done == null ? '，占总目标多少暂无' : '，占总目标 ' + _smPct(done));
+    } else {
+      text = year + ' 年：目标 ' + _smTrackValue(metric, target) +
+        (metric === 'stores' && year < curYear ? '，年末门店 ' : '，实际 ') +
+        _smTrackValue(metric, actual) +
+        (done == null ? '，完成暂无' : '，完成 ' + _smPct(done));
+    }
+    out.push({ year: year, state: state, target: target, actual: actual,
+      done: done == null ? null : Math.round(done * 1000) / 1000,
+      note: note, text: text });
+  }
+  return out;
+}
+/* 决议逐年账目（只读现算，不落键、不动现金）。 */
+function summitResolutionYearSegments(itemId, atDay) {
+  var item = _smFindTrackItem(itemId);
+  if (!item || item.kind !== 'resolution') return null;
+  var day = _smNum(atDay) != null ? Math.floor(atDay) : _smDay();
+  return _smResolutionSegments(item, day);
+}
+/* 规划未来年份提前看：目标、责任人、距那一年还有多少天、
+ * 眼下家底离目标还差多少。只看不判：不下达成判定、不发
+ * 奖金、不记考核，也不落键。家底营收与利润读今年账目，
+ * 今年读不到退到去年并明说，两年都读不到标暂无。 */
+function summitPlanYearPreview(itemIdOrYear, atDay) {
+  var item = typeof itemIdOrYear === 'number'
+    ? _smFindTrackItem('plan-' + Math.round(itemIdOrYear))
+    : _smFindTrackItem(itemIdOrYear);
+  if (!item || item.kind !== 'plan') {
+    return { ok: false, reason: '没有这一年的规划目标，先定三年规划。' };
+  }
+  var day = _smNum(atDay) != null ? Math.floor(atDay) : _smDay();
+  var curYear = _smYearOfDay(day);
+  if (item.year <= curYear) {
+    return { ok: false, reason: item.year + ' 年已经到了，这一年按季追踪对账，不用提前看。' };
+  }
+  var fin = _smYearFinance(curYear);
+  var baseYear = curYear;
+  if (fin.revYuan == null && fin.profitYuan == null) {
+    fin = _smYearFinance(curYear - 1);
+    baseYear = curYear - 1;
+  }
+  var current = { revYuan: fin.revYuan, profitYuan: fin.profitYuan,
+    stores: _smStoreTotal(), baseYear: baseYear };
+  function gap(target, now) {
+    return (target == null || now == null) ? null : target - now;
+  }
+  var gaps = { revYuan: gap(item.targets.revYuan, current.revYuan),
+    profitYuan: gap(item.targets.profitYuan, current.profitYuan),
+    stores: gap(item.targets.stores, current.stores) };
+  var daysUntil = _smYearStartDay(item.year) - day;
+  var parts = [];
+  function part(metric, label, target, now, g) {
+    if (target == null) return;
+    parts.push(label + '目标 ' + _smTrackValue(metric, target) +
+      '，眼下家底 ' + _smTrackValue(metric, now) +
+      (g == null ? '，还差多少暂无'
+        : g > 0 ? '，还差 ' + _smTrackValue(metric, g)
+        : g < 0 ? '，已超过目标 ' + _smTrackValue(metric, -g)
+        : '，正好够着目标'));
+  }
+  part('rev', '营收', item.targets.revYuan, current.revYuan, gaps.revYuan);
+  part('profit', '利润', item.targets.profitYuan, current.profitYuan, gaps.profitYuan);
+  part('stores', '门店', item.targets.stores, current.stores, gaps.stores);
+  var baseNote = (current.revYuan == null && current.profitYuan == null)
+    ? '营收与利润家底暂无。'
+    : baseYear !== curYear
+      ? '营收与利润家底按 ' + baseYear + ' 年账目，今年的账暂无。' : '';
+  var text = item.year + ' 年规划目标提前看：' +
+    (parts.length ? parts.join('；') + '。' : '这一年还没有定下能对着账看的目标。') +
+    _smOwnerText(item.owner) + '。距 ' + item.year + ' 年还有 ' + daysUntil + ' 天。' +
+    baseNote + '这一年还没到，先看看家底离目标还差多少，不下达成判定、不发奖金、不记考核。';
+  return { ok: true, preview: true, itemId: item.id, year: item.year,
+    title: item.title, owner: item.owner, targets: item.targets,
+    daysUntilYearStart: daysUntil, current: current, gaps: gaps,
+    band: null, verdict: null, text: text };
+}
+/* 季度节点提醒（只读现算）：快到了、到日子了、逾期了各
+ * 一句人话。规划未来年份、已复盘年份与已了结决议不提醒。 */
+function _smTrackReminder(item, day, nextDueDay, checkpointCount) {
+  if (!item || item.reviewedDay || item.status === '已了结') return null;
+  if (item.kind === 'plan' && item.year > _smYearOfDay(day)) return null;
+  var daysUntil = nextDueDay - day;
+  if (daysUntil > SUMMIT_PARAMS.trackRemindAheadDays) return null;
+  var overdueDays = Math.max(0, -daysUntil);
+  var state = daysUntil > 0 ? '快到了' : overdueDays > 0 ? '逾期了' : '到日子了';
+  var text = daysUntil > 0
+    ? '「' + item.title + '」再过 ' + daysUntil + ' 天到季度追踪的日子了（第 ' +
+      nextDueDay + ' 天），' + _smOwnerText(item.owner) +
+      '，到日子把这一季的账摆出来对一对。'
+    : overdueDays > 0
+      ? '「' + item.title + '」到季度追踪的日子了，已经逾期 ' + overdueDays + ' 天，' +
+        _smOwnerText(item.owner) + '，把这一季的账摆出来对一对，别再拖了。'
+      : '「' + item.title + '」今天到季度追踪的日子了，' + _smOwnerText(item.owner) +
+        '，把这一季的账摆出来对一对。';
+  return { itemId: item.id, kind: item.kind, title: item.title,
+    year: item.year, owner: item.owner, quarterNo: checkpointCount + 1,
+    nextDueDay: nextDueDay, daysUntil: daysUntil, overdueDays: overdueDays,
+    state: state, text: text };
+}
+function _smSortReminders(list) {
+  return list.sort(function (a, b) {
+    return b.overdueDays - a.overdueDays || a.daysUntil - b.daysUntil;
+  });
+}
+/* 眼下该提醒的季度节点（只读现算，不落键、不动现金；
+ * 没办过峰会就没有条目，自然没有提醒）。 */
+function summitTrackReminders(atDay) {
+  var day = _smNum(atDay) != null ? Math.floor(atDay) : _smDay();
+  return _smSortReminders(_smTrackItems().map(function (it) {
+    var prog = summitTrackProgress(it.id, day);
+    return prog ? prog.reminder : null;
+  }).filter(Boolean));
+}
 /* 一条目标眼下的进度：实际读真实账目，应到进度按时间份额。
- * 规划年份看那一年的账（今年就是今年以来），决议看今年以来
- * 的账与眼下的门店、口碑；哪样读不到哪样标暂无、不参与判定。 */
+ * 规划年份看那一年的账（今年就是今年以来），还没到的年份
+ * 只提前看家底差距、不判定；决议营收与利润跨年分段合起来
+ * 对总目标，门店与口碑看眼下数；哪样读不到哪样标暂无、
+ * 不参与判定。 */
 function summitTrackProgress(itemId, atDay) {
   var item = _smFindTrackItem(itemId);
   if (!item) return null;
   var day = _smNum(atDay) != null ? Math.floor(atDay) : _smDay();
-  var year = item.kind === 'plan' ? item.year : _smYearOfDay(day);
-  var fin = _smYearFinance(year);
+  var curYear = _smYearOfDay(day);
+  var futurePlan = item.kind === 'plan' && item.year > curYear;
+  var year = item.kind === 'plan' ? item.year : curYear;
+  /* 还没到的规划年份不读那一年的账，免得把将来的数当实际。 */
+  var fin = futurePlan ? { revYuan: null, profitYuan: null, note: '' }
+    : _smYearFinance(year);
   var rep = _smReputation();
   var actuals = { revYuan: fin.revYuan, profitYuan: fin.profitYuan,
-    stores: item.kind === 'plan' && year < _smYearOfDay(day)
+    stores: item.kind === 'plan' && year < curYear
       ? _smStoresEndOf(year) : _smStoreTotal(),
     reputation: rep.score };
+  var segments = item.kind === 'resolution' ? _smResolutionSegments(item, day) : [];
+  if (item.kind === 'resolution' &&
+      (item.metric === 'rev' || item.metric === 'profit')) {
+    /* 跨年合起来对总目标：走过的年份逐年相加，有一年账
+     * 读不到合计就标暂无，还没到的年份不挡眼下对账。 */
+    var elapsed = segments.filter(function (sg) { return sg.year <= curYear; });
+    var total = (day >= item.anchorDay && elapsed.length &&
+        elapsed.every(function (sg) { return sg.actual != null; }))
+      ? elapsed.reduce(function (n, sg) { return n + sg.actual; }, 0) : null;
+    if (item.metric === 'rev') actuals.revYuan = total;
+    else actuals.profitYuan = total;
+  }
+  var preview = futurePlan ? summitPlanYearPreview(item.id, day) : null;
   var expected;
   if (item.kind === 'plan') {
     var jan1 = _smDateOfDay(day);
@@ -23615,10 +24563,12 @@ function summitTrackProgress(itemId, atDay) {
         (done == null ? '，完成进度暂无'
           : '，完成 ' + _smPct(done) + '，' + _smDevText(done - expected)) });
   }
-  part('rev', '营收', item.targets.revYuan, actuals.revYuan, true);
-  part('profit', '利润', item.targets.profitYuan, actuals.profitYuan, true);
-  part('stores', '门店', item.targets.stores, actuals.stores, false);
-  part('reputation', '口碑', item.targets.reputation, actuals.reputation, false);
+  if (!futurePlan) {
+    part('rev', '营收', item.targets.revYuan, actuals.revYuan, true);
+    part('profit', '利润', item.targets.profitYuan, actuals.profitYuan, true);
+    part('stores', '门店', item.targets.stores, actuals.stores, false);
+    part('reputation', '口碑', item.targets.reputation, actuals.reputation, false);
+  }
   var scored = parts.filter(function (p) { return p.dev != null; });
   var doneAvg = scored.length
     ? scored.reduce(function (n, p) { return n + p.done; }, 0) / scored.length : null;
@@ -23627,20 +24577,29 @@ function summitTrackProgress(itemId, atDay) {
   var checks = t && Array.isArray(t.checkpoints)
     ? t.checkpoints.filter(function (c) { return c.itemId === item.id; }) : [];
   var nextDueDay = item.anchorDay + SUMMIT_PARAMS.quarterDays * (checks.length + 1);
-  var band = _smBandOf(dev);
-  var text = item.title + '，' + _smOwnerText(item.owner) + '。' +
-    (parts.length ? parts.map(function (p) { return p.text; }).join('；') + '。'
-      : '这条还没有定下能对着账看的目标。') +
-    '眼下应到进度 ' + _smPct(expected) +
-    (doneAvg == null ? '，完成进度暂无，账齐了再判定。'
-      : '，完成进度 ' + _smPct(doneAvg) + '，' + _smDevText(dev) + '，判定：' + band + '。');
+  var band = futurePlan ? '还没到' : _smBandOf(dev);
+  var segText = (segments.length > 1 &&
+      (item.metric === 'rev' || item.metric === 'profit'))
+    ? '逐年看：' + segments.map(function (sg) { return sg.text; }).join('；') + '。'
+    : '';
+  var text = futurePlan ? preview.text
+    : item.title + '，' + _smOwnerText(item.owner) + '。' +
+      (parts.length ? parts.map(function (p) { return p.text; }).join('；') + '。'
+        : '这条还没有定下能对着账看的目标。') + segText +
+      '眼下应到进度 ' + _smPct(expected) +
+      (doneAvg == null ? '，完成进度暂无，账齐了再判定。'
+        : '，完成进度 ' + _smPct(doneAvg) + '，' + _smDevText(dev) + '，判定：' + band + '。');
+  var reminder = _smTrackReminder(item, day, nextDueDay, checks.length);
   return { itemId: item.id, kind: item.kind, title: item.title, year: item.year,
     owner: item.owner, targets: item.targets, actuals: actuals, parts: parts,
+    segments: segments, preview: preview, reminder: reminder,
     expected: Math.round(expected * 1000) / 1000,
     done: doneAvg == null ? null : Math.round(doneAvg * 1000) / 1000,
     dev: dev == null ? null : Math.round(dev * 1000) / 1000, band: band,
     checkpointCount: checks.length, nextDueDay: nextDueDay,
-    quarterDue: day >= nextDueDay, text: text };
+    daysUntilQuarter: nextDueDay - day,
+    overdueDays: Math.max(0, day - nextDueDay),
+    quarterDue: !futurePlan && day >= nextDueDay, text: text };
 }
 /* 指定责任人：只能从真实名单里选，名单暂无就明说。 */
 function summitAssignTrackOwner(itemId, ownerId) {
@@ -23942,6 +24901,9 @@ function summitTrackingOverview() {
     adjustments: t && Array.isArray(t.adjustments) ? t.adjustments.slice() : [],
     pendingBonuses: t && Array.isArray(t.assessments)
       ? t.assessments.filter(function (a) { return a.bonusStatus === '待发'; }) : [],
+    reminders: _smSortReminders(items.map(function (p) { return p.reminder; })
+      .filter(Boolean)),
+    remindAheadDays: SUMMIT_PARAMS.trackRemindAheadDays,
     bonusYuan: SUMMIT_PARAMS.trackBonusYuan, quarterDays: SUMMIT_PARAMS.quarterDays };
 }
 
@@ -23979,11 +24941,30 @@ function summitV260Tick(day) {
   }
   _smTrackItems().forEach(function (it) {
     if (it.kind === 'plan' && it.year > year) return;
+    if (it.reviewedDay || it.status === '已了结') return;
     var prog = summitTrackProgress(it.id, target);
-    if (prog && target >= prog.nextDueDay) {
-      notice('track-quarter:' + it.id + ':' + (prog.checkpointCount + 1),
-        '「' + it.title + '」到季度追踪的日子了，' + _smOwnerText(it.owner) +
-        '，把这一季的账摆出来对一对。');
+    var rem = prog && prog.reminder;
+    if (rem && rem.state === '快到了') {
+      notice('track-quarter-soon:' + it.id + ':' + rem.quarterNo, rem.text);
+    }
+    if (rem && target >= prog.nextDueDay) {
+      var dueKey = 'track-quarter:' + it.id + ':' + rem.quarterNo;
+      if (!s.notices[dueKey]) {
+        notice(dueKey, rem.text);
+      } else if (rem.overdueDays >= 30) {
+        /* 到日子提醒过后还拖着，距上次提醒满 30 天再提醒
+         * 一次，把逾期多少天说清；只提醒，不替老板追踪。 */
+        var prefix = 'track-quarter-overdue:' + it.id + ':' + rem.quarterNo + ':';
+        var lastNoticeDay = s.notices[dueKey] || 0;
+        Object.keys(s.notices).forEach(function (k) {
+          if (k.indexOf(prefix) === 0 && s.notices[k] > lastNoticeDay) {
+            lastNoticeDay = s.notices[k];
+          }
+        });
+        if (target - lastNoticeDay >= 30) {
+          notice(prefix + target, rem.text);
+        }
+      }
     }
     if (prog && prog.band === '严重偏离') {
       notice('track-severe:' + it.id + ':' + prog.checkpointCount + ':' + Math.floor(target / SUMMIT_PARAMS.quarterDays),
@@ -24069,6 +25050,13 @@ function _smTrackingHTML(ov) {
   if (!tr.owners.length) {
     h += '<p>各中心负责人名单暂无，责任人先标暂无，等名单齐了再指定。</p>';
   }
+  if (tr.reminders && tr.reminders.length) {
+    h += '<p><strong>该追踪了</strong></p><ul>';
+    tr.reminders.forEach(function (r) {
+      h += '<li>' + _smEsc(r.text) + '</li>';
+    });
+    h += '</ul>';
+  }
   if (!tr.items.length) {
     h += '<p>眼下还没有要追踪的决议或规划目标。定下三年规划后，逐年目标会自动摆到这里逐季对账；' +
       '也可以先在下面立一条决议。</p>';
@@ -24076,9 +25064,26 @@ function _smTrackingHTML(ov) {
     h += '<ul>';
     tr.items.forEach(function (p) {
       var dom = _smTrackDomId(p.itemId);
-      h += '<li>' + _smEsc(p.text) +
-        '下一季追踪在第 ' + p.nextDueDay + ' 天' +
-        (p.quarterDue ? '，已经到日子了。' : '。');
+      if (p.preview) {
+        h += '<li>' + _smEsc(p.title) + '，' + _smEsc(_smOwnerText(p.owner)) +
+          '。距 ' + p.year + ' 年还有 ' + p.preview.daysUntilYearStart + ' 天。' +
+          '<details><summary>提前看看这一年离目标还差多少</summary><p>' +
+          _smEsc(p.preview.text) + '</p></details>';
+      } else {
+        h += '<li>' + _smEsc(p.text) +
+          '下一季追踪在第 ' + p.nextDueDay + ' 天' +
+          (p.overdueDays > 0 ? '，已经逾期 ' + p.overdueDays + ' 天。'
+            : p.quarterDue ? '，今天到日子了。'
+            : '，还差 ' + p.daysUntilQuarter + ' 天。');
+        if (p.segments && p.segments.length > 1) {
+          h += '<details><summary>逐年看看这条决议的账</summary><ul>';
+          p.segments.forEach(function (sg) {
+            h += '<li>' + _smEsc(sg.text) + '。' +
+              (sg.note ? _smEsc(sg.note) : '') + '</li>';
+          });
+          h += '</ul></details>';
+        }
+      }
       if (tr.owners.length) {
         h += ' <label>责任人<select id="summitTrackOwner-' + dom + '">' +
           _smOwnerOptions(tr.owners, p.owner && p.owner.id) + '</select></label>' +
@@ -24295,6 +25300,9 @@ try {
       GAME.sel.summitTrackingOverview = summitTrackingOverview;
       GAME.sel.summitTrackProgress = summitTrackProgress;
       GAME.sel.summitTrackOwners = summitTrackOwners;
+      GAME.sel.summitResolutionYearSegments = summitResolutionYearSegments;
+      GAME.sel.summitPlanYearPreview = summitPlanYearPreview;
+      GAME.sel.summitTrackReminders = summitTrackReminders;
     }
     if (GAME.mut) {
       if (!GAME.mut.summit) GAME.mut.summit = {};
@@ -24329,7 +25337,9 @@ try {
  *    summitCompleteBrandTask / summitV260Tick / summitRestore /
  *    summitOverview / summitReviewMaterial / summitBrandMap /
  *    summitTrackingOverview / summitTrackProgress /
- *    summitTrackOwners / summitAssignTrackOwner /
+ *    summitTrackOwners / summitResolutionYearSegments /
+ *    summitPlanYearPreview / summitTrackReminders /
+ *    summitAssignTrackOwner /
  *    summitAddResolution / summitRunQuarterCheck /
  *    summitPayTrackBonus / summitTrackInvest /
  *    summitTrackAdjustTarget / summitTrackReplaceOwner /
@@ -24337,8 +25347,9 @@ try {
  *    由 summitRestore() 懒补齐，format 不用升。
  * 2) 日界 tick：在日界推进处调 summitV260Tick(day)（幂等；
  *    没办过时零变化，只提醒复盘未开、规划年份到复盘时候、
- *    修编窗口开了、台账事项拖久了、季度追踪到日子、
- *    严重偏离与奖金待发，不自动开会不自动扣钱）。
+ *    修编窗口开了、台账事项拖久了、季度节点快到与到日子
+ *    （含逾期多少天）、严重偏离与奖金待发，不自动开会、
+ *    不自动追踪、不自动扣钱）。
  * 3) save.js：白名单加 summit 一键，恢复段调 summitRestore()
  *    （没这个键不落键；只自愈自己的台账，不重放纪要进企业
  *    档案，防串档）。format 不用升。
@@ -39157,7 +40168,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.61</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.62</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -48795,7 +49806,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.61；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.62；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -48811,7 +49822,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.61',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.62',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -48883,7 +49894,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.61';
+var TWIN_GAME_VERSION = 'v2.62';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -89539,18 +90550,39 @@ function _fdr2NormSuccession(raw) {
         startDay: (typeof p.startDay === 'number') ? p.startDay : _fdrDay(),
         dueDay: (typeof p.dueDay === 'number') ? p.dueDay : _fdrDay(),
         endDay: (typeof p.endDay === 'number') ? p.endDay : null,
+        /* v2.62 多期代管：这是他第几期、这一摊的第几任、上一期/上一任是谁。
+         * 旧档没有这些字段，下面按留档顺序补齐，不串人、不串摊子。 */
+        termForCandidate: (typeof p.termForCandidate === 'number' && p.termForCandidate >= 1) ? Math.round(p.termForCandidate) : null,
+        termForTarget: (typeof p.termForTarget === 'number' && p.termForTarget >= 1) ? Math.round(p.termForTarget) : null,
+        prevCandidatePilotId: p.prevCandidatePilotId ? String(p.prevCandidatePilotId) : null,
+        prevTargetPilotId: p.prevTargetPilotId ? String(p.prevTargetPilotId) : null,
+        settledDay: (typeof p.settledDay === 'number') ? p.settledDay : null,
         status: p.status, feeYuan: Math.max(0, Math.round(+p.feeYuan || 0)),
         refundYuan: Math.max(0, Math.round(+p.refundYuan || 0)),
+        /* 导师与审计费派出去时一次付清，期满收尾没有尾款要另扣（既有口径） */
+        feeTailYuan: (typeof p.feeTailYuan === 'number') ? Math.max(0, Math.round(p.feeTailYuan)) : (p.status === '代管中' ? null : 0),
         before: normSnap(p.before), after: normSnap(p.after),
         report: (p.report && typeof p.report === 'object') ? {
           score: (typeof p.report.score === 'number') ? p.report.score : null,
           headlineDeltaYuan: (typeof p.report.headlineDeltaYuan === 'number') ? Math.round(p.report.headlineDeltaYuan) : null,
           abilityGain: (typeof p.report.abilityGain === 'number') ? p.report.abilityGain : 0,
           horizonGain: (typeof p.report.horizonGain === 'number') ? p.report.horizonGain : 0,
+          feeTailYuan: (typeof p.report.feeTailYuan === 'number') ? Math.max(0, Math.round(p.report.feeTailYuan)) : 0,
           note: String(p.report.note || ''),
         } : null,
       };
-    }).slice(-20);
+    }).slice(-100); // 多期成绩单要留档对照，留存期数放宽（存档仍挂同一子键）
+    var candTerms = {}, targetTerms = {}, lastByCand = {}, lastByTarget = {};
+    out.pilots.forEach(function (p) {
+      candTerms[p.candidateId] = (candTerms[p.candidateId] || 0) + 1;
+      targetTerms[p.targetId] = (targetTerms[p.targetId] || 0) + 1;
+      if (p.termForCandidate == null) p.termForCandidate = candTerms[p.candidateId];
+      if (p.termForTarget == null) p.termForTarget = targetTerms[p.targetId];
+      if (!p.prevCandidatePilotId && lastByCand[p.candidateId]) p.prevCandidatePilotId = lastByCand[p.candidateId];
+      if (!p.prevTargetPilotId && lastByTarget[p.targetId]) p.prevTargetPilotId = lastByTarget[p.targetId];
+      lastByCand[p.candidateId] = p.id;
+      lastByTarget[p.targetId] = p.id;
+    });
   }
   if (Array.isArray(raw.boardEvals)) {
     out.boardEvals = raw.boardEvals.filter(function (e) {
@@ -89764,8 +90796,16 @@ function _fdr2SuccessionView(v) {
       var active = _fdr2ActivePilot(succ, c.id, null);
       var latest = _fdr2LatestPilot(succ, c.id);
       var ev = _fdr2LatestEval(succ, c.id);
-      view.activePilot = active ? { pilotId: active.id, targetName: active.targetName, dueDay: active.dueDay } : null;
-      view.latestPilot = latest ? { pilotId: latest.id, targetName: latest.targetName, status: latest.status, report: latest.report } : null;
+      view.activePilot = active ? { pilotId: active.id, targetName: active.targetName, dueDay: active.dueDay, termForCandidate: active.termForCandidate } : null;
+      view.latestPilot = latest ? { pilotId: latest.id, targetName: latest.targetName, status: latest.status, termForCandidate: latest.termForCandidate, report: latest.report } : null;
+      /* v2.62 累计代管留档：派过几期、结了几期、成绩单合计与平均 */
+      var pilotSum = _fdr2PilotSummary(succ, c.id);
+      view.pilotTermCount = pilotSum.termCount;
+      view.pilotSettledCount = pilotSum.settledCount;
+      view.pilotTotalScore = pilotSum.totalScore;
+      view.pilotAvgScore = pilotSum.avgScore;
+      view.pilotBestScore = pilotSum.bestScore;
+      view.pilotHistory = pilotSum.history;
       view.latestEval = ev ? { day: ev.day, mode: ev.mode, score: ev.score, conclusion: ev.conclusion } : null;
       view.pilotEligible = _fdr2GradeRank(c.grade) >= _fdr2GradeRank('可担一面') && !active;
       return view;
@@ -89783,6 +90823,8 @@ function _fdr2SuccessionView(v) {
     familyMeetingFeeYuan: P.familyMeetingFeeYuan,
     pilotTargets: fdr2PilotTargetsView(),
     pilots: succ.pilots.slice(-8),
+    /* v2.62 每个摊子的历任代管留档，前后任成绩摆在一起对照（摊子停了也留着） */
+    pilotHistoryByTarget: _fdr2PilotHistoryByTarget(succ),
     board: _fdr2BoardState(),
     boardEvals: succ.boardEvals.slice(-8),
     familyMeetings: succ.familyMeetings.slice(-4),
@@ -89790,7 +90832,12 @@ function _fdr2SuccessionView(v) {
       ? succ.familyMeetings[succ.familyMeetings.length - 1].day + P.familyMeetingCooldownDays : null,
   };
 }
-function fdr2SuccessionOverview() { return _fdr2SuccessionView(_fdr2Peek()); }
+/* 查看传承/代管总览时，先把已到期还没出成绩单的代管结算掉（v2.62）：
+ * 没有到期的照旧只读构造、不落键；有到期的才落键结算，重复查看不重复算。 */
+function fdr2SuccessionOverview() {
+  fdr2LazySettleDuePilots();
+  return _fdr2SuccessionView(_fdr2Peek());
+}
 
 /* ---- ① 接班人培养计划动作 ---- */
 function fdr2StartSuccessionPlan() {
@@ -89838,6 +90885,7 @@ function fdr2EnrollSuccessor(candidateId) {
   return { ok: true, candidateId: entry.id, name: entry.name, kind: entry.kind, feeYuan: fee, note: entry.name + '进了培养名单，接下来安排轮岗' };
 }
 function fdr2StartRotation(candidateId, stageId) {
+  fdr2LazySettleDuePilots(); // 代管已到期就先出成绩单，别误拦轮岗
   var peek = _fdr2Peek();
   var cand = _fdr2FindCandidate(peek.legacy.succession, candidateId);
   if (!cand) return { ok: false, reason: '这个人不在培养名单里' };
@@ -89876,7 +90924,7 @@ function _fdr2TickSuccession(v, day, summary) {
   var pilotSettled = [];
   (succ.pilots || []).forEach(function (pilot) {
     if (pilot.status !== '代管中' || day < pilot.dueDay) return;
-    _fdr2SettlePilot(v, pilot, pilot.dueDay, false);
+    _fdr2SettlePilot(v, pilot, pilot.dueDay, false, day);
     pilotSettled.push({ pilotId: pilot.id, candidateId: pilot.candidateId, name: pilot.candidateName, targetName: pilot.targetName, score: pilot.report ? pilot.report.score : null });
   });
   if (pilotSettled.length) summary.successionPilots = pilotSettled;
@@ -90050,15 +91098,99 @@ function _fdr2PilotTargets() {
   });
   return out;
 }
+/* 一期代管的留档行：每期独立快照与成绩单，累计与对照都从这里派生 */
+function _fdr2PilotHistoryRow(p) {
+  return {
+    pilotId: p.id, candidateId: p.candidateId, candidateName: p.candidateName,
+    targetId: p.targetId, targetName: p.targetName,
+    termForCandidate: p.termForCandidate, termForTarget: p.termForTarget,
+    prevCandidatePilotId: p.prevCandidatePilotId || null,
+    prevTargetPilotId: p.prevTargetPilotId || null,
+    startDay: p.startDay, dueDay: p.dueDay, endDay: p.endDay, settledDay: p.settledDay,
+    status: p.status, feeYuan: p.feeYuan, refundYuan: p.refundYuan,
+    feeTailYuan: p.feeTailYuan,
+    before: p.before, after: p.after,
+    score: p.report ? p.report.score : null,
+    headlineDeltaYuan: p.report ? p.report.headlineDeltaYuan : null,
+    abilityGain: p.report ? p.report.abilityGain : 0,
+    horizonGain: p.report ? p.report.horizonGain : 0,
+    report: p.report,
+  };
+}
+function _fdr2PilotSummary(succ, candidateId) {
+  var history = (succ.pilots || []).filter(function (p) { return p.candidateId === candidateId; })
+    .map(_fdr2PilotHistoryRow);
+  var settled = history.filter(function (r) { return r.status !== '代管中' && r.score != null; });
+  var total = settled.reduce(function (n, r) { return n + r.score; }, 0);
+  return {
+    termCount: history.length,
+    settledCount: settled.length,
+    totalScore: total,
+    avgScore: settled.length ? Math.round(total / settled.length * 10) / 10 : null,
+    bestScore: settled.length ? Math.max.apply(null, settled.map(function (r) { return r.score; })) : null,
+    history: history,
+  };
+}
+function _fdr2PilotHistoryByTarget(succ) {
+  var byTarget = {}, order = [];
+  (succ.pilots || []).forEach(function (p) {
+    if (!byTarget[p.targetId]) {
+      byTarget[p.targetId] = { targetId: p.targetId, targetName: p.targetName, terms: [] };
+      order.push(p.targetId);
+    }
+    byTarget[p.targetId].targetName = p.targetName;
+    byTarget[p.targetId].terms.push(_fdr2PilotHistoryRow(p));
+  });
+  return order.map(function (id) { return byTarget[id]; });
+}
 function fdr2PilotTargetsView() {
+  fdr2LazySettleDuePilots(); // 到期的先出成绩单，这一摊才看得出眼下归谁担
   var peek = _fdr2Peek();
   return _fdr2PilotTargets().map(function (t) {
     var busy = null;
+    var history = [];
     peek.legacy.succession.pilots.forEach(function (p) {
-      if (p.status === '代管中' && p.targetId === t.id) busy = p;
+      if (p.targetId !== t.id) return;
+      history.push(_fdr2PilotHistoryRow(p));
+      if (p.status === '代管中') busy = p;
     });
-    return { id: t.id, kind: t.kind, kindName: t.kindName, name: t.name, snapshot: t.snapshot, busyBy: busy ? busy.candidateName : null };
+    var settled = history.filter(function (r) { return r.status !== '代管中'; });
+    return {
+      id: t.id, kind: t.kind, kindName: t.kindName, name: t.name, snapshot: t.snapshot,
+      busyBy: busy ? busy.candidateName : null,
+      termCount: history.length, history: history,
+      lastPilot: settled.length ? settled[settled.length - 1] : null,
+    };
   });
+}
+/* v2.62 懒结算：已到期、还没出成绩单的代管，在查看总览（或再派下一期）时
+ * 就地结算——成绩单、本事与见识涨幅都按期满口径；导师与审计费派出去时
+ * 已一次付清，收尾没有尾款、绝不重复扣钱，更不动公司现金。没有到期的
+ * 直接返回、不落键（默认开局与平常查看零变化）；状态翻过去后重复调用
+ * 找不到待结算的，自然幂等。 */
+function fdr2LazySettleDuePilots() {
+  var today = _fdrDay();
+  var peek = _fdr2Peek();
+  var due = (peek.legacy.succession.pilots || []).some(function (p) {
+    return p.status === '代管中' && today >= p.dueDay;
+  });
+  if (!due) return [];
+  var v = _fdr2Ensure();
+  var settled = [];
+  (v.legacy.succession.pilots || []).forEach(function (pilot) {
+    if (pilot.status !== '代管中' || today < pilot.dueDay) return;
+    _fdr2SettlePilot(v, pilot, pilot.dueDay, false, today);
+    settled.push({
+      pilotId: pilot.id, candidateId: pilot.candidateId, name: pilot.candidateName,
+      targetId: pilot.targetId, targetName: pilot.targetName,
+      termForCandidate: pilot.termForCandidate, termForTarget: pilot.termForTarget,
+      score: pilot.report ? pilot.report.score : null,
+      abilityGain: pilot.report ? pilot.report.abilityGain : 0,
+      horizonGain: pilot.report ? pilot.report.horizonGain : 0,
+      feeTailYuan: 0,
+    });
+  });
+  return settled;
 }
 function _fdr2ActivePilot(succ, candidateId, targetId) {
   var found = null;
@@ -90082,6 +91214,7 @@ function _fdr2LatestEval(succ, candidateId) {
   return found;
 }
 function fdr2StartSuccessionPilot(candidateId, targetId) {
+  fdr2LazySettleDuePilots(); // 上一期到期了先出成绩单，再派下一期不被误拦
   var peek = _fdr2Peek();
   var succ = peek.legacy.succession;
   var cand = _fdr2FindCandidate(succ, candidateId);
@@ -90110,28 +91243,76 @@ function fdr2StartSuccessionPilot(candidateId, targetId) {
   if (short) return short;
   var today = _fdrDay();
   var dueDay = today + FDR2_PARAMS.succession.pilotDays;
+  /* v2.62 多期：这是他第几期、这一摊的第几任，上一期与上一任的成绩单
+   * 都留着对照；每一期单独记派出去那天的经营数，单独出成绩单。 */
+  var prevCandidatePilot = null, prevTargetPilot = null, candTerms = 0, targetTerms = 0;
+  succ.pilots.forEach(function (p) {
+    if (p.candidateId === candidateId) { candTerms++; prevCandidatePilot = p; }
+    if (p.targetId === targetId) { targetTerms++; prevTargetPilot = p; }
+  });
+  var termForCandidate = candTerms + 1, termForTarget = targetTerms + 1;
   var v = _fdr2Ensure();
   if (!_fdrBankAddC(-_fdrC(fee))) return { ok: false, reason: '个人账户这笔钱划不出去' };
   var pilot = {
-    id: 'pilot-' + today + '-' + (v.legacy.succession.pilots.length + 1) + '-' + (_fdrHash('pilot:' + candidateId + ':' + targetId + ':' + today) % 10000),
+    id: 'pilot-' + today + '-' + (v.legacy.succession.pilots.length + 1) + '-' + (_fdrHash('pilot:' + candidateId + ':' + targetId + ':' + today + ':' + termForCandidate + ':' + termForTarget) % 10000),
     candidateId: candidateId, candidateName: cand.name,
     targetId: target.id, targetKind: target.kind, targetName: target.name,
-    startDay: today, dueDay: dueDay, endDay: null, status: '代管中',
-    feeYuan: fee, refundYuan: 0, before: target.snapshot, after: null, report: null,
+    startDay: today, dueDay: dueDay, endDay: null, settledDay: null, status: '代管中',
+    termForCandidate: termForCandidate, termForTarget: termForTarget,
+    prevCandidatePilotId: prevCandidatePilot ? prevCandidatePilot.id : null,
+    prevTargetPilotId: prevTargetPilot ? prevTargetPilot.id : null,
+    feeYuan: fee, refundYuan: 0, feeTailYuan: null, before: target.snapshot, after: null, report: null,
   };
   v.legacy.succession.pilots.push(pilot);
-  _fdrLedger(v.st, today, 'succession', -_fdrC(fee), cand.name + '（考核定级「' + cand.grade + '」）派去代管' + target.name + '了，为期 ' + FDR2_PARAMS.succession.pilotDays + ' 天。导师陪跑与审计费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出，公司账上不动——练接班人是家里的事，不占公司的钱。派出去那天' + target.snapshot.headlineLabel + '是 ' + (target.snapshot.headlineYuan == null ? '暂无记录' : _fdrMoneyTxt(target.snapshot.headlineYuan)) + '，到期拿成绩单对照。');
+  _fdrLedger(v.st, today, 'succession', -_fdrC(fee), cand.name + '（考核定级「' + cand.grade + '」）派去代管' + target.name + '了' +
+    (termForCandidate > 1 ? '，这是他代管的第 ' + termForCandidate + ' 期' : '') +
+    (prevTargetPilot && prevTargetPilot.candidateId !== candidateId ? '，上一任是' + prevTargetPilot.candidateName + '（成绩单 ' + (prevTargetPilot.report ? prevTargetPilot.report.score : '暂无') + ' 分）' : '') +
+    '，为期 ' + FDR2_PARAMS.succession.pilotDays + ' 天。导师陪跑与审计费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出，公司账上不动——练接班人是家里的事，不占公司的钱。派出去那天' + target.snapshot.headlineLabel + '是 ' + (target.snapshot.headlineYuan == null ? '暂无记录' : _fdrMoneyTxt(target.snapshot.headlineYuan)) + '，到期拿成绩单对照。');
   _fdrEmit();
-  return { ok: true, pilotId: pilot.id, candidateId: candidateId, name: cand.name, targetId: target.id, targetName: target.name, dueDay: dueDay, feeYuan: fee, before: target.snapshot, note: cand.name + '去代管' + target.name + '了，' + FDR2_PARAMS.succession.pilotDays + ' 天后出成绩单' };
+  return {
+    ok: true, pilotId: pilot.id, candidateId: candidateId, name: cand.name,
+    targetId: target.id, targetName: target.name, dueDay: dueDay, feeYuan: fee,
+    termForCandidate: termForCandidate, termForTarget: termForTarget,
+    prevCandidatePilot: prevCandidatePilot ? _fdr2PilotHistoryRow(prevCandidatePilot) : null,
+    prevTargetPilot: prevTargetPilot ? _fdr2PilotHistoryRow(prevTargetPilot) : null,
+    before: target.snapshot,
+    note: cand.name + '去代管' + target.name + '了' + (termForCandidate > 1 ? '（第 ' + termForCandidate + ' 期）' : '') + '，' + FDR2_PARAMS.succession.pilotDays + ' 天后出成绩单',
+  };
+}
+/* v2.62 续期：上一期出完成绩单后，再派同一摊子接着担，或换一个真在
+ * 运作的摊子轮换着练。摊子没了/眼下没有真摊子，照旧明说拒绝、不编；
+ * 每一期的导师与审计费照旧只从个人账户出。 */
+function fdr2RenewSuccessionPilot(pilotId, targetId) {
+  fdr2LazySettleDuePilots();
+  var peek = _fdr2Peek();
+  var prev = null;
+  peek.legacy.succession.pilots.forEach(function (p) { if (p.id === pilotId) prev = p; });
+  if (!prev) return { ok: false, reason: '没有这一期代管，续期无从谈起' };
+  if (prev.status === '代管中') {
+    return { ok: false, reason: prev.candidateName + '这一期代管还没到期，等成绩单出来再续下一期' };
+  }
+  var nextTargetId = targetId || prev.targetId;
+  var r = fdr2StartSuccessionPilot(prev.candidateId, nextTargetId);
+  if (!r.ok) return r;
+  r.renewedFromPilotId = prev.id;
+  r.previousScore = prev.report ? prev.report.score : null;
+  r.rotated = nextTargetId !== prev.targetId;
+  r.note = prev.candidateName + (r.rotated ? '换到' + r.targetName + '接着代管' : '再派' + r.targetName + '接着代管') +
+    '，这是第 ' + r.termForCandidate + ' 期，' + FDR2_PARAMS.succession.pilotDays + ' 天后出这一期的成绩单' +
+    (r.previousScore != null ? '（上一期成绩单 ' + r.previousScore + ' 分，留着对照）' : '');
+  return r;
 }
 /* 代管收尾：读对象眼下的真实数与派出去那天对照，成绩单留档，人真长本事。
  * 对象中途停了/账读不到了，after 明示暂无，不拿旧数冒充。 */
-function _fdr2SettlePilot(v, pilot, endDay, stopped) {
+function _fdr2SettlePilot(v, pilot, endDay, stopped, settledDay) {
+  if (pilot.status !== '代管中') return pilot; // 已出过成绩单，绝不重复结算、重复涨本事
   var target = null;
   _fdr2PilotTargets().forEach(function (t) { if (t.id === pilot.targetId) target = t; });
   pilot.after = target ? target.snapshot : null;
   pilot.endDay = endDay;
+  pilot.settledDay = (typeof settledDay === 'number') ? settledDay : endDay;
   pilot.status = stopped ? '已叫停' : '已期满';
+  pilot.feeTailYuan = 0; // 导师与审计费派出去时一次付清，收尾没有尾款另扣
   var served = Math.max(0, Math.min(FDR2_PARAMS.succession.pilotDays, endDay - pilot.startDay));
   var ratio = served / FDR2_PARAMS.succession.pilotDays;
   var cand = _fdr2FindCandidate(v.legacy.succession, pilot.candidateId);
@@ -90164,8 +91345,12 @@ function _fdr2SettlePilot(v, pilot, endDay, stopped) {
     : headlineTxt + '从 ' + _fdrMoneyTxt(pilot.before.headlineYuan) + ' 变成 ' + _fdrMoneyTxt(pilot.after.headlineYuan) + '（' + (delta >= 0 ? '多了 ' : '少了 ') + _fdrMoneyTxt(Math.abs(delta)) + '）';
   pilot.report = {
     score: score, headlineDeltaYuan: delta, abilityGain: abilityGain, horizonGain: horizonGain,
-    note: pilot.candidateName + '代管' + pilot.targetName + (stopped ? '提前叫停' : '期满') + '，实际担了 ' + served + ' 天。' + compareTxt + '。成绩单 ' + score + ' 分' +
-      (score >= 80 ? '，这一摊交到手里让人放心。' : score >= 60 ? '，担得起事，还有要磨的地方。' : '，这一摊担得吃力，往后派活要掂量。'),
+    feeTailYuan: 0,
+    note: pilot.candidateName + '代管' + pilot.targetName + (stopped ? '提前叫停' : '期满') +
+      (pilot.termForCandidate > 1 ? '（第 ' + pilot.termForCandidate + ' 期）' : '') +
+      '，实际担了 ' + served + ' 天。' + compareTxt + '。成绩单 ' + score + ' 分' +
+      (score >= 80 ? '，这一摊交到手里让人放心。' : score >= 60 ? '，担得起事，还有要磨的地方。' : '，这一摊担得吃力，往后派活要掂量。') +
+      (!stopped && pilot.feeYuan > 0 ? '导师与审计费派出去时已一次付清，这一期收尾不再另扣。' : ''),
   };
   _fdrLedger(v.st, endDay, 'succession', 0, pilot.report.note + '本事' + (abilityGain ? '涨了 ' + abilityGain + ' 分' : '没怎么涨') + (horizonGain ? '，见识涨了 ' + horizonGain + ' 分' : '') + '。');
   return pilot;
@@ -90209,6 +91394,7 @@ function _fdr2BoardState() {
  * 家里长辈加顾问看人，分量不如董事会，结论最高到「接班梯队」，
  * 「可接班」这一档要等董事会立起来再评。结论直接改接班定级，留档。 */
 function fdr2BoardEvalSuccessor(candidateId) {
+  fdr2LazySettleDuePilots(); // 代管到期先出成绩单，评估才有这一期的实事可看
   var peek = _fdr2Peek();
   var succ = peek.legacy.succession;
   var cand = _fdr2FindCandidate(succ, candidateId);
@@ -90547,6 +91733,7 @@ function fdr2Rebalance() {
 /* ---- 挂载用卡片（财富传承页签追加；按钮 data-fdr-act 由界面层绑定） ---- */
 function _fdr2SuccEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function fdr2SuccessionHTML() {
+  fdr2LazySettleDuePilots(); // 打开传承页先把到期代管的成绩单结算出来
   var o = fdr2SuccessionOverview();
   var h = '<div class="miniCard glass"><h4>接班人培养</h4>';
   if (!o.planStarted) {
@@ -90585,12 +91772,14 @@ function fdr2SuccessionHTML() {
   /* v2.61 代管试点：真派去担一摊生意，成绩单对照派出去那天 */
   var pilotReady = o.candidates.filter(function (c) { return c.pilotEligible; });
   h += '<div class="miniCard glass"><h4>代管试点</h4><div class="cpNote">' +
-    '考核到「可担一面」以上的人，可以真派去代管一个区域总部、子公司或海外店，担满 ' + o.pilotDays + ' 天出成绩单。导师陪跑与审计费 ' + _fdrMoneyTxt(o.pilotFeeYuan) + ' 从个人账户出；提前叫停按担过的天数结算，没走完的退回。</div>';
+    '考核到「可担一面」以上的人，可以真派去代管一个区域总部、子公司或海外店，担满 ' + o.pilotDays + ' 天出成绩单。一期期满后可以再派同一摊子接着担，也可以换一摊子接着练；换个人代管同一摊子，前后任的成绩单都留着对照。每期的导师陪跑与审计费 ' + _fdrMoneyTxt(o.pilotFeeYuan) + ' 从个人账户出；提前叫停按担过的天数结算，没走完的退回。</div>';
   if (!o.pilotTargets.length) {
     h += '<div class="cpNote">眼下没有真能派去代管的摊子：还没有设立区域总部、没有登记子公司、也没有开业的海外店。先把这些生意办起来，再派人去练。</div>';
   } else {
     h += o.pilotTargets.map(function (t) {
-      return '<div class="kvR"><span>' + _fdr2SuccEsc(t.name) + (t.busyBy ? ' · 正由' + _fdr2SuccEsc(t.busyBy) + '代管' : '') + '</span><b>' +
+      return '<div class="kvR"><span>' + _fdr2SuccEsc(t.name) + (t.busyBy ? ' · 正由' + _fdr2SuccEsc(t.busyBy) + '代管' : '') +
+        (t.termCount ? ' · 已有 ' + t.termCount + ' 任代管过' : '') +
+        (t.lastPilot && t.lastPilot.score != null ? '，上一任' + _fdr2SuccEsc(t.lastPilot.candidateName) + '成绩单 ' + t.lastPilot.score + ' 分' : '') + '</span><b>' +
         _fdr2SuccEsc(t.snapshot.headlineLabel) + ' ' + (t.snapshot.headlineYuan == null ? '暂无' : _fdrMoneyTxt(t.snapshot.headlineYuan)) + '</b></div>';
     }).join('');
     if (pilotReady.length) {
@@ -90603,11 +91792,31 @@ function fdr2SuccessionHTML() {
       h += '<div class="cpNote">培养名单里还没人考核到「可担一面」，先轮岗考核，够格了再派出去。</div>';
     }
   }
+  h += o.candidates.filter(function (c) { return c.pilotTermCount > 0; }).map(function (c) {
+    return '<div class="cpNote">' + _fdr2SuccEsc(c.name) + '已代管 ' + c.pilotTermCount + ' 期' +
+      (c.pilotSettledCount ? '，出过 ' + c.pilotSettledCount + ' 张成绩单，合计 ' + c.pilotTotalScore + ' 分，平均 ' + c.pilotAvgScore + ' 分' : '，这一期还没到期') + '。</div>';
+  }).join('');
+  if (!o.pilots.length && o.pilotTargets.length) {
+    h += '<div class="cpNote">还没有人真正代管过一摊生意，派出去的第一期期满后，成绩单会留在这里。</div>';
+  }
   h += o.pilots.slice().reverse().map(function (p) {
-    return '<div class="kvR"><span>' + _fdr2SuccEsc(p.candidateName) + '代管' + _fdr2SuccEsc(p.targetName) + ' · ' + _fdr2SuccEsc(p.status) +
+    var targetNow = null;
+    o.pilotTargets.forEach(function (t) { if (t.id === p.targetId) targetNow = t; });
+    var canRenew = p.status !== '代管中' && targetNow && !targetNow.busyBy &&
+      pilotReady.some(function (c) { return c.id === p.candidateId; });
+    return '<div class="kvR"><span>' + _fdr2SuccEsc(p.candidateName) + '代管' + _fdr2SuccEsc(p.targetName) +
+      ' · 第 ' + p.termForCandidate + ' 期 · ' + _fdr2SuccEsc(p.status) +
       (p.report ? ' · 成绩单 ' + p.report.score + ' 分' : '') + '</span>' +
-      (p.status === '代管中' ? '<button class="actBtn" data-fdr-act="succ-pilot-stop" data-fdr-id="' + _fdr2SuccEsc(p.id) + '">提前叫停</button>' : '') + '</div>' +
+      (p.status === '代管中'
+        ? '<button class="actBtn" data-fdr-act="succ-pilot-stop" data-fdr-id="' + _fdr2SuccEsc(p.id) + '">提前叫停</button>'
+        : (canRenew ? '<button class="actBtn" data-fdr-act="succ-pilot-renew" data-fdr-id="' + _fdr2SuccEsc(p.id) + '">再派一期到同一摊子</button>' : '')) + '</div>' +
       (p.report ? '<div class="cpNote">' + _fdr2SuccEsc(p.report.note) + '</div>' : '');
+  }).join('');
+  h += o.pilotHistoryByTarget.filter(function (g) { return g.terms.length > 1; }).map(function (g) {
+    return '<div class="cpNote">' + _fdr2SuccEsc(g.targetName) + '前后任对照：' + g.terms.map(function (r) {
+      return '第 ' + r.termForTarget + ' 任' + _fdr2SuccEsc(r.candidateName) +
+        (r.score != null ? '成绩单 ' + r.score + ' 分' : '还在代管中');
+    }).join('；') + '。</div>';
   }).join('') + '</div>';
   /* v2.61 董事会评估：没立董事会明示改走家族评估 */
   h += '<div class="miniCard glass"><h4>请人评估接班人</h4><div class="cpNote">' +
@@ -90696,6 +91905,7 @@ function fdr2Install() {
       if (!m.rebalance) m.rebalance = function () { return fdr2Rebalance(); };
       if (!m.startSuccessionPilot) m.startSuccessionPilot = function (candidateId, targetId) { return fdr2StartSuccessionPilot(candidateId, targetId); };
       if (!m.stopSuccessionPilot) m.stopSuccessionPilot = function (pilotId) { return fdr2StopSuccessionPilot(pilotId); };
+      if (!m.renewSuccessionPilot) m.renewSuccessionPilot = function (pilotId, targetId) { return fdr2RenewSuccessionPilot(pilotId, targetId); };
       if (!m.boardEvalSuccessor) m.boardEvalSuccessor = function (candidateId) { return fdr2BoardEvalSuccessor(candidateId); };
       if (!m.holdFamilyMeeting) m.holdFamilyMeeting = function () { return fdr2HoldFamilyMeeting(); };
     }
@@ -92654,6 +93864,8 @@ function _fdrBind(B, tab) {
         _fdrDo(B, tab, function () { return m.startSuccessionPilot(pilotWho.value, pilotTarget.value); }, '代管试点开始了');
       } else if (act === 'succ-pilot-stop') {
         _fdrDo(B, tab, function () { return m.stopSuccessionPilot(id); }, '代管试点叫停了');
+      } else if (act === 'succ-pilot-renew') {
+        _fdrDo(B, tab, function () { return m.renewSuccessionPilot(id); }, '下一期代管开始了');
       } else if (act === 'succ-board-eval') {
         _fdrDo(B, tab, function () { return m.boardEvalSuccessor(id); }, '评估结论出来了');
       } else if (act === 'succ-family-meeting') {

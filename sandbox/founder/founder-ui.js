@@ -1014,6 +1014,8 @@ function _fdrBind(B, tab) {
         _fdrDo(B, tab, function () { return m.startSuccessionPilot(pilotWho.value, pilotTarget.value); }, '代管试点开始了');
       } else if (act === 'succ-pilot-stop') {
         _fdrDo(B, tab, function () { return m.stopSuccessionPilot(id); }, '代管试点叫停了');
+      } else if (act === 'succ-pilot-renew') {
+        _fdrDo(B, tab, function () { return m.renewSuccessionPilot(id); }, '下一期代管开始了');
       } else if (act === 'succ-board-eval') {
         _fdrDo(B, tab, function () { return m.boardEvalSuccessor(id); }, '评估结论出来了');
       } else if (act === 'succ-family-meeting') {
