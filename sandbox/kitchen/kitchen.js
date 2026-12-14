@@ -1550,7 +1550,8 @@ function kitchenStartBuild(kitchenId) {
 }
 /* 车队模式：自营 / 第三方 / 混合，可按厨房分别选（kitchenId 省略 = 全网默认）。
  * 切自营且尚无车时按 defaultVehicles 购车走账，钱不够则不切换。 */
-/* v2.66 大事拦截扩围：买冷藏车、大额采购这类大笔投入满 ¥500,000 是大额投资；退居二线时
+/* v2.66 大事拦截扩围、v2.67 或有承诺（年框承诺估算金额）：
+ * 买冷藏车、大额采购与承诺敞口满 ¥500,000 是大额投资；退居二线时
  * 不由接班人代行，须创始人亲手拍板（判定口
  * GAME.sel.fdrBackstageMajorGate，只读）。首次整笔拦下、零副作用，
  * 返回 needFounderConfirm；玩家亲手点确认后带
@@ -2268,7 +2269,7 @@ function kitchenFrameworkDisc(annualQty) {
 /* 年框协议：承诺一年订多少，换量价折扣；交两成以内的保证金（封顶五万）。
  * 到期订够量有返利，订不到八成按缺口赔违约金（先扣保证金）；提前解约
  * 按剩余承诺赔。对方断供天数记在合同上，索赔走断供索赔口。 */
-function kitchenSignFramework(supId, annualQty) {
+function kitchenSignFramework(supId, annualQty, opts) {
   var st = kitchenState();
   var sup = kitchenSupplierById(supId);
   if (!sup) return { ok: false, reason: '没找到这家供应商' };
@@ -2280,8 +2281,28 @@ function kitchenSignFramework(supId, annualQty) {
   if (kitchenActiveOutage(sup.id)) return { ok: false, reason: sup.name + '正断供，这时候签年框不合适，等恢复了再谈' };
   var disc = kitchenFrameworkDisc(annualQty);
   var unitAtSign = kitchenSupplyUnitPrice(sup); // 签约时到手价（未含年框折扣）作违约计价锚
-  if (!(unitAtSign > 0)) return { ok: false, reason: sup.inv + '今天没行情价，年框签不了' };
+  /* 承诺敞口按一年订量 × 签约时到手价估算；今天没行情价就
+   * 估算不出，这份年框先不签，不编一个数出来。 */
+  if (!(unitAtSign > 0)) return { ok: false, reason: sup.inv + '今天没行情价，算不出这一年承诺值多少钱，年框先不签，免得编数' };
   var commitValue = Math.round(annualQty * unitAtSign);
+  /* v2.67 或有承诺：年框当下只交保证金，但一年订量是实打实
+   * 的承诺，订不到要赔；敞口按估算的年框承诺金额（一年订量
+   * × 签约时到手价）算，满 ¥500,000 退居二线时须老板亲手
+   * 拍板，拦在交保证金之前。 */
+  var _fgFramework = _kitchenFounderGate('framework', commitValue, opts,
+    '跟' + sup.name + '签这份年框');
+  if (_fgFramework) {
+    _fgFramework.exposureYuan = commitValue;
+    _fgFramework.commitValue = commitValue;
+    _fgFramework.annualQty = annualQty;
+    _fgFramework.unitAtSign = unitAtSign;
+    if (_fgFramework.needFounderConfirm) {
+      _fgFramework.reason += '这份年框一年承诺订 ' + annualQty + ' ' + sup.inv +
+        '，按今天到手价 ' + unitAtSign + ' 元估算，承诺一共约 ' +
+        kitchenMoney(commitValue) + '。';
+    }
+    return _fgFramework;
+  }
   var deposit = Math.min(F.depositCap, Math.round(commitValue * F.depositPct));
   if (!kitchenSpend(deposit, '年框保证金 · ' + sup.name + '（一年承诺 ' + annualQty + ' ' + sup.inv + '）', sup.id, 'food')) {
     return { ok: false, reason: '账上现金不够交年框保证金（' + kitchenMoney(deposit) + '）' };
@@ -2296,6 +2317,7 @@ function kitchenSignFramework(supId, annualQty) {
   kitchenLedger(st, { kind: '年框签约', supplierId: sup.id, amount: deposit, note: sup.name + '年框一年承诺 ' + annualQty + '，量价便宜 ' + Math.round(disc * 1000) / 10 + '%，保证金 ' + deposit });
   kitchenFeed('跟' + sup.name + '签了年框：一年承诺订 ' + annualQty + ' ' + sup.inv + '，到手价便宜 ' + Math.round(disc * 1000) / 10 + '%，保证金 ' + kitchenMoney(deposit) + ' 已交。订不到八成要赔违约金，订满了有返利。');
   kitchenSupplyBump();
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('framework', commitValue, '跟' + sup.name + '签年框'); } catch (e) {}
   return { ok: true, deal: deal };
 }
 function kitchenSettleFramework(deal, early) {
@@ -4676,7 +4698,7 @@ function kitchenInstall() {
         triggerOutage: function (supId, days, why) { return kitchenTriggerOutage(supId, days, why); },
         fileFraud: function (key) { return kitchenFileFraud(key); },
         /* v2.40 谈判深化：年框 / 竞价 / 战略合作 / 涨价应对 / 断供索赔 / 质量处置 */
-        signFramework: function (supId, annualQty) { return kitchenSignFramework(supId, annualQty); },
+        signFramework: function (supId, annualQty, opts) { return kitchenSignFramework(supId, annualQty, opts); },
         endFramework: function (dealId) { return kitchenEndFramework(dealId); },
         openBid: function (cat, qty) { return kitchenOpenBid(cat, qty); },
         awardBid: function (bidId, bidderIdx, opts) { return kitchenAwardBid(bidId, bidderIdx, opts); },
@@ -5035,7 +5057,8 @@ function kitchenTabSupply(body, el, B, d) {
     '<input id="ksQty" type="number" value="300" min="1" style="width:90px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#fff;padding:6px 8px;font:inherit">' +
     '<span style="font-size:12px;color:var(--mut);font-weight:700">下单、应急、锁价、竞标都按这个量算</span>' +
     '<span style="font-size:12.5px;font-weight:700;color:var(--mut)">年框一年承诺订多少</span>' +
-    '<input id="ksAnnual" type="number" value="12000" min="3000" style="width:90px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#fff;padding:6px 8px;font:inherit"></div></div>';
+    '<input id="ksAnnual" type="number" value="12000" min="3000" style="width:90px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#fff;padding:6px 8px;font:inherit"></div>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">年框承诺值多少钱，按一年订量乘今天的到手价估算；订不到八成要赔违约金。今天没行情价，就算不出承诺值多少钱，年框先不签。</div></div>';
   ov.suppliers.forEach(function (s) {
     html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + kitchenEsc(s.name) + ' · ' + s.cat + (s.exclusive ? '（独家到' + kitchenFmtDate(s.exclusive.endDay) + '）' : '') + '</h4>' +
       (s.outage ? '<div style="font-size:12.5px;color:#F08A8A;font-weight:800;margin-bottom:6px">正断供：' + kitchenEsc(s.outage.why) + '，' + kitchenFmtDate(s.outage.endDay) + '后恢复。' + (s.outage.handled ? '已经找备选顶上了。' : '还没处置，店里等米下锅。') + '</div>' : '') +
@@ -5230,7 +5253,7 @@ function kitchenTabSupply(body, el, B, d) {
   body.querySelectorAll('[data-ksemg]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksemg.split(':'); act(function (o) { return kitchenEmergencyBuy(p[0], qty(), p[1] === '1', o); }, '✔ 应急单接了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksfraud]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenFileFraud(b.dataset.ksfraud), '✔ 已立案，审计风控中心接手'); kitchenCenterHome(el, B, d); }); });
   function annualQty() { var q = body.querySelector('#ksAnnual'); return q ? Math.max(1, Math.round(+q.value || 0)) : 12000; }
-  body.querySelectorAll('[data-ksfw]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenSignFramework(b.dataset.ksfw, annualQty()), '✔ 年框签好了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksfw]').forEach(function (b) { b.addEventListener('click', function () { act(function (o) { return kitchenSignFramework(b.dataset.ksfw, annualQty(), o); }, '✔ 年框签好了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksfwend]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndFramework(b.dataset.ksfwend), '✔ 年框解了，账算清了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksbid]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenOpenBid(b.dataset.ksbid, qty()), '✔ 竞标开了，看报价定标'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksaward]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksaward.split(':'); act(function (o) { return kitchenAwardBid(p[0], +p[1], o); }, '✔ 定标了，等到货'); kitchenCenterHome(el, B, d); }); });

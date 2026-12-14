@@ -750,7 +750,8 @@ function _gfOverseasRecord(sub, dir, amt) {
     }
   } catch (e) {}
 }
-/* v2.66 大事拦截扩围：往子公司下拨大笔钱满 ¥500,000 是大额投资；退居二线时
+/* v2.66 大事拦截扩围、v2.67 或有承诺（子公司授信核定额度）：
+ * 往子公司下拨大笔钱与承诺敞口满 ¥500,000 是大额投资；退居二线时
  * 不由接班人代行，须创始人亲手拍板（判定口
  * GAME.sel.fdrBackstageMajorGate，只读）。首次整笔拦下、零副作用，
  * 返回 needFounderConfirm；玩家亲手点确认后带
@@ -990,7 +991,7 @@ function _gfCreditRiskText(name, guaranteed, limitYuan) {
       '%，比担保的额度低、利息高。到期它还不上，银行只找它，欠款留在它账上、' +
       '利息照算，不能再提款也不能分红，母公司现金不替它出。';
 }
-function groupfinApplyCredit(idOrSource, guaranteed) {
+function groupfinApplyCredit(idOrSource, guaranteed, opts) {
   var s = _gfPeek();
   var sub = _gfFindSub(s, idOrSource);
   if (!sub || !sub.active) {
@@ -1029,6 +1030,20 @@ function groupfinApplyCredit(idOrSource, guaranteed) {
   if (limit <= 0) {
     return { ok: false, reason: sub.name + '眼下核不出授信额度，什么都没动。' };
   }
+  /* v2.67 或有承诺：承诺点在申请核额这一刻——额度一核下来，
+   * 子公司就能在额度内提款，母公司担保的到期还要替它还，
+   * 敞口按核定额度算；满 ¥500,000 退居二线时须老板亲手
+   * 拍板。额度批下之后的提款是已批额度内的执行，不再重复
+   * 拦（提款超不过已确认的额度）。 */
+  var _fgCredit = _gfFounderGate('credit', limit,
+    opts || (guaranteed && typeof guaranteed === 'object' ? guaranteed : null),
+    '给' + sub.name + '申请这笔独立授信');
+  if (_fgCredit) {
+    _fgCredit.exposureYuan = limit;
+    _fgCredit.limitYuan = limit;
+    _fgCredit.guaranteed = wantGuarantee;
+    return _fgCredit;
+  }
   _gfHeal(s);
   var day = _gfDay();
   var keep = old || { interestPaidYuan: 0, drawnTotalYuan: 0, repaidTotalYuan: 0,
@@ -1055,6 +1070,7 @@ function groupfinApplyCredit(idOrSource, guaranteed) {
     (sub.credit.annualRate * 100).toFixed(1) + '%，第 ' + sub.credit.dueDay +
     ' 天到期）。' + risk + '提款进它自己账上、记它自己的借款，与母公司贷款分开。', 0);
   _gfBump();
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('credit', limit, '给' + sub.name + '申请独立授信'); } catch (e) {}
   return { ok: true, sub: sub, credit: sub.credit, limitYuan: limit,
     guaranteed: wantGuarantee, annualRate: sub.credit.annualRate,
     dueDay: sub.credit.dueDay, standaloneYuan: cons.standaloneYuan,
@@ -1777,6 +1793,16 @@ function groupfinOverview() {
 }
 
 /* ================= 界面 ================= */
+/* 申请授信按钮：额度满 ¥500,000 且退居二线时先拦下请老板
+ * 确认，亲手点确认才带 founderConfirmed 再申请（v2.67）。 */
+function _gfApplyCreditOnclick(id, guaranteed) {
+  var base = "GAME.mut.groupfin.applyCredit('" + _gfJsId(id) + "'," +
+    (guaranteed ? 'true' : 'false');
+  return '(function(){var r=' + base + ');' +
+    "if(r&&!r.ok&&r.needFounderConfirm&&typeof confirm==='function'&&" +
+    "confirm(r.reason+'\\n\\n你确认亲手拍板给这家子公司申请这笔授信吗？'))" +
+    base + ',{founderConfirmed:true});})()';
+}
 function groupfinHTML() {
   var ov = groupfinOverview();
   var con = ov.consolidated;
@@ -1923,11 +1949,11 @@ function groupfinHTML() {
             (pv.ratePlain * 100).toFixed(1) +
             '%，额度低、利息高，还不上欠在它自己账上。期限 ' + pv.termDays +
             ' 天，提款进它账上、记它自己的借款，与母公司贷款分开。';
-          h += ' <button onclick="GAME.mut.groupfin.applyCredit(\'' + _gfJsId(sub.id) +
-            '\',true)">申请授信（母公司担保，额度 ' +
+          h += ' <button onclick="' + _gfApplyCreditOnclick(sub.id, true) +
+            '">申请授信（母公司担保，额度 ' +
             _gfMoney(pv.limitGuaranteedYuan) + '）</button>';
-          h += ' <button onclick="GAME.mut.groupfin.applyCredit(\'' + _gfJsId(sub.id) +
-            '\',false)">申请授信（不担保，额度 ' +
+          h += ' <button onclick="' + _gfApplyCreditOnclick(sub.id, false) +
+            '">申请授信（不担保，额度 ' +
             _gfMoney(pv.limitPlainYuan) + '）</button>';
         } else {
           h += '眼下还申请不了独立授信：' +

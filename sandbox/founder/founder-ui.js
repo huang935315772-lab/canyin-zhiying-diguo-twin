@@ -1077,6 +1077,14 @@ function _fdrBind(B, tab) {
       } else if (act === 'succ-advisor-meeting') {
         if (!_fdrConfirm('开一次顾问会议？你以顾问身份把关，场地与记录费从个人账户出，也耗些精力，往后慢慢养回来。')) return;
         _fdrDo(B, tab, function () { return m.holdAdvisorMeeting(); }, '顾问会议开完了');
+      } else if (act === 'succ-dismiss-delegate-notice') {
+        /* 代行范围恢复的提醒看过了，亲手收起：卡上不再
+         * 摆这条，留档本身还在代行日志里查得到。 */
+        _fdrDo(B, tab, function () {
+          return m.dismissDelegateLimitNotice
+            ? m.dismissDelegateLimitNotice()
+            : { ok: false, reason: '眼下没有要收起的提醒，代行照旧' };
+        }, '这条提醒收起来了');
       } else if (act === 'succ-delegate-limit') {
         var limitTxt = id === 'paused' ? '暂停代行？日常事都不由他代行，等你过目，他先歇着。'
           : id === 'small' ? '只让他代行小事？稍大一点的日常事等你过目。'

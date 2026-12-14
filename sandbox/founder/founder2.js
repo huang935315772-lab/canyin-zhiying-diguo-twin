@@ -244,6 +244,9 @@ var FDR2_PARAMS = {
       { id: 'limit', name: '限制相关' },
     ],
     majorInvestYuan: 500000,         // 大额投资那条线，与董事会重大事项同口径
+    /* v2.67 你亲手拍板放行的大事留档：只留最近这么多笔，
+     * 更早的自然顶掉；没确认过就是空表，不编记录。 */
+    majorConfirmLogMax: 50,
     stages: [
       { id: 'store', name: '门店一线', desc: '去门店跟店长一起排班、出餐、处理客人投诉，先知道钱是怎么一单单挣来的。' },
       { id: 'supply', name: '供应链与采购', desc: '跟采购跑市场、盯冷链和库存，知道成本藏在哪儿、损耗出在哪儿。' },
@@ -1912,6 +1915,16 @@ function fdr2TransferFamilyEquity(pct, opts) {
   }
   if (_famFounderGate) return _famFounderGate;
   if (_famGate) return _famGate;
+  /* v2.67 你亲手确认放行的，办成后留一笔记录可查；
+   * 还在亲政时确认不算拦到你面前，不记。董事会那道
+   * 还没过时上面已经拦下，这里走不到，不会误记。 */
+  var _famConfirmedMajor = false;
+  if (opts && opts.founderConfirmed) {
+    try {
+      var _cg = fdr2BackstageMajorGate('equity', _famAmtYuan);
+      _famConfirmedMajor = !!(_cg && _cg.founderMustDecide);
+    } catch (e) {}
+  }
   var today = _fdrDay();
   var v = _fdr2Ensure();
   cap.equityStruct.founderPct = Math.round((cap.equityStruct.founderPct - pct) * 100) / 100;
@@ -1922,8 +1935,14 @@ function fdr2TransferFamilyEquity(pct, opts) {
   _fdrLedger(v.st, today, 'legacy', 0, '把 ' + pct + ' 个百分点股权转到家族成员名下：你还剩 ' + cap.equityStruct.founderPct + '%、家族持有 ' + cap.equityStruct.familyPct + '%，合计 ' + (Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100) + '%，控股还稳稳在自家人手里。');
   try { if (typeof histRecord === 'function') histRecord('股权', '创始人转 ' + pct + ' 个百分点股权到家族名下', '创始人 ' + cap.equityStruct.founderPct + '% + 家族 ' + cap.equityStruct.familyPct + '%，合计守住控股', 0); } catch (e) {}
   _fdr2ConsumeMajor(_famAmtYuan);
+  var _famConfirmRec = _famConfirmedMajor
+    ? _fdr2PushMajorConfirm(v.legacy.succession, 'equity',
+        _famAmtYuan > 0 ? _famAmtYuan : null,
+        '把 ' + pct + ' 个百分点股权转到家族成员名下，你亲手拍板放行。',
+        today)
+    : null;
   _fdrEmit();
-  return { ok: true, pct: pct, founderPct: cap.equityStruct.founderPct, familyPct: cap.equityStruct.familyPct, combinedPct: Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100, note: pct + ' 个百分点股权转到家族名下了，你和家族合计还握着 ' + (Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100) + '%' };
+  return { ok: true, pct: pct, founderPct: cap.equityStruct.founderPct, familyPct: cap.equityStruct.familyPct, combinedPct: Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100, majorConfirmRecorded: !!_famConfirmRec, note: pct + ' 个百分点股权转到家族名下了，你和家族合计还握着 ' + (Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100) + '%' };
 }
 
 /* ================= 日界推进 fdr2Tick(day) =================
@@ -2196,7 +2215,8 @@ function _fdr2SeedSuccession() {
     backstageLog: [],    // v2.64 退居二线期间接班人代行的日常事 {day,title,detail,impact,...}
     advisorLog: [],      // v2.64 创始人顾问会议留档 {day,feeYuan,note,...}
     appointmentAlert: null, // v2.64 任命后定级掉到「可接班」以下的预警，待处置/观察期
-    delegateLimitNotice: null, // v2.66 代行限制自动失效的提示 {day,previousLimit,reason,note}，失效那一回留档明示
+    delegateLimitNotice: null, // v2.66 代行限制自动失效的提示 {day,previousLimit,reason,note,dismissedDay}；v2.67 你亲手收起后记 dismissedDay，卡上不再摆，留档本身还在
+    majorConfirmLog: [], // v2.67 你亲手拍板放行的大事 {day,kind,label,amountYuan,note}，有界保留；没确认过是空表
   };
 }
 function _fdr2NormSuccession(raw) {
@@ -2458,7 +2478,30 @@ function _fdr2NormSuccession(raw) {
         dn.previousLimit !== 'normal' ? dn.previousLimit : 'small',
       reason: dn.reason,
       note: String(dn.note),
+      /* v2.67 你亲手收起这条提示的日子；旧档没有就是还
+       * 没收起、照常明示，写坏的也当没收起，不替你收。 */
+      dismissedDay: (typeof dn.dismissedDay === 'number' &&
+        isFinite(dn.dismissedDay)) ? dn.dismissedDay : null,
     };
+  }
+  /* v2.67 你亲手拍板放行的大事留档：旧档没有就是没确认
+   * 过，补空表不编；残缺的整条丢弃，只留最近若干笔。
+   * 记录不挂在某位接班人头上，任命了结了也留着可查。 */
+  if (Array.isArray(raw.majorConfirmLog)) {
+    out.majorConfirmLog = raw.majorConfirmLog.filter(function (e) {
+      return e && typeof e === 'object' && typeof e.day === 'number' &&
+        _fdr2MajorDef(e.kind);
+    }).map(function (e) {
+      var def = _fdr2MajorDef(e.kind);
+      return {
+        day: e.day, kind: def.kind,
+        label: String(e.label || def.label),
+        amountYuan: (typeof e.amountYuan === 'number' &&
+          isFinite(e.amountYuan) && e.amountYuan >= 0)
+          ? Math.round(e.amountYuan) : null,
+        note: String(e.note || ''),
+      };
+    }).slice(-FDR2_PARAMS.succession.majorConfirmLogMax);
   }
   var rawBs = (raw.backstage && typeof raw.backstage === 'object') ? raw.backstage : {};
   var lastAdvisorDay = (typeof rawBs.lastAdvisorDay === 'number') ? rawBs.lastAdvisorDay : null;
@@ -2737,7 +2780,14 @@ function _fdr2SuccessionView(v) {
       previousLimitName: _fdr2DelegateLimitName(succ.delegateLimitNotice.previousLimit),
       reason: succ.delegateLimitNotice.reason,
       note: succ.delegateLimitNotice.note,
+      /* v2.67 你亲手收起过这条提示：卡上不再摆，留档还在 */
+      dismissed: succ.delegateLimitNotice.dismissedDay != null,
+      dismissedDay: succ.delegateLimitNotice.dismissedDay != null
+        ? succ.delegateLimitNotice.dismissedDay : null,
     } : null,
+    /* v2.67 你亲手拍板放行的大事，最近若干笔；没确认过是空表 */
+    majorConfirmLog: (succ.majorConfirmLog || []).slice(-10),
+    majorConfirmCount: (succ.majorConfirmLog || []).length,
     advisor: {
       feeYuan: P.advisorFeeYuan, cooldownDays: P.advisorCooldownDays, energyCost: P.advisorEnergyCost,
       energyRecoverDaysPerPoint: P.advisorEnergyRecoverDaysPerPoint,
@@ -3800,9 +3850,11 @@ function _fdr2SetDelegateLimitNotice(succ, day, appt, previousLimit, reason) {
       old.reason === reason && old.previousLimit === previousLimit) {
     return old; // 同一回失效已经提示过，不重复留档
   }
+  /* 新一回失效就是一条新提示：还没被你收起，照常明示，
+   * 上一回收起过的不吞这一回。 */
   var notice = { day: day, candidateId: appt.candidateId,
     candidateName: appt.candidateName, previousLimit: previousLimit,
-    reason: reason, note: note };
+    reason: reason, note: note, dismissedDay: null };
   succ.delegateLimitNotice = notice;
   _fdr2AppointmentHist(succ, day, '代行限制解除', appt, 0, note);
   try {
@@ -3876,6 +3928,32 @@ function fdr2SetDelegateLogFilter(filter) {
 }
 function fdr2DelegateLogView(filter) {
   return _fdr2DelegateLogView(_fdr2Peek().legacy.succession, filter);
+}
+/* ---- v2.67 代行范围恢复提示可亲手收起 ----
+ * 限制自动失效那一回的提示摆在任命卡上，你看过了可以
+ * 亲手收起：收起后卡上不再摆这条，代行范围照常，失效
+ * 那一回的留档本身保留（代行日志里还查得到）。下回再
+ * 有限制失效，是新的一条提示，照常摆出来。眼下没提示、
+ * 或已经收起过，再点什么都不动、不落键。 */
+function fdr2DismissDelegateLimitNotice() {
+  var peek = _fdr2Peek();
+  var notice = peek.legacy.succession.delegateLimitNotice;
+  if (!notice || notice.dismissedDay != null) {
+    return { ok: false, reason: '眼下没有要收起的提醒，代行照旧' };
+  }
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  var live = v.legacy.succession.delegateLimitNotice;
+  if (!live || live.dismissedDay != null) {
+    return { ok: false, reason: '眼下没有要收起的提醒，代行照旧' };
+  }
+  live.dismissedDay = today;
+  _fdrEmit();
+  return { ok: true, dismissedDay: today,
+    candidateId: live.candidateId, candidateName: live.candidateName,
+    note: '这条提醒收起来了：' + live.candidateName +
+      '的代行范围照常，日常事照旧由他代行，你只看大事；' +
+      '那一回的留档还在代行日志里，查得到。' };
 }
 /* 路子 + 本事 -> 来客浮动（封顶）；暂停代行为零，只代行小事减半 */
 function _fdr2DelegatedOpsDelta(styleId, ability, limit) {
@@ -4061,27 +4139,51 @@ function _fdr2MajorInvestLineYuan() {
   } catch (e) {}
   return FDR2_PARAMS.succession.majorInvestYuan;
 }
+/* v2.67 大事清单摆全：收购、分红、股权变动不论金额；
+ * 大额投资满那条线；或有承诺——开承兑票据、签担保、
+ * 给子公司授信、跟供应商签框架协议——敞口满同一条线。
+ * 清单与下面判定同一口径，摆在任命卡上让你一眼看全：
+ * 退居二线后哪些事不由接班人代行、须你亲手拍板。 */
 var FDR2_MAJOR_MATTERS = [
   { kind: 'acquire', label: '收购', always: true },
   { kind: 'dividend', label: '分红', always: true },
   { kind: 'equity', label: '股权变动', always: true },
   { kind: 'invest', label: '大额投资', always: false },
+  { kind: 'contingent', label: '或有承诺', always: false,
+    detail: '开承兑票据、签担保、给子公司授信、跟供应商签框架协议' },
 ];
+/* 事项类别认这几种说法，归到清单上同一条；认不出的
+ * 不硬猜，免得把日常事误当大事、或把大事放过去。 */
+var FDR2_MAJOR_KIND_ALIASES = {
+  acceptance: 'contingent', guarantee: 'contingent',
+  credit: 'contingent', framework: 'contingent',
+};
+function _fdr2MajorDef(kind) {
+  var k = FDR2_MAJOR_KIND_ALIASES[kind] || kind;
+  var def = null;
+  FDR2_MAJOR_MATTERS.forEach(function (m) { if (m.kind === k) def = m; });
+  return def;
+}
 function _fdr2MajorMattersView(succ) {
   var line = _fdr2MajorInvestLineYuan();
   var on = !!(succ.backstage && succ.backstage.on && succ.appointment);
   var who = succ.appointment ? succ.appointment.candidateName : '接班人';
   return {
     investLineYuan: line,
+    backstageOn: on,
     items: FDR2_MAJOR_MATTERS.map(function (m) {
       return {
         kind: m.kind, label: m.label, alwaysMajor: m.always,
+        detail: m.detail || '',
         lineYuan: m.always ? null : line,
-        note: m.always ? '不论金额，都是大事' : '满 ' + _fdrMoneyTxt(line) + ' 算大事',
+        note: m.always ? '不论金额，都是大事'
+          : m.kind === 'contingent'
+            ? '敞口满 ' + _fdrMoneyTxt(line) + ' 算大事'
+            : '满 ' + _fdrMoneyTxt(line) + ' 算大事',
       };
     }),
     note: on
-      ? '这些大事不由' + who + '代行，须你亲手拍板；日常事才由他代行。'
+      ? '你退居二线了，这些大事不由' + who + '代行，须你亲手拍板；日常事才由他代行。'
       : '你还在亲政，这些大事本来就过你的手；退居二线后也不由' + who + '代行，须你亲手拍板。',
   };
 }
@@ -4089,13 +4191,13 @@ function _fdr2MajorMattersView(succ) {
  * 退居二线时大事拦下明示须创始人亲手拍板，日常事放行代行。
  * 董事会那道表决守卫只读并排核对，不在这里替它做决定。 */
 function fdr2BackstageMajorGate(kind, amountYuan) {
-  var def = null;
-  FDR2_MAJOR_MATTERS.forEach(function (m) { if (m.kind === kind) def = m; });
+  var def = _fdr2MajorDef(kind);
   if (!def) {
     return { ok: false, kind: kind || null, label: null, major: false, backstageOn: false,
       canDelegate: false, founderMustDecide: false,
-      reason: '先说清是收购、分红、股权变动还是大额投资，才知道这件事算不算大事' };
+      reason: '先说清是收购、分红、股权变动、大额投资还是或有承诺，才知道这件事算不算大事' };
   }
+  kind = def.kind;
   var amount = (typeof amountYuan === 'number' && isFinite(amountYuan)) ? Math.round(amountYuan) : null;
   var line = _fdr2MajorInvestLineYuan();
   var peek = _fdr2Peek();
@@ -4112,7 +4214,9 @@ function fdr2BackstageMajorGate(kind, amountYuan) {
   if (!def.always && amount == null) {
     return { ok: false, kind: kind, label: def.label, amountYuan: null, major: false, backstageOn: on,
       canDelegate: false, founderMustDecide: on, investLineYuan: line, boardReason: boardReason,
-      reason: '这笔投资先说清金额：满 ' + _fdrMoneyTxt(line) + ' 是大事，须你亲手拍板；没到那条线，日常事' + (on ? '由' + who + '代行' : '照旧过你的手') };
+      reason: def.kind === 'contingent'
+        ? '这笔或有承诺先说清敞口：开承兑票据、签担保、给子公司授信、跟供应商签框架协议，敞口满 ' + _fdrMoneyTxt(line) + ' 是大事，须你亲手拍板；没到那条线，日常事' + (on ? '由' + who + '代行' : '照旧过你的手')
+        : '这笔投资先说清金额：满 ' + _fdrMoneyTxt(line) + ' 是大事，须你亲手拍板；没到那条线，日常事' + (on ? '由' + who + '代行' : '照旧过你的手') };
   }
   var major = def.always || amount >= line;
   if (!on) {
@@ -4123,12 +4227,83 @@ function fdr2BackstageMajorGate(kind, amountYuan) {
   if (major) {
     return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: true, backstageOn: true,
       canDelegate: false, founderMustDecide: true, investLineYuan: line, boardReason: boardReason,
-      reason: '你退居二线了，但' + def.label + (def.always ? '不论金额都是大事' : '满 ' + _fdrMoneyTxt(line) + ' 是大事') +
+      reason: '你退居二线了，但' + def.label + (def.always ? '不论金额都是大事'
+          : def.kind === 'contingent' ? '敞口满 ' + _fdrMoneyTxt(line) + ' 是大事'
+          : '满 ' + _fdrMoneyTxt(line) + ' 是大事') +
         '，不由' + who + '代行，须你亲手拍板' };
   }
   return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: false, backstageOn: true,
     canDelegate: true, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
-    reason: '这笔投资没到 ' + _fdrMoneyTxt(line) + ' 那条线，是日常事，由' + who + '代行，你不用出面' };
+    reason: (def.kind === 'contingent' ? '这笔或有承诺的敞口没到 ' : '这笔投资没到 ') +
+      _fdrMoneyTxt(line) + ' 那条线，是日常事，由' + who + '代行，你不用出面' };
+}
+/* ---- v2.67 你亲手拍板放行的大事留档 ----
+ * 退居二线时大事先拦下、你亲手确认才放行；放行那一
+ * 笔留一条记录：哪天、什么类别、多少钱、一句说明，
+ * 任命卡上查得到最近确认过的。只留最近若干笔，更早
+ * 的自然顶掉。没退居二线、没到大事那条线、类别说不
+ * 清的都不记——那本来就没拦到你面前，记了反倒乱账；
+ * 不记时什么都不动、不落键。 */
+function _fdr2PushMajorConfirm(succ, kind, amountYuan, note, day) {
+  var def = _fdr2MajorDef(kind);
+  if (!succ || !def) return null;
+  if (!Array.isArray(succ.majorConfirmLog)) succ.majorConfirmLog = [];
+  var amount = (typeof amountYuan === 'number' && isFinite(amountYuan) &&
+    amountYuan >= 0) ? Math.round(amountYuan) : null;
+  var rec = {
+    day: (typeof day === 'number') ? day : _fdrDay(),
+    kind: def.kind, label: def.label, amountYuan: amount,
+    note: String(note || (def.label + '，你亲手拍板放行办了')),
+  };
+  succ.majorConfirmLog.push(rec);
+  var max = FDR2_PARAMS.succession.majorConfirmLogMax;
+  if (succ.majorConfirmLog.length > max) {
+    succ.majorConfirmLog.splice(0, succ.majorConfirmLog.length - max);
+  }
+  return rec;
+}
+/* 各处大事放行后记一笔：类别与清单同一套说法（收购
+ * acquire / 分红 dividend / 股权变动 equity / 大额投资
+ * invest / 或有承诺 contingent，金额是那笔的金额或敞
+ * 口，说明写清办的是什么事）。也可以把三样装在一个
+ * 对象里传。记上了返回那条记录，没记上明说为什么。 */
+function fdr2RecordMajorConfirm(kind, amountYuan, note) {
+  if (kind && typeof kind === 'object') {
+    note = kind.note;
+    amountYuan = kind.amountYuan;
+    kind = kind.kind;
+  }
+  var gate = fdr2BackstageMajorGate(kind, amountYuan);
+  if (!gate.ok) return { ok: false, reason: gate.reason };
+  if (!gate.founderMustDecide) {
+    return { ok: false, kind: gate.kind, label: gate.label,
+      reason: gate.backstageOn
+        ? '这件事没到大事那条线，是日常事，没拦到你面前，不用留这笔'
+        : '你还在亲政，这件事本来就过你的手，没拦到你面前，不用留这笔' };
+  }
+  var v = _fdr2Ensure();
+  var rec = _fdr2PushMajorConfirm(v.legacy.succession, gate.kind,
+    gate.amountYuan, note, _fdrDay());
+  _fdrEmit();
+  return { ok: true, record: rec,
+    count: v.legacy.succession.majorConfirmLog.length,
+    note: '记下了：第 ' + rec.day + ' 天你亲手拍板放行了' + rec.label +
+      (rec.amountYuan != null ? '（' + _fdrMoneyTxt(rec.amountYuan) + '）' : '') +
+      '，任命卡上查得到。' };
+}
+/* 最近确认过的大事，只读查看：没确认过是空表，不落键。 */
+function fdr2MajorConfirmLogView(limit) {
+  var log = _fdr2Peek().legacy.succession.majorConfirmLog || [];
+  var n = (typeof limit === 'number' && isFinite(limit) && limit > 0)
+    ? Math.min(Math.round(limit),
+        FDR2_PARAMS.succession.majorConfirmLogMax)
+    : 10;
+  return {
+    totalCount: log.length,
+    entries: log.slice(-n),
+    emptyText: log.length ? ''
+      : '还没有大事拦到你面前亲手拍板过，退居二线后确认放行的会逐笔留在这里。',
+  };
 }
 /* 任命者眼下还在不在名单里：培养名单、家里成员表、公司花名册
  * 三处有一处对不上，就不能再让他占着这个职位。 */
@@ -4755,14 +4930,17 @@ function fdr2SuccessionHTML() {
       '<div class="cpNote">' + _fdr2SuccEsc(o.backstage.note) + '</div>' +
       (o.backstage.opsNote ? '<div class="cpNote">' + _fdr2SuccEsc(o.backstage.opsNote) + '</div>' : '') +
       /* 代行限制自动失效的提示（v2.66）：失效那一回留档，
-       * 这里明示恢复照常，免得玩家还以为限着。 */
-      (o.delegateLimitNotice
+       * 这里明示恢复照常，免得玩家还以为限着。v2.67 你
+       * 看过了可以亲手收起这条，收起后卡上不再摆，留档
+       * 本身还在代行日志里；没提示时收起的入口不出现。 */
+      (o.delegateLimitNotice && !o.delegateLimitNotice.dismissed
         ? '<div class="alertStrip"><span class="alertChip info">' +
           '代行范围已恢复照常：第 ' + o.delegateLimitNotice.day +
           ' 天起，之前定的「' +
           _fdr2SuccEsc(o.delegateLimitNotice.previousLimitName) +
           '」不再限着' + _fdr2SuccEsc(o.delegateLimitNotice.candidateName) +
-          '，日常事照旧由他代行，你只看大事。</span></div>'
+          '，日常事照旧由他代行，你只看大事。</span> ' +
+          '<button class="actBtn" data-fdr-act="succ-dismiss-delegate-notice">知道了，收起这条</button></div>'
         : '') +
       (o.successorStyle
         ? '<div class="cpNote">' + _fdr2SuccEsc(ap.candidateName) + '做事的路子：' + _fdr2SuccEsc(o.successorStyle.name) +
@@ -4788,7 +4966,9 @@ function fdr2SuccessionHTML() {
         : '') +
       '<div class="cpNote">须你亲手拍板的大事：</div>' +
       o.majorMatters.items.map(function (m) {
-        return '<div class="kvR"><span>' + _fdr2SuccEsc(m.label) + '</span><span>' + _fdr2SuccEsc(m.note) + '，须你亲手拍板</span></div>';
+        return '<div class="kvR"><span>' + _fdr2SuccEsc(m.label) +
+          (m.detail ? '（' + _fdr2SuccEsc(m.detail) + '）' : '') +
+          '</span><span>' + _fdr2SuccEsc(m.note) + '，须你亲手拍板</span></div>';
       }).join('') +
       '<div class="cpNote">' + _fdr2SuccEsc(o.majorMatters.note) + '</div>' +
       /* 代行日志按种类翻看（v2.66）：只换看哪一类，留档
@@ -4854,6 +5034,24 @@ function fdr2SuccessionHTML() {
       h += '<div class="cpNote">培养名单里还没有人定级到「可接班」，先轮岗、代管、考核，够格了再正式任命。</div>';
     }
   }
+  /* v2.67 你亲手拍板放行的大事，任命卡上查最近确认过
+   * 的；任命了结了记录也留着。还没确认过时明说空着，
+   * 没任命又没记录时这一段不出现。 */
+  if (o.appointment || o.majorConfirmCount) {
+    h += '<div class="cpNote">你亲手拍板过的大事：</div>' +
+      (o.majorConfirmLog.length
+        ? o.majorConfirmLog.slice().reverse().map(function (e) {
+            return '<div class="kvR"><span>第 ' + e.day + ' 天 · ' +
+              _fdr2SuccEsc(e.label) + '</span><span>' +
+              (e.amountYuan != null ? _fdrMoneyTxt(e.amountYuan) + ' · ' : '') +
+              _fdr2SuccEsc(e.note) + '</span></div>';
+          }).join('') +
+          (o.majorConfirmCount > o.majorConfirmLog.length
+            ? '<div class="cpNote">这里摆最近 ' + o.majorConfirmLog.length +
+              ' 笔，一共确认放行过 ' + o.majorConfirmCount + ' 笔大事。</div>'
+            : '')
+        : '<div class="cpNote">还没有大事拦到你面前亲手拍板过，退居二线后确认放行的会逐笔留在这里。</div>');
+  }
   if (o.appointmentHist.length) {
     /* 代行范围定过、解除过的留档已经在上面的代行日志里
      * 按种类翻看，这里不再重复列；没任命时照旧全列。 */
@@ -4894,6 +5092,7 @@ function fdr2Install() {
     if (GAME.sel && !GAME.sel.fdrBackstageMajorGate) GAME.sel.fdrBackstageMajorGate = fdr2BackstageMajorGate;
     if (GAME.sel && !GAME.sel.fdrDelegatedOpsFactor) GAME.sel.fdrDelegatedOpsFactor = fdr2DelegatedOpsFactor;
     if (GAME.sel && !GAME.sel.fdrDelegateLogView) GAME.sel.fdrDelegateLogView = fdr2DelegateLogView;
+    if (GAME.sel && !GAME.sel.fdrMajorConfirmLog) GAME.sel.fdrMajorConfirmLog = fdr2MajorConfirmLogView;
     if (GAME.mut) {
       if (!GAME.mut.founder) GAME.mut.founder = {};
       var m = GAME.mut.founder;
@@ -4943,6 +5142,8 @@ function fdr2Install() {
       if (!m.resolveSuccessorAppointmentAlert) m.resolveSuccessorAppointmentAlert = function (choice) { return fdr2ResolveAppointmentAlert(choice); };
       if (!m.holdAdvisorMeeting) m.holdAdvisorMeeting = function () { return fdr2HoldAdvisorMeeting(); };
       if (!m.setDelegateLimit) m.setDelegateLimit = function (limit) { return fdr2SetDelegateLimit(limit); };
+      if (!m.dismissDelegateLimitNotice) m.dismissDelegateLimitNotice = function () { return fdr2DismissDelegateLimitNotice(); };
+      if (!m.recordMajorConfirm) m.recordMajorConfirm = function (kind, amountYuan, note) { return fdr2RecordMajorConfirm(kind, amountYuan, note); };
     }
     return true;
   } catch (e) { return false; }
