@@ -101,6 +101,18 @@
  * 输入逐样明说、原样留着、零副作用，记住口径与 v2.70 一
  * 致，改数不开票、不担保。设置页框 id 为 suiteScf* 前缀，
  * 勾选传 fromSettings 以设置页框里的数为准。
+ *
+ * v2.76 金额草稿同页刷新保留：没勾「记住我填的数」时，
+ * 填的两个数也留在这一次打开的这一页里（sessionStorage，
+ * 不进存档、不落键），刷新后还是这两个数，填错也原样
+ * 留着、预览继续明说问题；关掉这一页再打开就回到预设
+ * 数。勾上记住的口径与 v2.70 一字不变（随账保存、关掉
+ * 再打开也在，读档以记下的那份为准）；取消勾选后框里
+ * 的数转回这一页里留着，刷新还在、关掉再打开回预设数。
+ * 同一页里读另一份存档或新开局，上一局没勾选的草稿清
+ * 掉回预设数（或读那份档记下的数），不串档；新开局入
+ * 口可传 { newGame: true } 明说清掉。这一页留不住数时
+ * （浏览器不让留）状态话明说刷新回预设数，不假装留得住。
  */
 
 /* ---- 数值集中于此 ---- */
@@ -147,18 +159,112 @@ function _scfJsStr(s) {
   return _scfEsc(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 }
 /* 界面上正填着的金额草稿（v2.68 自选、v2.69 跨页签保留、
- * v2.70 可选刷新保留）：默认只记在这一页的内存里、不进
- * 存档、不落键，票据与担保各记各的，填错也原样留着（预
- * 览继续明说问题，不悄悄改数）；切页签、重摆界面都按草
- * 稿摆回。没填过就是原来的预设数，开局样子照旧；没勾
- * 「记住我填的数」时读档（scfinanceRestore）或新开局
- * （scfResetAmountDraftUI）回到预设数，上一局填的数不串
- * 过来。勾上后草稿随 scfinance.amountDraft 一起保存、改
- * 数同步更新、刷新读档恢复；取消勾选清掉已存草稿。 */
+ * v2.70 可选记住、v2.76 没勾选也同页刷新保留）：票据与
+ * 担保各记各的，填错也原样留着（预览继续明说问题，不悄
+ * 悄改数）；切页签、重摆界面都按草稿摆回。没填过就是原
+ * 来的预设数，开局样子照旧。没勾「记住我填的数」时，两
+ * 个数留在这一次打开的这一页里（sessionStorage，不进存
+ * 档、不落键）：刷新后还是这两个数，关掉这一页再打开回
+ * 到预设数；同一页里读另一份存档或新开局则清掉回预设
+ * 数，不串档（见 scfinanceRestore / scfResetAmountDraftUI
+ * 的分辨口径）。勾上后草稿随 scfinance.amountDraft 一起
+ * 保存、改数同步更新、刷新读档恢复，口径与 v2.70 一字不
+ * 变；取消勾选清掉已存草稿，框里的数转回这一页里留着。 */
 var _SCF_DRAFT_DEFAULTS = { noteAmount: '100000', guaranteeAmount: '200000' };
 var _scfUiDraft = { noteAmount: _SCF_DRAFT_DEFAULTS.noteAmount,
   guaranteeAmount: _SCF_DRAFT_DEFAULTS.guaranteeAmount };
 var _scfUiDraftRemember = false; /* 默认不勾，零变化 */
+/* 这一页留草稿的记号与分辨口径（v2.76）：每打开一次页面
+ * 换一个记号，草稿写进这一页时带上当时的记号。刷新后是
+ * 新记号、旧草稿还在，读档/重置的第一声就把旧草稿接回
+ * 来；同一页里已经填过数或接过草稿（_scfDraftBound），
+ * 再读档/重置就是换了一局，清掉旧草稿不串档。 */
+var _SCF_SESSION_DRAFT_KEY = 'xingwujiang.scfAmountDraft.session.v1';
+var _scfPageToken = 'p' + Date.now().toString(36) + '-' +
+  Math.floor(Math.random() * 1e9).toString(36);
+var _scfDraftBound = false;
+var _scfSessionOk = null; /* 这一页留不留得住数，探一次记下 */
+function _scfSessionStorage() {
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage) {
+      return sessionStorage;
+    }
+  } catch (e) {}
+  try {
+    if (typeof window !== 'undefined' && window &&
+        window.sessionStorage) return window.sessionStorage;
+  } catch (e) {}
+  return null;
+}
+function _scfSessionAvailable() {
+  if (_scfSessionOk != null) return _scfSessionOk;
+  var st = _scfSessionStorage();
+  if (!st) { _scfSessionOk = false; return false; }
+  try {
+    st.setItem(_SCF_SESSION_DRAFT_KEY + '.probe', '1');
+    st.removeItem(_SCF_SESSION_DRAFT_KEY + '.probe');
+    _scfSessionOk = true;
+  } catch (e) { _scfSessionOk = false; }
+  return _scfSessionOk;
+}
+/* 读这一页留着的草稿：只认自己写的那一份样子（两个数是
+ * 短字符串，填错的原样也算）；残缺或对不上的整份清掉按
+ * 没留处理，不猜老板填的是什么。 */
+function _scfSessionDraftRead() {
+  var st = _scfSessionStorage();
+  if (!st) return null;
+  var raw = null;
+  try { raw = st.getItem(_SCF_SESSION_DRAFT_KEY); } catch (e) {
+    _scfSessionOk = false; return null;
+  }
+  if (raw == null) return null;
+  var d = null;
+  try { d = JSON.parse(raw); } catch (e) { d = null; }
+  var okVal = function (v) {
+    return typeof v === 'string' && v.length <= 256;
+  };
+  if (!d || typeof d !== 'object' || Array.isArray(d) || d.v !== 1 ||
+      !okVal(d.noteAmount) || !okVal(d.guaranteeAmount) ||
+      typeof d.page !== 'string' || !d.page) {
+    _scfSessionDraftClear();
+    return null;
+  }
+  return d;
+}
+/* 没勾选时把眼下两个数留进这一页（改数时调；勾着记住时
+ * 不写这一份，记下的那份才是准的）。留不住就记下留不住，
+ * 状态话照实说刷新回预设数。 */
+function _scfSessionDraftWrite() {
+  if (_scfUiDraftRemember) return false;
+  var st = _scfSessionStorage();
+  if (!st) { _scfSessionOk = false; return false; }
+  try {
+    st.setItem(_SCF_SESSION_DRAFT_KEY, JSON.stringify({ v: 1,
+      page: _scfPageToken,
+      noteAmount: String(_scfUiDraft.noteAmount).slice(0, 256),
+      guaranteeAmount: String(_scfUiDraft.guaranteeAmount).slice(0, 256) }));
+    _scfSessionOk = true;
+    return true;
+  } catch (e) { _scfSessionOk = false; return false; }
+}
+function _scfSessionDraftClear() {
+  var st = _scfSessionStorage();
+  if (!st) return false;
+  try { st.removeItem(_SCF_SESSION_DRAFT_KEY); return true; }
+  catch (e) { return false; }
+}
+/* 刷新后把这一页留着的草稿接回来（没勾选、填错原样）。
+ * 接不回来返回假，调用方回预设数。 */
+function _scfSessionDraftAdopt() {
+  var d = _scfSessionDraftRead();
+  if (!d) return false;
+  _scfUiDraftRemember = false;
+  _scfUiDraft.noteAmount = d.noteAmount;
+  _scfUiDraft.guaranteeAmount = d.guaranteeAmount;
+  _scfDraftBound = true;
+  _scfUiApplyDraft();
+  return true;
+}
 /* 眼下两份草稿（只读副本，改副本不动真草稿）。 */
 function scfAmountDraftUI() {
   return { noteAmount: _scfUiDraft.noteAmount,
@@ -166,15 +272,25 @@ function scfAmountDraftUI() {
 }
 /* 眼下勾没勾「记住我填的数」。 */
 function scfAmountDraftRememberUI() { return !!_scfUiDraftRemember; }
-/* 勾选框旁那句状态话（v2.71）：只说眼下这一刻记没记住、
- * 刷新或读档后这两个数会怎么样、怎么改主意。两种说法
- * 互斥，界面摆哪句就说明眼下是哪种，不用老板自己猜勾
- * 没勾。预设数读草稿默认值，改预设时这句话跟着走。 */
+/* 勾选框旁那句状态话（v2.71，v2.76 随同页刷新保留改
+ * 口径）：只说眼下这一刻记没记住、刷新或读档后这两个数
+ * 会怎么样、怎么改主意。两种说法互斥，界面摆哪句就说
+ * 明眼下是哪种，不用老板自己猜勾没勾。预设数读草稿默
+ * 认值，改预设时这句话跟着走。这一页留不住数时照实说
+ * 刷新回预设数，不假装留得住。 */
 function scfAmountDraftRememberStatusText() {
   if (_scfUiDraftRemember) {
     return '眼下已记住：刷新或读档后，票面金额和担保金额还是你填的这两个数；取消勾选就忘掉记下的数。';
   }
-  return '眼下未记住：这两个数只在本次游玩里留着，刷新或读档后回到 ' +
+  if (_scfSessionAvailable()) {
+    return '眼下未记住：这两个数只在这一页开着的时候留着，刷新后还是这两个数；' +
+      '关掉这一页再打开、读另一份存档或新开局，就回到 ' +
+      _scfMoney(+_SCF_DRAFT_DEFAULTS.noteAmount) + ' 和 ' +
+      _scfMoney(+_SCF_DRAFT_DEFAULTS.guaranteeAmount) +
+      '。勾上就记住，关掉再打开也还在。';
+  }
+  return '眼下未记住：这两个数只在这一页开着的时候留着，刷新、' +
+    '关掉再打开、读另一份存档或新开局，就回到 ' +
     _scfMoney(+_SCF_DRAFT_DEFAULTS.noteAmount) + ' 和 ' +
     _scfMoney(+_SCF_DRAFT_DEFAULTS.guaranteeAmount) + '；勾上就记住。';
 }
@@ -254,9 +370,10 @@ function _scfClearSavedAmountDraft() {
 }
 /* 勾/取消「记住我填的数」（界面勾选框与 mut 入口）。
  * 勾上：先把两个框里眼下的数记进草稿，再随账保存，往后
- * 改数同步更新、刷新读档恢复。取消：清掉已存草稿，这一
- * 局框里的数先留着，往后刷新读档回预设数。不动现金、
- * 不动已办的票据担保。 */
+ * 改数同步更新、刷新读档恢复，这一页里留的那份清掉免得
+ * 两份对不上。取消：清掉已存草稿，框里的数转回这一页里
+ * 留着（v2.76：刷新还在，关掉这一页再打开回预设数）。
+ * 不动现金、不动已办的票据担保。 */
 /* 两页框里可能有还没触发联动的数，勾「记住」前先记进草稿。
  * 先把四个框眼下的数都读下来再依次记：记一页会把另一页的
  * 框也摆齐，不先读下来就会把另一页还没记的数冲掉。在哪一
@@ -275,13 +392,16 @@ function _scfSyncAmountDraftInputsUI(fromSettings) {
   });
 }
 function scfSetAmountDraftRememberUI(checked, fromSettings) {
+  _scfDraftBound = true; /* 这一页的草稿已归到眼下这局 */
   if (checked) {
     _scfSyncAmountDraftInputsUI(fromSettings);
     _scfUiDraftRemember = true;
     _scfPersistAmountDraft();
+    _scfSessionDraftClear(); /* 记下的那份为准，这一页那份清掉 */
   } else {
     _scfUiDraftRemember = false;
     _scfClearSavedAmountDraft();
+    _scfSessionDraftWrite(); /* 转回这一页里留着，刷新还在 */
   }
   _scfUiApplyDraft();
   _scfBump();
@@ -289,14 +409,30 @@ function scfSetAmountDraftRememberUI(checked, fromSettings) {
     noteAmount: _scfUiDraft.noteAmount,
     guaranteeAmount: _scfUiDraft.guaranteeAmount };
 }
-/* 草稿回到预设数且不勾：新开局时调，读档没记下草稿时也
- * 走这里。界面上正摆着输入框就一并摆回预设数、对应预览
- * 与没勾的勾选框；清掉已存草稿（新一局不继承上一局记
- * 下的数），不动现金、不动已办的票据担保。 */
-function scfResetAmountDraftUI() {
+/* 草稿回到预设数且不勾：新开局时调，存档里没有票据担保
+ * 这本账时读档也走这里。界面上正摆着输入框就一并摆回预
+ * 设数、对应预览与没勾的勾选框；清掉已存草稿（新一局不
+ * 继承上一局记下的数），不动现金、不动已办的票据担保。
+ * v2.76 分辨口径：刷新后这一页还没填过数、没接过草稿
+ * 时的第一声重置，是刷新后接着玩同一局（存档里没这本
+ * 账时读档走的就是这里），把这一页留着的没勾选草稿接
+ * 回来，刷新不丢数；同一页里已经填过/接过草稿再重置，
+ * 就是新开局，清掉这一页留的草稿回预设数，不串档。新
+ * 开局入口明说 { newGame: true }（或 clearSessionDraft）
+ * 时不论哪种都清掉，集成组新开局请传这个标记。 */
+function scfResetAmountDraftUI(opts) {
+  var forceClear = !!(opts && (opts.newGame === true ||
+    opts.clearSessionDraft === true));
+  if (!forceClear && !_scfDraftBound &&
+      _scfSessionDraftRead()) {
+    _scfClearSavedAmountDraft();
+    if (_scfSessionDraftAdopt()) return scfAmountDraftUI();
+  }
+  _scfDraftBound = true;
   _scfUiDraftRemember = false;
   _scfUiDraft.noteAmount = _SCF_DRAFT_DEFAULTS.noteAmount;
   _scfUiDraft.guaranteeAmount = _SCF_DRAFT_DEFAULTS.guaranteeAmount;
+  _scfSessionDraftClear();
   _scfClearSavedAmountDraft();
   _scfUiApplyDraft();
   return scfAmountDraftUI();
@@ -434,25 +570,36 @@ function _scfHeal(s) {
 }
 function scfinanceRestore() {
   /* 读档：勾了「记住我填的数」且存档里记下了草稿，就恢复
-   * 勾选与两个数（填错也原样恢复，预览继续明说问题）；
-   * 没勾/旧档没这一项/残缺的，回到预设数且不勾，上一局
-   * 填的不串过来。存档里没有这一域时也照样重置（仍不落
-   * 键），免得集成那边无条件调本函数时草稿还留着上一局
-   * 的数。 */
+   * 勾选与两个数（填错也原样恢复，预览继续明说问题），
+   * 这一页留的那份清掉，记下的那份为准（v2.70 口径不
+   * 变）。没记下草稿时分两种（v2.76）：刷新后这一页还没
+   * 填过数、没接过草稿的第一声读档，是刷新后接着玩同一
+   * 局，把这一页留着的没勾选草稿接回来（填错原样），刷
+   * 新不丢数；同一页里已经填过/接过草稿再读档，是读了
+   * 另一份存档，清掉这一页留的草稿回预设数且不勾，上一
+   * 局填的不串过来。旧档没这一项/残缺的照没记下处理。
+   * 存档里没有这一域时走重置同一套分辨（仍不落键）。 */
   var s = _scfPeek();
   if (!s) { scfResetAmountDraftUI(); return false; } /* 没这个键就不落键，开局样子照旧 */
   _scfHeal(s); /* 先自愈，预览读到的都是摆正的数 */
   var saved = s.amountDraft || null;
   if (saved && saved.remember === true) {
+    _scfDraftBound = true;
     _scfUiDraftRemember = true;
     _scfUiDraft.noteAmount = saved.noteAmount;
     _scfUiDraft.guaranteeAmount = saved.guaranteeAmount;
+    _scfSessionDraftClear();
     _scfUiApplyDraft();
+  } else if (!_scfDraftBound && _scfSessionDraftAdopt()) {
+    /* 刷新后接着玩同一局：这一页留的草稿已接回来 */
   } else {
-    /* 没记下草稿：只重置内存草稿与勾选，不动这本账本身 */
+    /* 读了另一份存档（或这一页没留草稿）：回预设数且不
+     * 勾，清掉这一页留的那份，不动这本账本身 */
+    _scfDraftBound = true;
     _scfUiDraftRemember = false;
     _scfUiDraft.noteAmount = _SCF_DRAFT_DEFAULTS.noteAmount;
     _scfUiDraft.guaranteeAmount = _SCF_DRAFT_DEFAULTS.guaranteeAmount;
+    _scfSessionDraftClear();
     _scfUiApplyDraft();
   }
   return true;
@@ -1153,12 +1300,14 @@ function _scfUiSetInput(id, value) {
     }
   } catch (e) {}
 }
-/* 改数只改草稿（勾了记住才随账保存），不开票、不担保、不动
- * 现金；填错逐样明说、原样留着。票据担保页与设置页两个框
- * 与两处预览一并跟上。 */
+/* 改数只改草稿（勾了记住随账保存，没勾留进这一页刷新还
+ * 在），不开票、不担保、不动现金；填错逐样明说、原样留
+ * 着。票据担保页与设置页两个框与两处预览一并跟上。 */
 function scfNoteAmountUI(rawAmount) {
+  _scfDraftBound = true; /* 这一页的草稿已归到眼下这局 */
   _scfUiDraft.noteAmount = String(rawAmount == null ? '' : rawAmount);
-  _scfPersistAmountDraft(); /* 勾了记住才同步保存，没勾零变化 */
+  _scfPersistAmountDraft(); /* 勾了记住才同步保存 */
+  _scfSessionDraftWrite(); /* 没勾留进这一页，勾着时不写 */
   var p = scfNoteAmountPreview(rawAmount);
   _scfUiSetPreview('scfNotePreview', p.text);
   _scfUiSetPreview('suiteScfNotePreview', p.text);
@@ -1167,8 +1316,10 @@ function scfNoteAmountUI(rawAmount) {
   return p;
 }
 function scfGuaranteeAmountUI(rawAmount) {
+  _scfDraftBound = true; /* 这一页的草稿已归到眼下这局 */
   _scfUiDraft.guaranteeAmount = String(rawAmount == null ? '' : rawAmount);
-  _scfPersistAmountDraft(); /* 勾了记住才同步保存，没勾零变化 */
+  _scfPersistAmountDraft(); /* 勾了记住才同步保存 */
+  _scfSessionDraftWrite(); /* 没勾留进这一页，勾着时不写 */
   var p = scfGuaranteeAmountPreview(rawAmount);
   _scfUiSetPreview('scfGuaranteePreview', p.text);
   _scfUiSetPreview('suiteScfGuaranteePreview', p.text);
@@ -1432,11 +1583,15 @@ function scfinanceOverview() {
     guarantees: [], guaranteesActiveYuan: 0,
     guaranteeCapYuan: cash != null ? Math.floor(cash * SCF_PARAMS.guaranteeCapCashRatio) : null,
     /* v2.68 界面上正填的金额与预览（只读现算，不落键）；
-     * v2.69 草稿跨页签保留在内存里，读档 / 新开局回预设数；
-     * v2.70 勾了「记住我填的数」才随账保存、刷新读档恢复 */
+     * v2.69 草稿跨页签保留，v2.70 勾了「记住我填的数」才
+     * 随账保存、刷新读档恢复；v2.76 没勾也留进这一页，
+     * 刷新还在、关掉再打开回预设数，读另一份档/新开局清 */
     noteAmountDraft: _scfUiDraft.noteAmount,
     guaranteeAmountDraft: _scfUiDraft.guaranteeAmount,
     amountDraftRemember: !!_scfUiDraftRemember,
+    /* v2.76 没勾选时这一页留不留得住草稿（只读现算） */
+    amountDraftSessionKept: !_scfUiDraftRemember &&
+      _scfSessionAvailable(),
     /* v2.71 眼下记没记住的那句话（只读现算，不落键） */
     amountDraftStatusText: scfAmountDraftRememberStatusText(),
     noteAmountPreview: scfNoteAmountPreview(_scfUiDraft.noteAmount),
@@ -1642,11 +1797,16 @@ try {
  *    无需改（整状态克隆、无白名单，amountDraft 随 scfinance
  *    一起存）。v2.70 起玩家勾了「记住我填的数」草稿才进
  *    scfinance.amountDraft，scfinanceRestore 恢复勾选与两个
- *    数；没勾/旧档没这一项 scfinanceRestore 把草稿回预设数
- *    且不勾。存档里没有 scfinance 键的读档、以及同会话新
- *    开局，集成组另调一次 scfResetAmountDraftUI()（或无条
- *    件调 scfinanceRestore()），上一局填的数才不串过来；
- *    新开局调 reset 也会清掉已存草稿。
+ *    数，口径不变。v2.76 起没勾的草稿留进这一页
+ *    （sessionStorage，不进存档）：刷新后第一声读档/重置
+ *    把它接回来（存档里没有 scfinance 键时 save.js 调的
+ *    scfResetAmountDraftUI() 也走这一套，刷新不丢数）；同
+ *    一页里再读另一份档或新开局则清掉回预设数，不串档。
+ *    集成组请把新开局那声改传 scfResetAmountDraftUI(
+ *    { newGame: true }) 明说清掉（删档后刷新开新局时才不
+ *    会把上一局没勾选的草稿接进新局）；不传时同页新开局
+ *    照样清，只有删档刷新那一种分不清。overview 另带
+ *    amountDraftSessionKept 明示没勾选时这一页留不留得住。
  * 4) 界面挂载：财务或总览拼 scfinanceHTML()；按钮 onclick 直调
  *    GAME.mut.scfinance.*（issueNote / signGuarantee / setupTrust /
  *    trustDividend / trustMemberLeave），宿主在调用后重渲染本卡片，
@@ -1666,8 +1826,11 @@ try {
  *    时由 _scfUiApplyDraft 当场换话，不靠宿主重摆整卡；
  *    overview 另带 amountDraftStatusText 同一句话。满大事
  *    线退居二线被拦下时，确认文案带面额 / 担保额、敞口、到期
- *    日子 / 每季担保费与「或有承诺将来可能真出钱」。信托每月 ¥30,000 持
- *    2%、补记分红 ¥1,000,000 仍是按钮上的预设数。
+ *    日子 / 每季担保费与「或有承诺将来可能真出钱」。v2.76 起
+ *    没勾选的草稿刷新后还是填的数（状态话明说关掉这一页再
+ *    打开、读另一份档或新开局回预设数），勾选口径不变。
+ *    信托每月 ¥30,000 持 2%、补记分红 ¥1,000,000 仍是按钮上
+ *    的预设数。
  * 5) 守卫读取（只读，不改对方的账，唯开票后供应商 rel +2 是本
  *    文件写明的口径）：供应商名单 GAME.state.kitchen.suppliers
  *    （没有时请 kitchenState() 摆名册）、加盟店

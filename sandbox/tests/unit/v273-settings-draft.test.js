@@ -74,7 +74,7 @@ test('设置页卡可改：默认预设数未勾选，摆卡零落键零变化�
   expect(card).toContain('onchange="scfSetAmountDraftRememberUI(this.checked,true)"');
   expect(card).toContain('记住我填的数');
   expect(card).toContain('眼下未记住');
-  expect(card).toContain('刷新或读档后回到 ¥100,000 和 ¥200,000');
+  expect(card).toContain('只在这一页开着的时候留着');
   expect(card).toContain('只改填的数，不会开票，也不会替加盟店担保。');
   expect(card).not.toContain('这里只能看');
   /* 连摆两次也不动草稿、不落键、不动现金 */

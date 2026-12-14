@@ -1292,6 +1292,372 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.76 界面手感：快速跳转 ---------- 
+ * 纯按键与选单层，不读不写经营数字、不落存档键：
+ *  1) Ctrl/⌘+K 打开小窗，报个地名就能去：常去的地方、各家门店、
+ *     总部各中心都在一处，打字即筛，↑↓ 选、回车前往、Esc 收起，
+ *     鼠标滑过跟随选中、点哪行去哪行；
+ *  2) 前往只走现成的路：地图靠关页、门店靠单店详情、中心靠原有
+ *     打开法子、审批靠 immJumpTo，不新开页面、不改去向口径；
+ *  3) 正在打字、输入法组字、递事弹窗或键盘小卡在前时不抢键；
+ *     小窗开着时 Esc 只收小窗，不连带关掉底下的页面。
+ * 系统开了「减少动态」就全部静止，选中滚动也一步到位。
+ * 本块放在 v2.75 块之前：按键先到这里，Esc 收窗才拦得住底下各层；
+ * v275/v274/v273 测试按各自标记切片断言，新块不算进那几段。 */
+var UI_QUICK_CSS = [
+  '#uiQuickGo{position:fixed;inset:0;z-index:1060;background:rgba(2,6,14,.6);display:flex;align-items:flex-start;justify-content:center;padding:12vh 18px 18px;animation:uiOverlayIn .18s ease both}',
+  '.uiQuickCard{width:460px;max-width:calc(100vw - 24px);background:rgba(10,24,44,.97);border:1px solid rgba(245,200,107,.55);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.6);padding:16px 18px 12px;color:#EAF2FB;animation:uiDialogIn .22s cubic-bezier(.2,.9,.3,1) both}',
+  '.uiQuickCard h3{margin:0 0 4px;font-size:16px;font-weight:900;color:#FFF3D6}',
+  '.uiQuickSub{font-size:12px;color:#8FA6BE;font-weight:700;margin-bottom:10px}',
+  '.uiQuickInput{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:9px;border:1px solid rgba(245,200,107,.5);background:rgba(18,40,68,.85);color:#FFF3D6;font:inherit;font-size:14px;font-weight:700;outline:none}',
+  '.uiQuickInput:focus{border-color:#F5C86B;box-shadow:0 0 0 2px rgba(245,200,107,.25)}',
+  '.uiQuickList{margin-top:8px;max-height:46vh;overflow:auto}',
+  '.uiQuickRow{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;text-align:left;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:#EAF2FB;font:inherit;cursor:pointer;transition:background .15s ease,box-shadow .15s ease}',
+  '.uiQuickRow.ui-q-sel{background:rgba(232,137,12,.14);box-shadow:inset 3px 0 0 #F5C86B}',
+  '.uiQuickTag{flex:none;min-width:34px;text-align:center;padding:2px 6px;border-radius:6px;border:1px solid rgba(245,200,107,.4);color:#FFD98A;font-size:11px;font-weight:900}',
+  '.uiQuickMain{flex:1;min-width:0}',
+  '.uiQuickName{display:block;font-size:13.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+  '.uiQuickRow.ui-q-sel .uiQuickName{color:#FFF3D6}',
+  '.uiQuickNote{display:block;font-size:11.5px;color:#8FA6BE;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+  '.uiQuickGo{flex:none;color:#FFD98A;font-size:12px;font-weight:900;opacity:0}',
+  '.uiQuickRow.ui-q-sel .uiQuickGo{opacity:1}',
+  '.uiQuickEmpty{padding:14px 10px;font-size:13px;color:#8FA6BE;font-weight:700}',
+  '.uiQuickFoot{margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08);font-size:11.5px;color:#8FA6BE;font-weight:700}',
+  '@media (prefers-reduced-motion:reduce){#uiQuickGo,.uiQuickCard{animation:none}.uiQuickRow{transition:none}}'
+].join('\n');
+
+/* 现成的去处：只认已经在用的打开法子，找不到就安静放下，不编路。 */
+function uiQuickCall(name, args) {
+  try {
+    var fn = null;
+    if (name === 'openSheet' && typeof openSheet === 'function') fn = openSheet;
+    else if (name === 'renderSection' && typeof renderSection === 'function') fn = renderSection;
+    else if (name === 'closeSheet' && typeof closeSheet === 'function') fn = closeSheet;
+    else if (name === 'deptWorkbench' && typeof deptWorkbench === 'function') fn = deptWorkbench;
+    if (!fn) return false;
+    fn.apply(null, args || []);
+    return true;
+  } catch (e) { return false; }
+}
+function uiQuickStores() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.storeList === 'function') {
+      var a = GAME.sel.storeList();
+      if (Array.isArray(a)) return a;
+    }
+  } catch (e) {}
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state &&
+        GAME.state.stores && Array.isArray(GAME.state.stores.list)) {
+      return GAME.state.stores.list;
+    }
+  } catch (e) {}
+  try {
+    if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) return BIZ.storesX;
+  } catch (e) {}
+  return [];
+}
+function uiQuickDepts() {
+  try {
+    if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) return DEPTS;
+  } catch (e) {}
+  return [];
+}
+/* 去处清单每次打开现查：新开的店、刚添的中心都跟得上。 */
+function uiQuickDests() {
+  var out = [
+    { id: 'map', kind: '常去', label: '回到地图', sub: '看看各家店都在哪儿',
+      keys: '地图 首页 map',
+      go: function () { return uiQuickCall('closeSheet'); } },
+    { id: 'stores', kind: '常去', label: '门店总览', sub: '所有店排在一起看',
+      keys: '门店 店铺 stores',
+      go: function () { return uiQuickCall('openSheet', ['stores', '门店总览']); } },
+    { id: 'hq', kind: '常去', label: '行无疆总部', sub: '各中心都在这里',
+      keys: '总部 hq',
+      go: function () {
+        try { curDept = null; } catch (e) {}
+        var ok = uiQuickCall('openSheet', ['hq', '总部管理']);
+        uiQuickCall('renderSection', ['hq', '总部总览']);
+        return ok;
+      } },
+    { id: 'appr', kind: '常去', label: '审批中心', sub: '等你签字的单子',
+      keys: '审批 签字 单子 appr',
+      go: function () {
+        try { if (typeof immJumpTo === 'function') return immJumpTo('appr'); } catch (e) {}
+        return false;
+      } },
+    { id: 'analysis', kind: '常去', label: '经营分析', sub: '这段时间赚亏多少',
+      keys: '经营 分析 报表 analysis',
+      go: function () { return uiQuickCall('openSheet', ['analysis', '经营分析']); } },
+    { id: 'develop', kind: '常去', label: '城市发展', sub: '新店开到哪里去',
+      keys: '城市 发展 开店 扩张 develop',
+      go: function () { return uiQuickCall('openSheet', ['develop', '城市发展']); } },
+    { id: 'todo', kind: '常去', label: '待办清单', sub: '等着你拿主意的事',
+      keys: '待办 铃铛 todo',
+      go: function () {
+        try { if (typeof immOpenQueue === 'function') { immOpenQueue(); return true; } } catch (e) {}
+        return false;
+      } }
+  ];
+  uiQuickStores().forEach(function (s) {
+    if (!s || !s.name) return;
+    out.push({
+      id: 'store:' + (s.id != null ? s.id : s.name), kind: '门店', label: s.name,
+      sub: [s.city, s.zone, s.mgr ? '店长 ' + s.mgr : ''].filter(Boolean).join(' · '),
+      keys: [s.city, s.zone, s.mgr, s.kind].filter(Boolean).join(' '),
+      go: function () {
+        var ok = uiQuickCall('openSheet', ['stores', '门店总览']);
+        /* 单店详情走原有页签带店过去，与点门店行进去是同一扇门 */
+        if (!uiQuickCall('renderSection', ['stores', '单店详情', s])) return ok;
+        return true;
+      }
+    });
+  });
+  uiQuickDepts().forEach(function (d) {
+    if (!d || !d.name) return;
+    out.push({
+      id: 'dept:' + (d.id || d.name), kind: '总部', label: d.name,
+      sub: d.lead || '',
+      keys: [d.id, d.lead].filter(Boolean).join(' '),
+      go: function () {
+        /* 与晨报去财务、去 CEO 同一路：先开总部页，再把人送到这个中心 */
+        try { curDept = d; } catch (e) {}
+        var ok = uiQuickCall('openSheet', ['hq', '总部管理']);
+        try { curDept = d; } catch (e) {}
+        var body = null;
+        try { if (typeof $ === 'function') body = $('#sheetBody'); } catch (e) {}
+        if (body && uiQuickCall('deptWorkbench', [body, d, 0])) return true;
+        return ok;
+      }
+    });
+  });
+  return out;
+}
+/* 打字筛去处：店名、城市、商圈、店长、中心名都能对上；
+ * 名字打头的排前面，其次名字里有的，再其次说明里有的。 */
+function uiQuickFilter(dests, query) {
+  var list = Array.isArray(dests) ? dests : [];
+  var q = String(query == null ? '' : query).toLowerCase().replace(/\s+/g, '');
+  if (!q) return list.slice();
+  var scored = [];
+  list.forEach(function (d, i) {
+    var name = String(d.label || '').toLowerCase().replace(/\s+/g, '');
+    var rest = String((d.sub || '') + ' ' + (d.keys || '') + ' ' + (d.kind || ''))
+      .toLowerCase().replace(/\s+/g, '');
+    var rank = -1;
+    if (name.indexOf(q) === 0) rank = 0;
+    else if (name.indexOf(q) > 0) rank = 1;
+    else if (rest.indexOf(q) >= 0) rank = 2;
+    if (rank >= 0) scored.push({ d: d, rank: rank, i: i });
+  });
+  scored.sort(function (a, b) { return a.rank - b.rank || a.i - b.i; });
+  return scored.map(function (x) { return x.d; });
+}
+
+var _uiQuick = { open: false, all: [], shown: [], sel: 0, host: null, input: null, list: null, foot: null, backFocus: null };
+var UI_QUICK_MAX = 12;
+function uiQuickIsOpen() { return !!_uiQuick.open; }
+function uiQuickPaint(scroll) {
+  if (!_uiQuick.list) return -1;
+  var rows = _uiQuick.list.children || [];
+  if (!_uiQuick.shown.length) { _uiQuick.sel = 0; return -1; }
+  if (_uiQuick.sel < 0) _uiQuick.sel = _uiQuick.shown.length - 1;
+  if (_uiQuick.sel >= _uiQuick.shown.length) _uiQuick.sel = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (!row.classList) continue;
+    if (i === _uiQuick.sel) row.classList.add('ui-q-sel');
+    else row.classList.remove('ui-q-sel');
+    if (row.setAttribute) row.setAttribute('aria-selected', i === _uiQuick.sel ? 'true' : 'false');
+  }
+  var cur = rows[_uiQuick.sel];
+  if (scroll && cur && cur.scrollIntoView) {
+    var calm = false;
+    try {
+      calm = !!(typeof window !== 'undefined' && window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) {}
+    try { cur.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' }); } catch (e) {}
+  }
+  return _uiQuick.sel;
+}
+function uiQuickRender() {
+  if (!_uiQuick.list || typeof document === 'undefined' || !document.createElement) return;
+  var q = _uiQuick.input ? _uiQuick.input.value : '';
+  var found = uiQuickFilter(_uiQuick.all, q);
+  _uiQuick.shown = found.slice(0, UI_QUICK_MAX);
+  _uiQuick.sel = 0;
+  _uiQuick.list.innerHTML = '';
+  if (!_uiQuick.shown.length) {
+    var empty = document.createElement('div');
+    empty.className = 'uiQuickEmpty';
+    empty.textContent = '没找到这个地方，换个说法试试。';
+    _uiQuick.list.appendChild(empty);
+  } else {
+    _uiQuick.shown.forEach(function (d, i) {
+      var row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'uiQuickRow';
+      if (row.setAttribute) row.setAttribute('role', 'option');
+      var tag = document.createElement('span');
+      tag.className = 'uiQuickTag'; tag.textContent = d.kind || '';
+      var main = document.createElement('span');
+      main.className = 'uiQuickMain';
+      var name = document.createElement('span');
+      name.className = 'uiQuickName'; name.textContent = d.label || '';
+      var note = document.createElement('span');
+      note.className = 'uiQuickNote'; note.textContent = d.sub || '';
+      main.appendChild(name); main.appendChild(note);
+      var go = document.createElement('span');
+      go.className = 'uiQuickGo'; go.textContent = '前往 ›';
+      row.appendChild(tag); row.appendChild(main); row.appendChild(go);
+      if (row.addEventListener) {
+        row.addEventListener('mouseenter', function () {
+          if (_uiQuick.sel === i) return;
+          _uiQuick.sel = i;
+          uiQuickPaint(false);
+        });
+        row.addEventListener('click', function () { uiQuickGo(i); });
+      }
+      _uiQuick.list.appendChild(row);
+    });
+  }
+  if (_uiQuick.foot) {
+    _uiQuick.foot.textContent = found.length > _uiQuick.shown.length
+      ? '还有 ' + (found.length - _uiQuick.shown.length) + ' 处，多打几个字就找得准。↑↓ 选一处，回车前往，Esc 收起。'
+      : '↑↓ 选一处，回车前往，Esc 收起。';
+  }
+  uiQuickPaint(false);
+}
+function uiQuickOpen() {
+  if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return null;
+  if (_uiQuick.open) return 'quick-open';
+  var host = document.createElement('div');
+  host.id = 'uiQuickGo';
+  var card = document.createElement('div');
+  card.className = 'uiQuickCard';
+  if (card.setAttribute) { card.setAttribute('role', 'dialog'); card.setAttribute('aria-label', '快速跳转'); }
+  var title = document.createElement('h3');
+  title.textContent = '想去哪儿？';
+  var sub = document.createElement('div');
+  sub.className = 'uiQuickSub';
+  sub.textContent = '报个地名，马上带你过去。';
+  var input = document.createElement('input');
+  input.id = 'uiQuickInput';
+  input.className = 'uiQuickInput';
+  input.type = 'text';
+  input.placeholder = '打几个字：店名、城市，或哪个中心';
+  if (input.setAttribute) input.setAttribute('aria-label', '想去的地方');
+  var list = document.createElement('div');
+  list.className = 'uiQuickList';
+  if (list.setAttribute) list.setAttribute('role', 'listbox');
+  var foot = document.createElement('div');
+  foot.className = 'uiQuickFoot';
+  card.appendChild(title); card.appendChild(sub); card.appendChild(input);
+  card.appendChild(list); card.appendChild(foot);
+  host.appendChild(card);
+  if (host.addEventListener) host.addEventListener('click', function (e) {
+    if (e && e.target === host) uiQuickClose();
+  });
+  if (input.addEventListener) input.addEventListener('input', function () { uiQuickRender(); });
+  try { _uiQuick.backFocus = document.activeElement || null; } catch (e) { _uiQuick.backFocus = null; }
+  (document.body || document.documentElement).appendChild(host);
+  _uiQuick.open = true;
+  _uiQuick.host = host; _uiQuick.input = input; _uiQuick.list = list; _uiQuick.foot = foot;
+  _uiQuick.all = uiQuickDests();
+  uiQuickRender();
+  try { if (input.focus) input.focus(); } catch (e) {}
+  return 'quick-open';
+}
+function uiQuickClose() {
+  if (!_uiQuick.open) return null;
+  var host = _uiQuick.host;
+  _uiQuick.open = false;
+  _uiQuick.host = null; _uiQuick.input = null; _uiQuick.list = null; _uiQuick.foot = null;
+  _uiQuick.shown = []; _uiQuick.sel = 0;
+  if (host) {
+    if (host.parentNode && host.parentNode.removeChild) host.parentNode.removeChild(host);
+    else if (host.remove) host.remove();
+  }
+  var back = _uiQuick.backFocus;
+  _uiQuick.backFocus = null;
+  try { if (back && back.focus) back.focus(); } catch (e) {}
+  return 'quick-close';
+}
+/* 前往选中的那处：先收小窗，再走现成的路；没选中就不动。 */
+function uiQuickGo(index) {
+  var i = (index == null ? _uiQuick.sel : index);
+  var d = _uiQuick.shown[i];
+  if (!d) return null;
+  uiQuickClose();
+  var ok = false;
+  try { ok = !!d.go(); } catch (e) { ok = false; }
+  return ok ? d.id : false;
+}
+/* 按键处理：小窗没开时只认 Ctrl/⌘+K，且打字、组字、弹窗在前不抢；
+ * 小窗开着时 ↑↓/回车/Esc 归小窗，并拦下免得底下跟着动。 */
+function uiQuickOnKey(e) {
+  if (!e || e.isComposing) return null;
+  var k = String(e.key || '');
+  if (_uiQuick.open) {
+    if (k === 'Escape' || ((e.ctrlKey || e.metaKey) && !e.altKey && (k === 'k' || k === 'K'))) {
+      if (e.preventDefault) e.preventDefault();
+      if (e.stopPropagation) e.stopPropagation();
+      return uiQuickClose();
+    }
+    if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Home' || k === 'End') {
+      if (!_uiQuick.shown.length) return null;
+      if (e.preventDefault) e.preventDefault();
+      if (e.stopPropagation) e.stopPropagation();
+      if (k === 'ArrowDown') _uiQuick.sel += 1;
+      else if (k === 'ArrowUp') _uiQuick.sel -= 1;
+      else if (k === 'Home') _uiQuick.sel = 0;
+      else _uiQuick.sel = _uiQuick.shown.length - 1;
+      uiQuickPaint(true);
+      return 'quick-move';
+    }
+    if (k === 'Enter') {
+      if (!_uiQuick.shown.length) return null;
+      if (e.preventDefault) e.preventDefault();
+      if (e.stopPropagation) e.stopPropagation();
+      var id = uiQuickGo();
+      return id ? 'quick-go:' + id : null;
+    }
+    return null; /* 其余键归输入框打字 */
+  }
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'k' && k !== 'K')) return null;
+  var t = e.target || {};
+  var tag = String(t.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return null;
+  if (typeof document !== 'undefined' && document) {
+    if (document.querySelector && document.querySelector('.imm-overlay')) return null;
+    if (document.getElementById && document.getElementById('uiKeysHelp')) return null;
+  }
+  if (e.preventDefault) e.preventDefault();
+  if (e.stopPropagation) e.stopPropagation();
+  return uiQuickOpen();
+}
+
+var _uiQuickInstalled = false;
+function uiInstallQuickGo() {
+  if (_uiQuickInstalled) return false;
+  if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiQuickStyle')) { _uiQuickInstalled = true; return false; }
+    var style = document.createElement('style');
+    style.id = 'uiQuickStyle';
+    style.textContent = UI_QUICK_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiQuickInstalled = true;
+  try {
+    if (document.addEventListener) document.addEventListener('keydown', uiQuickOnKey, true);
+  } catch (e) {}
+  return true;
+}
+try { uiInstallQuickGo(); } catch (e) {}
+
 /* ---------- v2.75 界面手感：待办清单键盘选件 ---------- 
  * 纯按键与选中态，不读不写经营状态、不落存档键：
  *  1) 待办清单打开就选中第一件（金色左边线 + 暖底），↑↓ 上下选、
@@ -1463,6 +1829,7 @@ var UI_KEYS_ROWS = [
   ['空格', '暂停 / 继续'],
   ['1 / 2 / 3', '一倍速 / 两倍速 / 四倍速'],
   ['M', '回到地图'],
+  ['Ctrl/⌘ K', '报个地名，马上过去'],
   ['Esc', '关掉眼前的窗口'],
   ['?', '打开或收起这张小卡']
 ];

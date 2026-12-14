@@ -230,6 +230,12 @@ function emp3PersonLine(e) {
   if (e.role === 'chef' && e.state === 'resting' && done != null && done > 0) {
     line += '，歇一会儿再上';
   }
+  /* 新人上手期（v2.76）：到岗头 7 天明说还在上手，手脚比熟手慢些 */
+  var hireDay = _e3uNum(e.hireDay);
+  if (hireDay != null) {
+    var age = _e3uDay() - hireDay;
+    if (age >= 0 && age < 7) line += ' · 刚到岗第 ' + (age + 1) + ' 天，还在上手';
+  }
   return line;
 }
 /* 一条 emp.act 步骤的游戏世界措辞（纯函数，只取步骤文字）：供门店详情店长行用；
@@ -325,7 +331,100 @@ function emp3StoreKitchenHTML(store) {
     mgrLine = '店长在店里转着，看哪儿需要搭把手。';
   }
   h += '<div class="kvR" style="margin-top:6px"><span>店长在忙什么</span><b>' + mgrLine + '</b></div>';
+  /* 缺人招聘（v2.76）：有人走后位置空着，发布招聘补人；人齐且没
+   * 在招时整段不出，开局页面与旧版一字不差。 */
+  h += emp3RecruitHTML(store);
   return h + '</div>';
+}
+
+/* ================= 缺人招聘（v2.76）：单店详情后厨卡内 =================
+ * 只读总览拼界面，按钮走 GAME.mut.recruit 的真实动作（集成组在
+ * 插入后厨卡后调 EMP3UI.recruitBind(B, s, 重渲染回调)）。
+ * 文案只写游戏世界里的事：缺几个人、发布费多少、等几天、候选人
+ * 手艺与期望月薪、录用要付多少、新人头几天还在上手。 */
+function _e3uRecruitOverview(storeId) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.recruitOverview === 'function')
+      return GAME.sel.recruitOverview(storeId);
+  } catch (e) {}
+  try { if (typeof emp3RecruitOverview === 'function') return emp3RecruitOverview(storeId); } catch (e2) {}
+  return null;
+}
+function _e3uMoney(n) { return '¥' + Math.round(n || 0).toLocaleString(); }
+function emp3RecruitHTML(store) {
+  if (!store) return '';
+  var o = _e3uRecruitOverview(store.id);
+  if (!o || (!o.gap && !o.posting)) return '';
+  var note = 'font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.8';
+  var h = '<div style="border-top:1px solid var(--line);margin-top:8px;padding-top:8px">' +
+    '<div style="font-size:13px;font-weight:900;color:#F5C66B">店里缺人</div>';
+  if (o.gap) {
+    var roles = o.vacancies.map(function (v) { return v.roleName; }).join('、');
+    h += '<div style="' + note + '">现在在岗 ' + o.onDuty + ' 人，满员 ' + o.staffN +
+      ' 人，缺 ' + o.gap + ' 人（' + _e3uEsc(roles) + '）。人手不够，忙时出餐和招呼客人都吃紧，' +
+      '在岗的人顶班也更累。位置不会自己来人，要发布招聘补。</div>';
+  }
+  var p = o.posting;
+  if (!p && o.gap) {
+    h += '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">' +
+      '<button class="actBtn" data-recruit-act="publish" data-recruit-store="' + _e3uEsc(store.id) +
+      '">发布招聘（发布费 ' + _e3uMoney(o.feeYuan) + '）</button>' +
+      '<span style="' + note + '">发布后约 ' + o.waitDays + ' 天候选人到店，到时再挑人录用。</span></div>';
+  } else if (p && p.status === 'waiting') {
+    h += '<div style="' + note + '">招聘已发布（发布费 ' + _e3uMoney(p.feeYuan) +
+      ' 已付），候选人约第 ' + p.arriveDay + ' 天到店，到时回这家店挑人。</div>';
+  } else if (p && p.status === 'arrived') {
+    h += '<div style="' + note + '">候选人到店了。录用要付入职培训费（约期望月薪一半），' +
+      '新人到岗头 ' + o.rampDays + ' 天还在上手，手脚比熟手慢些，之后就跟上来了。' +
+      '不录用的点放弃，发布费不退；等满 7 天没定下来，人就去别家了。</div>';
+    p.candidates.forEach(function (c) {
+      h += '<div class="kvR"><span>' + _e3uEsc(c.name) + '（应聘' + _e3uEsc(c.roleName) + '）</span><b>手艺 ' +
+        c.skill + ' 分 · 干过 ' + c.expYears + ' 年 · 期望月薪 ' + _e3uMoney(c.salaryYuan) + '</b></div>' +
+        '<div style="display:flex;gap:8px;margin:4px 0 8px;flex-wrap:wrap">' +
+        '<button class="actBtn" data-recruit-act="hire" data-recruit-store="' + _e3uEsc(store.id) +
+        '" data-recruit-id="' + _e3uEsc(c.id) + '">录用' + _e3uEsc(c.name) +
+        '（入职培训费 ' + _e3uMoney(c.trainFeeYuan) + '）</button>' +
+        '<button class="actBtn" data-recruit-act="abandon" data-recruit-store="' + _e3uEsc(store.id) +
+        '" data-recruit-id="' + _e3uEsc(c.id) + '">不录用</button></div>';
+    });
+  }
+  if (o.log && o.log.length) {
+    h += o.log.slice(-2).map(function (n) {
+      return '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.7">' +
+        _e3uEsc(n.text) + '</div>';
+    }).join('');
+  }
+  return h + '</div>';
+}
+function emp3RecruitBind(B, store, after) {
+  if (!B || !B.querySelectorAll) return;
+  var mut = null;
+  try { mut = GAME.mut.recruit; } catch (e) {}
+  if (!mut) return;
+  function done(r, okText) {
+    try {
+      if (typeof toastMsg === 'function')
+        toastMsg(r && r.ok ? okText : ((r && r.reason) || '没办成。'));
+    } catch (e) {}
+    if (typeof after === 'function') after();
+  }
+  B.querySelectorAll('[data-recruit-act]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var act = b.getAttribute('data-recruit-act');
+      var sid = b.getAttribute('data-recruit-store');
+      var storeId = (store && String(store.id) === String(sid)) ? store.id : sid;
+      var id = b.getAttribute('data-recruit-id');
+      if (act === 'publish') {
+        var r1 = mut.publish(storeId);
+        done(r1, r1 && r1.ok ? '✔ 招聘发布了，候选人约第 ' + r1.arriveDay + ' 天到店。' : '没办成。');
+      } else if (act === 'hire') {
+        var r2 = mut.hire(storeId, id);
+        done(r2, r2 && r2.ok ? '✔ ' + r2.emp.name + ' 录用了，今天到岗，头 ' + r2.rampDays + ' 天还在上手。' : '没办成。');
+      } else if (act === 'abandon') {
+        done(mut.abandon(storeId, id), '✔ 这位不录用了。');
+      }
+    });
+  });
 }
 
 /* ================= 对外对象 ================= */
@@ -333,6 +432,7 @@ var EMP3UI = {
   storeKitchen: emp3StoreKitchen, personLine: emp3PersonLine, actText: emp3ActText,
   escalateText: emp3EscalateText, escalationFeedCheck: emp3EscalationFeedCheck,
   storeKitchenHTML: emp3StoreKitchenHTML,
+  recruitHTML: emp3RecruitHTML, recruitBind: emp3RecruitBind,
 };
 EMP3_UI_READY = true;
 
@@ -357,7 +457,10 @@ EMP3_UI_READY = true;
  *         var _g2 = B.querySelector(".grid2");
  *         if (_g2) B.insertBefore(_e3d, _g2); else B.appendChild(_e3d); } } catch (e) {} }
  *     卡片落在「今天店里的客人」卡之后、「近 14 天营收 / 菜单」两栏之前；
- *     emp3 未就绪时 storeKitchenHTML 返回 ""，页面与旧版一字不差。',
+ *     emp3 未就绪时 storeKitchenHTML 返回 ""，页面与旧版一字不差。
+ *     v2.76 缺人招聘区在后厨卡内（有人走、缺口未补时才出）：插入后
+ *     另调 EMP3UI.recruitBind(B, s, () => storeDetail(B, s)) 绑按钮，
+ *     动作走 GAME.mut.recruit（emp3.js 守卫注册）。',
  *   feed: '总部动态不在界面层发：模拟组在整点处（建议 18:00，见 EMP3-UI-SPLICE.md
  *     §3）调 EMP3UI.escalationFeedCheck(SIM.day)，对返回的每家店用现有
  *     SIM.data.feed 通道发一条（dept "运营管理中心"、actor 店名、

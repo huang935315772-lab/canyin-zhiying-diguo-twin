@@ -75,6 +75,15 @@
  *     关停。换牌费、赔付、保证金、转让撮合费逐店真账，钱不够
  *     整笔拒绝、一分不动。合并时想加盟的人、招商期次、转让挂牌
  *     上的招牌也跟着换，不留在停用的牌子上。
+ *   · v2.76 品牌定位调整：子品牌可在亲民走量 / 照旧 / 品质升级
+ *     三种走法间拍板切换，看各店真实评分与健康定后果（品质升级
+ *     评分撑得起才多来客、撑不起反而少来客掉美誉；亲民走量来客
+ *     多但出餐赶、美誉慢慢掉），换菜单门头价签培训真花钱（品牌账
+ *     先出、差额现金补，钱不够整笔拒绝零副作用），客人两周慢慢
+ *     适应、调完四周内不再折腾。因果只走一处：定位的来客一项与
+ *     家底来客在 brandDailyFlowFactor 里相乘、整体封顶，营收随
+ *     来客进门店既有日结，本文件不另记一笔；美誉一项进家底的
+ *     美誉走向，仍由家底一处换算来客。照旧为默认，开局零变化。
  * 红线：钱只走 GAME.mut.money.*；不新增总部部门；界面文案只写游戏世界的事。
  * 就绪旗 BRANDS_READY：函数声明会提升、var 初始化不会，守卫只认它。
  * 参数区位置：本文件头注释之后即 BRAND_PARAMS 参数区，可调数值集中于此。
@@ -301,6 +310,34 @@ var BRAND_PARAMS = {
   licenseLedgerCap: 365,
   licenseCandShow: 8,         // 名单上同时摆几位想借招牌的人
   licenseCandRefreshDays: 90, // 名单每 90 天换一批；退出的人隔这么久才可能再来谈
+  /* 品牌定位调整（v2.76）：三种走法——亲民走量（价钱往下挪
+   * 一截、来客多、出餐赶美誉慢慢掉）、照旧（默认，开局零
+   * 变化）、品质升级（价钱抬一截，评分撑得起来客与美誉都
+   * 涨、撑不起来客少美誉掉）。换走法要重印菜单、换门头
+   * 价签、再培训一轮：底子 ¥20,000 + 每家店 ¥12,000（约为
+   * 合并换招牌 ¥25,000+¥8,000 的六成，招牌不换、只换打法），
+   * 换回照旧少花一半。客人两周慢慢适应新价钱（来客一项
+   * 线性爬坡，不一夜变脸），调完四周内不再折腾，免得来回
+   * 横跳刷来客。定位的来客一项钳在 0.96–1.06，与家底来客
+   * 相乘后整体钳在 0.88–1.14，名气与打法加起来也压不过
+   * 门店本身的经营；美誉走向一项钳在 ±6 分。 */
+  stanceRampDays: 14,         // 客人适应新走法多少天
+  stanceCooldownDays: 28,     // 调完多少天内不能再调
+  stanceBaseCost: 20000,      // 换走法的底子钱
+  stancePerStoreCost: 12000,  // 每家店换菜单价签培训
+  stanceTrafficMin: 0.96, stanceTrafficMax: 1.06,
+  stanceDailyMin: 0.88, stanceDailyMax: 1.14,
+  stanceRepDeltaCap: 6,
+  stanceHistoryCap: 12,
+};
+/* 三种走法：ticketFactor 是客人一单大约花的钱往哪挪（只挪
+ * 价位带的估算与客人预期，营收仍随来客进门店日结，不另
+ * 记一笔）；来客与美誉的后果按拍板时各店真实评分/健康算，
+ * 见 brandStancePreview。 */
+var BRAND_STANCES = {
+  value: { key: 'value', label: '亲民走量', ticketFactor: 0.88 },
+  steady: { key: 'steady', label: '照旧', ticketFactor: 1 },
+  premium: { key: 'premium', label: '品质升级', ticketFactor: 1.15 },
 };
 /* 能做的新牌子四种：哪类客人更买账、客单多少、食材成本率大概多少 */
 var BRAND_KIND_POOL = [
@@ -453,6 +490,38 @@ function brandHash01(str) {
   return ((h >>> 0) % 10000) / 10000;
 }
 function brandClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+/* 品牌定位（v2.76）：只读现算，不改状态（每日来客的热路径
+ * 也走这里）。旧档没有 stance、或字段被改坏了，一律按照旧
+ * 读，来客与开局一模一样；数值逐项钳住，改档也刷不出格。 */
+function brandStanceOf(b) {
+  var s = (b && b.stance && typeof b.stance === 'object' && !Array.isArray(b.stance)) ? b.stance : null;
+  var key = (s && BRAND_STANCES[s.key]) ? s.key : 'steady';
+  var num = function (v, dflt, lo, hi) {
+    return (typeof v === 'number' && isFinite(v)) ? brandClamp(v, lo, hi) : dflt;
+  };
+  var P = BRAND_PARAMS;
+  return {
+    key: key, label: BRAND_STANCES[key].label,
+    sinceDay: (s && typeof s.sinceDay === 'number' && isFinite(s.sinceDay)) ? s.sinceDay : null,
+    fromFactor: num(s && s.fromFactor, 1, P.stanceTrafficMin, P.stanceTrafficMax),
+    targetFactor: key === 'steady' ? 1
+      : num(s && s.targetFactor, 1, P.stanceTrafficMin, P.stanceTrafficMax),
+    repDelta: key === 'steady' ? 0
+      : num(s && s.repDelta, 0, -P.stanceRepDeltaCap, P.stanceRepDeltaCap),
+    ticketFactor: BRAND_STANCES[key].ticketFactor,
+    history: (s && Array.isArray(s.history)) ? s.history : [],
+  };
+}
+/* 眼下定位让来客多多少：拍板后两周从旧走法慢慢爬到新走法，
+ * 到期就是新走法的数；照旧恒为 1。 */
+function brandStanceFactor(b, day) {
+  var s = brandStanceOf(b);
+  /* 没换过打法（照旧默认）恒为 1；换回照旧也两周慢慢退干净 */
+  if (s.sinceDay == null) return s.targetFactor;
+  if (typeof day !== 'number') day = brandDay();
+  var t = brandClamp((day - s.sinceDay) / BRAND_PARAMS.stanceRampDays, 0, 1);
+  return Math.round((s.fromFactor + (s.targetFactor - s.fromFactor) * t) * 10000) / 10000;
+}
 
 /* ================= 状态：GAME.state.brands 懒种子（§2.1 / §12） ================= */
 function brandMainSeed(day) {
@@ -469,6 +538,7 @@ function brandMainSeed(day) {
     asset: null, /* 知名度/美誉度家底，brandNormalize 按当下门店补齐起点 */
     memberLink: { joined: true, joinedDay: null }, /* 行无疆默认参加会员互通，总开关另算 */
     valueHistory: [], mergedInto: null, mergedDay: null, closedDay: null, /* v2.46 招牌价钱走势与合并/关停记录 */
+    stance: { key: 'steady', sinceDay: null, fromFactor: 1, targetFactor: 1, repDelta: 0, history: [] }, /* v2.76 定位走法，默认照旧 */
   };
 }
 function brandNormalize(b, day) {
@@ -555,6 +625,20 @@ function brandNormalize(b, day) {
   if (b.mergedInto === undefined) b.mergedInto = null;
   if (typeof b.mergedDay !== 'number') b.mergedDay = null;
   if (typeof b.closedDay !== 'number') b.closedDay = null;
+  /* v2.76 旧档补齐：没有定位记录的牌子按照旧补（开局零
+   * 变化）；有记录的逐项修好、数值钳住、历史只留最近几回，
+   * 不串到别的牌子头上（每块招牌各记各的）。 */
+  var _st = brandStanceOf(b);
+  b.stance = {
+    key: _st.key,
+    sinceDay: _st.sinceDay != null ? _st.sinceDay
+      : (_st.key === 'steady' ? null : day - BRAND_PARAMS.stanceRampDays),
+    fromFactor: _st.fromFactor, targetFactor: _st.targetFactor,
+    repDelta: _st.repDelta,
+    history: _st.history.filter(function (h) {
+      return h && typeof h.day === 'number' && BRAND_STANCES[h.to];
+    }).slice(-BRAND_PARAMS.stanceHistoryCap),
+  };
   return b;
 }
 /* 同名牌子去重（v2.25）：同一块招牌只留一个牌子。收购同名标的再
@@ -2478,6 +2562,11 @@ function brandAssetTargets(b, inp) {
     var byRating = 30 + ((inp.avgRating || 4.2) - 3.2) * 38;
     repTarget = (inp.repRead != null) ? (byRating + inp.repRead) / 2 : byRating;
     repTarget += ((inp.avgHealth || 80) - 80) * 0.15;
+    /* v2.76 定位的打法进美誉走向：亲民走量出餐赶、满意程度
+     * 慢慢往下掉；品质升级评分撑得起则慢慢涨、撑不起掉得
+     * 更快（拍板时按各店真实评分定下这一项，之后仍由家底
+     * 一处换算成来客，不另起一笔）。照旧为 0。 */
+    repTarget += brandStanceOf(b).repDelta;
   } else if (b.pilot) {
     repTarget = 56 - inp.pilotComplaints * 4;
   } else {
@@ -2602,7 +2691,8 @@ function brandAssetFactors(brandId) {
   if (!b) {
     return { brandId: brandId, awareness: P.assetNeutral, reputation: P.assetNeutral, score: P.assetNeutral,
       copyFactor: 1, franchiseFactor: 1, trafficFactor: 1, conversionFactor: 1,
-      repurchaseFactor: 1, portfolioFactor: 1, combinedFlowFactor: 1, lines: [] };
+      repurchaseFactor: 1, portfolioFactor: 1, combinedFlowFactor: 1,
+      stanceKey: 'steady', stanceLabel: '照旧', stanceFactor: 1, dailyFlowFactor: 1, lines: [] };
   }
   var a = brandAssetEnsure(b, brandDay());
   var score = brandAssetScore(b);
@@ -2622,6 +2712,16 @@ function brandAssetFactors(brandId) {
   ];
   if (repurchaseFactor > 1) lines.push('会员互通让老客人多回来约 ' + Math.round((repurchaseFactor - 1) * 1000) / 10 + '%，这截在互通账里单独结，店里日常来客不重复算。');
   if (Math.abs(portfolioFactor - 1) >= 0.0005) lines.push('几个牌子摆在一起互相影响，这个牌子净' + brandPctText(portfolioFactor) + '。');
+  /* v2.76 定位的来客一项：与家底来客相乘、整体封顶，只在
+   * 每日来客这一处算，营收随来客进门店日结、不另记一笔。 */
+  var stance = brandStanceOf(b);
+  var stanceFactor = brandStanceFactor(b, brandDay());
+  var dailyFlowFactor = Math.round(brandClamp(trafficFactor * stanceFactor,
+    P.stanceDailyMin, P.stanceDailyMax) * 10000) / 10000;
+  if (stance.key !== 'steady' || Math.abs(stanceFactor - 1) >= 0.0005) {
+    lines.push('眼下走' + stance.label + '，这个打法让日常来客比寻常' + brandPctText(stanceFactor)
+      + '，和家底相抵后日常来客净' + brandPctText(dailyFlowFactor) + '，每天来客已经按这个算。');
+  }
   return {
     brandId: b.id, name: b.name, awareness: a.awareness, reputation: a.reputation, score: score,
     copyFactor: Math.round(copyFactor * 10000) / 10000,
@@ -2629,11 +2729,14 @@ function brandAssetFactors(brandId) {
     trafficFactor: Math.round(trafficFactor * 10000) / 10000,
     conversionFactor: Math.round(conversionFactor * 10000) / 10000,
     repurchaseFactor: repurchaseFactor, portfolioFactor: portfolioFactor,
-    /* v2.30：每日客流只乘家底来客这一项（dailyFlowFactor = trafficFactor）；
-     * 会员互通多回来的客人那截增量只在互通日结里入账一次，日常客流
+    /* v2.30：每日客流乘家底来客这一项；v2.76 再乘定位打法的
+     * 来客一项、整体封顶（照旧时与 v2.30 一模一样）。会员互通
+     * 多回来的客人那截增量只在互通日结里入账一次，日常客流
      * 不再乘 repurchaseFactor，免得同一截客人算两遍。combinedFlowFactor
      * 仍是选址预计口径（开业客流×复购×组合），只是预计、不入账。 */
-    dailyFlowFactor: Math.round(trafficFactor * 10000) / 10000,
+    stanceKey: stance.key, stanceLabel: stance.label,
+    stanceFactor: stanceFactor,
+    dailyFlowFactor: dailyFlowFactor,
     memberIncrementInDaily: false,
     combinedFlowFactor: Math.round(copyFactor * repurchaseFactor * portfolioFactor * 10000) / 10000,
     lines: lines,
@@ -2686,6 +2789,12 @@ function brandDailyFlowFactor(storeOrBrandId) {
   var score = Math.round((a.awareness * 0.45 + a.reputation * 0.55) * 10) / 10;
   var f = brandClamp(1 + (score - BRAND_PARAMS.assetNeutral) * BRAND_PARAMS.assetTrafficSlope,
     BRAND_PARAMS.assetTrafficMin, BRAND_PARAMS.assetTrafficMax);
+  /* v2.76 定位打法的来客一项只在这里与家底相乘、整体封顶：
+   * sim 预计客流与顾客需求两条互斥路径都读这一个数，营收
+   * 随来客进门店既有日结，本文件不另记一笔，防双计。照旧
+   * 时这一项为 1，与改版前一模一样。 */
+  f = brandClamp(f * brandStanceFactor(b, brandDay()),
+    BRAND_PARAMS.stanceDailyMin, BRAND_PARAMS.stanceDailyMax);
   return Math.round(f * 10000) / 10000;
 }
 /* 每日客流拆开看（只读）：家底、会员互通、组合各占多少，
@@ -2693,12 +2802,18 @@ function brandDailyFlowFactor(storeOrBrandId) {
 function brandDailyFlowBreakdown(storeOrBrandId) {
   var b = brandDailyFlowBrandOf(storeOrBrandId);
   if (!b) {
-    return { brandId: null, name: '', assetFactor: 1, dailyFlowFactor: 1,
+    return { brandId: null, name: '', assetFactor: 1, dailyFlowFactor: 1, stanceFactor: 1,
       memberRepurchaseFactor: 1, portfolioFactor: 1, memberIncrementInDaily: false,
       lines: ['这家店还没挂上牌子，日常来客按寻常算。'] };
   }
   var f = brandAssetFactors(b.id);
-  var lines = ['「' + b.name + '」家底让店里日常来客比寻常' + brandPctText(f.dailyFlowFactor) + '，每天来客已经按这个算。'];
+  var lines = ['「' + b.name + '」家底让店里日常来客比寻常' + brandPctText(f.trafficFactor) + '。'];
+  if (f.stanceKey !== 'steady' || Math.abs(f.stanceFactor - 1) >= 0.0005) {
+    lines.push('眼下走' + f.stanceLabel + '，这个打法让来客比寻常' + brandPctText(f.stanceFactor)
+      + '，两边相抵日常来客净' + brandPctText(f.dailyFlowFactor) + '，每天来客已经按这个算，营收随来客走、不另算一笔。');
+  } else {
+    lines.push('打法照旧，日常来客净' + brandPctText(f.dailyFlowFactor) + '，每天来客已经按这个算。');
+  }
   if (f.repurchaseFactor > 1) {
     lines.push('会员互通让老客人多回来约 ' + Math.round((f.repurchaseFactor - 1) * 1000) / 10
       + '%，这截只在互通账里结一次，日常来客不重复算。');
@@ -2709,6 +2824,7 @@ function brandDailyFlowBreakdown(storeOrBrandId) {
   return {
     brandId: b.id, name: b.name,
     assetFactor: f.trafficFactor, dailyFlowFactor: f.dailyFlowFactor,
+    stanceKey: f.stanceKey, stanceFactor: f.stanceFactor,
     memberRepurchaseFactor: f.repurchaseFactor, portfolioFactor: f.portfolioFactor,
     memberIncrementInDaily: false, lines: lines,
   };
@@ -2719,14 +2835,20 @@ function brandFlowReconcile(storeOrBrandId) {
   var bd = brandDailyFlowBreakdown(storeOrBrandId);
   var checks = [];
   function check(name, ok, detail) { checks.push({ name: name, ok: !!ok, detail: detail }); }
-  check('每日客流只乘家底来客一项',
-    Math.abs(bd.dailyFlowFactor - bd.assetFactor) < 0.00005
-      && Math.abs(brandDailyFlowFactor(storeOrBrandId) - bd.dailyFlowFactor) < 0.00005,
-    '日常来客 ×' + bd.dailyFlowFactor + '，家底来客 ×' + bd.assetFactor);
+  var _expectDaily = Math.round(brandClamp(bd.assetFactor * (bd.stanceFactor || 1),
+    BRAND_PARAMS.stanceDailyMin, BRAND_PARAMS.stanceDailyMax) * 10000) / 10000;
+  check('每日客流只乘家底与定位两项、整体封顶',
+    Math.abs(bd.dailyFlowFactor - _expectDaily) < 0.00015
+      && Math.abs(brandDailyFlowFactor(storeOrBrandId) - bd.dailyFlowFactor) < 0.00015
+      && bd.dailyFlowFactor >= BRAND_PARAMS.stanceDailyMin
+      && bd.dailyFlowFactor <= BRAND_PARAMS.stanceDailyMax,
+    '日常来客 ×' + bd.dailyFlowFactor + '，家底来客 ×' + bd.assetFactor
+      + '，定位打法 ×' + (bd.stanceFactor || 1));
   check('会员互通增量不进每日客流',
     bd.memberIncrementInDaily === false
       && (bd.memberRepurchaseFactor <= 1
-        || bd.dailyFlowFactor < bd.assetFactor * bd.memberRepurchaseFactor - 0.00005),
+        || bd.dailyFlowFactor < bd.assetFactor * (bd.stanceFactor || 1) * bd.memberRepurchaseFactor - 0.00005
+        || bd.dailyFlowFactor >= BRAND_PARAMS.stanceDailyMax - 0.00005),
     '复购 ×' + bd.memberRepurchaseFactor + ' 不乘进日常来客，只在互通日结入账');
   var plan = brandMemberLinkPlan();
   if (plan.effective) {
@@ -3513,16 +3635,21 @@ function brandPriceBand(b) {
   }
   var idx = (b.handover && typeof b.handover.priceIdx === 'number' && b.handover.priceIdx > 0)
     ? b.handover.priceIdx : 1;
+  /* v2.76 定位走法挪价位带：亲民走量往下、品质升级往上，
+   * 照旧不动（客人一单大约花的钱随打法走）。 */
+  idx = idx * brandStanceOf(b).ticketFactor;
   var low = Math.round(base[0] * idx), high = Math.round(base[1] * idx);
   var label = high <= 30 ? '平价' : high <= 50 ? '大众' : high <= 85 ? '中档' : '偏高端';
   return { low: low, high: high, label: label, text: label + '（客人一单约 ' + low + '–' + high + ' 元）' };
 }
 function brandPositioning(b) {
+  var stance = brandStanceOf(b);
+  var tail = (b.id !== 'main' && stance.key !== 'steady') ? '，眼下走' + stance.label : '';
   if (b.id === 'main') return '集团当家招牌，正餐为主';
-  if (b.handover && b.handover.positioning) return b.handover.positioning;
+  if (b.handover && b.handover.positioning) return b.handover.positioning + tail;
   var row = brandKindRow(b.kind);
-  if (row) return row.kind + '，' + row.synergy;
-  return (b.kind || '餐饮') + '，' + brandsStageLabel(b);
+  if (row) return row.kind + '，' + row.synergy + tail;
+  return (b.kind || '餐饮') + '，' + brandsStageLabel(b) + tail;
 }
 function brandMatrixReport() {
   var P = BRAND_PARAMS;
@@ -3579,6 +3706,8 @@ function brandMatrixReport() {
       cities: Object.keys(cities), dailyRevenue: revenue,
       score: brandAssetScore(b), value: brandValueCalc(b).value,
       cannibalEffect: sp.cannibal, synergyEffect: sp.synergy, factor: factor,
+      stanceKey: brandStanceOf(b).key, stanceLabel: brandStanceOf(b).label,
+      stanceFactor: brandStanceFactor(b, brandDay()),
       franchiseCount: brandFranchiseCountFor(b.id),
       licenseCount: brandActiveLicenses(b.id).length,
       lines: [
@@ -3593,6 +3722,153 @@ function brandMatrixReport() {
   return {
     brands: rows, pairs: portfolio.pairs, groupFactor: portfolio.groupFactor,
     lines: portfolio.lines.slice(),
+  };
+}
+
+/* ================= 品牌定位调整（v2.76） =================
+ * 子品牌换打法：亲民走量 / 照旧 / 品质升级，看各店眼下真实
+ * 评分与健康拍板。后果定在拍板这一刻、持续数周：来客一项
+ * 两周慢慢爬到新数（只进每日来客一处、与家底相乘整体封
+ * 顶），美誉走向一项进家底、慢慢传导；价位带随打法挪。
+ * 换菜单门头价签培训真花钱，品牌账先出、差额现金补（与合
+ * 并换招牌同一出口 brandPayBill），钱不够整笔拒绝。预检只
+ * 看不改；拒绝与取消都零副作用。 */
+function brandStancePreview(brandId, toKey) {
+  var b = brandById(brandId);
+  var day = brandDay();
+  var out = { ok: false, reasons: [], brandId: brandId, toKey: toKey, day: day, lines: [] };
+  if (!b) { out.reasons.push('没找到这个牌子。'); return out; }
+  out.name = b.name;
+  var cur = brandStanceOf(b);
+  out.fromKey = cur.key; out.fromLabel = cur.label;
+  out.trafficNow = brandStanceFactor(b, day);
+  if (!BRAND_STANCES[toKey]) { out.reasons.push('这个走法没听过，先在亲民走量、照旧、品质升级里挑一个。'); return out; }
+  out.toLabel = BRAND_STANCES[toKey].label;
+  if (b.id === 'main') { out.reasons.push('行无疆是集团当家招牌，打法不动；要试新打法，拿子品牌试。'); return out; }
+  if (b.stage === 'closed' || b.stage === 'shelved') { out.reasons.push('「' + b.name + '」已经收起来了，不再换打法。'); return out; }
+  if (b.frozen) { out.reasons.push('「' + b.name + '」的钱先停住了，等评审结论再换打法。'); return out; }
+  var stores = brandStoresRaw(b);
+  out.storeCount = stores.length;
+  if (!stores.length) {
+    out.reasons.push('「' + b.name + '」还没开店，没有真实生意可看，等开店站稳了再定打法。');
+    return out;
+  }
+  if (toKey === cur.key) {
+    out.reasons.push('「' + b.name + '」眼下就是' + cur.label + '，不用再换，什么都不改、一分钱不动。');
+    return out;
+  }
+  var cooldownLeft = 0;
+  if (cur.sinceDay != null) {
+    cooldownLeft = Math.max(0, cur.sinceDay + BRAND_PARAMS.stanceCooldownDays - day);
+  }
+  out.cooldownLeft = cooldownLeft;
+  if (cooldownLeft > 0) {
+    out.reasons.push('「' + b.name + '」上回换打法还没满四周，客人刚适应，再等 ' + cooldownLeft + ' 天再说。这回什么都不改、一分钱不动。');
+    return out;
+  }
+  var ratingSum = 0, healthSum = 0, revenue = 0;
+  stores.forEach(function (s) {
+    ratingSum += (typeof s.rating === 'number' ? s.rating : 4.2);
+    healthSum += (typeof s.health === 'number' ? s.health : 80);
+    revenue += (typeof s.revenue === 'number' ? s.revenue : 0);
+  });
+  out.avgRating = Math.round(ratingSum / stores.length * 100) / 100;
+  out.avgHealth = Math.round(healthSum / stores.length * 10) / 10;
+  out.dailyRevenue = revenue;
+  /* 后果按眼下真实近况定：品质升级要评分撑得起，亲民走量
+   * 要店里忙得过来（健康太差出餐跟不上，来客涨得少）。 */
+  var target = 1, repDelta = 0;
+  if (toKey === 'value') {
+    target = out.avgHealth >= 60 ? 1.05 : 1.02;
+    repDelta = out.avgHealth >= 75 ? -2 : -4;
+  } else if (toKey === 'premium') {
+    if (out.avgRating >= 4.3) { target = 1.03; repDelta = 5; }
+    else if (out.avgRating >= 4.0) { target = 1.00; repDelta = 2; }
+    else { target = 0.97; repDelta = -3; }
+  }
+  out.trafficTarget = brandClamp(target, BRAND_PARAMS.stanceTrafficMin, BRAND_PARAMS.stanceTrafficMax);
+  out.repDelta = brandClamp(repDelta, -BRAND_PARAMS.stanceRepDeltaCap, BRAND_PARAMS.stanceRepDeltaCap);
+  out.ticketFactor = BRAND_STANCES[toKey].ticketFactor;
+  out.priceBandNow = brandPriceBand(b);
+  out.priceBandAfter = brandPriceBand(Object.assign({}, b, { stance: { key: toKey } }));
+  var fullCost = BRAND_PARAMS.stanceBaseCost + BRAND_PARAMS.stancePerStoreCost * stores.length;
+  out.cost = toKey === 'steady' ? Math.round(fullCost / 2) : fullCost;
+  var available = brandBudgetView(b).available;
+  out.fromBrandAccount = Math.min(out.cost, available);
+  out.fromCash = out.cost - out.fromBrandAccount;
+  out.cashNow = brandCash();
+  if (out.fromCash > out.cashNow) {
+    out.reasons.push('换打法要花 ' + brandMoney(out.cost) + '，这个牌子账上还能花 ' + brandMoney(available)
+      + '，差的 ' + brandMoney(out.fromCash) + ' 要从集团现金补，可集团账上只有 ' + brandMoney(out.cashNow)
+      + '。钱不够，这回什么都不改、一分钱不动。');
+    return out;
+  }
+  out.rampDays = BRAND_PARAMS.stanceRampDays;
+  out.cooldownDays = BRAND_PARAMS.stanceCooldownDays;
+  var lines = [];
+  lines.push('「' + b.name + '」' + stores.length + ' 家店，平均评分 ' + out.avgRating
+    + '、平均健康 ' + out.avgHealth + '，一天生意约 ' + brandMoney(revenue) + '。眼下走' + cur.label
+    + '，客人一单约 ' + out.priceBandNow.low + '–' + out.priceBandNow.high + ' 元。');
+  if (toKey === 'value') {
+    lines.push('改走亲民走量：价钱往下挪一截，客人一单约 ' + out.priceBandAfter.low + '–' + out.priceBandAfter.high
+      + ' 元；来客慢慢多约 ' + Math.round((out.trafficTarget - 1) * 100) + '%，两周左右到位，营收随来客走。'
+      + (out.avgHealth < 60 ? '店里健康偏低、出餐怕跟不上，来客涨得有限。' : '')
+      + '出餐赶了，客人满意程度会慢慢往下掉，美誉度跟着掉一点，日常来客的涨幅会被吃掉一部分。');
+  } else if (toKey === 'premium') {
+    if (out.avgRating >= 4.3) {
+      lines.push('改走品质升级：价钱抬一截，客人一单约 ' + out.priceBandAfter.low + '–' + out.priceBandAfter.high
+        + ' 元。评分 ' + out.avgRating + ' 撑得起这个价，来客慢慢多约 3%，美誉度慢慢涨，日常来客跟着多。');
+    } else if (out.avgRating >= 4.0) {
+      lines.push('改走品质升级：价钱抬一截，客人一单约 ' + out.priceBandAfter.low + '–' + out.priceBandAfter.high
+        + ' 元。评分 ' + out.avgRating + ' 勉强撑得起，来客大体不变，美誉度慢慢涨一点。');
+    } else {
+      lines.push('改走品质升级要小心：价钱抬一截，客人一单约 ' + out.priceBandAfter.low + '–' + out.priceBandAfter.high
+        + ' 元，可评分只有 ' + out.avgRating + '，客人会觉得不值，来客慢慢少约 3%，美誉度还会往下掉。先把评分做上去再升级更稳。');
+    }
+  } else {
+    lines.push('换回照旧：价钱回到客人一单约 ' + out.priceBandAfter.low + '–' + out.priceBandAfter.high
+      + ' 元，来客与美誉慢慢回到寻常样子，之前打法的涨跌两周左右退干净。');
+  }
+  lines.push('换菜单、门头价签、再培训一轮，一共花 ' + brandMoney(out.cost)
+    + '（这个牌子的账上出 ' + brandMoney(out.fromBrandAccount)
+    + (out.fromCash > 0 ? '，差的 ' + brandMoney(out.fromCash) + ' 从集团现金补' : '，不动集团现金')
+    + '）。客人两周慢慢适应，调完四周内不再换打法。没拍板之前什么都不改、一分钱不动。');
+  out.lines = lines;
+  out.ok = true;
+  return out;
+}
+function brandSetStance(brandId, toKey, opts) {
+  opts = opts || {};
+  var pv = brandStancePreview(brandId, toKey);
+  if (!pv.ok) return { ok: false, reason: pv.reasons.join(''), reasons: pv.reasons, preview: pv };
+  var b = brandById(brandId);
+  var day = brandDay();
+  var paid = brandPayBill(b, [{
+    type: '定位调整', amount: pv.cost,
+    why: '「' + b.name + '」改走' + pv.toLabel + '：换菜单、门头价签、再培训（' + pv.storeCount + ' 家店）',
+  }], '「' + b.name + '」改走' + pv.toLabel);
+  if (!paid.ok) {
+    /* 钱付不出去：打法不换、账不动，零副作用 */
+    return { ok: false, reason: paid.reason + '这回什么都不改、一分钱不动。', preview: pv };
+  }
+  var cur = brandStanceOf(b);
+  var history = cur.history.filter(function (h) {
+    return h && typeof h.day === 'number' && BRAND_STANCES[h.to];
+  }).slice(-(BRAND_PARAMS.stanceHistoryCap - 1));
+  history.push({ day: day, from: cur.key, to: toKey, cost: pv.cost });
+  b.stance = {
+    key: toKey, sinceDay: day,
+    fromFactor: pv.trafficNow, targetFactor: pv.trafficTarget,
+    repDelta: pv.repDelta, history: history,
+  };
+  brandBump();
+  brandFeed('「' + b.name + '」改走' + pv.toLabel + '了，换菜单价签培训花了 ' + brandMoney(pv.cost)
+    + '，客人两周慢慢适应，日常来客与美誉会跟着慢慢变。');
+  return {
+    ok: true, brand: b, stance: brandStanceOf(b), cost: pv.cost,
+    fromBrandAccount: paid.fromBrandAccount, fromCash: paid.fromCash,
+    trafficNow: pv.trafficNow, trafficTarget: pv.trafficTarget, repDelta: pv.repDelta,
+    priceBandAfter: pv.priceBandAfter, preview: pv, lines: pv.lines,
   };
 }
 
@@ -4913,6 +5189,16 @@ function brandsInstall() {
       GAME.sel.brandLicenseCandidateInfo = brandLicenseCandidateInfo;
       GAME.sel.brandFranchiseCount = brandFranchiseCountFor;
       GAME.sel.brandLicenses = brandLicenseView;
+      /* v2.76 定位调整只读预检 */
+      GAME.sel.brandStancePreview = brandStancePreview;
+      GAME.sel.brandStance = function (brandId) {
+        var b = brandById(brandId);
+        if (!b) return null;
+        var s = brandStanceOf(b);
+        s.factorNow = brandStanceFactor(b, brandDay());
+        s.priceBand = brandPriceBand(b);
+        return s;
+      };
     }
     if (GAME.mut) {
       if (!GAME.mut.brands) GAME.mut.brands = {};
@@ -4970,6 +5256,9 @@ function brandsInstall() {
       GAME.mut.brands.licenseRenew = brandLicenseRenew;
       GAME.mut.brands.licensesView = brandLicenseView;
       GAME.mut.brands.v246Tick = brandV246Tick;
+      /* v2.76 品牌定位调整 */
+      GAME.mut.brands.stancePreview = brandStancePreview;
+      GAME.mut.brands.setStance = brandSetStance;
     }
     return true;
   } catch (e) { return false; }
@@ -5072,6 +5361,21 @@ function brandsCardHTML(b) {
   lines.push(b.memberLink && b.memberLink.joined
     ? '会员互通：这个牌子参加了，几个牌子的会员卡通用。'
     : '会员互通：这个牌子还没参加，会员卡只认自己家。');
+  /* 定位走法近况（v2.76）：眼下怎么打、价位在哪、来客与
+   * 美誉被这个打法带到哪儿，都写在卡上。 */
+  var _stance = brandStanceOf(b);
+  var _band = brandPriceBand(b);
+  var _stanceFactor = brandStanceFactor(b, day);
+  if (_stance.key === 'steady' && Math.abs(_stanceFactor - 1) < 0.0005) {
+    lines.push('打法照旧，客人一单约 ' + _band.low + '–' + _band.high + ' 元。开了店站稳后，可以改走亲民走量或品质升级。');
+  } else {
+    var _adaptLeft = _stance.sinceDay != null
+      ? Math.max(0, _stance.sinceDay + BRAND_PARAMS.stanceRampDays - day) : 0;
+    lines.push('眼下走' + _stance.label + '，客人一单约 ' + _band.low + '–' + _band.high + ' 元；这个打法让日常来客比寻常'
+      + brandPctText(_stanceFactor)
+      + (_adaptLeft > 0 ? '，客人还在适应，再过 ' + _adaptLeft + ' 天到位' : '')
+      + (_stance.repDelta > 0 ? '，美誉度慢慢往上涨。' : _stance.repDelta < 0 ? '，美誉度慢慢往下掉。' : '。'));
+  }
   if (b.firstStore) {
     if (b.firstStore.status === '已开业') {
       var fs = b.firstStore;
@@ -5170,6 +5474,18 @@ function brandsCardHTML(b) {
       controls += (b.memberLink && b.memberLink.joined)
         ? '<button class="actBtn" data-brand-act="link-leave" data-brand-id="' + b.id + '" style="min-height:44px;padding:10px 18px">退出会员互通</button>'
         : '<button class="actBtn" data-brand-act="link-join" data-brand-id="' + b.id + '" style="min-height:44px;padding:10px 18px">加入会员互通</button>';
+    }
+    /* 换打法（v2.76）：挑走法、点调整，先看清花多少钱、
+     * 来客与美誉怎么变再拍板；取消什么都不改。 */
+    if (brandStoresRaw(b).length > 0 && !b.frozen) {
+      var _curStance = brandStanceOf(b).key;
+      var _stanceOpts = ['value', 'steady', 'premium'].map(function (k) {
+        return '<option value="' + k + '"' + (k === _curStance ? ' selected' : '') + '>'
+          + BRAND_STANCES[k].label + (k === _curStance ? '（眼下）' : '') + '</option>';
+      }).join('');
+      controls += '<span style="font-size:12.5px;font-weight:800">这个牌子怎么打</span>'
+        + '<select data-brand-stance="' + b.id + '" style="min-height:44px">' + _stanceOpts + '</select>'
+        + '<button class="actBtn" data-brand-act="set-stance" data-brand-id="' + b.id + '" style="min-height:44px;padding:10px 18px">调整定位</button>';
     }
     if (!b.frozen) {
       var remainCap = (b.stage === 'pilot' || (b.stage === 'watch' && (!b._watchFrom || b._watchFrom === 'pilot'))) ? Math.max(0, BRAND_PARAMS.stageCaps.pilot - view.approved) : 50000;
@@ -5617,6 +5933,20 @@ function brandsCenterHome(el, B, d) {
             if (!brandsConfirm(mergePv.lines.join('') + '定吗？')) return;
             var mergeR = brandMergeBrand(id, targetId);
             done(mergeR, mergeR.ok ? '✔ 「' + b.name + '」并进「' + mergeR.to.name + '」了，现在 ' + mergeR.storeCount + ' 家店。' : '没能办成。');
+          } else if (act === 'set-stance') {
+            var stanceSel = pick('[data-brand-stance="' + id + '"]');
+            var toKey = stanceSel ? stanceSel.value : 'steady';
+            var stancePv = brandStancePreview(id, toKey);
+            if (!stancePv.ok) { say(stancePv.reasons.join('')); return; }
+            if (!brandsConfirm(stancePv.lines.join('') + '点取消什么都不改、一分钱不动。定吗？')) {
+              say('没改，「' + b.name + '」还是' + stancePv.fromLabel + '，一分钱没动。');
+              return;
+            }
+            var stanceR = brandSetStance(id, toKey);
+            done(stanceR, stanceR.ok
+              ? '✔ 「' + b.name + '」改走' + stancePv.toLabel + '了，花了 ' + brandMoney(stanceR.cost)
+                + '，客人两周慢慢适应，日常来客与美誉会跟着慢慢变。'
+              : '没能办成。');
           } else if (act === 'license-sign') {
             var candId = btn.dataset.candidateId;
             var cand = null;

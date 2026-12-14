@@ -243,6 +243,17 @@
  *     对不上标暂无、按中性收好，不编精确数；没记下分
  *     数的标暂无。没超上限、口碑没毛病的店照旧不落新
  *     键，开局零变化。
+ * 25) 海外归档核对（v2.76）：收进累计的赶信誉明细多一
+ *     处只读核对——逐轮留着的最近至多 48 轮、更早合起
+ *     来的一段、早先没记下日子的几轮，三段的轮数、走
+ *     完/作罢/没走完、花了多少、提前多少天、记下对照
+ *     的轮数，与收进累计的全部轮次总数逐项对一遍，导
+ *     出明细的行数也一并对平；店卡上点「核对归档明细」
+ *     就摆出来。没记下的那截标暂无、对不全就明说对不
+ *     全，不拿总数往回推；真对不上的标出来。核对不花
+ *     钱、记录本身不动、不落新键；还没收进累计的明说
+ *     空着，早先整家合起来留底的那家逐轮暂无、只核关
+ *     键数与导出行数。没这家店明说拒绝、什么都不动。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -2300,7 +2311,253 @@ function overseasShowStoreArchiveExport(storeId, format) {
   if (!exp.ok) return exp;
   _ovArchiveExportShown = { storeId: exp.storeId, format: exp.format };
   _ovStoresArchiveExportShown = null;
+  _ovArchiveCheckShown = null;
   return exp;
+}
+/* 归档核对（v2.76）：逐轮留着的最近至多 48 轮、更早合
+ * 起来的一段、早先没记下日子的几轮，三段与收进累计的
+ * 全部轮次总数逐项对一遍，导出明细的行数一并对平。只
+ * 读已经记下的数现算，不花钱、记录本身不动、不落新键；
+ * 没记下的那截标暂无、对不全明说对不全，不拿总数往回
+ * 推；真对不上的标出来。找店口径与单店导出一致：现有
+ * 几家、早先关了留档的、整家合起来留底的都认。 */
+function _ovArchiveCheckLookup(storeId) {
+  var o = _ovPeek();
+  var store = null, historyStore = false, summaryEntry = null;
+  if (storeId) {
+    store = o ? _ovFindStore(o, storeId) : null;
+    if (!store && o && Array.isArray(o.storeHistory)) {
+      for (var hi = 0; hi < o.storeHistory.length; hi++) {
+        var hs = o.storeHistory[hi];
+        if (hs && typeof hs === 'object' && !Array.isArray(hs) &&
+            hs.id === storeId) {
+          store = hs; historyStore = true; break;
+        }
+      }
+    }
+    if (!store && o) {
+      var summaryView = _ovStoreHistorySummaryView(
+        o.storeHistorySummary);
+      if (summaryView) {
+        for (var si = 0; si < summaryView.entries.length; si++) {
+          if (summaryView.entries[si].id === storeId) {
+            summaryEntry = summaryView.entries[si]; break;
+          }
+        }
+      }
+    }
+  } else {
+    store = o ? _ovFindStore(o, null) : null;
+  }
+  return { store: store, historyStore: historyStore,
+    summaryEntry: summaryEntry };
+}
+function overseasStoreArchiveCheck(storeId) {
+  var found = _ovArchiveCheckLookup(storeId);
+  if (storeId && !found.store && !found.summaryEntry) {
+    return { ok: false,
+      reason: '没找到这家海外店，这份归档先不核对，记录本身不动。' };
+  }
+  var exp = overseasStoreArchiveExport(storeId, 'csv');
+  var exportRowCount = exp && exp.ok ? exp.rowCount : null;
+  var rows = [];
+  var pushRow = function (key, label, status, text) {
+    rows.push({ key: key, label: label, status: status, text: text });
+  };
+  var finish = function (label, count, rangeCount, olderCount,
+      unknownCount) {
+    var mismatchCount = rows.filter(function (r) {
+      return r.status === 'mismatch'; }).length;
+    var unknownCheckCount = rows.filter(function (r) {
+      return r.status === 'unknown'; }).length;
+    var balanced = mismatchCount === 0;
+    var complete = balanced && unknownCheckCount === 0;
+    var conclusion = !balanced
+      ? '有对不上的地方，上面标出来了；核对只看不动，记录本身没改。'
+      : complete
+        ? '全对平了。核对不花钱，记录本身不动。'
+        : '能核对的都对平了，没记下的几处暂无，不拿总数往回推。' +
+          '核对不花钱，记录本身不动。';
+    return { ok: true,
+      storeId: found.summaryEntry ? found.summaryEntry.id
+        : found.store ? found.store.id : null,
+      storeLabel: label, count: count, rangeCount: rangeCount,
+      olderRangeCount: olderCount, unknownRangeCount: unknownCount,
+      summary: !!found.summaryEntry, history: found.historyStore,
+      balanced: balanced, complete: complete,
+      mismatchCount: mismatchCount,
+      unknownCheckCount: unknownCheckCount,
+      exportRowCount: exportRowCount, rows: rows,
+      text: (label ? label : '海外店') + '归档核对：' +
+        rows.map(function (r) { return r.text; }).join('') +
+        conclusion,
+      note: conclusion };
+  };
+  if (found.summaryEntry) {
+    var entry = found.summaryEntry;
+    pushRow('segments', '逐轮与更早一段', 'unknown',
+      '这家店整家账已经合起来留底，逐轮日子没再逐家留，暂无；' +
+      '留底的关键数是收进累计 ' + entry.archiveCount + ' 轮、一共花了 ' +
+      _ovMoney(entry.archiveTotalCny) + '、完全恢复一共提前了 ' +
+      entry.archiveAdvancedDays + ' 天，这几项没法再逐轮对。');
+    pushRow('exportRows', '导出明细行数',
+      exportRowCount === 1 ? 'balanced' : 'mismatch',
+      '导出明细就是留底的这一行，共 ' + exportRowCount + ' 行，' +
+      (exportRowCount === 1 ? '对平了。' : '与应有的 1 行对不上。'));
+    return finish(entry.label, entry.archiveCount, 0, 0, 0);
+  }
+  var store = found.store;
+  var label = store ? _ovStoreLabel(store) : null;
+  var archive = store
+    ? _ovReputationBoostState(store).episodeArchive
+    : _ovEpisodeArchiveNorm(null);
+  var view = _ovEpisodeArchiveView(archive);
+  if (!view) {
+    pushRow('count', '轮数', 'balanced', store
+      ? '这家店还没有收进累计的赶信誉轮次，合起来 0 轮，对平了。'
+      : '眼下还没有海外店，收进累计 0 轮，对平了。');
+    pushRow('exportRows', '导出明细行数',
+      exportRowCount === 0 ? 'balanced' : 'mismatch',
+      '导出明细只有表头、共 ' + exportRowCount + ' 行，' +
+      (exportRowCount === 0 ? '对平了。' : '与应有的 0 行对不上。'));
+    return finish(label, 0, 0, 0, 0);
+  }
+  var ranges = Array.isArray(archive.ranges) ? archive.ranges : [];
+  var olderCount = view.olderRangeCount || 0;
+  var unknownCount = view.unknownRangeCount || 0;
+  var olderKnown = !!(view.olderRange &&
+    view.olderRange.detailKnown);
+  var rangeKnownDetail = 0, rangeTotalCny = 0,
+    rangeAdvancedDays = 0, rangeComparisonCount = 0;
+  var rangeStatus = { completed: 0, interrupted: 0, unfinished: 0 };
+  ranges.forEach(function (r) {
+    if (r[2] === 1) rangeStatus.interrupted += 1;
+    else if (r[2] === 2) rangeStatus.unfinished += 1;
+    else rangeStatus.completed += 1;
+    if (r.length >= 11) {
+      rangeKnownDetail += 1;
+      rangeTotalCny += r[3];
+      rangeAdvancedDays += r[4];
+      if (r[5] >= 0) rangeComparisonCount += 1;
+    }
+  });
+  var detailComplete = unknownCount === 0 &&
+    rangeKnownDetail === ranges.length &&
+    (!olderCount || olderKnown);
+  var olderDetail = olderKnown ? archive.olderDetail : null;
+  /* 轮数：三段合起来对全部轮次，逐轮至多留 48 轮 */
+  var segmentCount = ranges.length + olderCount + unknownCount;
+  var countParts = ['逐轮留着最近 ' + ranges.length + ' 轮'];
+  if (olderCount) {
+    countParts.push('更早合起来 ' + olderCount + ' 轮');
+  }
+  if (unknownCount) {
+    countParts.push('早先没记下日子的 ' + unknownCount + ' 轮');
+  }
+  pushRow('count', '轮数',
+    segmentCount === archive.count ? 'balanced' : 'mismatch',
+    '轮数：' + countParts.join('、') + '，合起来 ' + segmentCount +
+    ' 轮，收进累计一共 ' + archive.count + ' 轮，' +
+    (segmentCount === archive.count ? '对平了。' : '对不上。'));
+  /* 走完/作罢/没走完：明细记全了才逐项对，没记下暂无 */
+  if (detailComplete) {
+    var segCompleted = rangeStatus.completed +
+      (olderDetail ? olderDetail.completedCount : 0);
+    var segInterrupted = rangeStatus.interrupted +
+      (olderDetail ? olderDetail.interruptedCount : 0);
+    var segUnfinished = rangeStatus.unfinished +
+      (olderDetail ? olderDetail.unfinishedCount : 0);
+    var statusOk = segCompleted === archive.completedCount &&
+      segInterrupted === archive.interruptedCount &&
+      segUnfinished === archive.unfinishedCount;
+    pushRow('statusCounts', '走完作罢没走完',
+      statusOk ? 'balanced' : 'mismatch',
+      '走完/作罢/没走完：几段合起来' +
+      _ovArchiveStatusText(segCompleted, segInterrupted,
+        segUnfinished) + '，收进累计一共' +
+      _ovArchiveStatusText(archive.completedCount,
+        archive.interruptedCount, archive.unfinishedCount) + '，' +
+      (statusOk ? '对平了。' : '对不上。'));
+  } else {
+    pushRow('statusCounts', '走完作罢没走完', 'unknown',
+      '走完/作罢/没走完：没记下明细的那截暂无，这一项对不全，' +
+      '不拿总数往回推。');
+  }
+  /* 花费与提前天数：同上，记全了才对，没记下暂无 */
+  var knownTotalCny = rangeTotalCny +
+    (olderDetail ? olderDetail.totalCny : 0);
+  var knownAdvancedDays = rangeAdvancedDays +
+    (olderDetail ? olderDetail.advancedDays : 0);
+  if (detailComplete) {
+    pushRow('totalCny', '花费',
+      knownTotalCny === archive.totalCny ? 'balanced' : 'mismatch',
+      '花费：几段合起来 ' + _ovMoney(knownTotalCny) +
+      '，收进累计一共 ' + _ovMoney(archive.totalCny) + '，' +
+      (knownTotalCny === archive.totalCny ? '对平了。' : '对不上。'));
+    pushRow('advancedDays', '提前天数',
+      knownAdvancedDays === archive.advancedDays
+        ? 'balanced' : 'mismatch',
+      '提前天数：几段合起来 ' + knownAdvancedDays +
+      ' 天，收进累计一共 ' + archive.advancedDays + ' 天，' +
+      (knownAdvancedDays === archive.advancedDays
+        ? '对平了。' : '对不上。'));
+  } else {
+    pushRow('totalCny', '花费', 'unknown',
+      '花费：记下明细的几段合起来 ' + _ovMoney(knownTotalCny) +
+      '，收进累计一共 ' + _ovMoney(archive.totalCny) +
+      '，中间没记下的那截暂无，不拿总数往回推，这一项对不全。');
+    pushRow('advancedDays', '提前天数', 'unknown',
+      '提前天数：记下明细的几段合起来 ' + knownAdvancedDays +
+      ' 天，收进累计一共 ' + archive.advancedDays +
+      ' 天，中间没记下的那截暂无，不拿总数往回推，这一项对不全。');
+  }
+  /* 记下来客对照的轮数 */
+  var knownComparisonCount = rangeComparisonCount +
+    (olderDetail ? olderDetail.comparisonCount : 0);
+  if (detailComplete) {
+    pushRow('comparisonCount', '来客对照轮数',
+      knownComparisonCount === archive.comparisonCount
+        ? 'balanced' : 'mismatch',
+      '来客对照：几段合起来有 ' + knownComparisonCount +
+      ' 轮记下了，收进累计一共 ' + archive.comparisonCount +
+      ' 轮记下了，' +
+      (knownComparisonCount === archive.comparisonCount
+        ? '对平了。' : '对不上。'));
+  } else {
+    pushRow('comparisonCount', '来客对照轮数', 'unknown',
+      '来客对照：没记下明细的那截暂无，这一项对不全，' +
+      '不拿总数往回推。');
+  }
+  /* 导出明细行数：逐轮逐行、更早一段一行、没记下日子
+   * 的一行、全部轮次总数一行，与抄出来的行数对平 */
+  var expectedRows = ranges.length + (olderCount ? 1 : 0) +
+    (unknownCount ? 1 : 0) + 1;
+  pushRow('exportRows', '导出明细行数',
+    exportRowCount === expectedRows ? 'balanced' : 'mismatch',
+    '导出明细行数：逐轮 ' + ranges.length + ' 行' +
+    (olderCount ? '、更早合起来的一段 1 行' : '') +
+    (unknownCount ? '、早先没记下日子的 1 行' : '') +
+    '、全部轮次总数 1 行，应有 ' + expectedRows + ' 行，' +
+    '抄出来共 ' + exportRowCount + ' 行，' +
+    (exportRowCount === expectedRows ? '对平了。' : '对不上。'));
+  return finish(label, archive.count, ranges.length, olderCount,
+    unknownCount);
+}
+/* 店卡上眼下摆不摆核对结果、摆哪家：只换这一页的看法，
+ * 不进存档、不动账。 */
+var _ovArchiveCheckShown = null;
+function overseasShowStoreArchiveCheck(storeId, action) {
+  if (action == null || action === '' || action === 'hide') {
+    _ovArchiveCheckShown = null;
+    return { ok: true, format: null,
+      note: '核对结果收起来了，记录照旧留着。' };
+  }
+  var check = overseasStoreArchiveCheck(storeId);
+  if (!check.ok) return check;
+  _ovArchiveCheckShown = { storeId: check.storeId };
+  _ovArchiveExportShown = null;
+  _ovStoresArchiveExportShown = null;
+  return check;
 }
 function _ovArchiveFileDate(dateStr) {
   if (typeof dateStr === 'string' &&
@@ -8191,10 +8448,11 @@ function overseasHTML() {
        * 本身不动，存不了会明说。 */
       h += '<p>' + (_rev.episodeArchive
         ? '这家店收进累计的赶信誉明细可以存成一份文件带走，' +
-          '也可以先摆出来整段复制留底。'
+          '也可以先摆出来整段复制留底，还可以逐段核对一遍' +
+          '对不对得平。'
         : '这家店还没有收进累计的赶信誉轮次，眼下存出来只有' +
           '表头；往后收进累计的轮次都在这份明细里。') +
-        '存文件不花钱，记录本身不动。</p>';
+        '存文件与核对都不花钱，记录本身不动。</p>';
       h += '<p><button onclick="GAME.mut.overseas.' +
         'downloadStoreArchive(\'' + so.id +
         '\',\'csv\')">下载归档明细（表格）</button> ' +
@@ -8206,7 +8464,23 @@ function overseasHTML() {
         '\',\'csv\')">导出归档明细（表格）</button> ' +
         '<button onclick="GAME.mut.overseas.' +
         'showStoreArchiveExport(\'' + so.id +
-        '\',\'text\')">导出归档明细（文字）</button></p>';
+        '\',\'text\')">导出归档明细（文字）</button> ' +
+        '<button onclick="GAME.mut.overseas.' +
+        'showStoreArchiveCheck(\'' + so.id +
+        '\',\'show\')">核对归档明细</button></p>';
+      /* 归档核对（v2.76）：逐轮、更早合起来的一段与全部
+       * 轮次总数逐项对一遍，导出行数一并对平；只看不动，
+       * 没记下的标暂无。 */
+      if (_ovArchiveCheckShown &&
+          _ovArchiveCheckShown.storeId === so.id) {
+        var _chk = overseasStoreArchiveCheck(so.id);
+        if (_chk.ok) {
+          h += '<p>' + _ovEsc(_chk.text) + '</p>' +
+            '<p><button onclick="GAME.mut.overseas.' +
+            'showStoreArchiveCheck(\'' + so.id +
+            '\',\'hide\')">收起核对</button></p>';
+        }
+      }
       if (_ovArchiveExportShown &&
           _ovArchiveExportShown.storeId === so.id) {
         var _exp = overseasStoreArchiveExport(so.id,
@@ -8590,6 +8864,10 @@ try {
         GAME.sel.overseasStoreArchiveExport =
           overseasStoreArchiveExport;
       }
+      if (!GAME.sel.overseasStoreArchiveCheck) {
+        GAME.sel.overseasStoreArchiveCheck =
+          overseasStoreArchiveCheck;
+      }
       if (!GAME.sel.overseasStoreArchiveDownloadFile) {
         GAME.sel.overseasStoreArchiveDownloadFile =
           overseasStoreArchiveDownloadFile;
@@ -8639,6 +8917,7 @@ try {
          * 是为了店卡按钮直调后宿主照旧重渲染、失败时
          * 把明说的话显示给老板。 */
         showStoreArchiveExport: overseasShowStoreArchiveExport,
+        showStoreArchiveCheck: overseasShowStoreArchiveCheck,
         downloadStoreArchive: overseasDownloadStoreArchive,
         showStoresArchiveExport: overseasShowStoresArchiveExport,
         downloadStoresArchive: overseasDownloadStoresArchive,
@@ -8953,4 +9232,20 @@ try {
  *    表/overseasStoreStanding 照判定标注。没超上
  *    限、口碑没毛病时不落新键，开局零变化；集成
  *    组无需新增接线，save.js 不用改（新字段随
- *    overseas 整体进档），存档格式仍为 1。 */
+ *    overseas 整体进档），存档格式仍为 1。
+ * 21) 海外归档核对（v2.76）：只读新增全局
+ *    overseasStoreArchiveCheck(storeId)（亦挂
+ *    GAME.sel 同名；店卡「核对归档明细」按钮走
+ *    GAME.mut.overseas.showStoreArchiveCheck(storeId,
+ *    'show'|'hide')，只换这一页摆不摆结果）。逐轮
+ *    最近至多 48 轮、更早合起来的一段、早先没记
+ *    下日子的几轮，三段轮数/三态/花费/提前/对照
+ *    轮数与全部轮次总数逐项对，导出行数一并对
+ *    平；返回 rows 逐项 status（balanced/unknown/
+ *    mismatch）与 text，balanced/complete 汇总。
+ *    没记下的标暂无不对不全反推，真对不上的标
+ *    mismatch；还没收进累计的明说空着，合起来留
+ *    底的那家逐轮暂无只核关键数与行数，没这家店
+ *    ok:false 明说拒绝。无新增落键字段、不扣钱、
+ *    不改档，集成组无需新增接线，save.js 不用改，
+ *    存档格式仍为 1。 */

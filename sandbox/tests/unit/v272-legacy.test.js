@@ -85,7 +85,7 @@ test('设置页默认明示未记住与预设数，摆卡零落键零变化', ()
   expect(card).not.toContain('眼下已记住');
   expect(card).toContain('value="100000"');
   expect(card).toContain('value="200000"');
-  expect(card).toContain('刷新或读档后回到 ¥100,000 和 ¥200,000');
+  expect(card).toContain('只在这一页开着的时候留着');
   expectEditableCard(card);
   /* 连摆两次也不动草稿、不落键、不动现金，默认开局样子照旧 */
   settingsCard(g);

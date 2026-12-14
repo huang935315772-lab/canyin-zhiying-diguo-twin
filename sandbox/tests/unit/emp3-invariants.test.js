@@ -88,6 +88,7 @@ describe('源码自查：常量 / 禁令 / 事件分级 / 不碰钱', () => {
       'store.kitchen.slow', 'emp.rest.start', 'emp.rest.end',
       'emp.act', 'emp.plan.created', 'emp.plan.completed', 'emp.plan.abandoned',
       'emp.quit', /* v2.75 店员满意度见底走人，每店每天至多 1 条，稀疏种 */
+      'emp.hire', /* v2.76 招聘录用，玩家亲手办，稀疏种 */
     ]);
     const kinds = [...EMP3_SRC.matchAll(/_emp3EvB\('([^']+)'/g)].map(m => m[1]);
     expect(kinds.length).toBeGreaterThan(0);
