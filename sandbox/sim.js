@@ -447,14 +447,20 @@ SIM.expectedTraffic = function (store, day, f) {
   var _riskF = 1;
   try { if (typeof riskmgmtStoreTrafficFactor === 'function') _riskF = riskmgmtStoreTrafficFactor(store.id, day); } catch (e) {}
   if (!(_riskF >= 0) || !isFinite(_riskF)) _riskF = 1;
+  /* v2.65 退居二线代行：接班人代行日常事，来客随他的路子与本事
+   * 小幅浮动（封顶 ±2%，founder2 单一出口）；与运营/品牌/出险
+   * 等系数同排在这一处合并，亲政/没代行/暂停代行恒 1。 */
+  var _dlgF = 1;
+  try { if (typeof fdr2DelegatedOpsFactor === 'function') _dlgF = fdr2DelegatedOpsFactor(day); } catch (e) {}
+  if (!(_dlgF > 0) || !isFinite(_dlgF)) _dlgF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);
   if (f._expDay === day && f._expHealth === health && f._expSeats === seats
-    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF * _riskF);
+    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF);
   const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health) * comp * repF * menuF));
   f._expDay = day; f._expHealth = health; f._expSeats = seats;
   f._expComp = comp; f._expRep = repKey; f._expMenuF = menuF; f._expMenuVer = menuVer; f._expTraffic = v;
-  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF * _riskF);
+  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF);
 };
 
 /* ================= 连续时间推进 ================= */

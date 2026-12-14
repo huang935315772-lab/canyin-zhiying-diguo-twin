@@ -77,8 +77,59 @@ function resubmitAppr(id) {
   a.history.push({ time: gameTimeStr(), who: a.applicant, action: '修改后重新提交', opinion: '已按意见修改' });
   refreshApprUI();
 }
-function execAppr(id) {
-  const a = APPR.find(x => x.id === id); if (!a || a.status !== '已批准' || a.execDone) return;
+/* v2.65 大事拦截接线：大额投资满 ¥500,000、资本通道的分红/
+ * 注资（股权变动）不论金额，都是大事；退居二线时不由接班人
+ * 代行，须创始人亲手拍板（判定口 GAME.sel.fdrBackstageMajorGate，
+ * 只读）。首次执行整笔拦下、零副作用（不划款、审批单留着待
+ * 执行），返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再执行才放行。没退居二线、没到
+ * 大事那条线照旧。资本通道单同时并排核对董事会那道门（原先
+ * 要等划款时才拦、单子却已标成执行完；现在提前到划款前，
+ * 两边都拦时两条原因都写明）。 */
+function _apprFounderGate(kind, amountYuan, opts) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，这件大事先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+function execAppr(id, opts) {
+  opts = opts || {};
+  const a = APPR.find(x => x.id === id);
+  if (!a || a.status !== '已批准' || a.execDone) return { ok: false, reason: '这张单子眼下不能执行' };
+  const _blocks = [];
+  /* 这张单子算哪类大事：资本通道看通道种类（分红/注资），
+   * 其余「重大投资」单按大额投资看金额线。 */
+  let _majorKind = null, _majorAmt = Math.round(a.amount || 0), _chanRec = null;
+  if (a.capitalChannelId && typeof capState === 'function') {
+    try {
+      const _cst = capState();
+      (_cst.pendingChannels || []).forEach(function (r) { if (r.id === a.capitalChannelId) _chanRec = r; });
+    } catch (e) {}
+    if (_chanRec) {
+      _majorKind = _chanRec.kind === 'dividend' ? 'dividend'
+        : _chanRec.kind === 'inject' ? 'equity' : null;
+      _majorAmt = Math.round((_chanRec.amountC || 0) / 100);
+    }
+  } else if (a.type === '重大投资') {
+    _majorKind = 'invest';
+  }
   /* v2.59 新股东异议扩围：大额投资划款之前并排核对（资本通道单
    * 的分红在资本账那边另行核对，这里不重复拦）；任一户提着异议
    * 就先停、一分不动，审批单留着待执行。没到大额线不拦。 */
@@ -86,16 +137,40 @@ function execAppr(id) {
     try {
       const _hg = capopsHolderMajorGate('invest', Math.round(a.amount || 0));
       if (_hg && !_hg.allowed && _hg.blockedBy && _hg.blockedBy.indexOf('holderObjection') >= 0) {
-        toastMsg('⚠ ' + (_hg.reason || '新股东正提着异议，大额投资先停一停，把提异议那一户维护回来再办。'));
-        return;
+        let _hr = _hg.reason || '新股东正提着异议，大额投资先停一停，把提异议那一户维护回来再办。';
+        if (_hg.blockedBy.indexOf('board') >= 0 && _hr.indexOf('另外，') >= 0) _hr = _hr.split('另外，')[0];
+        _blocks.push({ by: 'holderObjection', reason: _hr });
       }
     } catch (e) {}
+  }
+  /* 资本通道单：董事会那道门提前并排核对，拦下时单子留着待执行 */
+  if (_chanRec && _majorKind && typeof governanceMajorGate === 'function') {
+    try {
+      const _bg = governanceMajorGate(_majorKind, _majorAmt);
+      if (_bg && !_bg.allowed) _blocks.push({ by: 'board',
+        reason: _bg.reason || '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' });
+    } catch (e) {
+      _blocks.push({ by: 'board', reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' });
+    }
+  }
+  const _fg = _majorKind ? _apprFounderGate(_majorKind, _majorAmt, opts) : null;
+  if (_fg) _blocks.push({ by: 'founder', reason: _fg.reason });
+  if (_blocks.length) {
+    const _out = { ok: false, blockedBy: _blocks.map(function (b) { return b.by; }),
+      majorKind: _majorKind, amountYuan: _majorAmt,
+      reason: _blocks.map(function (b) { return b.reason; }).join('另外，') };
+    if (_fg && _fg.needFounderConfirm) {
+      _out.needFounderConfirm = true;
+      _out.founderMustDecide = true;
+    }
+    toastMsg('⚠ ' + _out.reason);
+    return _out;
   }
   // v1.6 沉浸感 #10（组长拍板 1）：采购单按供应商价格指数结算——采购单价读 immPriceFor(cat) 乘基准价；
   // 指数未偏离 100 时系数为 1，结算额与原口径完全一致
   let _immAmt = a.amount;
   try { if ((a.type === '采购申请' || a.type === '设备采购') && typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPriceFor === 'function') { const _f = immPriceFor(a.type === '采购申请' ? '肉类' : '设备'); if (typeof _f === 'number' && _f > 0 && _f !== 1) _immAmt = Math.round(a.amount * _f); } } catch (e) {}
-  if (a.money && !a.capitalChannelId && !GAME.mut.money.spend(_immAmt, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(_immAmt) + '。请先贷款或缩减。'); return; }
+  if (a.money && !a.capitalChannelId && !GAME.mut.money.spend(_immAmt, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(_immAmt) + '。请先贷款或缩减。'); return { ok: false, reason: '现金不足' }; }
   if (typeof seedCross === 'function') seedCross();
   a.execDone = true; a.status = a.money ? '已付款' : '已执行';
   releaseBudget(a);
@@ -130,10 +205,11 @@ function execAppr(id) {
     (cst.pendingChannels || []).forEach(function (r) { if (r.id === a.capitalChannelId) crec = r; });
     if (crec && crec.status !== '已执行') {
       crec.status = '已批准';
-      var cr = capTransfer(crec.kind, crec.amountC, { channelId: crec.id, approved: true, profitC: (typeof a.capitalProfitC === 'number') ? a.capitalProfitC : undefined });
+      var cr = capTransfer(crec.kind, crec.amountC, { channelId: crec.id, approved: true, founderConfirmed: !!opts.founderConfirmed, profitC: (typeof a.capitalProfitC === 'number') ? a.capitalProfitC : undefined });
       if (!cr.ok) { crec.status = '已批准 · 执行失败'; crec.failReason = cr.reason || ''; }
     }
   }
+  return { ok: true, id: a.id, execAmount: a.execAmount };
 }
 function seedAppr() {
   if (APPR) return;
@@ -216,5 +292,15 @@ function renderAppr(B) {
   B.querySelectorAll('[data-no]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.no) || {}).value.trim(); if (!op) { toastMsg('驳回需要填写审批意见。'); return; } if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immSignAppr === 'function') immSignAppr(+b.dataset.no, 'reject', op); else apprAct(+b.dataset.no, 'reject', op); }));
   B.querySelectorAll('[data-rt]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.rt) || {}).value.trim(); if (!op) { toastMsg('退回修改需要填写审批意见。'); return; } if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immSignAppr === 'function') immSignAppr(+b.dataset.rt, 'return', op); else apprAct(+b.dataset.rt, 'return', op); }));
   B.querySelectorAll('[data-rs]').forEach(b => b.addEventListener('click', () => resubmitAppr(+b.dataset.rs)));
-  B.querySelectorAll('[data-ex]').forEach(b => b.addEventListener('click', () => execAppr(+b.dataset.ex)));
+  B.querySelectorAll('[data-ex]').forEach(b => b.addEventListener('click', () => {
+    /* v2.65：退居二线时大事先拦下请老板确认，亲手点确认才划款 */
+    let r = execAppr(+b.dataset.ex);
+    if (r && !r.ok && r.needFounderConfirm) {
+      let yes = false;
+      try { yes = typeof window !== 'undefined' && window && typeof window.confirm === 'function'
+        ? !!window.confirm(r.reason + '\n\n你确认亲手拍板办这件事吗？') : false; } catch (e) {}
+      if (yes) r = execAppr(+b.dataset.ex, { founderConfirmed: true });
+    }
+    refreshApprUI();
+  }));
 }

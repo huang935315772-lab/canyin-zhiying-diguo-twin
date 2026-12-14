@@ -1591,7 +1591,10 @@ function immPayEnqueueIfBig(a) {
 function immPayOne(apprId) {
   if (typeof execAppr !== 'function') return { ok: false, reason: '审批单现在递不上去，稍后再试' };
   var before = _immCash();
-  execAppr(apprId);
+  var _ex = execAppr(apprId);
+  /* v2.65：退居二线时大事不代行划款，把原因原样带回，不误报现金不够 */
+  if (_ex && !_ex.ok && _ex.needFounderConfirm)
+    return { ok: false, needFounderConfirm: true, reason: _ex.reason };
   var a = null;
   try { var list = GAME.state.approvals.list; a = list.filter(function (x) { return x.id === apprId; })[0] || null; } catch (e) {}
   if (a && (a.status === '已付款' || a.status === '已执行') && a.execDone) {

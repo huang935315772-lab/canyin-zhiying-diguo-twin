@@ -139,6 +139,21 @@
  *     overseasStoreGuestFactor 一处算清，逐日结算只乘这
  *     一个。没做过活动的店长期分恒为中性、来客零变化，
  *     不落新键；旧档早先的活动不回头补分。
+ * 16) 海外口碑历轮复盘（v2.65）：店卡把每一轮赶信誉都
+ *     列出来回头看——哪天开始、哪天走完（或预计哪天走
+ *     完、哪天作罢）、花了多少、提前了多少天、恢复那段
+ *     日子来客平均约少几成、不做活动按原日子慢慢缓又约
+ *     少几成；最近一轮直接展开，往轮收起来点开看，免得
+ *     店卡越拉越长。早先没记下当时档位的轮次（或更早只
+ *     剩逐笔花费的）只报花费与提前天数，对照标暂无，不
+ *     拿眼下的样子反推。本地口碑分另明示眼下离中性多远、
+ *     近来几笔涨跌是打哪来的，并按活动涨分、欠账跌分、
+ *     久不维护回落的先后列出分数走势，往前的收起来点开
+ *     看。这一版只把已经记下的账读出来现算，不扣钱、不
+ *     落新键；来客口径照旧：收紧或慢慢缓时只按档位、长
+ *     期分不叠加（高分也洗不掉收紧），回到平常后长期分
+ *     影响封顶约多/少 3%，不双计。没做过活动的店长期分
+ *     恒中性、走势为空、零变化。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -1855,6 +1870,105 @@ function _ovStandingGuestDelta(score) {
   delta = Math.max(-p.guestDeltaCap, Math.min(p.guestDeltaCap, delta));
   return Math.round(delta * 10000) / 10000;
 }
+/* 长期分走势（v2.65，只读现算）：按记下的涨跌来历逐点
+ * 列——做活动涨了多少、欠账跌了多少，中间久不维护往中
+ * 性回落了多少（拿上一笔落点与这一笔动手前的分数对，
+ * 对不上回落样子的不编），最后接到眼下分数（含上回记
+ * 分之后久不维护的回落）。没记过分的店走势为空、恒中
+ * 性；只记了分却没留下涨跌来历的，只报眼下分数与回落，
+ * 不反推来历。 */
+function _ovStandingTrend(raw, history, score, at) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var distance = score - p.neutralScore;
+  var distanceText = distance > 0
+    ? '高出中性 ' + distance + ' 分'
+    : distance < 0 ? '低于中性 ' + (-distance) + ' 分' : '正好中性';
+  if (!raw) {
+    return { tracked: false, score: p.neutralScore,
+      neutralScore: p.neutralScore, distanceFromNeutral: 0,
+      distanceText: distanceText, direction: 'neutral',
+      points: [], recentEvents: [], recentNetDelta: 0, recentText: '',
+      decaySinceLastEvent: null, peakScore: null, troughScore: null,
+      text: '本地口碑分 ' + p.neutralScore + ' 分（中性）：' +
+        '还没做过本地公益、品控投入或本地口碑活动，分数没动过。' };
+  }
+  var events = history.filter(function (e) { return e.day <= at; });
+  var points = [];
+  var prevAfter = null;
+  events.forEach(function (e) {
+    var scoreBefore = Math.max(p.minScore,
+      Math.min(p.maxScore, e.scoreAfter - e.delta));
+    var decayBefore = null;
+    if (prevAfter != null && scoreBefore !== prevAfter &&
+        ((prevAfter > p.neutralScore && scoreBefore < prevAfter &&
+          scoreBefore >= p.neutralScore) ||
+         (prevAfter < p.neutralScore && scoreBefore > prevAfter &&
+          scoreBefore <= p.neutralScore))) {
+      decayBefore = scoreBefore - prevAfter;
+      points.push({ day: e.day, kind: 'decay',
+        label: '久不维护，慢慢回到中性', delta: decayBefore,
+        scoreBefore: prevAfter, scoreAfter: scoreBefore,
+        text: '到第 ' + e.day + ' 天之前久不维护，本地口碑分' +
+          (decayBefore > 0 ? '回升 ' + decayBefore
+            : '回落 ' + (-decayBefore)) + ' 分，到 ' + scoreBefore + ' 分。' });
+    }
+    points.push({ day: e.day, kind: e.kind, label: e.label,
+      delta: e.delta, scoreBefore: scoreBefore,
+      scoreAfter: e.scoreAfter, decayBefore: decayBefore,
+      text: '第 ' + e.day + ' 天' + (e.label || '本地口碑分动了一笔') +
+        '，' + (e.delta > 0 ? '涨了 ' + e.delta
+          : e.delta < 0 ? '跌了 ' + (-e.delta) : '没涨没跌') +
+        ' 分，到 ' + e.scoreAfter + ' 分。' });
+    prevAfter = e.scoreAfter;
+  });
+  /* 上回记分之后久不维护的回落：存档里的分数与眼下现算
+   * 分数之差，就是这段日子回落（或回升）的分。 */
+  var rawScore = Math.max(p.minScore,
+    Math.min(p.maxScore, Math.round(raw.score)));
+  var updatedDay = Math.floor(raw.updatedDay);
+  var decaySince = null;
+  if (at >= updatedDay && score !== rawScore) {
+    decaySince = { fromDay: updatedDay, toDay: at,
+      days: at - updatedDay, delta: score - rawScore,
+      scoreBefore: rawScore, scoreAfter: score,
+      text: '第 ' + updatedDay + ' 天之后久不维护，本地口碑分' +
+        (score > rawScore ? '回升 ' + (score - rawScore)
+          : '回落 ' + (rawScore - score)) + ' 分，到眼下 ' +
+        score + ' 分。' };
+    points.push({ day: at, kind: 'decay',
+      label: '久不维护，慢慢回到中性', delta: decaySince.delta,
+      scoreBefore: rawScore, scoreAfter: score,
+      text: decaySince.text });
+  }
+  var recent = events.slice(-3);
+  var recentNet = recent.reduce(function (a, e) {
+    return a + e.delta; }, 0);
+  var scores = points.map(function (x) { return x.scoreAfter; });
+  scores.push(score);
+  var recentText = recent.length
+    ? '近来' + recent.map(function (e) {
+        return '第 ' + e.day + ' 天' + (e.label || '本地口碑分动了一笔') +
+          (e.delta > 0 ? '涨 ' + e.delta
+            : e.delta < 0 ? '跌 ' + (-e.delta) : '没涨没跌') +
+          ' 分（到 ' + e.scoreAfter + ' 分）';
+      }).join('；') + '。'
+    : '早先涨跌的来历没记下，只看得到眼下分数。';
+  return { tracked: true, score: score, neutralScore: p.neutralScore,
+    distanceFromNeutral: distance, distanceText: distanceText,
+    direction: distance > 0 ? 'above' : distance < 0 ? 'below' : 'neutral',
+    points: points,
+    recentEvents: recent.map(function (e) {
+      return { day: e.day, kind: e.kind, label: e.label,
+        delta: e.delta, scoreAfter: e.scoreAfter };
+    }),
+    recentNetDelta: recentNet, recentText: recentText,
+    decaySinceLastEvent: decaySince,
+    peakScore: Math.max.apply(null, scores),
+    troughScore: Math.min.apply(null, scores),
+    text: '本地口碑分眼下 ' + score + ' 分，' + distanceText +
+      '（中性 ' + p.neutralScore + ' 分）。' + recentText +
+      (decaySince ? decaySince.text : '') };
+}
 /* 长期分眼下什么样、来历是什么。reputationBand 为眼下信誉
  * 档位：还在收紧/慢慢缓时长期分先不叠加（免得同一回欠账
  * 罚两遍、活动好处算两遍），回到平常后才小幅影响来客。 */
@@ -1897,10 +2011,14 @@ function _ovStandingView(store, day, reputationBand) {
         : '眼下回到中性，来客不受影响。') +
       '久不维护会慢慢回到中性。';
   }
+  var trend = _ovStandingTrend(raw, history, score, at);
   return { tracked: !!raw, score: score, neutralScore: p.neutralScore,
     updatedDay: raw ? Math.floor(raw.updatedDay) : null,
     guestDelta: applied, guestDeltaRaw: deltaRaw,
     guestDeltaCap: p.guestDeltaCap,
+    distanceFromNeutral: trend.distanceFromNeutral,
+    distanceText: trend.distanceText,
+    trend: trend,
     history: history, lastEvent: last, text: text };
 }
 /* 涨跌一笔分（动手时才调用）：先按久不维护回落到这天，
@@ -1979,13 +2097,40 @@ function _ovEpisodeComparison(ep, completedDay) {
 function _ovReputationReview(store, day) {
   var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
   var state = _ovReputationBoostState(store);
-  var episodes = state.episodes.map(function (ep) {
+  var episodes = state.episodes.map(function (ep, epIdx) {
     var status = _ovEpisodeStatus(ep, store, at);
     var completedDay = status === 'completed'
       ? (ep.completedDay != null ? ep.completedDay : ep.currentFullDay)
       : null;
     var comparison = status === 'completed'
       ? _ovEpisodeComparison(ep, completedDay) : null;
+    /* 历轮列示（v2.65）：起止日子与对照直接摆出来，店卡
+     * 最近一轮展开、往轮收起来照这个念。没记下当时档位
+     * 的、还没走完的，对照一律暂无，不反推。 */
+    var endDay = status === 'completed' ? completedDay
+      : status === 'interrupted' ? ep.interruptedDay
+      : ep.currentFullDay;
+    var summaryText = '第 ' + (epIdx + 1) + ' 轮：第 ' + ep.startDay +
+      ' 天信誉开始慢慢缓（当时' + _ovReputationLabel(ep.fromBand) + '），' +
+      (status === 'completed'
+        ? '第 ' + completedDay + ' 天完全回到平常'
+        : status === 'interrupted'
+          ? '第 ' + ep.interruptedDay + ' 天又欠上新账，这一轮作罢'
+          : status === 'closed'
+            ? '这家店已经关了，这一轮没走完'
+            : '眼下还没走完，预计第 ' + ep.currentFullDay +
+              ' 天完全回到平常') +
+      '；这轮做了 ' + ep.boostCount + ' 回、一共花了 ' +
+      _ovMoney(ep.totalCny) + '，完全恢复一共提前了 ' +
+      ep.advancedDays + ' 天' +
+      (comparison
+        ? '；恢复那段日子来客平均约少 ' +
+          comparison.actualShortfallPct + '%，要是不做活动、' +
+          '按原日子慢慢缓约少 ' +
+          comparison.counterfactualShortfallPct + '%。'
+        : status === 'completed'
+          ? '；当时没记下这一轮开始时的样子，来客对照暂无。'
+          : '；这一轮还没走完，来客对照暂无。');
     var text = '第 ' + ep.startDay + ' 天信誉开始慢慢缓（当时' +
       _ovReputationLabel(ep.fromBand) + '），这轮赶信誉做了 ' +
       ep.boostCount + ' 回、一共花了 ' + _ovMoney(ep.totalCny) +
@@ -2008,7 +2153,10 @@ function _ovReputationReview(store, day) {
       text += '，眼下还没完全恢复，到第 ' + ep.currentFullDay +
         ' 天回到平常后，再回头看这笔钱花得值不值。';
     }
-    return { id: ep.id, startDay: ep.startDay, fromBand: ep.fromBand,
+    return { id: ep.id, roundNo: epIdx + 1,
+      isLatest: epIdx === state.episodes.length - 1,
+      startDay: ep.startDay, endDay: endDay,
+      fromBand: ep.fromBand,
       fromLabel: _ovReputationLabel(ep.fromBand), reason: ep.reason,
       snapshotKnown: ep.snapshotKnown,
       originalFullDay: ep.originalFullDay,
@@ -2017,7 +2165,13 @@ function _ovReputationReview(store, day) {
       boostCount: ep.boostCount, boosts: ep.boosts,
       status: status, completedDay: completedDay,
       interruptedDay: ep.interruptedDay,
-      comparison: comparison, text: text };
+      comparison: comparison,
+      comparisonKnown: !!comparison,
+      actualShortfallPct: comparison
+        ? comparison.actualShortfallPct : null,
+      counterfactualShortfallPct: comparison
+        ? comparison.counterfactualShortfallPct : null,
+      summaryText: summaryText, text: text };
   });
   /* 没记进任何一轮小账的活动（早先的记录）：只报花费与
    * 提前天数，当时档位与来客对照暂无，不反推。 */
@@ -2035,11 +2189,16 @@ function _ovReputationReview(store, day) {
   });
   var legacy = legacyRecords.length ? {
     count: legacyRecords.length,
+    startDay: Math.min.apply(null, legacyRecords.map(function (r) {
+      return r.day; })),
+    endDay: Math.max.apply(null, legacyRecords.map(function (r) {
+      return r.day; })),
     totalCny: legacyRecords.reduce(function (a, r) {
       return a + r.amountCny; }, 0),
     advancedDays: legacyRecords.reduce(function (a, r) {
       return a + r.advanceDays; }, 0),
-    records: legacyRecords, comparison: null,
+    records: legacyRecords, comparison: null, comparisonKnown: false,
+    actualShortfallPct: null, counterfactualShortfallPct: null,
     text: '早先赶信誉做过 ' + legacyRecords.length + ' 回、一共花了 ' +
       _ovMoney(legacyRecords.reduce(function (a, r) {
         return a + r.amountCny; }, 0)) + '，一共提前了 ' +
@@ -2047,7 +2206,24 @@ function _ovReputationReview(store, day) {
         return a + r.advanceDays; }, 0) +
       ' 天；当时没记下信誉在哪一档，来客对照暂无。'
   } : null;
-  return { episodes: episodes, legacy: legacy,
+  if (legacy) legacy.summaryText = legacy.text;
+  var countBy = function (status) {
+    return episodes.filter(function (e) {
+      return e.status === status; }).length;
+  };
+  return { episodes: episodes,
+    /* 历轮列示：rounds 最近一轮排最前，earlier 是往轮
+     * （最近的往轮排最前），店卡照着展开/收起。 */
+    rounds: episodes.slice().reverse(),
+    earlier: episodes.slice(0, -1).reverse(),
+    episodeCount: episodes.length,
+    completedCount: countBy('completed'),
+    interruptedCount: countBy('interrupted'),
+    recoveringCount: countBy('recovering'),
+    totalAdvancedDays: episodes.reduce(function (a, e) {
+        return a + e.advancedDays; }, 0) +
+      (legacy ? legacy.advancedDays : 0),
+    legacy: legacy,
     totalCny: state.totalCny, count: state.count,
     latest: episodes.length ? episodes[episodes.length - 1] : null };
 }
@@ -2239,6 +2415,9 @@ function _ovDebtInfo(store, day) {
     standingGuestDeltaRaw: standing.guestDeltaRaw,
     standingHistory: standing.history,
     standingLastEvent: standing.lastEvent,
+    standingDistanceFromNeutral: standing.distanceFromNeutral,
+    standingDistanceText: standing.distanceText,
+    standingTrend: standing.trend,
     standingText: standing.text,
     guestFactor: guestFactor,
     reputationReview: review,
@@ -2256,6 +2435,13 @@ function overseasDebtTrafficFactor(storeId, day) {
   if (!store) return 1;
   return _ovDebtInfo(store, day).trafficFactor;
 }
+/* 查无此店时历轮复盘的空样子（v2.65 字段齐全，不编记录）。 */
+function _ovEmptyReputationReview() {
+  return { episodes: [], rounds: [], earlier: [], episodeCount: 0,
+    completedCount: 0, interruptedCount: 0, recoveringCount: 0,
+    totalAdvancedDays: 0, legacy: null, totalCny: 0, count: 0,
+    latest: null };
+}
 function overseasStoreDebt(storeId, day) {
   var o = _ovPeek();
   var store = o ? _ovFindAnyStore(o, storeId) : null;
@@ -2270,10 +2456,13 @@ function overseasStoreDebt(storeId, day) {
       standingScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
       standingNeutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
       standingGuestDelta: 0, standingGuestDeltaRaw: 0,
-      standingHistory: [], standingLastEvent: null, standingText: '',
+      standingHistory: [], standingLastEvent: null,
+      standingDistanceFromNeutral: 0, standingDistanceText: '正好中性',
+      standingTrend: _ovStandingTrend(null, [],
+        OVERSEAS_DEBT_PARAMS.standing.neutralScore, 0),
+      standingText: '',
       guestFactor: 1,
-      reputationReview: { episodes: [], legacy: null, totalCny: 0,
-        count: 0, latest: null },
+      reputationReview: _ovEmptyReputationReview(),
       reminder: '', notes: ['这家海外店的欠账暂无。'] };
   }
   var info = _ovDebtInfo(store, day);
@@ -2297,9 +2486,13 @@ function overseasStoreReputation(storeId, day) {
       standingTracked: false,
       standingScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
       standingNeutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
-      standingGuestDelta: 0, standingText: '', guestFactor: 1,
-      reputationReview: { episodes: [], legacy: null, totalCny: 0,
-        count: 0, latest: null },
+      standingGuestDelta: 0, standingGuestDeltaRaw: 0,
+      standingHistory: [], standingLastEvent: null,
+      standingDistanceFromNeutral: 0, standingDistanceText: '正好中性',
+      standingTrend: _ovStandingTrend(null, [],
+        OVERSEAS_DEBT_PARAMS.standing.neutralScore, 0),
+      standingText: '', guestFactor: 1,
+      reputationReview: _ovEmptyReputationReview(),
       text: '', notes: ['这家海外店的本地信誉暂无。'] };
   }
   return { available: true, storeId: info.storeId, label: info.label,
@@ -2328,6 +2521,9 @@ function overseasStoreReputation(storeId, day) {
     standingGuestDeltaRaw: info.standingGuestDeltaRaw,
     standingHistory: info.standingHistory,
     standingLastEvent: info.standingLastEvent,
+    standingDistanceFromNeutral: info.standingDistanceFromNeutral,
+    standingDistanceText: info.standingDistanceText,
+    standingTrend: info.standingTrend,
     standingText: info.standingText,
     guestFactor: info.guestFactor,
     reputationReview: info.reputationReview,
@@ -2345,7 +2541,11 @@ function overseasStoreStanding(storeId, day) {
       tracked: false,
       score: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
       neutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
-      guestDelta: 0, guestFactor: 1, history: [], lastEvent: null,
+      guestDelta: 0, guestDeltaRaw: 0, guestFactor: 1,
+      distanceFromNeutral: 0, distanceText: '正好中性',
+      trend: _ovStandingTrend(null, [],
+        OVERSEAS_DEBT_PARAMS.standing.neutralScore, 0),
+      history: [], lastEvent: null,
       text: '', notes: ['这家海外店的本地口碑分暂无。'] };
   }
   return { available: true, storeId: info.storeId, label: info.label,
@@ -2356,6 +2556,9 @@ function overseasStoreStanding(storeId, day) {
     guestDelta: info.standingGuestDelta,
     guestDeltaRaw: info.standingGuestDeltaRaw,
     guestFactor: info.guestFactor,
+    distanceFromNeutral: info.standingDistanceFromNeutral,
+    distanceText: info.standingDistanceText,
+    trend: info.standingTrend,
     history: info.standingHistory, lastEvent: info.standingLastEvent,
     text: info.standingText };
 }
@@ -2371,19 +2574,30 @@ function overseasStoreGuestFactor(storeId, day) {
   if (!store) return 1;
   return _ovDebtInfo(store, day).guestFactor;
 }
-/* 只读出口（v2.64）：赶信誉的活动一共花了多少、提前了多
- * 少天，恢复走完的那几轮再对照不做活动会少几成来客。
- * 只看不动钱、不落键；查无此店标暂无。 */
+/* 只读出口（v2.64，v2.65 历轮列示）：赶信誉的活动一共
+ * 花了多少、提前了多少天，每一轮恢复的起止日子都列出
+ * 来（rounds 最近一轮排最前、earlier 是往轮），走完的
+ * 那几轮再对照不做活动会少几成来客，没记下当时档位的
+ * 对照暂无。只看不动钱、不落键；查无此店标暂无。 */
 function overseasStoreReputationReview(storeId, day) {
   var info = overseasStoreDebt(storeId, day);
   if (!info.available) {
-    return { available: false, storeId: storeId || null, label: null,
-      episodes: [], legacy: null, totalCny: 0, count: 0, latest: null,
-      notes: ['这家海外店赶信誉的记录暂无。'] };
+    var empty = _ovEmptyReputationReview();
+    empty.available = false;
+    empty.storeId = storeId || null;
+    empty.label = null;
+    empty.notes = ['这家海外店赶信誉的记录暂无。'];
+    return empty;
   }
   var review = info.reputationReview;
   return { available: true, storeId: info.storeId, label: info.label,
     status: info.status, episodes: review.episodes,
+    rounds: review.rounds, earlier: review.earlier,
+    episodeCount: review.episodeCount,
+    completedCount: review.completedCount,
+    interruptedCount: review.interruptedCount,
+    recoveringCount: review.recoveringCount,
+    totalAdvancedDays: review.totalAdvancedDays,
     legacy: review.legacy, totalCny: review.totalCny,
     count: review.count, latest: review.latest };
 }
@@ -4548,6 +4762,7 @@ function _ovStoreOverview(o, st3, day) {
     debt: debtInfo,
     reputationBoostTotalCny: _ovReputationBoostState(st3).totalCny,
     standingScore: debtInfo.standingScore,
+    standingTrend: debtInfo.standingTrend,
     guestFactor: debtInfo.guestFactor,
     reputationReview: debtInfo.reputationReview,
     monthlyFeesCny: Math.max(0, Math.round(_ovNum(st3.monthlyFeesCny) || 0)),
@@ -5012,25 +5227,53 @@ function overseasHTML() {
         '赶信誉。这家店赶信誉一共花过 ' +
         _ovMoney(so.debt.reputationBoostTotalCny) + '。</p>';
     }
-    /* 本地口碑长期分与赶信誉回头看（v2.64）：分数、来历
-     * 与眼下对来客的影响明示；回头看只报记下的花费、提前
-     * 天数与来客对照，读不到的标暂无。关了的店只留有记录
-     * 的那部分。 */
+    /* 本地口碑长期分与赶信誉回头看（v2.64，v2.65 历轮与
+     * 走势）：分数、离中性多远、近来涨跌打哪来、眼下对
+     * 来客的影响明示，分数这些日子怎么走的收起来点开看；
+     * 赶信誉最近一轮直接展开，往轮收起来点开看，每一轮
+     * 只报记下的起止日子、花费、提前天数与来客对照，读
+     * 不到的标暂无。关了的店只留有记录的那部分。 */
     if (so.debt && (so.status !== 'closed' || so.debt.standingTracked)) {
       h += '<p>' + _ovEsc(so.debt.standingText) + '</p>';
+      var _trend = so.debt.standingTrend;
+      if (so.debt.standingTracked && _trend) {
+        h += '<p>眼下' + _ovEsc(_trend.distanceText) + '。' +
+          _ovEsc(_trend.recentText) +
+          (_trend.decaySinceLastEvent
+            ? _ovEsc(_trend.decaySinceLastEvent.text) : '') + '</p>';
+        if (_trend.points.length) {
+          h += '<details style="margin-top:6px">' +
+            '<summary style="cursor:pointer;font-weight:800;' +
+            'padding:10px 0;min-height:44px">本地口碑分这些日子' +
+            '怎么走的，点开看（共 ' + _trend.points.length +
+            ' 笔）</summary><ul>';
+          _trend.points.slice().reverse().forEach(function (pt) {
+            h += '<li>' + _ovEsc(pt.text) + '</li>';
+          });
+          h += '</ul></details>';
+        }
+      }
     }
     if (so.debt && so.debt.reputationReview) {
       var _rev = so.debt.reputationReview;
       if (_rev.latest) {
         h += '<p><b>回头看这回赶信誉：</b>' +
           _ovEsc(_rev.latest.text) + '</p>';
-        if (_rev.episodes.length > 1) {
-          h += '<p>前面还有 ' + (_rev.episodes.length - 1) +
-            ' 轮赶信誉的记录收着，这家店赶信誉一共花过 ' +
-            _ovMoney(_rev.totalCny) + '。</p>';
+        if ((_rev.earlier && _rev.earlier.length) || _rev.legacy) {
+          h += '<details style="margin-top:6px">' +
+            '<summary style="cursor:pointer;font-weight:800;' +
+            'padding:10px 0;min-height:44px">前面几轮赶信誉，' +
+            '点开回头看（这家店赶信誉一共花过 ' +
+            _ovMoney(_rev.totalCny) + '）</summary><ul>';
+          (_rev.earlier || []).forEach(function (ep) {
+            h += '<li>' + _ovEsc(ep.summaryText) + '</li>';
+          });
+          if (_rev.legacy) {
+            h += '<li>' + _ovEsc(_rev.legacy.summaryText) + '</li>';
+          }
+          h += '</ul></details>';
         }
-      }
-      if (_rev.legacy) {
+      } else if (_rev.legacy) {
         h += '<p>' + _ovEsc(_rev.legacy.text) + '</p>';
       }
     }
@@ -5548,4 +5791,28 @@ try {
  *    仍是档位本身，别处消费来客请乘 guestFactor 一处，
  *    两边都乘会双计。状态仍只有 GAME.state.overseas 一键
  *    （save.js 整包克隆），save.js 不用改，存档格式仍为 1，
- *    集成组无需新增接线，拼版带上本文件即可。 */
+ *    集成组无需新增接线，拼版带上本文件即可。
+ * 11) 海外口碑历轮复盘（v2.65）：无新增 mut、无新增落键
+ *    字段，纯读 v2.64 已记下的 episodes / localStanding
+ *    .history 现算，不扣钱、不改存档。只读出口字段增补：
+ *    overseasStoreReputationReview 与各处 reputationReview
+ *    带 rounds（最近一轮排最前）/ earlier（往轮）/
+ *    episodeCount / completedCount / interruptedCount /
+ *    recoveringCount / totalAdvancedDays，每一轮带 roundNo /
+ *    isLatest / startDay / endDay / totalCny / advancedDays /
+ *    comparisonKnown / actualShortfallPct /
+ *    counterfactualShortfallPct（没记下当时档位或还没走完
+ *    的为 null、文案标暂无）/ summaryText，legacy 带
+ *    startDay / endDay / comparisonKnown=false；
+ *    overseasStoreStanding 带 distanceFromNeutral /
+ *    distanceText / trend（points 逐点含活动涨分、欠账跌
+ *    分与久不维护回落，recentEvents / recentNetDelta /
+ *    recentText / decaySinceLastEvent / peakScore /
+ *    troughScore），overseasStoreDebt / overseasStoreReputation
+ *    带 standingTrend 等同名字段，overview 每家店顶层带
+ *    standingTrend。店卡已明示：最近一轮赶信誉展开、往轮
+ *    与口碑分走势折叠点开看，眼下分数离中性多远与近来
+ *    涨跌来历直接念。来客口径不变（guestFactor 单一出口，
+ *    收紧/恢复期只按档位、平常后长期分封顶约 ±3%），
+ *    没做过活动的店恒中性、走势为空、不落键。集成组无需
+ *    新增接线，save.js 不用改，存档格式仍为 1。 */

@@ -24,12 +24,13 @@
  * 已知遗留（人工判读，见 v2.60 自检汇报）：
  *  - GAME.mut.capital.marketEvent 仍无人注册（未上市前不编假上市，危机
  *    股价冲击恒走降级分支）——未注册清单断言精确等于这一项，修好会变红。
- *  - data-platbid / data-platreneg 有绑定无发出（sandbox 内无此按钮，
- *    疑为旧界面残留 handler）；data-law-arg 发出但 handler 不读（无调用方
- *    传非空 arg）；brand-msg/imm-q/replay-view/region-action/cluster 为
- *    展示/标记属性（region 两钮靠同行 onclick 直调）。
- *  - finance 参数 sources、crisis 动作 note 含开发口径字符串，但不上屏
- *    （报告只渲染 label/cost 与核心假设），不在严格词守卫内，汇报列明。 */
+ *  - （v2.61 孤儿清理已处理）data-platbid / data-platreneg 死绑定已删
+ *    （界面改走流量位竞价/多轮谈判桌，函数与 mut 入口保留）；data-law-arg
+ *    与 btn 的 arg 参数已删；brand-msg/imm-q 展示标记已删；replay-view
+ *    （独立卡片标记，旧测试按此认卡）与 region-action/cluster（区域卡片
+ *    对宿主的标记契约，按钮靠同行 onclick 直调）保留，理由见下方名单。
+ *  - （v2.61 已处理）finance 参数 sources/note、crisis 动作 note 的开发
+ *    口径字符串已改成游戏世界说法，虽不上屏也不再带开发口径。 */
 import { test, expect } from 'vitest';
 import { createGame, ev, put } from './harness.js';
 import { createFull68World } from './sim2-shadow.js';
@@ -208,10 +209,13 @@ test('入口：data-* 发出/绑定双向对账，孤儿只许已知清单', () 
       boundAny.add(m[1].replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase());
     for (const m of clean.matchAll(/['"]data-([a-z0-9-]+)['"]/g)) boundAny.add(m[1]);
   }
-  /* 发出无人读：展示/标记属性 + law-arg（无调用方传非空 arg，handler 不读） */
-  const EMITTED_UNBOUND_OK = ['brand-msg', 'cluster', 'imm-q', 'law-arg', 'region-action', 'replay-view'];
-  /* 有选择器绑定但 sandbox 内从不发出：旧界面残留 handler（疑壳侧已无此钮） */
-  const BOUND_UNEMITTED_OK = ['platbid', 'platreneg',
+  /* 发出无人读：只剩保留的展示/标记属性（v2.61 清理后）——
+   * replay-view：回看独立卡片标记，区分 bare 内层，旧测试按此认卡；
+   * region-action/cluster：区域卡片对宿主的标记契约，按钮靠 onclick 直调。 */
+  const EMITTED_UNBOUND_OK = ['cluster', 'region-action', 'replay-view'];
+  /* 有选择器绑定但 sandbox 内从不发出：v2.61 已删 platbid/platreneg 死绑定，
+   * 只剩动态拼接发出的一项（见下）。 */
+  const BOUND_UNEMITTED_OK = [
     /* 动态拼接发出：data-fr-' + kind + '-brand（frLeadBrandSelHTML） */
     'fr-agent-brand', 'fr-conf-brand'];
   const emittedUnbound = [...emitted].filter(k => !boundAny.has(k)).sort();

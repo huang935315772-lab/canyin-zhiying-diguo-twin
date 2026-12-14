@@ -631,18 +631,58 @@ function _fdrCompanyValuation() {
   return { valuationYuan: cash, note: '公司还没利润，按账上现金估' };
 }
 /* v2.51 重大事项先过董事会：股权变动执行前只读核对、成功后销账。
- * 没立董事会一律放行零变化；治理域未拼入同样放行。 */
-function _fdrMajorGate(amountYuan) {
+ * 没立董事会一律放行零变化；治理域未拼入同样放行。
+ * v2.65 大事拦截接线：股权变动不论金额都是大事，退居二线时
+ * 不由接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次执行整笔拦下、
+ * 零副作用并返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再执行才放行。没退居二线照旧。
+ * 与董事会那道门并排：都过才执行，都拦时两条原因都写明。 */
+function _fdrFounderGate(amountYuan, opts) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn('equity', Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: 'equity',
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，这件事先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: 'equity', amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '股权变动须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+function _fdrMajorGate(amountYuan, opts) {
+  var blocks = [];
   try {
     if (typeof governanceMajorGate === 'function') {
       var g = governanceMajorGate('equity', Math.round(amountYuan || 0));
-      if (g && !g.allowed) return { ok: false, reason: g.reason || '股权变动是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
-      return null;
+      if (g && !g.allowed) blocks.push({ by: 'board',
+        reason: g.reason || '股权变动是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' });
     }
   } catch (e) {
-    return { ok: false, reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' };
+    blocks.push({ by: 'board', reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' });
   }
-  return null;
+  var fg = _fdrFounderGate(amountYuan, opts);
+  if (fg) blocks.push({ by: 'founder', reason: fg.reason });
+  if (!blocks.length) return null;
+  var out = { ok: false, blockedBy: blocks.map(function (b) { return b.by; }),
+    majorKind: 'equity', amountYuan: Math.round(amountYuan || 0),
+    reason: blocks.map(function (b) { return b.reason; }).join('另外，') };
+  if (fg && fg.needFounderConfirm) {
+    out.needFounderConfirm = true;
+    out.founderMustDecide = true;
+  }
+  return out;
 }
 function _fdrConsumeMajor(amountYuan) {
   try {
@@ -654,7 +694,7 @@ function _fdrConsumeMajor(amountYuan) {
   } catch (e) {}
   return null;
 }
-function fdrSellEquity(pct) {
+function fdrSellEquity(pct, opts) {
   pct = Math.round((+pct || 0) * 100) / 100;
   if (!(pct > 0)) return { ok: false, reason: '要卖多少个百分点，先写清楚' };
   var founderPct = _fdrFounderPct();
@@ -672,7 +712,7 @@ function fdrSellEquity(pct) {
   if (!cap || !cap.equityStruct) return { ok: false, reason: '股权登记还没准备好，稍后再试' };
   /* 重大事项（v2.51）：立了董事会，卖股权须先表决通过（议案金额
    * 按成交价）；拦下时持股与个人账户一分不动。 */
-  var _sellGate = _fdrMajorGate(grossYuan);
+  var _sellGate = _fdrMajorGate(grossYuan, opts);
   if (_sellGate) return _sellGate;
   var st = fdrState(true);
   cap.equityStruct.founderPct = Math.round((cap.equityStruct.founderPct - pct) * 100) / 100;
@@ -866,7 +906,7 @@ function fdrInstall() {
         endRent: function (assetId) { return fdrEndRent(assetId); },
         upgrade: function (assetId) { return fdrUpgrade(assetId); },
         bonus: function () { return fdrBonus(); },
-        sellEquity: function (pct) { return fdrSellEquity(pct); },
+        sellEquity: function (pct, opts) { return fdrSellEquity(pct, opts); },
       };
     }
     return true;

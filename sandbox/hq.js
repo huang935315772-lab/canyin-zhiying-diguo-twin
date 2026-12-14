@@ -737,7 +737,19 @@ function renderMod(el, d, mod) {
     });
     el.querySelectorAll('[data-ceo-ok]').forEach(b => b.addEventListener('click', () => { if (typeof apprAct === 'function') apprAct(+b.dataset.ceoOk, 'approve', 'CEO 办公室终审同意'); renderMod(el, d, mod); }));
     el.querySelectorAll('[data-ceo-no]').forEach(b => b.addEventListener('click', () => { if (typeof apprAct === 'function') apprAct(+b.dataset.ceoNo, 'reject', 'CEO 办公室暂缓驳回'); renderMod(el, d, mod); }));
-    el.querySelectorAll('[data-ceo-ex]').forEach(b => b.addEventListener('click', () => { if (typeof execAppr === 'function') execAppr(+b.dataset.ceoEx); renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-ceo-ex]').forEach(b => b.addEventListener('click', () => {
+      if (typeof execAppr === 'function') {
+        /* v2.65：退居二线时大事先拦下请老板确认，亲手点确认才划款 */
+        let r = execAppr(+b.dataset.ceoEx);
+        if (r && !r.ok && r.needFounderConfirm) {
+          let yes = false;
+          try { yes = typeof window !== 'undefined' && window && typeof window.confirm === 'function'
+            ? !!window.confirm(r.reason + '\n\n你确认亲手拍板办这件事吗？') : false; } catch (e) {}
+          if (yes) execAppr(+b.dataset.ceoEx, { founderConfirmed: true });
+        }
+      }
+      renderMod(el, d, mod);
+    }));
     el.querySelectorAll('[data-ceo-fl]').forEach(b => b.addEventListener('click', () => { const fl = flags[+b.dataset.ceoFl]; if (fl && fl.act) fl.act(); }));
     el.querySelectorAll('[data-ceo-sup]').forEach(b => b.addEventListener('click', () => {
       const fl = flags[+b.dataset.ceoSup];

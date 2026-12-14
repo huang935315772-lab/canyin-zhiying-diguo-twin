@@ -207,7 +207,33 @@ var FDR2_PARAMS = {
     advisorFeeYuan: 8000,            // 请创始人顾问把关一次，个人账户出
     advisorCooldownDays: 30,         // 顾问会议隔 30 天才能再开
     advisorEnergyCost: 3,            // 开一次顾问会议耗的精力
+    /* v2.65 顾问会议精力口径：开会当天真跌下去（可跌破退居二线
+     * 底线），往后每 3 天养回 1 点、约 9 天养满；没养满之前精力
+     * 养不到底线，底线不会把这笔消耗一夜吞掉。 */
+    advisorEnergyRecoverDaysPerPoint: 3,
     alertObserveDays: 90,            // 定级预警后可选的观察期天数
+    /* v2.65 代行真影响经营：退居二线期间接班人代行日常事，各店
+     * 来客随他的路子与本事小幅浮动，单一出口
+     * fdr2DelegatedOpsFactor、封顶 ±2%，sim 来客合并处只乘这一
+     * 截。亲政/没人代行/暂停代行恒 1；只代行小事时浮动减半。
+     * 路子定方向与幅度：稳健守得住但涨得慢，进取本事够时涨得
+     * 多、本事不够时跌得也多，务实居中，看不出路子先拖一点。 */
+    delegatedOps: {
+      cap: 0.02,                     // 来客浮动封顶 ±2%
+      neutralAbility: 60,            // 本事到这条线算不拖后腿
+      perAbilityPoint: 0.0006,       // 本事每差 1 分，来客浮动约 0.06%
+      smallOnlyScale: 0.5,           // 只代行小事时浮动减半
+      styleBias: { steady: 0.002, enterprising: 0.002, pragmatic: 0.003, unknown: -0.003 },
+      styleScale: { steady: 0.6, enterprising: 1.4, pragmatic: 1.0, unknown: 0.5 },
+    },
+    /* v2.65 预警/观察期间的代行限制档：默认照常（旧行为零变化），
+     * 玩家可改只代行小事或暂停代行；预警解除、观察期满后自动
+     * 回到照常。限制记在预警账上，不新增存档键。 */
+    delegateLimits: [
+      { id: 'normal', name: '照常代行', desc: '日常事照旧由他代行，你只看大事。' },
+      { id: 'small', name: '只代行小事', desc: '他只处理小事，稍大一点的日常事等你过目。' },
+      { id: 'paused', name: '暂停代行', desc: '日常事都不由他代行，等你过目，他先歇着。' },
+    ],
     majorInvestYuan: 500000,         // 大额投资那条线，与董事会重大事项同口径
     stages: [
       { id: 'store', name: '门店一线', desc: '去门店跟店长一起排班、出餐、处理客人投诉，先知道钱是怎么一单单挣来的。' },
@@ -1835,7 +1861,7 @@ function _fdr2ConsumeMajor(amountYuan) {
   } catch (e) {}
   return null;
 }
-function fdr2TransferFamilyEquity(pct) {
+function fdr2TransferFamilyEquity(pct, opts) {
   pct = Math.round((+pct || 0) * 100) / 100;
   if (!(pct > 0)) return { ok: false, reason: '要转多少个百分点到家族名下，先写清楚' };
   var founderPct = _fdrFounderPct();
@@ -1855,6 +1881,27 @@ function fdr2TransferFamilyEquity(pct) {
     }
   } catch (e) {}
   var _famGate = _fdr2MajorGate(_famAmtYuan);
+  /* v2.65 大事拦截接线：转家族股权是股权变动，退居二线时
+   * 不由接班人代行，须创始人亲手拍板；首次整笔拦下零副作用，
+   * 带 { founderConfirmed: true } 再办才放行。与董事会门并排：
+   * 两道都拦时原因并列明示，议案不销账。没退居二线照旧。 */
+  var _famFounderGate = null;
+  if (!(opts && opts.founderConfirmed)) {
+    var _fg = null;
+    try { _fg = fdr2BackstageMajorGate('equity', _famAmtYuan); } catch (e) {}
+    if (_fg && _fg.founderMustDecide) {
+      _famFounderGate = { ok: false, needFounderConfirm: true, founderMustDecide: true,
+        blockedBy: ['founder'], majorKind: 'equity', amountYuan: _famAmtYuan,
+        reason: (_fg.reason || '这件大事须你亲手拍板') +
+          '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+    }
+  }
+  if (_famFounderGate && _famGate) {
+    _famFounderGate.blockedBy = ['founder', 'board'];
+    _famFounderGate.reason += '另外，' + (_famGate.reason || '这件事还须董事会先议过。');
+    return _famFounderGate;
+  }
+  if (_famFounderGate) return _famFounderGate;
   if (_famGate) return _famGate;
   var today = _fdrDay();
   var v = _fdr2Ensure();
@@ -2017,12 +2064,16 @@ function fdr2Tick(day) {
       summary.successionAutoRevoke = _fdr2AutoDisposeAppointment(v, day, presence0.reason);
     }
   }
-  /* 退居二线只经这一处起作用：精力回落底线抬高并封顶；默认关时与旧口径一致 */
+  /* 退居二线只经这一处起作用：精力回落底线抬高并封顶；默认关时与旧口径一致。
+   * v2.65 顾问会议耗的精力单独算养回：每 3 天养回 1 点，没养满之前
+   * 精力只能养到「底线减还没养回的那截」，不会一夜被底线吞掉；
+   * 精力在底线之上时照旧往底线回落，不受这笔账牵连。 */
   var energyFloor = _fdr2BackstageEnergyFloor(v.legacy);
+  var energyCeiling = energyFloor - _fdr2AdvisorEnergyRemaining(v.legacy, day);
   if (v.life.energy > energyFloor) {
     v.life.energy = Math.max(energyFloor, v.life.energy - FDR2_PARAMS.energyDecayPerDay * gap);
-  } else if (v.life.energy < energyFloor) {
-    v.life.energy = Math.min(energyFloor, v.life.energy + gap);
+  } else if (v.life.energy < energyCeiling) {
+    v.life.energy = Math.min(energyCeiling, v.life.energy + gap);
   }
   v.life.lastTickDay = day;
 
@@ -2344,6 +2395,12 @@ function _fdr2NormSuccession(raw) {
         styleName: String(e.styleName || '暂无'),
         title: String(e.title), detail: String(e.detail || ''), impact: String(e.impact || ''),
         abilityGain: Math.max(0, Math.min(FDR2_PARAMS.succession.delegatedGainCap, +e.abilityGain || 0)),
+        /* v2.65 这周代行对来客的影响与限制档；旧档没有就是没记过，不编 */
+        opsDelta: (typeof e.opsDelta === 'number' && isFinite(e.opsDelta))
+          ? Math.max(-FDR2_PARAMS.succession.delegatedOps.cap,
+              Math.min(FDR2_PARAMS.succession.delegatedOps.cap, e.opsDelta)) : null,
+        delegateLimit: _fdr2InList(FDR2_PARAMS.succession.delegateLimits, e.delegateLimit) ? e.delegateLimit : 'normal',
+        skipped: e.skipped === true,
       };
     }).slice(-30);
   }
@@ -2370,6 +2427,8 @@ function _fdr2NormSuccession(raw) {
       gradeAfter: String(al.gradeAfter || '未定级'),
       status: al.status,
       observeUntilDay: (al.status === '观察期' && typeof al.observeUntilDay === 'number') ? al.observeUntilDay : null,
+      /* v2.65 代行限制档随预警走；旧档没有就是照常代行，写坏的也回照常 */
+      delegateLimit: _fdr2InList(FDR2_PARAMS.succession.delegateLimits, al.delegateLimit) ? al.delegateLimit : 'normal',
       note: String(al.note || ''),
     };
   }
@@ -2632,10 +2691,22 @@ function _fdr2SuccessionView(v) {
       gradeBefore: succ.appointmentAlert.gradeBefore, gradeAfter: succ.appointmentAlert.gradeAfter,
       status: succ.appointmentAlert.status, observeUntilDay: succ.appointmentAlert.observeUntilDay,
       observeDays: P.alertObserveDays, note: succ.appointmentAlert.note,
+      delegateLimit: succ.appointmentAlert.delegateLimit || 'normal',
+      delegateLimitName: _fdr2DelegateLimitName(succ.appointmentAlert.delegateLimit),
+      delegateLimitOptions: P.delegateLimits.map(function (l) {
+        return { id: l.id, name: l.name, desc: l.desc, current: (succ.appointmentAlert.delegateLimit || 'normal') === l.id };
+      }),
     } : null,
     backstageLog: succ.backstageLog.slice(-8),
     advisor: {
       feeYuan: P.advisorFeeYuan, cooldownDays: P.advisorCooldownDays, energyCost: P.advisorEnergyCost,
+      energyRecoverDaysPerPoint: P.advisorEnergyRecoverDaysPerPoint,
+      energyRecoverDays: P.advisorEnergyCost * P.advisorEnergyRecoverDaysPerPoint,
+      energyRemaining: _fdr2AdvisorEnergyRemaining(v.legacy, _fdrDay()),
+      energyNote: '开一次顾问会议耗 ' + P.advisorEnergyCost + ' 点精力：当天就会跌下去，往后每 ' +
+        P.advisorEnergyRecoverDaysPerPoint + ' 天养回 1 点，约 ' +
+        (P.advisorEnergyCost * P.advisorEnergyRecoverDaysPerPoint) +
+        ' 天养满；没养满之前，精力养不到退居二线的底线 ' + P.backstageEnergyFloor + '。',
       lastDay: succ.backstage && succ.backstage.lastAdvisorDay != null ? succ.backstage.lastAdvisorDay : null,
       nextDay: succ.backstage && succ.backstage.lastAdvisorDay != null
         ? succ.backstage.lastAdvisorDay + P.advisorCooldownDays : null,
@@ -2649,6 +2720,12 @@ function _fdr2SuccessionView(v) {
       sinceDay: succ.backstage && succ.backstage.on ? succ.backstage.sinceDay : null,
       canToggle: !!(succ.appointment && succ.appointment.status === '在任'),
       energyFloor: succ.backstage && succ.backstage.on ? P.backstageEnergyFloor : FDR2_PARAMS.energyFloor,
+      /* v2.65 眼下代行对来客的影响（亲政/暂停时为零），与限制档 */
+      delegateLimit: _fdr2EffectiveDelegateLimit(succ),
+      delegateLimitName: _fdr2DelegateLimitName(_fdr2EffectiveDelegateLimit(succ)),
+      opsFactor: _fdr2DelegatedOpsOf(v.life, succ).factor,
+      opsDelta: _fdr2DelegatedOpsOf(v.life, succ).delta,
+      opsNote: _fdr2DelegatedOpsNote(v.life, succ),
       note: succ.backstage && succ.backstage.on
         ? '你退居二线了：日常决策由' + succ.appointment.candidateName + '代行，你只看大事；歇得着了，精力不再往下掉（回落底线 ' + P.backstageEnergyFloor + '，平常是 ' + FDR2_PARAMS.energyFloor + '）。随时可以恢复亲政。'
         : '你还在亲政：日常决策都过你的手，精力忙起来会往下掉。有人正式在任后，可以退居二线歇一歇。',
@@ -3607,28 +3684,28 @@ var FDR2_SUCCESSOR_STYLES = [
   { id: 'steady', name: '稳健', weeklyGain: 0.2,
     desc: '先守住成本和账面，宁可慢一点，不让小窟窿变大窟窿。',
     decisions: [
-      { title: '逐店核对食材损耗', detail: '把各店这一周的损耗单拉出来，损耗偏高的店逐家问清原因。', impact: '损耗的口子先堵住，店长们知道这笔账有人盯着。' },
-      { title: '把排班和加班先稳住', detail: '高峰时段的人手先排满，闲时少排人，加班逐笔说清缘由。', impact: '人力花得明明白白，忙时也不至于手忙脚乱。' },
-      { title: '供应商账期逐笔对清', detail: '到期的账一笔笔对，欠着的说清日子，不让供货卡在账上。', impact: '供货稳当，供应商也愿意先紧着咱们的货。' },
+      { title: '逐店核对食材损耗', scope: 'normal', detail: '把各店这一周的损耗单拉出来，损耗偏高的店逐家问清原因。', impact: '损耗的口子先堵住，店长们知道这笔账有人盯着。' },
+      { title: '把排班和加班先稳住', scope: 'small', detail: '高峰时段的人手先排满，闲时少排人，加班逐笔说清缘由。', impact: '人力花得明明白白，忙时也不至于手忙脚乱。' },
+      { title: '供应商账期逐笔对清', scope: 'normal', detail: '到期的账一笔笔对，欠着的说清日子，不让供货卡在账上。', impact: '供货稳当，供应商也愿意先紧着咱们的货。' },
     ] },
   { id: 'enterprising', name: '进取', weeklyGain: 0.3,
     desc: '敢试新东西，先小范围试出结果，再决定要不要放大。',
     decisions: [
-      { title: '挑两家店试新菜', detail: '新菜先在两家店上，卖得动再往其他店推，卖不动就撤。', impact: '试错的代价压在两家店里，成了就是全连锁的新招牌。' },
-      { title: '商圈活动先小范围试', detail: '和商圈谈一场小活动，先看带来多少客人，再谈大的。', impact: '花小钱探路，客人进门了才算数。' },
-      { title: '外卖页面换新图试一周', detail: '招牌菜的图换一版，盯一周下单的变化，不行就换回来。', impact: '线上的门面动一动，下单的人多了少了一目了然。' },
+      { title: '挑两家店试新菜', scope: 'normal', detail: '新菜先在两家店上，卖得动再往其他店推，卖不动就撤。', impact: '试错的代价压在两家店里，成了就是全连锁的新招牌。' },
+      { title: '商圈活动先小范围试', scope: 'normal', detail: '和商圈谈一场小活动，先看带来多少客人，再谈大的。', impact: '花小钱探路，客人进门了才算数。' },
+      { title: '外卖页面换新图试一周', scope: 'small', detail: '招牌菜的图换一版，盯一周下单的变化，不行就换回来。', impact: '线上的门面动一动，下单的人多了少了一目了然。' },
     ] },
   { id: 'pragmatic', name: '务实', weeklyGain: 0.25,
     desc: '盯着一线把事做实，客人、店长、出餐速度，哪样弱补哪样。',
     decisions: [
-      { title: '盯午市出餐速度', detail: '午市最忙的时段亲自去后厨看，卡在哪一步就补哪一步的人。', impact: '出餐快了，客人等得少，翻台也跟着快。' },
-      { title: '亲自回访投诉的客人', detail: '这一周投诉的客人逐个回访，该赔的赔、该改的改。', impact: '客人气消了，毛病也摆到了明处。' },
-      { title: '带店长复盘一周的账', detail: '把一周的营业额和成本摊开看，哪家店掉队就帮哪家想办法。', impact: '店长心里有数，下一周知道劲往哪儿使。' },
+      { title: '盯午市出餐速度', scope: 'small', detail: '午市最忙的时段亲自去后厨看，卡在哪一步就补哪一步的人。', impact: '出餐快了，客人等得少，翻台也跟着快。' },
+      { title: '亲自回访投诉的客人', scope: 'small', detail: '这一周投诉的客人逐个回访，该赔的赔、该改的改。', impact: '客人气消了，毛病也摆到了明处。' },
+      { title: '带店长复盘一周的账', scope: 'normal', detail: '把一周的营业额和成本摊开看，哪家店掉队就帮哪家想办法。', impact: '店长心里有数，下一周知道劲往哪儿使。' },
     ] },
 ];
 var FDR2_DELEGATED_ROUTINE = [
-  { title: '听各中心汇报这一周的事', detail: '各中心把这一周的事逐个汇报，能定的当场定下。', impact: '日常事没有积压，大事留着等你拍板。' },
-  { title: '去门店走一圈', detail: '挑几家店实地看看，排班、出餐、客人脸色都看在眼里。', impact: '底下的人知道上头有人盯着，做事不敢糊弄。' },
+  { title: '听各中心汇报这一周的事', scope: 'small', detail: '各中心把这一周的事逐个汇报，能定的当场定下。', impact: '日常事没有积压，大事留着等你拍板。' },
+  { title: '去门店走一圈', scope: 'small', detail: '挑几家店实地看看，排班、出餐、客人脸色都看在眼里。', impact: '底下的人知道上头有人盯着，做事不敢糊弄。' },
 ];
 function _fdr2StyleById(id) { return _fdr2InList(FDR2_SUCCESSOR_STYLES, id); }
 /* 代行长进的单一出口：路子不同长进略有不同，封顶；看不出路子
@@ -3637,6 +3714,138 @@ function _fdr2DelegatedWeeklyGain(styleId) {
   var st = _fdr2StyleById(styleId);
   var gain = st ? st.weeklyGain : 0.1;
   return Math.min(FDR2_PARAMS.succession.delegatedGainCap, gain);
+}
+/* ---- v2.65 代行经营影响 / 代行限制 / 顾问会议精力 ----
+ * 代行对经营的影响只有一个出口 fdr2DelegatedOpsFactor：退居二线
+ * 且有人在任代行时，各店来客按接班人的路子与本事小幅浮动，
+ * 封顶 ±2%；亲政、没人代行、暂停代行恒为 1。限制档只在定级
+ * 预警/观察期间可定，记在预警账上，预警解除或观察期满自动回
+ * 照常。顾问会议耗的精力按每 3 天 1 点养回，没养满前精力养不
+ * 到底线（养回账只从上次会议日子推算，不新增存档键）。 */
+function _fdr2DelegateLimitName(limit) {
+  var def = _fdr2InList(FDR2_PARAMS.succession.delegateLimits, limit);
+  return def ? def.name : '照常代行';
+}
+/* 眼下生效的限制档：没有预警就是照常，限制随预警来、随预警走 */
+function _fdr2EffectiveDelegateLimit(succ) {
+  var al = succ && succ.appointmentAlert;
+  if (!al || !succ.appointment || String(al.candidateId || '') !== succ.appointment.candidateId) return 'normal';
+  return _fdr2InList(FDR2_PARAMS.succession.delegateLimits, al.delegateLimit) ? al.delegateLimit : 'normal';
+}
+/* 路子 + 本事 -> 来客浮动（封顶）；暂停代行为零，只代行小事减半 */
+function _fdr2DelegatedOpsDelta(styleId, ability, limit) {
+  if (limit === 'paused') return 0;
+  var P = FDR2_PARAMS.succession.delegatedOps;
+  var key = _fdr2StyleById(styleId) ? styleId : 'unknown';
+  var ab = (typeof ability === 'number' && isFinite(ability)) ? ability : P.neutralAbility;
+  var delta = P.styleBias[key] + (ab - P.neutralAbility) * P.perAbilityPoint * P.styleScale[key];
+  if (limit === 'small') delta *= P.smallOnlyScale;
+  delta = Math.max(-P.cap, Math.min(P.cap, delta));
+  return Math.round(delta * 10000) / 10000;
+}
+function _fdr2OpsDeltaText(delta) {
+  var pct = Math.round(Math.abs(delta) * 1000) / 10;
+  if (pct < 0.05) return '各店来客基本没变';
+  return '各店来客约' + (delta > 0 ? '多' : '少') + ' ' + pct + '%';
+}
+/* 给定已规范化的 life/succ，算眼下代行的影响；没代行恒零 */
+function _fdr2DelegatedOpsOf(life, succ) {
+  var zero = { factor: 1, delta: 0, limit: 'normal', styleId: null, styleName: null, ability: null };
+  if (!succ || !succ.appointment || succ.appointment.status !== '在任' ||
+      !succ.backstage || !succ.backstage.on) return zero;
+  var limit = _fdr2EffectiveDelegateLimit(succ);
+  if (limit === 'paused') {
+    return { factor: 1, delta: 0, limit: limit, styleId: null, styleName: null, ability: null };
+  }
+  var cand = _fdr2FindCandidate(succ, succ.appointment.candidateId);
+  if (!cand) return zero;
+  var live = _fdr2CandidateLive(life, cand);
+  if (live.gone) return zero;
+  var style = _fdr2SuccessorStyle(life, succ, succ.appointment);
+  var delta = _fdr2DelegatedOpsDelta(style ? style.id : null, live.ability, limit);
+  return {
+    factor: Math.round((1 + delta) * 10000) / 10000, delta: delta, limit: limit,
+    styleId: style ? style.id : null, styleName: style ? style.name : '暂无',
+    ability: Math.round((live.ability || 0) * 100) / 100,
+  };
+}
+function _fdr2DelegatedOpsNote(life, succ) {
+  if (!succ || !succ.appointment || succ.appointment.status !== '在任' ||
+      !succ.backstage || !succ.backstage.on) return null;
+  var who = succ.appointment.candidateName;
+  var ops = _fdr2DelegatedOpsOf(life, succ);
+  if (ops.limit === 'paused') {
+    return '代行暂停着：日常事等你过目，' + who + '先歇着，各店来客不受代行影响。';
+  }
+  return who + '代行日常事' + (ops.limit === 'small' ? '（只代行小事）' : '') +
+    '，他做事偏' + (ops.styleName || '暂无') + '、本事 ' + Math.round(ops.ability || 0) +
+    '，这阵子' + _fdr2OpsDeltaText(ops.delta) + '。';
+}
+/* 代行来客影响的单一出口（sim 来客合并处只乘这一截）：只读原始
+ * 状态、不落键，亲政/没代行/读不到恒 1，默认开局零变化。同一天
+ * 同一人同档位同本事走缓存，免得每家店每时段重算路子。 */
+var _fdr2OpsCache = { key: null, factor: 1 };
+function fdr2DelegatedOpsFactor(day) {
+  try {
+    day = (typeof day === 'number' && isFinite(day)) ? Math.round(day) : _fdrDay();
+    var st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.founderLife : null;
+    var succ = st && st.legacy && st.legacy.succession;
+    if (!succ || !succ.appointment || succ.appointment.status !== '在任' ||
+        !succ.backstage || !succ.backstage.on) return 1;
+    var limit = _fdr2EffectiveDelegateLimit(succ);
+    if (limit === 'paused') return 1;
+    var cand = _fdr2FindCandidate(succ, succ.appointment.candidateId);
+    if (!cand) return 1;
+    var rotCount = (cand.rotations || []).filter(function (r) { return r && r.status === '已结业'; }).length;
+    var assessCount = (cand.assessments || []).length;
+    /* 高管接班人走缓存时只核对上次那条花名册记录，不每店扫全表 */
+    var c0 = _fdr2OpsCache;
+    if (cand.kind === 'exec' && c0.day === day && c0.candidateId === succ.appointment.candidateId &&
+        c0.limit === limit && c0.grade === (cand.grade || '') &&
+        c0.rotCount === rotCount && c0.assessCount === assessCount &&
+        c0.empRef && c0.empRef.id === cand.refId &&
+        Math.round((c0.empRef.ability || 0) * 100) === c0.abilityBucket &&
+        Math.round((c0.empRef.perf || 0) * 100) === c0.secondBucket) {
+      return c0.factor;
+    }
+    var life = st.life && Array.isArray(st.life.members) ? st.life : { members: [] };
+    var live = _fdr2CandidateLive(life, cand);
+    if (live.gone) return 1;
+    var abilityBucket = Math.round((live.ability || 0) * 100);
+    var secondBucket = Math.round(((cand.kind === 'child' ? live.horizon : live.perf) || 0) * 100);
+    var key = day + '|' + succ.appointment.candidateId + '|' + limit + '|' +
+      (cand.grade || '') + '|' + abilityBucket + '|' + secondBucket + '|' +
+      rotCount + '|' + assessCount;
+    if (_fdr2OpsCache.key === key) return _fdr2OpsCache.factor;
+    var style = _fdr2SuccessorStyle(life, succ, succ.appointment);
+    var delta = _fdr2DelegatedOpsDelta(style ? style.id : null, live.ability, limit);
+    var factor = Math.round((1 + delta) * 10000) / 10000;
+    var empRef = null;
+    if (cand.kind === 'exec') {
+      try {
+        if (typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+          EMP.forEach(function (e) { if (e.id === cand.refId) empRef = e; });
+        }
+      } catch (e) {}
+    }
+    _fdr2OpsCache = { key: key, factor: factor, day: day,
+      candidateId: succ.appointment.candidateId, limit: limit, grade: cand.grade || '',
+      rotCount: rotCount, assessCount: assessCount, empRef: empRef,
+      abilityBucket: abilityBucket, secondBucket: secondBucket };
+    return factor;
+  } catch (e) { return 1; }
+}
+/* 顾问会议耗的精力还没养回多少：从上次会议日子推算，每 3 天
+ * 养回 1 点；没开过会、或早养满了，就是零，口径与旧版一致。 */
+function _fdr2AdvisorEnergyRemaining(legacy, day) {
+  var P = FDR2_PARAMS.succession;
+  var succ = legacy && legacy.succession;
+  var last = succ && succ.backstage ? succ.backstage.lastAdvisorDay : null;
+  if (typeof last !== 'number' || !isFinite(last)) return 0;
+  day = (typeof day === 'number' && isFinite(day)) ? Math.round(day) : _fdrDay();
+  if (day < last) return 0;
+  var recovered = Math.floor((day - last) / P.advisorEnergyRecoverDaysPerPoint);
+  return Math.max(0, P.advisorEnergyCost - recovered);
 }
 /* 接班人的做事路子：只读真实底子与履历，依据逐条写明数字；
  * 人不在名单里、或只有一句定级没有实事可看，就标「暂无」。 */
@@ -3824,18 +4033,23 @@ function _fdr2SyncAppointmentAlert(v, day) {
   var existing = succ.appointmentAlert;
   if (cand.grade === '可接班') {
     if (!existing) return null;
+    var wasLimited = _fdr2EffectiveDelegateLimit(succ) !== 'normal';
     succ.appointmentAlert = null;
-    var clearNote = appt.candidateName + '的定级回到「可接班」了，先前的预警解除，' + appt.roleName + '任命照旧。';
+    var clearNote = appt.candidateName + '的定级回到「可接班」了，先前的预警解除，' + appt.roleName + '任命照旧' +
+      (wasLimited ? '；代行限制也随之解除，恢复照常代行' : '') + '。';
     _fdr2AppointmentHist(succ, day, '预警解除', appt, 0, clearNote);
     _fdrLedger(v.st, day, 'succession', 0, clearNote);
     return { cleared: true, candidateId: appt.candidateId, name: appt.candidateName, note: clearNote };
   }
   if (existing && existing.candidateId === appt.candidateId && existing.gradeAfter === gradeLabel) {
     if (existing.status === '观察期' && existing.observeUntilDay != null && day > existing.observeUntilDay) {
+      var wasLimited2 = _fdr2EffectiveDelegateLimit(succ) !== 'normal';
       existing.status = '待处置';
       existing.observeUntilDay = null;
       existing.day = day;
-      existing.note = appt.candidateName + '的观察期满了，定级还是「' + gradeLabel + '」，没回到「可接班」。任命还留着，等你处置：再定一期观察，还是撤销任命。';
+      existing.delegateLimit = 'normal'; // 观察期满，代行限制自动失效，要限再重新定
+      existing.note = appt.candidateName + '的观察期满了，定级还是「' + gradeLabel + '」，没回到「可接班」。任命还留着，等你处置：再定一期观察，还是撤销任命' +
+        (wasLimited2 ? '；观察期间定的代行限制已自动失效，恢复照常代行，要限再重新定' : '') + '。';
       _fdr2AppointmentHist(succ, day, '观察期满', appt, 0, existing.note);
       _fdrLedger(v.st, day, 'succession', 0, existing.note);
       return existing;
@@ -3846,6 +4060,9 @@ function _fdr2SyncAppointmentAlert(v, day) {
     day: day, candidateId: appt.candidateId, candidateName: appt.candidateName,
     gradeBefore: existing && existing.candidateId === appt.candidateId ? existing.gradeAfter : '可接班',
     gradeAfter: gradeLabel, status: '待处置', observeUntilDay: null,
+    /* 定级又变一档、预警还在：你定的代行限制不悄悄丢掉 */
+    delegateLimit: existing && existing.candidateId === appt.candidateId
+      ? _fdr2EffectiveDelegateLimit(succ) : 'normal',
     note: appt.candidateName + '身上有' + appt.roleName + '的正式任命，眼下定级是「' + gradeLabel +
       '」，够不上任命时的「可接班」门槛了。任命先留着不静默撤销，等你处置：定 ' +
       FDR2_PARAMS.succession.alertObserveDays + ' 天观察期看他能不能回到门槛，还是撤销任命。',
@@ -3881,8 +4098,29 @@ function _fdr2SettleDelegated(v, day) {
   if (last == null) last = day;
   while (day - last >= P.delegatedEveryDays && out.length < P.delegatedCatchupMax) {
     var dueDay = last + P.delegatedEveryDays;
+    var limit = _fdr2EffectiveDelegateLimit(succ);
     var style = _fdr2SuccessorStyle(v.life, succ, appt);
+    if (limit === 'paused') {
+      /* 暂停代行：这一周跳过并留档明示原因，本事不长、来客不受影响 */
+      var skipEntry = {
+        day: dueDay, candidateId: appt.candidateId, candidateName: appt.candidateName,
+        styleId: style ? style.id : null, styleName: style ? style.name : '暂无',
+        title: '这一周没代行日常事',
+        detail: '定级预警期间你定了暂停代行，日常事等你过目，' + appt.candidateName + '先歇着。',
+        impact: '这一周没有代行，各店来客不受代行影响。',
+        abilityGain: 0, opsDelta: 0, delegateLimit: limit, skipped: true,
+      };
+      succ.backstageLog.push(skipEntry);
+      out.push(skipEntry);
+      last = dueDay;
+      continue;
+    }
     var catalogue = style && style.id ? _fdr2StyleById(style.id).decisions : FDR2_DELEGATED_ROUTINE;
+    if (limit === 'small') {
+      var smallOnly = catalogue.filter(function (d) { return d.scope === 'small'; });
+      catalogue = smallOnly.length ? smallOnly
+        : FDR2_DELEGATED_ROUTINE.filter(function (d) { return d.scope === 'small'; });
+    }
     var decision = catalogue[_fdrHash('delegated:' + appt.candidateId + ':' + dueDay) % catalogue.length];
     var gain = _fdr2DelegatedWeeklyGain(style ? style.id : null);
     var cand = _fdr2FindCandidate(succ, appt.candidateId);
@@ -3896,12 +4134,15 @@ function _fdr2SettleDelegated(v, day) {
         }
       } catch (e) {}
     }
+    var ops = _fdr2DelegatedOpsOf(v.life, succ);
     var entry = {
       day: dueDay, candidateId: appt.candidateId, candidateName: appt.candidateName,
       styleId: style ? style.id : null, styleName: style ? style.name : '暂无',
       title: decision.title, detail: decision.detail,
-      impact: decision.impact + appt.candidateName + '亲自盯了一周，本事也长了一点。',
-      abilityGain: gain,
+      impact: decision.impact + appt.candidateName + '亲自盯了一周，本事也长了一点。' +
+        (limit === 'small' ? '这一周只代行小事，稍大一点的日常事等你过目。' : '') +
+        '他代行这阵子，' + _fdr2OpsDeltaText(ops.delta) + '。',
+      abilityGain: gain, opsDelta: ops.delta, delegateLimit: limit, skipped: false,
     };
     succ.backstageLog.push(entry);
     out.push(entry);
@@ -3980,6 +4221,37 @@ function fdr2ResolveAppointmentAlert(choice) {
     gradeAfter: alert.gradeAfter, observeUntilDay: live.observeUntilDay, feeYuan: 0,
     note: alert.candidateName + '先观察 ' + FDR2_PARAMS.succession.alertObserveDays + ' 天，任命留着' };
 }
+/* 预警/观察期间定代行限制：照常、只代行小事、暂停代行三档，
+ * 不收费。没有预警时不能定——平常代行照旧，不给日常事加枷锁；
+ * 预警解除或观察期满，限制自动失效恢复照常。 */
+function fdr2SetDelegateLimit(limit) {
+  fdr2LazySettleSuccessionLinkage();
+  var def = _fdr2InList(FDR2_PARAMS.succession.delegateLimits, limit);
+  if (!def) return { ok: false, reason: '代行范围要在照常代行、只代行小事、暂停代行里选一个' };
+  var peek = _fdr2Peek();
+  var succ = peek.legacy.succession;
+  var alert = succ.appointmentAlert;
+  if (!alert || !succ.appointment) {
+    return { ok: false, reason: '眼下没有定级预警，代行照旧，不用定限制——等定级掉到「可接班」以下预警了，再定他代行的范围' };
+  }
+  if ((alert.delegateLimit || 'normal') === limit) {
+    return { ok: false, reason: '眼下已经是「' + def.name + '」了，不用重复定' };
+  }
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  var live = v.legacy.succession.appointmentAlert;
+  var appt = v.legacy.succession.appointment;
+  live.delegateLimit = limit;
+  var note = alert.candidateName + '定级「' + alert.gradeAfter + '」预警期间，代行范围定为「' + def.name + '」：' +
+    def.desc + (alert.status === '观察期'
+      ? '观察期到 ' + alert.observeUntilDay + ' 天那天，期满限制自动失效；定级回到「可接班」预警解除，限制也随之解除。'
+      : '预警解除后限制随之解除，恢复照常代行。');
+  _fdr2AppointmentHist(v.legacy.succession, today, '代行限制', appt, 0, note);
+  _fdrLedger(v.st, today, 'succession', 0, note);
+  _fdrEmit();
+  return { ok: true, delegateLimit: limit, delegateLimitName: def.name,
+    candidateId: alert.candidateId, name: alert.candidateName, feeYuan: 0, note: note };
+}
 /* 创始人顾问会议：退居二线后接班人请你以顾问身份把关。真花
  * 个人钱、真耗精力、隔 30 天才能再开；谈什么看眼下真实的事——
  * 有预警先谈预警，有代行留档就着最近一件谈，都没有就谈交接
@@ -4023,10 +4295,15 @@ function fdr2HoldAdvisorMeeting() {
   }
   var v = _fdr2Ensure();
   if (!_fdrBankAddC(-_fdrC(P.advisorFeeYuan))) return { ok: false, reason: '个人账户这笔钱划不出去' };
-  v.life.energy = Math.max(0, Math.round(v.life.energy) - P.advisorEnergyCost);
+  var energyBefore = Math.round(v.life.energy);
+  v.life.energy = Math.max(0, energyBefore - P.advisorEnergyCost);
   v.legacy.succession.backstage.lastAdvisorDay = today;
   var note = appt.candidateName + '请你以顾问身份把关，开了一次顾问会议：' + topic +
-    '。场地与记录费 ' + _fdrMoneyTxt(P.advisorFeeYuan) + ' 从个人账户出，公司账上不动；你也耗了些精力，散会后歇着。';
+    '。场地与记录费 ' + _fdrMoneyTxt(P.advisorFeeYuan) + ' 从个人账户出，公司账上不动；你耗了 ' +
+    P.advisorEnergyCost + ' 点精力（' + energyBefore + ' 降到 ' + v.life.energy + '），往后每 ' +
+    P.advisorEnergyRecoverDaysPerPoint + ' 天养回 1 点，约 ' +
+    (P.advisorEnergyCost * P.advisorEnergyRecoverDaysPerPoint) +
+    ' 天养满，没养满之前精力养不到退居二线的底线 ' + P.backstageEnergyFloor + '。';
   v.legacy.succession.advisorLog.push({
     day: today, feeYuan: P.advisorFeeYuan, candidateId: appt.candidateId,
     candidateName: appt.candidateName, note: note,
@@ -4038,6 +4315,8 @@ function fdr2HoldAdvisorMeeting() {
   try { if (typeof histRecord === 'function') histRecord('组织', '创始人顾问会议', note, -P.advisorFeeYuan); } catch (e) {}
   _fdrEmit();
   return { ok: true, feeYuan: P.advisorFeeYuan, energyCost: P.advisorEnergyCost,
+    energyBefore: energyBefore, energyAfter: v.life.energy,
+    energyRecoverDays: P.advisorEnergyCost * P.advisorEnergyRecoverDaysPerPoint,
     nextDay: today + P.advisorCooldownDays, candidateId: appt.candidateId, name: appt.candidateName, note: note };
 }
 function _fdr2AppointmentHist(succ, day, action, appt, feeYuan, note) {
@@ -4294,6 +4573,7 @@ function fdr2SuccessionHTML() {
       ? '正在办出任' + _fdr2SuccEsc(ap.roleName) + '的权力交接，还有 ' + ap.daysLeft + ' 天正式在任。仪式费 ' + _fdrMoneyTxt(ap.ceremonyFeeYuan) + ' 已从个人账户出。'
       : '已经正式出任' + _fdr2SuccEsc(ap.roleName) + '，各中心先向他汇报，大事再到你这里。') + '</div>' +
       '<div class="cpNote">' + _fdr2SuccEsc(o.backstage.note) + '</div>' +
+      (o.backstage.opsNote ? '<div class="cpNote">' + _fdr2SuccEsc(o.backstage.opsNote) + '</div>' : '') +
       (o.successorStyle
         ? '<div class="cpNote">' + _fdr2SuccEsc(ap.candidateName) + '做事的路子：' + _fdr2SuccEsc(o.successorStyle.name) +
           (o.successorStyle.desc ? '。' + _fdr2SuccEsc(o.successorStyle.desc) : '。') +
@@ -4308,7 +4588,13 @@ function fdr2SuccessionHTML() {
               o.appointmentAlert.observeDays + ' 天观察期</button> ' +
               '<button class="actBtn" data-fdr-act="succ-alert-revoke">撤销任命 · 文书费 ' +
               _fdrMoneyTxt(o.revokeAppointmentFeeYuan) + '</button></div>'
-            : '<div class="cpNote">观察期到 ' + o.appointmentAlert.observeUntilDay + ' 天那天，定级回不到「可接班」再处置。</div>')
+            : '<div class="cpNote">观察期到 ' + o.appointmentAlert.observeUntilDay + ' 天那天，定级回不到「可接班」再处置。</div>') +
+          '<div class="cpNote">预警期间他代行的范围，眼下是「' + _fdr2SuccEsc(o.appointmentAlert.delegateLimitName) +
+          '」。预警解除或观察期满，自动恢复照常代行。</div>' +
+          '<div style="margin-top:8px">' + o.appointmentAlert.delegateLimitOptions.map(function (l) {
+            return '<button class="actBtn' + (l.current ? ' blue' : '') + '" data-fdr-act="succ-delegate-limit" data-fdr-id="' +
+              _fdr2SuccEsc(l.id) + '">' + _fdr2SuccEsc(l.name) + (l.current ? '（眼下）' : '') + '</button> ';
+          }).join('') + '</div>'
         : '') +
       '<div class="cpNote">须你亲手拍板的大事：</div>' +
       o.majorMatters.items.map(function (m) {
@@ -4337,6 +4623,8 @@ function fdr2SuccessionHTML() {
           : '<button class="actBtn blue" data-fdr-act="succ-backstage-on">退居二线</button> ')
         : '') +
       '<button class="actBtn" data-fdr-act="succ-revoke-appointment">撤销任命 · 文书费 ' + _fdrMoneyTxt(o.revokeAppointmentFeeYuan) + '</button></div>' +
+      (o.backstage.on
+        ? '<div class="cpNote">' + _fdr2SuccEsc(o.advisor.energyNote) + '</div>' : '') +
       (o.backstage.on && !o.advisor.canHold && o.advisor.nextDay != null
         ? '<div class="cpNote">顾问会议隔 ' + o.advisor.cooldownDays + ' 天开一次，下一回 ' + o.advisor.nextDay + ' 天那天之后。</div>' : '') +
       '<div class="cpNote">撤销后已花的交接仪式费不退，隔 90 天才能再任命；退居二线时撤销，你随之恢复亲政。</div>';
@@ -4389,6 +4677,7 @@ function fdr2Install() {
     if (GAME.sel && !GAME.sel.fdrSuccessionOverview) GAME.sel.fdrSuccessionOverview = fdr2SuccessionOverview;
     if (GAME.sel && !GAME.sel.fdrPilotTargets) GAME.sel.fdrPilotTargets = fdr2PilotTargetsView;
     if (GAME.sel && !GAME.sel.fdrBackstageMajorGate) GAME.sel.fdrBackstageMajorGate = fdr2BackstageMajorGate;
+    if (GAME.sel && !GAME.sel.fdrDelegatedOpsFactor) GAME.sel.fdrDelegatedOpsFactor = fdr2DelegatedOpsFactor;
     if (GAME.mut) {
       if (!GAME.mut.founder) GAME.mut.founder = {};
       var m = GAME.mut.founder;
@@ -4403,7 +4692,7 @@ function fdr2Install() {
       if (!m.gift) m.gift = function (to, amountYuan) { return fdr2Gift(to, amountYuan); };
       if (!m.setupTrust) m.setupTrust = function (amountYuan) { return fdr2SetupTrust(amountYuan); };
       if (!m.trustWithdraw) m.trustWithdraw = function (amountYuan) { return fdr2TrustWithdraw(amountYuan); };
-      if (!m.transferFamilyEquity) m.transferFamilyEquity = function (pct) { return fdr2TransferFamilyEquity(pct); };
+      if (!m.transferFamilyEquity) m.transferFamilyEquity = function (pct, opts) { return fdr2TransferFamilyEquity(pct, opts); };
       if (!m.setEduPath) m.setEduPath = function (memberId, pathId) { return fdr2SetEduPath(memberId, pathId); };
       if (!m.setMemberCareer) m.setMemberCareer = function (memberId, career) { return fdr2SetMemberCareer(memberId, career); };
       if (!m.resolveSocialEvent) m.resolveSocialEvent = function (eventId, choiceId) { return fdr2ResolveSocialEvent(eventId, choiceId); };
@@ -4437,6 +4726,7 @@ function fdr2Install() {
       if (!m.setFounderBackstage) m.setFounderBackstage = function (on) { return fdr2SetFounderBackstage(on); };
       if (!m.resolveSuccessorAppointmentAlert) m.resolveSuccessorAppointmentAlert = function (choice) { return fdr2ResolveAppointmentAlert(choice); };
       if (!m.holdAdvisorMeeting) m.holdAdvisorMeeting = function () { return fdr2HoldAdvisorMeeting(); };
+      if (!m.setDelegateLimit) m.setDelegateLimit = function (limit) { return fdr2SetDelegateLimit(limit); };
     }
     return true;
   } catch (e) { return false; }

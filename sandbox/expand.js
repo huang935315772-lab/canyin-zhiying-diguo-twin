@@ -156,17 +156,53 @@ function advancePlan(p, days) {
   }
   return changed;
 }
-function approvePlanStage(p) {
+/* v2.65 大事拦截接线：扩张计划走到投资预算审核站要真划款，
+ * 总投资满 ¥500,000 是大额投资；退居二线时不由接班人代行，
+ * 须创始人亲手拍板（判定口 GAME.sel.fdrBackstageMajorGate，
+ * 只读）。首次批准整笔拦下、零副作用（不划款、计划停在这一
+ * 站），返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再批才放行。没退居二线、没到那
+ * 条线、判定口未拼入，一律照旧。 */
+function _expandFounderGate(amountYuan, opts) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn('invest', Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: 'invest',
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，这笔投资先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: 'invest', amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这笔大额投资须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+function approvePlanStage(p, opts) {
   const s = p.stages[p.cur];
-  if (!s || s.status !== 'gate') return;
-  if (typeof cityPace === 'function' && cityPace(p.city) === 'paused') { toastMsg(p.city + '现在是暂停扩张，先把节奏改回来再批。'); return; }
-  if (p.cur === 3) { if (!GAME.mut.money.spend(p.cost, '扩张计划预算')) { toastMsg('现金不足，无法支付预算。'); return; } p.spent = p.cost; }
+  if (!s || s.status !== 'gate') return { ok: false, reason: '这一站眼下不用审批' };
+  if (typeof cityPace === 'function' && cityPace(p.city) === 'paused') { toastMsg(p.city + '现在是暂停扩张，先把节奏改回来再批。'); return { ok: false, reason: p.city + '现在是暂停扩张' }; }
+  if (p.cur === 3) {
+    const _fg = _expandFounderGate(p.cost, opts);
+    if (_fg) { toastMsg('⚠ ' + _fg.reason); return _fg; }
+    if (!GAME.mut.money.spend(p.cost, '扩张计划预算')) { toastMsg('现金不足，无法支付预算。'); return { ok: false, reason: '现金不足，无法支付预算' }; }
+    p.spent = p.cost;
+  }
   s.status = 'done'; s.note = '已审批通过';
   firePlanToast('✔', '「' + s.name + '」审批通过', p.city + ' ' + p.count + ' 家计划继续推进');
   p.cur++;
-  if (p.cur >= p.stages.length) { completePlan(p); return; }
+  if (p.cur >= p.stages.length) { completePlan(p); return { ok: true }; }
   enterStage(p, p.cur);
   refreshPlansUI();
+  return { ok: true };
 }
 /* 新店业态轮换：与 8 家明细店的业态一致；面积按业态在已批准区间内确定性取值（基准 ±10 浮动，钳制在区间内） */
 const STORE_KINDS = ['粉面', '快餐', '米线', '茶饮', '烧烤', '面馆', '烘焙', '酒馆'];
@@ -305,7 +341,16 @@ document.addEventListener('click', e => {
   const act = b.dataset.act;
   if (act === 'repayOp385') { repayOp385Loan(); return; } // 还款不属于某个计划，先处理，不查计划
   const p = PLANS.find(x => x.id === +b.dataset.p); if (!p) return;
-  if (act === 'approve') { approvePlanStage(p); }
+  if (act === 'approve') {
+    /* v2.65：退居二线时大额投资先拦下请老板确认，亲手点确认才划款 */
+    let r = approvePlanStage(p);
+    if (r && !r.ok && r.needFounderConfirm) {
+      let yes = false;
+      try { yes = typeof window !== 'undefined' && window && typeof window.confirm === 'function'
+        ? !!window.confirm(r.reason + '\n\n你确认亲手拍板批这笔投资吗？') : false; } catch (e) {}
+      if (yes) approvePlanStage(p, { founderConfirmed: true });
+    }
+  }
   else if (act === 'cancel') { p.status = 'cancelled'; firePlanToast('✘', '扩张计划已取消', p.city + ' ' + p.count + ' 家 · 未产生费用'); refreshPlansUI(); }
   else if (act === 'loan') { takeOp385Loan(p); }
   else if (act === 'reduce') {

@@ -957,15 +957,49 @@ function capRequestChannel(kind, amountC, note) {
  * governanceMajorGate，执行成功后 consumeMajor 销账（一事一议）。
  * 没立董事会时 gate 一律放行、零变化；治理域未拼入同样放行
  * （守卫降级不报错）。拦下时返回游戏世界说法，调用方须在动钱、
- * 改持股之前拦，零副作用。 */
-function _capMajorGate(kind, amountYuan) {
+ * 改持股之前拦，零副作用。
+ * v2.65 大事拦截接线：退居二线时收购/分红/股权变动不论金额、
+ * 大额投资满 ¥500,000 都是大事，不由接班人代行，须创始人亲手
+ * 拍板（判定口 GAME.sel.fdrBackstageMajorGate，只读）。执行处
+ * 分不清调用来源，口径定为：退居二线且属大事时首次执行整笔
+ * 拦下、零副作用，返回 needFounderConfirm 信号；玩家在界面上
+ * 亲手点确认后带 { founderConfirmed: true } 再执行才放行——那
+ * 一下确认就是创始人拍板。没退居二线、没到大事那条线、判定口
+ * 未拼入，一律照旧放行零变化。与董事会那道门并排：两道都过
+ * 才执行，两边都拦时两条原因都写明。 */
+function _capFounderGate(kind, amountYuan, opts) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，这件大事先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+function _capMajorGate(kind, amountYuan, opts) {
+  var blocks = [];
   try {
     if (typeof governanceMajorGate === 'function') {
       var g = governanceMajorGate(kind, Math.round(amountYuan || 0));
-      if (g && !g.allowed) return { ok: false, reason: g.reason || '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
+      if (g && !g.allowed) blocks.push({ by: 'board',
+        reason: g.reason || '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' });
     }
   } catch (e) {
-    return { ok: false, reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' };
+    blocks.push({ by: 'board', reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' });
   }
   /* v2.59 新股东异议扩围：分红方案执行前并排核对，任一户提着
    * 异议就拦下、一分不动；没立董事会时董事会那边照旧放行，
@@ -975,14 +1009,29 @@ function _capMajorGate(kind, amountYuan) {
       if (typeof capopsHolderMajorGate === 'function') {
         var hg = capopsHolderMajorGate('dividend', Math.round(amountYuan || 0));
         if (hg && !hg.allowed && hg.blockedBy && hg.blockedBy.indexOf('holderObjection') >= 0) {
-          return { ok: false, reason: hg.reason || '新股东正提着异议，分红方案先停一停，把提异议那一户维护回来再办。' };
+          /* 异议守卫的说法里可能已带董事会那条，这里只取异议那段，
+           * 董事会原因由上面那道门单独写明，不重复念两遍。 */
+          var hr = hg.reason || '新股东正提着异议，分红方案先停一停，把提异议那一户维护回来再办。';
+          if (hg.blockedBy.indexOf('board') >= 0 && hr.indexOf('另外，') >= 0) hr = hr.split('另外，')[0];
+          blocks.push({ by: 'holderObjection', reason: hr });
         }
       }
     } catch (e) {
-      return { ok: false, reason: '新股东那边还没核对清楚，这件事先放一放，核对完再办。' };
+      blocks.push({ by: 'holderObjection', reason: '新股东那边还没核对清楚，这件事先放一放，核对完再办。' });
     }
   }
-  return null;
+  /* v2.65 退居二线大事门：与董事会、新股东异议并排核对 */
+  var fg = _capFounderGate(kind, amountYuan, opts);
+  if (fg) blocks.push({ by: 'founder', reason: fg.reason, gate: fg });
+  if (!blocks.length) return null;
+  var out = { ok: false, blockedBy: blocks.map(function (b) { return b.by; }),
+    majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+    reason: blocks.map(function (b) { return b.reason; }).join('另外，') };
+  if (fg && fg.needFounderConfirm) {
+    out.needFounderConfirm = true;
+    out.founderMustDecide = true;
+  }
+  return out;
 }
 function _capConsumeMajor(kind, amountYuan) {
   try {
@@ -1017,7 +1066,7 @@ function _capExecDividend(st, totalC, opts) {
   var yuan = Math.floor(totalC / 100);
   if (yuan <= 0 || capCompanyCashYuan() < yuan) return { ok: false, reason: '公司现金不足' };
   /* 重大事项（v2.51）：立了董事会，分红须先表决通过；拦下时一分不动。 */
-  var _divGate = _capMajorGate('dividend', yuan);
+  var _divGate = _capMajorGate('dividend', yuan, opts);
   if (_divGate) return _divGate;
   /* 新股东分红单独账户（v2.57）：转股股东/二期那份先计提不划现金，
    * 支付时再真扣；没有新股东时计划为 null，与从前完全一致。 */
@@ -1115,7 +1164,7 @@ function _capExecInject(st, amountC, opts) {
   if (yuan <= 0) return { ok: false, reason: '金额不对' };
   /* 重大事项（v2.51）：注资会改持股，立了董事会须先表决通过；
    * 拦下时个人账户与持股一分不动。 */
-  var _injGate = _capMajorGate('equity', yuan);
+  var _injGate = _capMajorGate('equity', yuan, opts);
   if (_injGate) return _injGate;
   var paidC = yuan * 100;
   var eq = st.equityStruct;
@@ -2698,7 +2747,7 @@ function capEsopOverview() {
     grants: prep.esop.grants, spentC: prep.esop.spentC, poolSetupDay: prep.esop.poolSetupDay,
     breakdown: breakdown, cashYuan: capCompanyCashYuan() };
 }
-function capEsopSetupPool(addPct) {
+function capEsopSetupPool(addPct, opts) {
   var st = capState(), prep = capListingPrepNormalize(st), eq = st.equityStruct;
   addPct = Math.round((+addPct || 0) * 100) / 100;
   if (addPct < 0.5 || addPct > 15) return { ok: false, reason: '期权池一次设立 0.5%–15% 之间' };
@@ -2711,7 +2760,7 @@ function capEsopSetupPool(addPct) {
    * 董事会须先表决通过；议案金额按注册资本的相应份额计，拦下时
    * 不扣手续、持股一分不动。 */
   var _poolAmtYuan = Math.round(((eq.regCapitalC || 0) / 100) * addPct / 100);
-  var _poolGate = _capMajorGate('equity', _poolAmtYuan);
+  var _poolGate = _capMajorGate('equity', _poolAmtYuan, opts);
   if (_poolGate) return _poolGate;
   var first = !prep.esop.poolSetupDay;
   var cost = first ? CAP_PREP_PARAMS.esop.setupCostYuan : CAP_PREP_PARAMS.esop.expandCostYuan;
@@ -2853,7 +2902,7 @@ function capMafundOverview() {
     terms: capIrFinancingTerms(st), navC: f ? _capFundNavC(f) : 0,
     ourNavC: f ? Math.round(_capFundNavC(f) * f.ourPct / 100) : 0, cashYuan: capCompanyCashYuan() };
 }
-function capMafundSetup(partnerId, sizeYuan, ourPct) {
+function capMafundSetup(partnerId, sizeYuan, ourPct, opts) {
   var st = capState(), prep = capListingPrepNormalize(st);
   capPrepDaily(st, capDay());
   if (prep.mafund.active) return { ok: false, reason: '已经有一支并购基金在运作了，先清算完再设新的' };
@@ -2873,6 +2922,10 @@ function capMafundSetup(partnerId, sizeYuan, ourPct) {
   var setupYuan = Math.max(CAP_PREP_PARAMS.mafund.setupCostMinYuan, Math.round(sizeYuan * CAP_PREP_PARAMS.mafund.setupCostPct / 100));
   if (capCompanyCashYuan() < ourYuan + setupYuan)
     return { ok: false, reason: '公司现金不足：我们出资 ' + capMoneyC(ourYuan * 100) + ' 加设立费用 ' + capMoneyC(setupYuan * 100) + '，现有 ' + capMoneyC(capCompanyCashYuan() * 100) };
+  /* v2.65 大事拦截：我们出资满 ¥500,000 是大额投资，退居二线时
+   * 须创始人亲手拍板；拦下时设立费与出资一分不动。 */
+  var _fundGate = _capFounderGate('invest', ourYuan, opts);
+  if (_fundGate) return _fundGate;
   var feePct = Math.round(Math.max(0.5, partner.feePct - capIrFinancingTerms(st).feeDiscountPct) * 1000) / 1000;
   var f = { id: 'MAF' + (++prep.mafund.seq), partnerId: partner.id, partnerName: partner.name,
     sizeC: sizeYuan * 100, ourPct: ourPct, extPct: Math.round((100 - ourPct) * 10) / 10,
@@ -2910,7 +2963,7 @@ function capMafundScreen() {
   capEmit('listing-prep');
   return { ok: true, costYuan: CAP_PREP_PARAMS.mafund.screenCostYuan, readyDay: f.screenReadyDay, fundCashC: f.cashC };
 }
-function capMafundInvest(candidateId, amountYuan) {
+function capMafundInvest(candidateId, amountYuan, opts) {
   var st = capState(), prep = capListingPrepNormalize(st), f = prep.mafund.active;
   capPrepDaily(st, capDay());
   if (!f) return { ok: false, reason: '还没有并购基金，先合设一支' };
@@ -2925,6 +2978,11 @@ function capMafundInvest(candidateId, amountYuan) {
     return { ok: false, reason: c.name + '总共只要价 ' + capMoneyC(c.askC) + '，已经投了 ' + capMoneyC(c.investedC || 0) + '，投不了这么多' };
   if (amountYuan * 100 > f.cashC)
     return { ok: false, reason: '基金现金只剩 ' + capMoneyC(f.cashC) + '，投不出 ' + capMoneyC(amountYuan * 100) };
+  /* v2.65 大事拦截：基金单笔投资满 ¥500,000 是大额投资（单笔
+   * 下限本就是这条线），退居二线时须创始人亲手拍板；拦下时
+   * 基金现金与标的已投额一分不动。 */
+  var _fundInvGate = _capFounderGate('invest', amountYuan, opts);
+  if (_fundInvGate) return _fundInvGate;
   f.cashC -= amountYuan * 100;
   c.investedC = (c.investedC || 0) + amountYuan * 100;
   var h = { id: f.id + '-' + c.id + '-' + (f.holdings.length + 1), candidateId: c.id, name: c.name,
@@ -3184,19 +3242,37 @@ function capListingPrepHtml(st) {
   h += '<div id="capPrepMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
 }
+/* v2.65：退居二线时大事先拦下请老板确认，玩家亲手点确认才
+ * 带 founderConfirmed 再办；点取消就什么都不办。 */
+function _capFounderConfirmAsk(reason) {
+  try {
+    if (typeof window !== 'undefined' && window && typeof window.confirm === 'function')
+      return !!window.confirm(reason + '\n\n你确认亲手拍板办这件事吗？');
+    if (typeof confirm === 'function') return !!confirm(reason + '\n\n你确认亲手拍板办这件事吗？');
+  } catch (e) {}
+  return false;
+}
 function capWireListingPrep(body, el, B, d) {
   if (!body || !body.querySelectorAll) return;
   body.querySelectorAll('[data-prepact]').forEach(function (b) {
     b.addEventListener('click', function () {
       var act = b.dataset.prepact, arg = b.dataset.preparg, r = null;
       var val = function (id) { var n = body.querySelector('#' + id); return n ? n.value : ''; };
+      var run = function (opts) {
+        if (act === 'pool') return capEsopSetupPool(parseFloat(val('capEsopPoolPct')), opts);
+        if (act === 'fundSetup') return capMafundSetup(val('capFundPartner'), Math.round(parseFloat(val('capFundSizeWan')) * 10000), parseFloat(val('capFundOurPct')), opts);
+        if (act === 'fundInvest') return capMafundInvest(arg, Math.round(parseFloat(val('capFundAmt-' + arg)) * 10000), opts);
+        return null;
+      };
       if (act === 'ir') r = capIrStart(arg);
-      else if (act === 'pool') r = capEsopSetupPool(parseFloat(val('capEsopPoolPct')));
+      else if (act === 'pool' || act === 'fundSetup' || act === 'fundInvest') {
+        r = run(null);
+        if (r && !r.ok && r.needFounderConfirm && _capFounderConfirmAsk(r.reason || '这件大事得等老板亲自拍板。'))
+          r = run({ founderConfirmed: true });
+      }
       else if (act === 'grant') r = capEsopGrant(val('capEsopEmp'), parseFloat(val('capEsopGrantPct')));
       else if (act === 'exercise') r = capEsopExercise(arg);
-      else if (act === 'fundSetup') r = capMafundSetup(val('capFundPartner'), Math.round(parseFloat(val('capFundSizeWan')) * 10000), parseFloat(val('capFundOurPct')));
       else if (act === 'fundScreen') r = capMafundScreen();
-      else if (act === 'fundInvest') r = capMafundInvest(arg, Math.round(parseFloat(val('capFundAmt-' + arg)) * 10000));
       else if (act === 'fundExit') r = capMafundExit(arg);
       else if (act === 'fundDistribute') r = capMafundDistribute();
       else if (act === 'fundLiquidate') r = capMafundLiquidate();

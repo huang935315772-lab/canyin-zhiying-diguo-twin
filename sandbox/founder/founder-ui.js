@@ -871,7 +871,14 @@ function _fdrBind(B, tab) {
         var pct = inp ? _fdrNum(inp.value) : null;
         if (pct == null || pct <= 0) { _fdrToast('先填要卖几个百分点'); return; }
         if (!_fdrConfirm('卖掉 ' + pct + ' 个百分点的股份？钱进个人账户，持股和话语权都会变少。')) return;
-        _fdrDo(B, tab, function () { return m.sellEquity(pct); }, '股权卖出去了，钱进了个人账户');
+        /* v2.65：退居二线时股权变动先拦下请老板确认，亲手点确认才卖 */
+        _fdrDo(B, tab, function () {
+          var r = m.sellEquity(pct);
+          if (r && !r.ok && r.needFounderConfirm &&
+              _fdrConfirm((r.reason || '这件大事得等老板亲自拍板。') + '\n\n你确认亲手拍板卖这部分股份吗？'))
+            r = m.sellEquity(pct, { founderConfirmed: true });
+          return r;
+        }, '股权卖出去了，钱进了个人账户');
       } else if (act === 'buy') {
         var price = _fdrNum(btn.getAttribute('data-fdr-price'));
         var cost = _fdrNum(btn.getAttribute('data-fdr-cost'));
@@ -988,7 +995,14 @@ function _fdrBind(B, tab) {
         var famPct = famInp ? _fdrNum(famInp.value) : null;
         if (famPct == null || famPct <= 0) { _fdrToast('先填要转几个百分点到家族名下'); return; }
         if (!_fdrConfirm('把 ' + famPct + ' 个百分点股份转到家族成员名下？你和家族合计守住 51%，公司还是自家说了算。')) return;
-        _fdrDo(B, tab, function () { return m.transferFamilyEquity(famPct); }, '股份转到家族名下了');
+        /* v2.65：退居二线时股权变动先拦下请老板确认，亲手点确认才转 */
+        _fdrDo(B, tab, function () {
+          var r = m.transferFamilyEquity(famPct);
+          if (r && !r.ok && r.needFounderConfirm &&
+              _fdrConfirm((r.reason || '这件大事得等老板亲自拍板。') + '\n\n你确认亲手拍板转这部分股份吗？'))
+            r = m.transferFamilyEquity(famPct, { founderConfirmed: true });
+          return r;
+        }, '股份转到家族名下了');
       } else if (act === 'succ-start-plan') {
         _fdrDo(B, tab, function () { return m.startSuccessionPlan(); }, '培养计划定下了');
       } else if (act === 'succ-enroll') {
@@ -1050,8 +1064,14 @@ function _fdrBind(B, tab) {
         if (!_fdrConfirm('撤销这次任命？文书费从个人账户出，已花的交接仪式费不退，隔 90 天才能再任命。')) return;
         _fdrDo(B, tab, function () { return m.resolveSuccessorAppointmentAlert('revoke'); }, '任命撤销了');
       } else if (act === 'succ-advisor-meeting') {
-        if (!_fdrConfirm('开一次顾问会议？你以顾问身份把关，场地与记录费从个人账户出，也耗些精力。')) return;
+        if (!_fdrConfirm('开一次顾问会议？你以顾问身份把关，场地与记录费从个人账户出，也耗些精力，往后慢慢养回来。')) return;
         _fdrDo(B, tab, function () { return m.holdAdvisorMeeting(); }, '顾问会议开完了');
+      } else if (act === 'succ-delegate-limit') {
+        var limitTxt = id === 'paused' ? '暂停代行？日常事都不由他代行，等你过目，他先歇着。'
+          : id === 'small' ? '只让他代行小事？稍大一点的日常事等你过目。'
+          : '恢复照常代行？日常事照旧由他代行，你只看大事。';
+        if (!_fdrConfirm(limitTxt + '预警解除或观察期满，自动恢复照常代行。')) return;
+        _fdrDo(B, tab, function () { return m.setDelegateLimit(id); }, '代行范围定下了');
       }
     });
   });

@@ -2001,15 +2001,46 @@ function acqFinishClosing(st, deal, t, outcome) {
 }
 /* v2.51 重大事项先过董事会：收购交割前只读核对
  * governanceMajorGate('acquire', 成交价)，交割成功后销账。
- * 没立董事会时一律放行、零变化；治理域未拼入同样放行。 */
-function _acqMajorGate(amountYuan) {
+ * 没立董事会时一律放行、零变化；治理域未拼入同样放行。
+ * v2.65 大事拦截接线：收购不论金额都是大事，退居二线时不由
+ * 接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次交割整笔拦下、
+ * 零副作用并返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再交割才放行。没退居二线照旧。
+ * 与董事会、新股东异议并排：都过才交割，都拦时原因都写明。 */
+function _acqFounderGate(amountYuan, opts) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn('acquire', Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: 'acquire',
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，这笔交割先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: 'acquire', amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '收购须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+function _acqMajorGate(amountYuan, opts) {
+  var blocks = [];
   try {
     if (typeof governanceMajorGate === 'function') {
       var g = governanceMajorGate('acquire', Math.round(amountYuan || 0));
-      if (g && !g.allowed) return { ok: false, reason: g.reason || '收购是重大事项，须先上董事会表决通过才能交割：先提议案，再开董事会表决。' };
+      if (g && !g.allowed) blocks.push({ by: 'board',
+        reason: g.reason || '收购是重大事项，须先上董事会表决通过才能交割：先提议案，再开董事会表决。' });
     }
   } catch (e) {
-    return { ok: false, reason: '董事会那边还没核对清楚，这笔交割先放一放，核对完再办。' };
+    blocks.push({ by: 'board', reason: '董事会那边还没核对清楚，这笔交割先放一放，核对完再办。' });
   }
   /* v2.59 新股东异议扩围：收购交割前并排核对，任一户提着异议
    * 就拦下、一分不动；没立董事会时董事会那边照旧放行。 */
@@ -2017,13 +2048,25 @@ function _acqMajorGate(amountYuan) {
     if (typeof capopsHolderMajorGate === 'function') {
       var hg = capopsHolderMajorGate('acquire', Math.round(amountYuan || 0));
       if (hg && !hg.allowed && hg.blockedBy && hg.blockedBy.indexOf('holderObjection') >= 0) {
-        return { ok: false, reason: hg.reason || '新股东正提着异议，收购交割先停一停，把提异议那一户维护回来再办。' };
+        var hr = hg.reason || '新股东正提着异议，收购交割先停一停，把提异议那一户维护回来再办。';
+        if (hg.blockedBy.indexOf('board') >= 0 && hr.indexOf('另外，') >= 0) hr = hr.split('另外，')[0];
+        blocks.push({ by: 'holderObjection', reason: hr });
       }
     }
   } catch (e) {
-    return { ok: false, reason: '新股东那边还没核对清楚，这笔交割先放一放，核对完再办。' };
+    blocks.push({ by: 'holderObjection', reason: '新股东那边还没核对清楚，这笔交割先放一放，核对完再办。' });
   }
-  return null;
+  var fg = _acqFounderGate(amountYuan, opts);
+  if (fg) blocks.push({ by: 'founder', reason: fg.reason });
+  if (!blocks.length) return null;
+  var out = { ok: false, blockedBy: blocks.map(function (b) { return b.by; }),
+    majorKind: 'acquire', amountYuan: Math.round(amountYuan || 0),
+    reason: blocks.map(function (b) { return b.reason; }).join('另外，') };
+  if (fg && fg.needFounderConfirm) {
+    out.needFounderConfirm = true;
+    out.founderMustDecide = true;
+  }
+  return out;
 }
 function _acqConsumeMajor(amountYuan) {
   try {
@@ -2044,7 +2087,7 @@ function acqChooseIntegMode(dealId, mode, opts) {
   /* 重大事项（v2.51）：立了董事会，收购须先表决通过才能交割；
    * 拦在法务推进与一切动钱并店之前，零副作用。议案金额按成交价。 */
   var _acqAmtYuan = Math.round((deal.priceC || 0) / 100);
-  var _acqGate = _acqMajorGate(_acqAmtYuan);
+  var _acqGate = _acqMajorGate(_acqAmtYuan, opts);
   if (_acqGate) return _acqGate;
   acqPollLegalDD(deal);
   if (!acqIsBrandDeal(deal)) {
@@ -3840,9 +3883,17 @@ function acqTabDeals(body, el, B, d) {
     if (typeof toastMsg === 'function') toastMsg(r.ok ? r.note : r.reason);
     acqMarketHome(el, B, d);
   }); });
-  body.querySelectorAll('[data-acq-keep]').forEach(function (b) { b.addEventListener('click', function () { var r = GAME.mut.acquire.chooseIntegMode(b.dataset.acqKeep, 'keep'); if (typeof toastMsg === 'function') toastMsg(r.ok ? (r.brand && r.merged ? '并进原有的同名牌子一起管了。' : '留牌经营定下来了，原招牌照常开；去多品牌那边给这个牌子定个负责人。') : r.reason); acqMarketHome(el, B, d); }); });
-  body.querySelectorAll('[data-acq-rebrand]').forEach(function (b) { b.addEventListener('click', function () { var r = GAME.mut.acquire.chooseIntegMode(b.dataset.acqRebrand, 'rebrand'); if (!r.ok && typeof toastMsg === 'function') toastMsg(r.reason); acqMarketHome(el, B, d); }); });
-  body.querySelectorAll('[data-acq-close]').forEach(function (b) { b.addEventListener('click', function () { var r = GAME.mut.acquire.chooseIntegMode(b.dataset.acqClose, 'close'); if (!r.ok && typeof toastMsg === 'function') toastMsg(r.reason); acqMarketHome(el, B, d); }); });
+  /* v2.65：退居二线时收购先拦下请老板确认，亲手点确认才交割 */
+  var acqChoose = function (dealId, mode) {
+    var r = GAME.mut.acquire.chooseIntegMode(dealId, mode);
+    if (r && !r.ok && r.needFounderConfirm &&
+        acqConfirm((r.reason || '这件大事得等老板亲自拍板。') + '\n\n你确认亲手拍板办这笔收购交割吗？'))
+      r = GAME.mut.acquire.chooseIntegMode(dealId, mode, { founderConfirmed: true });
+    return r;
+  };
+  body.querySelectorAll('[data-acq-keep]').forEach(function (b) { b.addEventListener('click', function () { var r = acqChoose(b.dataset.acqKeep, 'keep'); if (typeof toastMsg === 'function') toastMsg(r.ok ? (r.brand && r.merged ? '并进原有的同名牌子一起管了。' : '留牌经营定下来了，原招牌照常开；去多品牌那边给这个牌子定个负责人。') : r.reason); acqMarketHome(el, B, d); }); });
+  body.querySelectorAll('[data-acq-rebrand]').forEach(function (b) { b.addEventListener('click', function () { var r = acqChoose(b.dataset.acqRebrand, 'rebrand'); if (!r.ok && typeof toastMsg === 'function') toastMsg(r.reason); acqMarketHome(el, B, d); }); });
+  body.querySelectorAll('[data-acq-close]').forEach(function (b) { b.addEventListener('click', function () { var r = acqChoose(b.dataset.acqClose, 'close'); if (!r.ok && typeof toastMsg === 'function') toastMsg(r.reason); acqMarketHome(el, B, d); }); });
   body.querySelectorAll('[data-acq-walk]').forEach(function (b) { b.addEventListener('click', function () { GAME.mut.acquire.walkAway(b.dataset.acqWalk); acqMarketHome(el, B, d); }); });
 }
 function acqTabInbound(body, el, B, d) {

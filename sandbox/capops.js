@@ -809,7 +809,7 @@ function _coFindBond(s, bondId) {
   return null;
 }
 /* 转股：新份额真实写回持股结构，债主入账为新股东，原股东等比摊薄。 */
-function capopsConvertBond(bondId) {
+function capopsConvertBond(bondId, opts) {
   var peek = _coPeek();
   var bond = _coFindBond(peek, bondId);
   if (!bond) return { ok: false, reason: '没有这笔可转债。' };
@@ -823,6 +823,8 @@ function capopsConvertBond(bondId) {
   }
   var shares = Math.floor(bond.principalYuan * 100 / bond.convPriceC);
   if (shares <= 0) return { ok: false, reason: '本金按转股价折不出一份，先不转。' };
+  var _convGate = _coFounderGate('equity', bond.principalYuan, opts);
+  if (_convGate) return _convGate;
   var s = _coEnsure();
   _coSyncEquity(s); /* 先补记此前待写回的，本笔摊薄才算得准 */
   var eqBefore = _coEquity();
@@ -969,7 +971,7 @@ function _coBondDay(s, bond, day) {
 }
 
 /* ================= 2) 股份回购 ================= */
-function capopsBuyback(sharesWanted) {
+function capopsBuyback(sharesWanted, opts) {
   var shares = Math.round(+sharesWanted || 0);
   if (shares <= 0) return { ok: false, reason: '先定要买回多少份。' };
   var relGate = _coRelGate();
@@ -996,6 +998,8 @@ function capopsBuyback(sharesWanted) {
     return { ok: false, reason: '按每份 ' + _coPrice(val.perShareC) + ' 买回 ' + shares.toLocaleString('en-US') +
       ' 份要 ' + _coMoney(cost) + '，账上现金不够，整笔先不办，一分没动。' };
   }
+  var _bbGate = _coFounderGate('equity', cost, opts);
+  if (_bbGate) return _bbGate;
   if (!_coSpend(cost, '股份回购')) return { ok: false, reason: '回购的钱没划出去，先不办。' };
   var s = _coEnsure();
   if (!s) return { ok: false, reason: '眼下还办不了回购。' };
@@ -1024,7 +1028,7 @@ function capopsBuyback(sharesWanted) {
     text: '买回了 ' + shares.toLocaleString('en-US') + ' 份，花了 ' + _coMoney(cost) + '，记为库存股。' + eqTxt };
 }
 /* 注销库存股：不动现金；总份额真减少并写回持股结构，占比重算恒 100%。 */
-function capopsCancelTreasury(sharesWanted) {
+function capopsCancelTreasury(sharesWanted, opts) {
   var peek = _coPeek();
   if (!peek || peek.treasuryShares <= 0) return { ok: false, reason: '眼下没有库存股可注销。先回购，才有得注销。' };
   var shares = Math.round(+sharesWanted || 0);
@@ -1033,6 +1037,9 @@ function capopsCancelTreasury(sharesWanted) {
     return { ok: false, reason: '库存股只有 ' + peek.treasuryShares.toLocaleString('en-US') + ' 份，注销不了 ' +
       shares.toLocaleString('en-US') + ' 份。' };
   }
+  var _cancelGate = _coFounderGate('equity',
+    peek.treasuryShares > 0 ? Math.round(peek.treasuryCostYuan * shares / peek.treasuryShares) : 0, opts);
+  if (_cancelGate) return _cancelGate;
   var s = _coEnsure();
   _coSyncEquity(s);
   var avgCost = s.treasuryShares > 0 ? Math.round(s.treasuryCostYuan * shares / s.treasuryShares) : 0;
@@ -1060,7 +1067,7 @@ function capopsCancelTreasury(sharesWanted) {
     text: '注销了 ' + shares.toLocaleString('en-US') + ' 份库存股。' + denomText };
 }
 /* 库存股划给员工持股计划二期：不动现金，库存股转为二期持有并写回持股结构。 */
-function capopsAllocateTreasuryToEsop2(sharesWanted) {
+function capopsAllocateTreasuryToEsop2(sharesWanted, opts) {
   var peek = _coPeek();
   if (!peek || !peek.esop2) return { ok: false, reason: '员工持股计划二期还没设立，库存股先没处划。先设立二期。' };
   if (peek.treasuryShares <= 0) return { ok: false, reason: '眼下没有库存股可划。先回购，才有得划。' };
@@ -1070,6 +1077,9 @@ function capopsAllocateTreasuryToEsop2(sharesWanted) {
     return { ok: false, reason: '库存股只有 ' + peek.treasuryShares.toLocaleString('en-US') + ' 份，划不了 ' +
       shares.toLocaleString('en-US') + ' 份。' };
   }
+  var _allocGate = _coFounderGate('equity',
+    peek.treasuryShares > 0 ? Math.round(peek.treasuryCostYuan * shares / peek.treasuryShares) : 0, opts);
+  if (_allocGate) return _allocGate;
   var s = _coEnsure();
   _coSyncEquity(s);
   var avgCost = s.treasuryShares > 0 ? Math.round(s.treasuryCostYuan * shares / s.treasuryShares) : 0;
@@ -1117,6 +1127,8 @@ function capopsSetupEsop2(opts) {
   if (cash == null || cash < CAPOPS_PARAMS.esop2SetupFeeYuan) {
     return { ok: false, reason: '设立费要 ' + _coMoney(CAPOPS_PARAMS.esop2SetupFeeYuan) + '，账上现金不够，二期先不设立，一分没动。' };
   }
+  var _esop2Gate = _coFounderGate('equity', Math.round(pool * val.perShareC / 100), opts);
+  if (_esop2Gate) return _esop2Gate;
   if (!_coSpend(CAPOPS_PARAMS.esop2SetupFeeYuan, '员工持股计划二期设立费')) {
     return { ok: false, reason: '设立费没付出去，二期先不设立。' };
   }
@@ -1137,7 +1149,7 @@ function capopsSetupEsop2(opts) {
     text: '二期设立了：池子 ' + pool.toLocaleString('en-US') + ' 份，认购价每份 ' + _coPrice(priceC) +
       '，锁定期一年后分三批解锁。' };
 }
-function capopsSubscribeEsop2(name, sharesWanted) {
+function capopsSubscribeEsop2(name, sharesWanted, opts) {
   var peek = _coPeek();
   if (!peek || !peek.esop2) return { ok: false, reason: '员工持股计划二期还没设立，先设立再认购。' };
   var names = _coEmployees();
@@ -1159,6 +1171,8 @@ function capopsSubscribeEsop2(name, sharesWanted) {
       shares.toLocaleString('en-US') + ' 份。可以先把库存股划进来把池子做大。' };
   }
   var amount = Math.round(shares * e.priceC / 100);
+  var _subGate = _coFounderGate('equity', amount, opts);
+  if (_subGate) return _subGate;
   if (!_coEarn(amount, '员工持股计划二期认购款 · ' + name)) {
     return { ok: false, reason: '认购款没进账，这笔认购先不办。' };
   }
@@ -1643,11 +1657,16 @@ function _coPayNewHolderDiv(s, wantedYuan, day, quietOwed) {
 }
 /* 亲手支付新股东分红：不填金额就付清全部应付；现金不够能付
  * 多少付多少，剩下的记欠账明说。 */
-function capopsPayNewHolderDividend(amountYuan) {
+function capopsPayNewHolderDividend(amountYuan, opts) {
   var peek = _coPeek();
   if (!peek || !peek.newHolderDiv || !(peek.newHolderDiv.payableYuan > 0)) {
     return { ok: false, reason: '新股东分红账户眼下没有应付余额，没有要付的。' };
   }
+  var _payGate = _coFounderGate('dividend',
+    (_coNum(amountYuan) != null && amountYuan > 0)
+      ? Math.min(Math.round(amountYuan), peek.newHolderDiv.payableYuan)
+      : peek.newHolderDiv.payableYuan, opts);
+  if (_payGate) return _payGate;
   var s = _coEnsure();
   var wanted = (_coNum(amountYuan) != null && amountYuan > 0)
     ? Math.min(Math.round(amountYuan), s.newHolderDiv.payableYuan)
@@ -2005,6 +2024,71 @@ function capopsHolderSupport() {
     esop2Level: esop ? esop.level : null,
     note: v.note };
 }
+/* v2.65 大事拦截接线：转股/回购/注销/划转/二期设立与认购都
+ * 是股权变动，新股东分红支付是分红，不论金额都是大事；退居
+ * 二线时不由接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次执行整笔拦下、
+ * 零副作用并返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再执行才放行。没退居二线照旧。
+ * 日界自动补付新股东分红同样停下等老板确认，不代行。 */
+function _coFounderGate(kind, amountYuan, opts) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，这件大事先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+/* 界面按钮统一入口：先办，撞上大事门就请老板确认，亲手点
+ * 确认才带 founderConfirmed 再办；点取消什么都不办。 */
+function capopsMajorAct(name, arg1, arg2, opts) {
+  var fns = { convertBond: capopsConvertBond, buyback: capopsBuyback,
+    cancelTreasury: capopsCancelTreasury,
+    allocateTreasuryToEsop2: capopsAllocateTreasuryToEsop2,
+    setupEsop2: capopsSetupEsop2, subscribeEsop2: capopsSubscribeEsop2,
+    payNewHolderDividend: capopsPayNewHolderDividend };
+  var fn = fns[name];
+  if (!fn) return { ok: false, reason: '这件事眼下办不了。' };
+  var call = function (confirmed) {
+    if (name === 'setupEsop2') {
+      var o = {}; var src = arg1 || {};
+      Object.keys(src).forEach(function (k) { o[k] = src[k]; });
+      if (confirmed) o.founderConfirmed = true;
+      return fn(o);
+    }
+    if (name === 'subscribeEsop2') return fn(arg1, arg2, confirmed ? { founderConfirmed: true } : null);
+    if (name === 'payNewHolderDividend') return fn(arg1, confirmed ? { founderConfirmed: true } : null);
+    return fn(arg1, confirmed ? { founderConfirmed: true } : null);
+  };
+  var r = call(!!(opts && opts.founderConfirmed));
+  if (r && !r.ok && r.needFounderConfirm) {
+    var yes = false;
+    try {
+      if (typeof window !== 'undefined' && window && typeof window.confirm === 'function')
+        yes = !!window.confirm(r.reason + '\n\n你确认亲手拍板办这件事吗？');
+    } catch (e) {}
+    if (yes) r = call(true);
+    else if (typeof toastMsg === 'function') toastMsg(r.reason);
+  } else if (r && !r.ok && r.reason && typeof toastMsg === 'function') {
+    toastMsg(r.reason);
+  }
+  return r;
+}
 /* 异议拦截（既有三件事）：任一户挂着异议就先停，明说哪
  * 一户、零副作用。 */
 function _coRelGate() {
@@ -2230,7 +2314,10 @@ function capopsV255Tick(day) {
     s.bonds.forEach(function (b) { if (_coBondDay(s, b, d)) changed = true; });
     if (_coEsop2Day(s, d)) changed = true;
     if (_coHolderRelDay(s, d)) changed = true;
+    /* v2.65：退居二线时分红是大事，日界不自动补付，留着等
+     * 老板亲手确认支付；没退居二线照旧自动补付。 */
     if (s.newHolderDiv.payableYuan > 0 &&
+        !_coFounderGate('dividend', s.newHolderDiv.payableYuan, null) &&
         _coPayNewHolderDiv(s, s.newHolderDiv.payableYuan, d, true).changed) changed = true;
     s.lastTickDay = d;
   }
@@ -2453,7 +2540,7 @@ function capopsHTML() {
   }
 
   h += '<h4>新股东分红账户</h4>';
-  h += '<p>转股进来的新股东、员工持股计划二期应得的分红单独记在这个账户，不混进其他股东应付。分红时按 20% 代扣个人所得税，税款随分红现金一并划出、记进代缴账，应付只记税后到手额；到手这笔现金先留公司，支付时真扣现金。应付余额会在日界自动支付，现金不够记欠账明说、等现金宽裕重试，也可以亲手提前支付。员工持股信托与期权的分红不在这个账户里，不重复计算。</p>';
+  h += '<p>转股进来的新股东、员工持股计划二期应得的分红单独记在这个账户，不混进其他股东应付。分红时按 20% 代扣个人所得税，税款随分红现金一并划出、记进代缴账，应付只记税后到手额；到手这笔现金先留公司，支付时真扣现金。应付余额平常会在日界自动支付，现金不够记欠账明说、等现金宽裕重试，也可以亲手提前支付；你退居二线时分红是大事，不自动付，得等你亲手确认。员工持股信托与期权的分红不在这个账户里，不重复计算。</p>';
   var nhd = ov.newHolderDiv || { payableYuan: 0, paidYuan: 0, grossAccruedYuan: 0, taxWithheldYuan: 0, taxPayableYuan: 0, entries: [] };
   var _taxFiledPaidHtml = 0;
   try {
@@ -2556,13 +2643,17 @@ try {
     if (GAME.sel && !GAME.sel.capopsHolderMajorGate) GAME.sel.capopsHolderMajorGate = capopsHolderMajorGate;
     if (GAME.sel && !GAME.sel.capopsEquitySnapshot) GAME.sel.capopsEquitySnapshot = capopsEquitySnapshot;
     if (GAME.mut && !GAME.mut.capops) {
-      GAME.mut.capops = { issueBond: capopsIssueBond, convertBond: capopsConvertBond,
+      GAME.mut.capops = { issueBond: capopsIssueBond,
+        convertBond: function (id, opts) { return capopsMajorAct('convertBond', id, null, opts); },
         repayBond: capopsRepayBond, redeemBond: capopsRedeemBond,
-        buyback: capopsBuyback, cancelTreasury: capopsCancelTreasury,
-        allocateTreasuryToEsop2: capopsAllocateTreasuryToEsop2,
-        setupEsop2: capopsSetupEsop2, subscribeEsop2: capopsSubscribeEsop2,
-        esop2Leave: capopsEsop2Leave, payNewHolderDividend: capopsPayNewHolderDividend,
-        holderRelationAction: capopsNewHolderRelationAction,
+        buyback: function (n, opts) { return capopsMajorAct('buyback', n, null, opts); },
+        cancelTreasury: function (n, opts) { return capopsMajorAct('cancelTreasury', n, null, opts); },
+        allocateTreasuryToEsop2: function (n, opts) { return capopsMajorAct('allocateTreasuryToEsop2', n, null, opts); },
+        setupEsop2: function (o) { return capopsMajorAct('setupEsop2', o, null, o); },
+        subscribeEsop2: function (name, n, opts) { return capopsMajorAct('subscribeEsop2', name, n, opts); },
+        esop2Leave: capopsEsop2Leave,
+        payNewHolderDividend: function (amt, opts) { return capopsMajorAct('payNewHolderDividend', amt, null, opts); },
+        holderRelationAction: capopsNewHolderRelationAction, majorAct: capopsMajorAct,
         tick: capopsV255Tick };
     }
   }
