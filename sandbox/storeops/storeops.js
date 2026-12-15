@@ -1407,6 +1407,14 @@ function storeOpsTrafficFactor(storeOrId, day) {
   /* v3.16 排班定档：精简出餐慢、充足招呼跟得上，周末差别更
    * 明显，只乘这一次并封顶封底；没定过档（标准档）恒 1。 */
   f *= _soRosterTrafficFactor(store, d);
+  /* v3.22 工伤休养人手紧：真有人在家休养时招呼慢一截，只乘
+   * 这一次并封顶；排班算松紧选择、这里算真缺人，不双扣。 */
+  try {
+    if (typeof insureOpsTrafficFactor === 'function') {
+      var _insF = insureOpsTrafficFactor(store, d);
+      if (typeof _insF === 'number' && isFinite(_insF) && _insF > 0) f *= _insF;
+    }
+  } catch (e) {}
   /* v2.90 3D装修布局：应用过的摆法按动线/座位/舒适度进来到客里，
    * 只乘这一次并封顶（decor3d.js 未拼入或没应用过恒 1，默认摆法
    * 校准约 1.00 不扰动开局）。 */

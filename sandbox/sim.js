@@ -1414,6 +1414,9 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof legalCenterTick === 'function') legalCenterTick(day); } catch (e) {}
   /* v3.20 审计专项/举报/内控与客服工单回访同挂日界（幂等、未动手不建键）。 */
   try { if (typeof auditOpsTick === 'function') auditOpsTick(day); } catch (e) {}
+  try { if (typeof rentOpsTick === 'function') rentOpsTick(day); } catch (e) {}
+  try { if (typeof insureOpsTick === 'function') insureOpsTick(day); } catch (e) {}
+  try { if (typeof groupbuyOpsTick === 'function') groupbuyOpsTick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案

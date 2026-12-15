@@ -162,6 +162,9 @@ function wbHome(el, B, d) {
   if (typeof itOpsMount === 'function') itOpsMount(el, d);
   if (typeof csOpsMount === 'function') csOpsMount(el, d);
   if (typeof auditOpsMount === 'function') auditOpsMount(el, d);
+  if (typeof rentOpsMount === 'function') rentOpsMount(el, d);
+  if (typeof insureOpsMount === 'function') insureOpsMount(el, d);
+  if (typeof groupbuyOpsMount === 'function') groupbuyOpsMount(el, d);
   wb280MemberCard(el, d);
   wb280RiskCard(el, d);
   wbQaInspCard(el, d);

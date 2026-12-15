@@ -976,10 +976,14 @@ function abBrandMediaRelation() {
 
 /* —— 来客增减：乘进 abTrafficFactor 的唯一品牌口 —— */
 function abBrandTrafficFactor(store, day) {
-  if (!abBrandHasState()) return 1;
-  var b = abBrandPeek();
   if (typeof day !== 'number') day = abDay();
-  var bonus = 0;
+  /* v3.22 社群团购核销客同乘这一处来客入口，与推广/联名共用
+   * 总封顶；品牌那摊没动过、只开了团时也照常算，没开团恒 0。 */
+  var gbBonus = 0;
+  try { if (typeof groupbuyTrafficBonus === 'function') gbBonus = Math.max(0, +groupbuyTrafficBonus(day) || 0); } catch (e) {}
+  if (!abBrandHasState()) return Math.min(AB_BRAND_PARAMS.factorCap, 1 + gbBonus);
+  var b = abBrandPeek();
+  var bonus = gbBonus;
   if (!b.pausedAll) {
     _abBrandActive(b.promos, day).forEach(function (x) { bonus += x.traffic || 0; });
     _abBrandActive(b.collabs, day).forEach(function (x) { bonus += x.traffic || 0; });

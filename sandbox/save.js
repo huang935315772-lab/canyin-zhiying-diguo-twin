@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.21';
+var TWIN_GAME_VERSION = 'v3.22';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1688,6 +1688,10 @@ function twinSaveRestorePayload(payload, opts) {
   /* v3.20 审计与客服台账以存档为准强制覆盖，旧档无键清残留防串档，坏数据读时清洗。 */
   try { if (typeof auditOpsRestore === 'function') auditOpsRestore(g && g.cross ? _saveClone(g.cross.auditops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'auditops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof csOpsRestore === 'function') csOpsRestore(g && g.cross ? _saveClone(g.cross.csops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'csops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.22 提成租约/雇主责任险/社群团购台账以存档为准强制覆盖，旧档无键清残留防串档。 */
+  try { if (typeof rentOpsRestore === 'function') rentOpsRestore(g && g.cross ? _saveClone(g.cross.rentops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'rentops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof insureOpsRestore === 'function') insureOpsRestore(g && g.cross ? _saveClone(g.cross.insureops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'insureops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof groupbuyOpsRestore === 'function') groupbuyOpsRestore(g && g.cross ? _saveClone(g.cross.groupbuyops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'groupbuyops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* ④b 补跑基线跨度封顶：各域 _day/_tickDay 与今天差超 370 天
    * 对齐今天，不让下一次日推进逐日重放远古跨度挂死。 */
