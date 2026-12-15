@@ -648,6 +648,7 @@ function secHQ(B, tab) {
   if (typeof storeOrderMount === 'function') storeOrderMount(B);
   if (typeof fin3Mount === 'function') fin3Mount(B);
   if (typeof kitchenMount === 'function') kitchenMount(B);
+  if (typeof orderInvMount === 'function') orderInvMount(B);
   mountTable('#deptTbl', {
     listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [

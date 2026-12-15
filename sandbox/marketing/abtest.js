@@ -2403,6 +2403,7 @@ function abBrandBindCenter(el, rerender) {
 function abCenterHTML() {
   return ((typeof mktLedgerCardHTML === 'function') ? mktLedgerCardHTML() : '') +
     ((typeof mktFunnelCardHTML === 'function') ? mktFunnelCardHTML() : '') +
+    ((typeof couponCardHTML === 'function') ? couponCardHTML() : '') +
     abExperimentHTML() +
     ((typeof abMktPlanHTML === 'function') ? abMktPlanHTML() : '') +
     abBrandCenterHTML() +
@@ -2411,6 +2412,7 @@ function abCenterHTML() {
 function abBindCenter(el, rerender) {
   if (typeof mktLedgerBind === 'function') mktLedgerBind(el, rerender);
   if (typeof mktFunnelBind === 'function') mktFunnelBind(el, rerender);
+  if (typeof couponBind === 'function') couponBind(el, rerender);
   abBindExperiment(el, rerender);
   if (typeof abMktBindPlan === 'function') abMktBindPlan(el, rerender);
   abBrandBindCenter(el, rerender);

@@ -429,26 +429,58 @@ function kitchen331Pressed(day) {
 }
 /* 因果单一出口：帮厨只从这里多带一截来客，至多多 1.5%，
  * 且与打包台合起来至多多 2%。没加派、日子不对、店没营业
- * 恒为 1。 */
+ * 恒为 1。
+ * v3.34 逐单备料账：加急补货多带的那截也只从这里进来做差
+ * 额合并——补货单独至多多 0.8 个百分点，与打包台、帮厨三
+ * 截合起来仍至多多 2%。补货那份只在 orderInvRestockBonus
+ * 在场时才读；没补货（增量为 0）时本函数返回值与旧版逐位
+ * 一致，补货文件没拼入也照常。 */
 function kitchen331TrafficFactor(storeOrId, day) {
   var st = _k331Peek();
-  if (!st) return 1;
   var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _k331StoreById(storeOrId);
   if (!store || _k331BadId(store.id) || !_k331Open(store)) return 1;
   var d = (day == null) ? _k331Day() : Math.round(_k331Num(day, 0, 100000, _k331Day()));
-  var round = _k331RoundFor(st, store.id, d);
-  if (!round) return 1;
-  var bonus = Math.min(KITCHEN331_PARAMS.bonusCap, round.bonus);
-  /* 与打包台合算：打包台已经多带的那截先算，帮厨只补到两
-   * 截合起来多 2% 为止，同一批等出餐的客人不重复算。 */
+  var round = st ? _k331RoundFor(st, store.id, d) : null;
+  var helperBonus = round ? Math.min(KITCHEN331_PARAMS.bonusCap, round.bonus) : 0;
+  var restockBonus = 0;
+  try {
+    if (typeof orderInvRestockBonus === 'function') {
+      var rb = +orderInvRestockBonus(store, d);
+      if (isFinite(rb) && rb > 0) restockBonus = Math.min(0.008, rb);
+    }
+  } catch (e) { restockBonus = 0; }
+  if (!round && restockBonus <= 0) return 1;
+  var bonus = helperBonus + restockBonus;
+  /* 三截合算封顶：帮厨+补货先守合起来多 2%（没补货时帮厨
+   * 至多多 1.5%，这道封顶不 binding、数字不变）。 */
+  if (restockBonus > 0) bonus = Math.min(bonus, KITCHEN331_PARAMS.sharedCap);
+  /* 与打包台合算：打包台已经多带的那截先算，这里只补到合
+   * 起来多 2% 为止，同一批客人（等出餐的、怕扑空的）不重
+   * 复算。 */
+  var packF = 1;
   try {
     if (typeof storeOrderTrafficFactor === 'function') {
-      var packF = +storeOrderTrafficFactor(store, d);
+      packF = +storeOrderTrafficFactor(store, d);
       if (isFinite(packF) && packF > 1) {
         bonus = Math.min(bonus, Math.max(0, (1 + KITCHEN331_PARAMS.sharedCap) / packF - 1));
-      }
+      } else packF = 1;
     }
-  } catch (e) {}
+  } catch (e) { packF = 1; }
+  /* 补货在场时再守与宏观形势合起来至多多一成：打包台那截
+   * 只预留了帮厨的余量，补货这截在这里自己让出来，向下取
+   * 四位小数免得四舍五入顶过一成。没补货不走这道，数字与
+   * 旧版逐位一致。 */
+  if (restockBonus > 0) {
+    try {
+      if (typeof macroDemandFactor === 'function') {
+        var macF = +macroDemandFactor();
+        if (isFinite(macF) && macF > 1) {
+          var cap = 1.10 / (macF * packF) - 1;
+          bonus = Math.floor((Math.min(bonus, Math.max(0, cap)) + 1e-9) * 10000) / 10000;
+        }
+      }
+    } catch (e) {}
+  }
   return Math.round((1 + bonus) * 10000) / 10000;
 }
 /* 大额聚合门：与其它部门同一道门。被拦返回结果，没拦返回 null。 */

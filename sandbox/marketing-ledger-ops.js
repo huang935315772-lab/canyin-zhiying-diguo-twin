@@ -65,8 +65,8 @@ var _mklChannels = {
   ad: '广告投放', social: '社交私域', offline: '线下门店', delivery: '外卖平台',
 };
 /* 同一批客人认谁：联名最先，其次团购、会员，其它活动在后，
- * 临期特价最后。数字越小越先认。 */
-var _mklClaimRank = { '联名': 1, '团购': 2, '会员': 3, '临期特价': 5 };
+ * 优惠券排在活动之后，临期特价最后。数字越小越先认。 */
+var _mklClaimRank = { '联名': 1, '团购': 2, '会员': 3, '优惠券': 4.5, '临期特价': 5 };
 var _mklStatuses = ['立项', '审批', '排期', '执行', '结算', '复盘', '已驳回', '已取消'];
 var _mklMsg = '';
 function _mklNum(v, lo, hi, dft) {
@@ -862,6 +862,20 @@ function _mklExistingClaims(storeId, day) {
   } catch (e) {}
   return claims;
 }
+/* 优惠券那一笔认领（v3.34）：券本身至多多招 1.2 个百分点，
+ * 排在活动之后认同一批客人。优惠券不在场时恒为零，活动账
+ * 行为逐位不变。 */
+function _mklCouponClaim(storeId, day) {
+  try {
+    if (typeof couponTrafficClaim === 'function') {
+      var cpn = +couponTrafficClaim(storeId, day);
+      if (isFinite(cpn) && cpn > 0) {
+        return { source: '优惠券', bonus: _mklRound(Math.min(0.012, cpn), 4) };
+      }
+    }
+  } catch (e) {}
+  return null;
+}
 /* 眼下这家店认下的活动（只读）：执行中、日子对上、店在名单里
  * 的活动按归属先后认一场，其余不重复算来客。 */
 function mktLedgerWinnerOf(storeOrId, day) {
@@ -882,18 +896,22 @@ function mktLedgerWinnerOf(storeOrId, day) {
   return winner;
 }
 /* 来客增量只经这一处进既有来客账，与促销/联名/团购共用总封顶。
- * 团购、临期特价已经在招的客不重复算：认下的活动与它们比归属
- * 先后，只补差额，认下的招客更少时把多算的那截扣回来（返回值
- * 可为负）。没办活动恒为零。 */
+ * 团购、临期特价已经在招的客不重复算：认下的活动（或排在活
+ * 动之后的优惠券）与它们比归属先后，只补差额，认下的招客更
+ * 少时把多算的那截扣回来（返回值可为负）。活动在办时同一批
+ * 客人认活动，券不另加一截；没办活动、没发券恒为零。 */
 function mktLedgerTrafficBonus(storeOrId, day) {
   var d = (day == null) ? _mklDay() : Math.round(_mklNum(day, 0, 100000, _mklDay()));
   var winner = mktLedgerWinnerOf(storeOrId, d);
-  if (!winner) return 0;
   var storeId = (storeOrId && typeof storeOrId === 'object') ? storeOrId.id : storeOrId;
+  var coupon = _mklCouponClaim(storeId, d);
+  if (!winner && !coupon) return 0;
   var existing = _mklExistingClaims(storeId, d);
   var existingSum = existing.reduce(function (s, x) { return s + x.bonus; }, 0);
-  var resolved = mktLedgerResolveClaims(
-    [{ source: winner.claim, bonus: winner.traffic }].concat(existing));
+  var claims = existing.slice();
+  if (winner) claims.unshift({ source: winner.claim, bonus: winner.traffic });
+  if (coupon) claims.push(coupon);
+  var resolved = mktLedgerResolveClaims(claims);
   return _mklRound(Math.max(-0.35, Math.min(0.12, resolved.total - existingSum)), 4);
 }
 

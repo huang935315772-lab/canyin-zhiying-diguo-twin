@@ -41,6 +41,14 @@
  *   - 读档后调 sectorInvRestore(存档里的 cross.sectorinv331，
  *     旧档传 undefined)。无需日界调用：T+1 可卖数按日子现算，
  *     卖出款交收走资本市场既有日界（capSettleLots）。
+ *   - 盘口挂单（orderbook-ops.js，v3.34）成交走本文件真扣
+ *     真落：sectorInvBuy/Sell/Quote 认 opts.execPriceC（成交价，
+ *     钳参考价 ±10%、对齐分；持仓估值仍只认参考价，成交价
+ *     只决定这一笔花多少/落多少）、opts.prepaidC（买入已冻结
+ *     预付，只再扣差额、多退回可用）、opts.frozenQty（卖出已
+ *     冻结股数，可卖校验含冻结、成交后不重复扣）；冻结/解冻
+ *     走 sectorInvFreeze/Unfreeze（钱）与 sectorInvFreezeShares/
+ *     UnfreezeShares（股）。不带这些 opts 时与从前逐位一致。
  *   - 资产负债只读汇总：sectorInvSummary('corp') 的 posValueC
  *     （持仓市值，分）加进集团资产一侧的交易性金融资产、
  *     floatPnlC 只作附注；sectorInvSummary('founder') 同理加进
@@ -202,7 +210,7 @@ function _sinvCleanHolding(raw, today) {
    * 等于白捡钱，清洗时把股数收回，只留已实现盈亏的记录。 */
   if (qty > 0 && costC <= 0) qty = 0;
   if (qty <= 0 && !realizedC) return null;
-  return {
+  var out = {
     qty: qty,
     costC: qty > 0 ? costC : 0,
     availQty: Math.min(qty, Math.round(_sinvNum(raw.availQty, 0, _sinvParams.qtyCap, 0))),
@@ -210,6 +218,11 @@ function _sinvCleanHolding(raw, today) {
     lastBuyDay: Math.min(today, Math.round(_sinvNum(raw.lastBuyDay, 0, 100000, 0))),
     realizedC: realizedC,
   };
+  /* 挂单冻结的股数（v3.34）：钳在持仓以内；没冻结就不落
+   * 这一格，老持仓的形状与从前一模一样。 */
+  var frozenQty = Math.min(qty, Math.round(_sinvNum(raw.frozenQty, 0, _sinvParams.qtyCap, 0)));
+  if (frozenQty > 0) out.frozenQty = frozenQty;
+  return out;
 }
 function _sinvClean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
@@ -317,11 +330,44 @@ function _sinvLedger(cap, acct, kind, deltaC, note, bucket) {
   } catch (e) {}
   try { if (typeof capEmit === 'function') capEmit('trade'); } catch (e) {}
 }
-/* 今天能卖多少股：昨天以前买的都可卖，今天买的那截明天才行。 */
-function _sinvAvailQty(h, today) {
+/* 今天账面可卖多少股（不扣挂单冻结）：昨天以前买的都可卖，
+ * 今天买的那截明天才行。 */
+function _sinvRawAvailQty(h, today) {
   if (!h || !(h.qty > 0)) return 0;
   if (h.buyDayLast < today) return h.qty;
   return Math.min(h.qty, Math.max(0, h.availQty || 0));
+}
+/* 眼下真能再卖多少股：账面可卖扣掉已经挂单冻结的那截，
+ * 同一批股不能既挂着卖单又在别处卖掉。没冻结时与从前一致。 */
+function _sinvAvailQty(h, today) {
+  return Math.max(0, _sinvRawAvailQty(h, today) - Math.max(0, Math.round(+((h && h.frozenQty) || 0))));
+}
+/* 成交价（v3.34 盘口）：限价撮合出的价，钳在参考价 ±10%
+ * 以内、对齐到分。估值仍只认参考价，这里只定这一笔的钱。
+ * 没给成交价返回参考价；给了坏价返回 null 让上层拒绝。 */
+function _sinvExecPriceC(refPriceC, opts) {
+  var want = _sinvOpts(opts).execPriceC;
+  if (want == null) return refPriceC;
+  var p = Math.round(+want);
+  if (!isFinite(+want) || !(p > 0)) return null;
+  var lo = Math.ceil(refPriceC * 0.9), hi = Math.floor(refPriceC * 1.1);
+  return Math.max(lo, Math.min(hi, p));
+}
+/* 买入已冻结预付（分）：没给为 0，坏数返回 -1 让上层拒绝。 */
+function _sinvPrepaidC(opts) {
+  var want = _sinvOpts(opts).prepaidC;
+  if (want == null) return 0;
+  var p = Math.round(+want);
+  if (!isFinite(+want) || p < 0) return -1;
+  return p;
+}
+/* 卖出已冻结股数：没给为 0，坏数返回 -1 让上层拒绝。 */
+function _sinvFrozenQtyOpt(opts) {
+  var want = _sinvOpts(opts).frozenQty;
+  if (want == null) return 0;
+  var q = Math.round(+want);
+  if (!isFinite(+want) || q < 0) return -1;
+  return q;
 }
 function _sinvHolding(st, acct, sym) {
   if (!st || !st.holdings[acct]) return null;
@@ -334,28 +380,45 @@ function sectorInvQuote(sym, side, qty, opts) {
   if (!acct) return { ok: false, reason: 'acct', msg: '账户得是集团证券账户或创始人个人证券账户，一分没动。' };
   var comp = sectorInvPriceOf(sym);
   if (!comp) return { ok: false, reason: 'none', msg: '没找着这家同业公司，先看同业榜再定，一分没动。' };
+  var execPriceC = _sinvExecPriceC(comp.priceC, opts);
+  if (execPriceC == null) return { ok: false, reason: 'price', msg: '成交价不对，先看盘口再定，一分没动。' };
+  var prepaidC = _sinvPrepaidC(opts);
+  if (prepaidC < 0) return { ok: false, reason: 'prepaid', msg: '冻结的钱数对不上，先看证券账户再定，一分没动。' };
+  var frozenQtyOpt = _sinvFrozenQtyOpt(opts);
+  if (frozenQtyOpt < 0) return { ok: false, reason: 'frozen', msg: '冻结的股数对不上，先看持仓再定，一分没动。' };
   var today = _sinvDay();
   var st = _sinvPeek();
   var h = _sinvHolding(st, acct, comp.sym);
-  var availQty = _sinvAvailQty(h, today);
+  var holdingFrozenQty = h ? Math.max(0, Math.round(+(h.frozenQty || 0))) : 0;
+  /* 卖出报价的可卖数含这一笔已冻结的股：冻结股本来就是
+   * 为这笔卖单留的，不能因为冻着就说卖不了。 */
+  var availQty = _sinvAvailQty(h, today)
+    + (side === 'sell' ? Math.min(frozenQtyOpt, holdingFrozenQty) : 0);
   var q = Math.round(+qty || 0);
   if (side === 'sell' && q <= 0) q = availQty;
   if (side === 'buy' && q <= 0) q = _sinvParams.buyQtyDefault;
-  var amountC = comp.priceC * Math.max(0, q);
+  var amountC = execPriceC * Math.max(0, q);
   var feeC = q > 0 ? _sinvFees(side === 'sell' ? 'sell' : 'buy', amountC) : 0;
   var sec = _sinvSec(acct);
+  var needC = side === 'sell' ? 0 : amountC + feeC;
   return {
     ok: true, acct: acct, acctName: _sinvAcctName(acct),
     sym: comp.sym, name: comp.name, sectorName: comp.sectorName,
     side: side === 'sell' ? 'sell' : 'buy', qty: q,
-    priceC: comp.priceC, amountC: amountC, feeC: feeC,
-    needC: side === 'sell' ? 0 : amountC + feeC,
+    priceC: execPriceC, refPriceC: comp.priceC, execPriceC: execPriceC,
+    amountC: amountC, feeC: feeC,
+    needC: needC,
+    prepaidC: side === 'sell' ? 0 : prepaidC,
+    dueC: side === 'sell' ? 0 : Math.max(0, needC - prepaidC),
+    refundC: side === 'sell' ? 0 : Math.max(0, prepaidC - needC),
     proceedsC: side === 'sell' ? amountC - feeC : 0,
     holdingQty: h ? h.qty : 0, availQty: availQty,
+    frozenQty: holdingFrozenQty,
     costC: h ? h.costC : 0,
     capRoomC: Math.max(0, _sinvParams.singleCapC - (h ? h.costC : 0)),
     cooldown: !!(h && side !== 'sell' && h.lastBuyDay === today),
     usableC: sec ? sec.availC + sec.unsettledC : null,
+    frozenC: sec ? sec.frozenC : null,
     dateTxt: _sinvDate(today),
   };
 }
@@ -380,19 +443,32 @@ function sectorInvBuy(sym, qty, opts) {
   if (!found) {
     return { ok: false, reason: 'account', msg: _sinvAcctName(q0.acct) + '还没开，先去股票市场把账户开好再买同业股，一分没动。' };
   }
-  if (found.availC + found.unsettledC < q0.needC) {
+  /* 挂单预付的钱得真冻在账户里，冻着的数不够就当场拒绝，
+   * 不拿可用钱冒充冻结钱重复花。 */
+  if (q0.prepaidC > 0 && found.frozenC < q0.prepaidC) {
+    return { ok: false, reason: 'frozen', msg: _sinvAcctName(q0.acct) + '冻着的钱只有 ' + _sinvMoneyC(Math.max(0, found.frozenC)) + '，对不上这一笔挂单预付的 ' + _sinvMoneyC(q0.prepaidC) + '，先看证券账户再定，一分没动。' };
+  }
+  if (found.availC + found.unsettledC + q0.prepaidC < q0.needC) {
     return { ok: false, reason: 'cash', msg: _sinvAcctName(q0.acct) + '能用的钱只有 ' + _sinvMoneyC(found.availC + found.unsettledC) + '，买 ' + q0.qty.toLocaleString('zh-CN') + ' 股' + q0.name + '连费用要 ' + _sinvMoneyC(q0.needC) + '；先往证券账户转钱，或少买些，一分没动。' };
   }
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
     return { ok: false, reason: 'state', msg: '眼下下不了单，一分没动。' };
   }
-  /* 校验全过才动钱：先扣可用，不够再扣待交收（与面板同一口径） */
+  /* 校验全过才动钱：挂单预付先从冻结里结，多冻的退回可用，
+   * 还差的再扣可用、不够扣待交收（与面板同一口径）。没预付
+   * 时与从前逐位一致。 */
   var sec = found.sec;
+  if (q0.prepaidC > 0) {
+    sec.frozenC = found.frozenC - q0.prepaidC;
+    if (q0.refundC > 0) sec.availC = found.availC + q0.refundC;
+  }
+  var dueC = q0.dueC;
   /* 可用是负数时不从可用里扣（更不许把负数扣没），
    * 这笔钱全从待交收里出，负余额原样留着。 */
-  var fromAvail = Math.max(0, Math.min(found.availC, q0.needC));
-  var fromUnsettled = q0.needC - fromAvail;
-  sec.availC = found.availC - fromAvail;
+  var availNowC = Math.round(+sec.availC);
+  var fromAvail = Math.max(0, Math.min(availNowC, dueC));
+  var fromUnsettled = dueC - fromAvail;
+  sec.availC = availNowC - fromAvail;
   if (fromUnsettled > 0) {
     sec.unsettledC = found.unsettledC - fromUnsettled;
     if (Array.isArray(sec.lots)) {
@@ -410,10 +486,10 @@ function sectorInvBuy(sym, qty, opts) {
   var st = _sinvEnsure();
   var h = _sinvHolding(st, q0.acct, q0.sym)
     || (st.holdings[q0.acct][q0.sym] = { qty: 0, costC: 0, availQty: 0, buyDayLast: 0, lastBuyDay: 0, realizedC: 0 });
-  var availBefore = _sinvAvailQty(h, today);
+  var availBefore = _sinvRawAvailQty(h, today);
   h.qty += q0.qty;
   h.costC += q0.needC; /* 成本含买入费用，与股票面板同一口径 */
-  h.availQty = availBefore; /* 今天买的这截明天才可卖 */
+  h.availQty = availBefore; /* 今天买的这截明天才可卖；冻结股仍在账面可卖里单列 */
   h.buyDayLast = today;
   h.lastBuyDay = today;
   var text = _sinvAcctName(q0.acct) + '买入' + q0.name + '（' + q0.sectorName + '）'
@@ -425,8 +501,10 @@ function sectorInvBuy(sym, qty, opts) {
     '买入同业股 ' + q0.name + ' ' + q0.qty + ' 股', null);
   _sinvLog(st, today, text);
   return { ok: true, acct: q0.acct, sym: q0.sym, name: q0.name, qty: q0.qty,
-    priceC: q0.priceC, amountC: q0.amountC, feeC: q0.feeC, needC: q0.needC,
-    holding: { qty: h.qty, costC: h.costC, availQty: h.availQty },
+    priceC: q0.priceC, refPriceC: q0.refPriceC, amountC: q0.amountC, feeC: q0.feeC, needC: q0.needC,
+    prepaidC: q0.prepaidC, dueC: q0.dueC, refundC: q0.refundC,
+    holding: { qty: h.qty, costC: h.costC, availQty: _sinvAvailQty(h, today),
+      frozenQty: Math.max(0, Math.round(+(h.frozenQty || 0))) },
     msg: '✔ ' + text };
 }
 
@@ -437,6 +515,9 @@ function sectorInvSell(sym, qty, opts) {
   var today = _sinvDay();
   if (!(q0.holdingQty > 0)) {
     return { ok: false, reason: 'none', msg: _sinvAcctName(q0.acct) + '没持有' + q0.name + '，卖不了，一分没动。' };
+  }
+  if (_sinvFrozenQtyOpt(opts) > q0.frozenQty) {
+    return { ok: false, reason: 'frozen', msg: _sinvAcctName(q0.acct) + '持有' + q0.name + '冻着的只有 ' + q0.frozenQty.toLocaleString('zh-CN') + ' 股，对不上这一笔卖单，先看持仓再定，一分没动。' };
   }
   if (!(q0.availQty > 0)) {
     return { ok: false, reason: 't1', msg: q0.name + '是今天刚买的，今天买的明天才能卖（' + _sinvDate(today + 1) + '起），一分没动。' };
@@ -458,11 +539,18 @@ function sectorInvSell(sym, qty, opts) {
   var h = _sinvHolding(st, q0.acct, q0.sym);
   var costOutC = q0.qty >= h.qty ? h.costC : Math.round(h.costC * q0.qty / h.qty);
   var realizedC = q0.proceedsC - costOutC;
-  var availBefore = _sinvAvailQty(h, today);
+  var availBefore = _sinvRawAvailQty(h, today);
+  /* 这一笔里冻着的那截成交后解冻销账，不再从可卖数里
+   * 重复扣一遍；没冻的照旧从账面可卖里扣。 */
+  var frozenUsed = Math.min(_sinvFrozenQtyOpt(opts), q0.qty,
+    Math.max(0, Math.round(+(h.frozenQty || 0))));
   h.qty -= q0.qty;
   h.costC -= costOutC;
   h.availQty = Math.max(0, availBefore - q0.qty);
-  if (h.qty <= 0) { h.qty = 0; h.costC = 0; h.availQty = 0; }
+  var frozenLeft = Math.max(0, Math.round(+(h.frozenQty || 0))) - frozenUsed;
+  if (frozenLeft > 0) h.frozenQty = Math.min(frozenLeft, Math.max(0, h.qty));
+  else delete h.frozenQty;
+  if (h.qty <= 0) { h.qty = 0; h.costC = 0; h.availQty = 0; delete h.frozenQty; }
   h.realizedC += realizedC;
   /* 卖出款先进待交收，可再买、交收后才可转出（与面板同一规矩） */
   var settleDay = today + 1;
@@ -481,10 +569,122 @@ function sectorInvSell(sym, qty, opts) {
     '卖出同业股 ' + q0.name + ' ' + q0.qty + ' 股，款项待交收', 'unsettled');
   _sinvLog(st, today, text);
   return { ok: true, acct: q0.acct, sym: q0.sym, name: q0.name, qty: q0.qty,
-    priceC: q0.priceC, amountC: q0.amountC, feeC: q0.feeC,
+    priceC: q0.priceC, refPriceC: q0.refPriceC, amountC: q0.amountC, feeC: q0.feeC,
     proceedsC: q0.proceedsC, realizedC: realizedC, settleDay: settleDay,
-    holding: { qty: h.qty, costC: h.costC, availQty: h.availQty },
+    holding: { qty: h.qty, costC: h.costC, availQty: _sinvAvailQty(h, today),
+      frozenQty: Math.max(0, Math.round(+(h.frozenQty || 0))) },
     msg: '✔ ' + text };
+}
+
+/* ---------- 挂单冻结（v3.34 盘口）：钱与股先冻住，撤单退回 ----------
+ * 校验不过一分不动、不落键。冻结的钱进证券账户冻结一栏，
+ * 还在账户里、只是眼下花不了；解冻退回可用。冻结的股记在
+ * 持仓上，可卖数随之减少，同一批股不能两头卖。 */
+function _sinvFreezeAcct(acct) {
+  return (acct === 'corp' || acct === 'founder') ? acct : null;
+}
+function sectorInvFreeze(acct, amountC) {
+  var a = _sinvFreezeAcct(acct);
+  if (!a) return { ok: false, reason: 'acct', msg: '账户得是集团证券账户或创始人个人证券账户，一分没动。' };
+  var amt = Math.round(+amountC);
+  if (!isFinite(+amountC) || !(amt > 0)) {
+    return { ok: false, reason: 'amount', msg: '冻结的钱数不对，先看挂单再定，一分没动。' };
+  }
+  var found = _sinvSec(a);
+  if (!found) {
+    return { ok: false, reason: 'account', msg: _sinvAcctName(a) + '还没开，先去股票市场把账户开好再挂单，一分没动。' };
+  }
+  if (found.availC + found.unsettledC < amt) {
+    return { ok: false, reason: 'cash', msg: _sinvAcctName(a) + '能用的钱只有 ' + _sinvMoneyC(found.availC + found.unsettledC) + '，冻不住 ' + _sinvMoneyC(amt) + '；先往证券账户转钱，或把挂单改小些，一分没动。' };
+  }
+  var sec = found.sec;
+  var fromAvail = Math.max(0, Math.min(found.availC, amt));
+  var fromUnsettled = amt - fromAvail;
+  sec.availC = found.availC - fromAvail;
+  if (fromUnsettled > 0) {
+    sec.unsettledC = found.unsettledC - fromUnsettled;
+    if (Array.isArray(sec.lots)) {
+      var rest = fromUnsettled;
+      sec.lots.slice().sort(function (x, y) { return (x.day || 0) - (y.day || 0); })
+        .forEach(function (lot) {
+          if (rest <= 0 || !lot) return;
+          var cut = Math.min(Math.max(0, +lot.amtC || 0), rest);
+          lot.amtC = Math.max(0, (+lot.amtC || 0) - cut);
+          rest -= cut;
+        });
+      sec.lots = sec.lots.filter(function (l) { return l && +l.amtC > 0; });
+    }
+  }
+  sec.frozenC = found.frozenC + amt;
+  _sinvLedger(found.cap, a, '冻结', 0, '同业股挂单冻结 ' + _sinvMoneyC(amt), 'avail->frozen');
+  return { ok: true, acct: a, amountC: amt, frozenC: sec.frozenC,
+    availC: sec.availC, unsettledC: sec.unsettledC,
+    msg: _sinvAcctName(a) + '冻住 ' + _sinvMoneyC(amt) + ' 等挂单成交，撤单就退回可用。' };
+}
+function sectorInvUnfreeze(acct, amountC) {
+  var a = _sinvFreezeAcct(acct);
+  if (!a) return { ok: false, reason: 'acct', msg: '账户得是集团证券账户或创始人个人证券账户，一分没动。' };
+  var amt = Math.round(+amountC);
+  if (!isFinite(+amountC) || !(amt > 0)) {
+    return { ok: false, reason: 'amount', msg: '解冻的钱数不对，先看挂单再定，一分没动。' };
+  }
+  var found = _sinvSec(a);
+  if (!found) {
+    return { ok: false, reason: 'account', msg: _sinvAcctName(a) + '还没开，冻着的钱没处退，一分没动。' };
+  }
+  if (found.frozenC < amt) {
+    return { ok: false, reason: 'frozen', msg: _sinvAcctName(a) + '冻着的钱只有 ' + _sinvMoneyC(Math.max(0, found.frozenC)) + '，退不出 ' + _sinvMoneyC(amt) + '，先看证券账户再定，一分没动。' };
+  }
+  found.sec.frozenC = found.frozenC - amt;
+  found.sec.availC = found.availC + amt;
+  _sinvLedger(found.cap, a, '解冻', 0, '同业股挂单解冻 ' + _sinvMoneyC(amt), 'frozen->avail');
+  return { ok: true, acct: a, amountC: amt, frozenC: found.sec.frozenC,
+    availC: found.sec.availC, unsettledC: found.sec.unsettledC,
+    msg: _sinvAcctName(a) + '解冻 ' + _sinvMoneyC(amt) + ' 回到可用。' };
+}
+function sectorInvFreezeShares(acct, sym, qty) {
+  var a = _sinvFreezeAcct(acct);
+  if (!a) return { ok: false, reason: 'acct', msg: '账户得是集团证券账户或创始人个人证券账户，一股没动。' };
+  var comp = sectorInvPriceOf(sym);
+  if (!comp) return { ok: false, reason: 'none', msg: '没找着这家同业公司，先看同业榜再定，一股没动。' };
+  var q = Math.round(+qty);
+  if (!isFinite(+qty) || !(q > 0)) {
+    return { ok: false, reason: 'qty', msg: '冻结的股数不对，先看挂单再定，一股没动。' };
+  }
+  var st = _sinvPeek();
+  var h = _sinvHolding(st, a, comp.sym);
+  var availQty = _sinvAvailQty(h, _sinvDay());
+  if (!h || !(h.qty > 0) || q > availQty) {
+    return { ok: false, reason: availQty > 0 ? 'qty' : 't1',
+      msg: _sinvAcctName(a) + '持有' + comp.name + '眼下可卖 ' + availQty.toLocaleString('zh-CN')
+        + ' 股，冻不住 ' + q.toLocaleString('zh-CN') + ' 股'
+        + (h && h.qty > 0 && availQty <= 0 ? '（今天买的明天才能卖）' : '') + '，一股没动。' };
+  }
+  h.frozenQty = Math.max(0, Math.round(+(h.frozenQty || 0))) + q;
+  return { ok: true, acct: a, sym: comp.sym, name: comp.name, qty: q,
+    frozenQty: h.frozenQty, availQty: _sinvAvailQty(h, _sinvDay()),
+    msg: _sinvAcctName(a) + '冻住' + comp.name + ' ' + q.toLocaleString('zh-CN') + ' 股等卖单成交，撤单就放回可卖。' };
+}
+function sectorInvUnfreezeShares(acct, sym, qty) {
+  var a = _sinvFreezeAcct(acct);
+  if (!a) return { ok: false, reason: 'acct', msg: '账户得是集团证券账户或创始人个人证券账户，一股没动。' };
+  var comp = sectorInvPriceOf(sym);
+  if (!comp) return { ok: false, reason: 'none', msg: '没找着这家同业公司，先看同业榜再定，一股没动。' };
+  var q = Math.round(+qty);
+  if (!isFinite(+qty) || !(q > 0)) {
+    return { ok: false, reason: 'qty', msg: '解冻的股数不对，先看挂单再定，一股没动。' };
+  }
+  var st = _sinvPeek();
+  var h = _sinvHolding(st, a, comp.sym);
+  var frozenQty = h ? Math.max(0, Math.round(+(h.frozenQty || 0))) : 0;
+  if (q > frozenQty) {
+    return { ok: false, reason: 'frozen', msg: _sinvAcctName(a) + '持有' + comp.name + '冻着的只有 ' + frozenQty.toLocaleString('zh-CN') + ' 股，放不回 ' + q.toLocaleString('zh-CN') + ' 股，先看持仓再定，一股没动。' };
+  }
+  var left = frozenQty - q;
+  if (left > 0) h.frozenQty = left; else delete h.frozenQty;
+  return { ok: true, acct: a, sym: comp.sym, name: comp.name, qty: q,
+    frozenQty: left, availQty: _sinvAvailQty(h, _sinvDay()),
+    msg: _sinvAcctName(a) + '放回' + comp.name + ' ' + q.toLocaleString('zh-CN') + ' 股到可卖。' };
 }
 
 /* ---------- 一屏读数（只读，不落键）：持仓估值与浮盈 ---------- */
@@ -501,6 +701,7 @@ function sectorInvView(acctOrOpts, day) {
       sym: c.sym, name: c.name, kind: c.kind, sectorName: c.sectorName,
       priceC: c.priceC, changePct: c.changePct, capYi: c.capYi,
       qty: qty, availQty: _sinvAvailQty(h, _sinvDay()),
+      frozenQty: h ? Math.max(0, Math.round(+(h.frozenQty || 0))) : 0,
       costC: h ? h.costC : 0, valueC: valueC,
       floatPnlC: qty > 0 ? valueC - (h ? h.costC : 0) : 0,
       realizedC: h ? h.realizedC : 0,
@@ -514,6 +715,7 @@ function sectorInvView(acctOrOpts, day) {
     acct: acct, acctName: _sinvAcctName(acct),
     accountOpen: !!sec,
     secAvailC: sec ? sec.availC : null,
+    secFrozenC: sec ? sec.frozenC : null,
     secUnsettledC: sec ? sec.unsettledC : null,
     secUsableC: sec ? sec.availC + sec.unsettledC : null,
     rows: rows, holdings: held, holdingsCount: held.length,
