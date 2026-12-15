@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.04';
+var TWIN_GAME_VERSION = 'v3.05';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -232,7 +232,7 @@ function _saveStripUnknownKeys(obj) {
 }
 /* v2.93 C1 摆法模板清洗（恢复与构建共用）：只认数组，最多扫
  * 100 条、留 12 套（与装修页模板上限同数），坏条目（非对象/
- * items 不是数组/家具件数超过店堂格数）丢弃；家具摆法本身合
+ * items 不是数组/家具件数超过旗舰店店堂格数 308）丢弃；家具摆法本身合
  * 不合规矩由装修页打开时再洗，这里只保形状与量。
  * v2.98 模板一并记墙面地面风格：只认装修页那八种（墙面四种、
  * 地面四种，与 storeops/decor3d.js 风格目录同名），认不出的
@@ -248,7 +248,7 @@ function _saveCleanDecorTemplates(v) {
   var out = [];
   for (var i = 0; i < v.length && i < 100 && out.length < _SAVE_DECOR_TPL_CAP; i++) {
     var t = v[i];
-    if (!_saveIsObj(t) || !Array.isArray(t.items) || t.items.length > 140) continue;
+    if (!_saveIsObj(t) || !Array.isArray(t.items) || t.items.length > 308) continue;
     var clean = {};
     if (typeof t.name === 'string' && t.name.trim()) clean.name = t.name.trim().slice(0, 24);
     clean.items = t.items;

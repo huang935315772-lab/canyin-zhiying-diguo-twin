@@ -2103,6 +2103,12 @@ function kitchenPlaceOrder(supId, qty, opts) {
   var day = kitchenDay();
   var outage = kitchenActiveOutage(sup.id);
   if (outage) return { ok: false, reason: sup.name + '正断供，' + kitchenFmtDate(outage.endDay) + '前发不了货——先走备选供应商应急' };
+  /* 证照过期不下单（v3.05 B）：供应链中心那本证照账在场时
+   * 先查，证没续下来货到了也收不了，不白订一车。 */
+  if (typeof scmOpsCertBlock === 'function') {
+    var _certBlock = scmOpsCertBlock(sup.id);
+    if (_certBlock) return _certBlock;
+  }
   var suspendedUntil = kitchenSupplierSuspendedUntil(sup.id);
   if (suspendedUntil >= day) return { ok: false, reason: sup.name + '审核查出严重问题，已暂停供货到' + kitchenFmtDate(suspendedUntil) + '——先找备选供应商应急，等他整改验收过了再订' };
   if ((sup.rel || 0) < KITCHEN_PARAMS.supply.relRefuseLine) return { ok: false, reason: '跟' + sup.name + '关系太僵，对方不接单了，先把账期缩短或把欠款结清再说' };
@@ -3037,10 +3043,19 @@ function kitchenSupplyAdvance(st, day) {
       if (fw) fw.fulfilledQty = (fw.fulfilledQty || 0) + d.qty - defectQty;
     }
     kitchenLedger(st, { kind: '采购到货', supplierId: d.supId, amount: d.amount, day: day, note: d.supName + ' ' + d.inv + ' ×' + d.qty + ' 已入库' + (defectQty ? '（检出不合格 ' + defectQty + '）' : '') });
-    if (defectQty > 0 && sup) kitchenReportQualityIssue(sup.id, defectQty, { reason: '到货检验不合格', unitPrice: d.unitPrice, day: day });
+    if (defectQty > 0 && sup) kitchenReportQualityIssue(sup.id, defectQty, { reason: '到货检验不合格', unitPrice: d.unitPrice, day: day, batchId: d.id });
   });
   if (st.supply.deliveries.length > 200) {
-    st.supply.deliveries = st.supply.deliveries.filter(function (d) { return d && d.state === '在途'; });
+    /* 清理只清过了验收日子的到货单（v3.05 B）：还在验收
+     * 窗口里的到货单删了就没法验、应付还挂着；在途的不动。 */
+    var excess = st.supply.deliveries.length - 200;
+    st.supply.deliveries = st.supply.deliveries.filter(function (d) {
+      if (excess > 0 && d && d.state === '已到货' && d.arriveDay < day - 14) {
+        excess -= 1;
+        return false;
+      }
+      return true;
+    });
   }
   /* 应付到期：付得出就付（守时关系 +1），付不出逾期罚息、关系受损 */
   st.supply.payables.forEach(function (p) {

@@ -65,7 +65,7 @@ var DECOR3D_COLS = 14;                 // 店堂地面横向格数
 var DECOR3D_ROWS = 10;                 // 店堂地面纵向格数（z=0 后厨一侧，z=9 店门一侧）
 var DECOR3D_PARAMS = {
   /* 预算限额 = 150000 + 面积×600，取整到千。160㎡ → ¥246,000。 */
-  budgetBase: 150000, budgetPerSqm: 600, budgetRound: 1000, areaDefault: 160,
+  budgetBase: 150000, budgetPerSqm: 600, budgetRound: 1000, areaDefault: 160, areaCap: 360,
   /* 动线通畅度：占地率、从店门出发走得到多少地面、窄口多少，三样合算。
    * 空店 100；默认摆法 87；摆满堵死显著低。 */
   flowOccStart: 0.45, flowOccPow: 1.2, flowOccK: 72,
@@ -526,6 +526,8 @@ function _d3BudgetLimit(store) {
   var P = DECOR3D_PARAMS;
   var area = _d3Num(store && store.area, 0);
   if (!(area > 0)) area = P.areaDefault;
+  /* 扩面顶格 360㎡（v3.05 B）：坏档把面积写成天价也不放大预算。 */
+  if (area > P.areaCap) area = P.areaCap;
   var raw = P.budgetBase + area * P.budgetPerSqm;
   return Math.round(raw / P.budgetRound) * P.budgetRound;
 }
@@ -540,7 +542,8 @@ function _d3TierOfArea(area) {
   var a = _d3Num(area, 0);
   if (!(a >= DECOR3D_TIERS[0].areaMin)) return _d3TierById.standard;
   for (var i = 0; i < DECOR3D_TIERS.length; i++) {
-    if (a <= DECOR3D_TIERS[i].areaMax) return DECOR3D_TIERS[i];
+    /* 面积带小数也按档界认（v3.05 B）：119.5㎡ 还是小店，不串档。 */
+    if (a < DECOR3D_TIERS[i].areaMax + 1) return DECOR3D_TIERS[i];
   }
   return DECOR3D_TIERS[DECOR3D_TIERS.length - 1];
 }
@@ -596,7 +599,7 @@ function decor3dPlanOf(store) {
   var plan = {
     isPlan: true,
     tier: tier.id, tierName: tier.name, desc: tier.desc,
-    area: area > 0 ? Math.round(area) : DECOR3D_PARAMS.areaDefault,
+    area: area > 0 ? Math.min(Math.round(area), DECOR3D_PARAMS.areaCap) : DECOR3D_PARAMS.areaDefault,
     areaKnown: area >= DECOR3D_TIERS[0].areaMin,
     cols: cols, rows: rows, legacyFit: legacyFit,
     kitchenRows: tier.kitchenRows, frontRows: tier.frontRows,
@@ -808,6 +811,49 @@ function decor3dValidate(items, storeOrPlan) {
   return { ok: true, reason: '' };
 }
 
+/* 两套摆法是不是同一套（只认家具与位置朝向，不认编号）：
+ * 老格局保留只认原样那套，挪一件就是新摆法。 */
+function _d3SameLayout(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  var key = function (it) {
+    return it && typeof it === 'object'
+      ? [it.id, it.x, it.z, it.rot || 0].join('|') : '?';
+  };
+  var ka = a.map(key).sort(), kb = b.map(key).sort();
+  for (var i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return false;
+  return true;
+}
+/* 这家店真实面积的平面（不带老格局扩面）。 */
+function _d3RealPlan(store) {
+  return decor3dPlanOf({ area: store && store.area });
+}
+/* 一套摆法该按哪个平面测算：老格局店里摆得进真实店面的新
+ * 摆法按真实平面算（应用后就回到真实大小，测算快照与来客
+ * 同一口径）；只有原样保留的老摆法才按扩面平面算。 */
+function _d3EffectivePlan(store, items) {
+  var plan = decor3dPlanOf(store);
+  if (!plan.legacyFit) return plan;
+  var real = _d3RealPlan(store);
+  return decor3dValidate(items, real).ok ? real : plan;
+}
+/* 新摆法能不能应用到这家店（v3.05 B）：老格局扩面只留给
+ * 已应用的原样摆法，借旧平面把大店摆法/模板套进小店整笔
+ * 拒绝；原样再应用与摆得进真实店面的新摆法照常。 */
+function _d3ValidateNewLayout(store, items) {
+  var v = decor3dValidate(items, store);
+  if (!v.ok) return v;
+  var plan = decor3dPlanOf(store);
+  if (!plan.legacyFit) return v;
+  var cur = (store.decor3d && Array.isArray(store.decor3d.items))
+    ? store.decor3d.items : null;
+  if (cur && _d3SameLayout(items, cur)) return v;
+  var real = _d3RealPlan(store);
+  if (decor3dValidate(items, real).ok) return v;
+  return { ok: false, reason: '这套摆法是给更大的店面摆的，这家' +
+    real.tierName + '（' + real.area + '㎡）摆不下。店里留着的' +
+    '老格局只能原样保留，重新摆一套合这家店真实大小的再应用。' };
+}
+
 /* ================= 摆法测算（纯函数） =================
  * 动线通畅度：占地率 + 从店门出发能走到的地面占比（走不到的角落扣分）
  * + 窄口占比（四邻三面被堵的格子，通道宽度的近似）+ 店门/后厨被堵扣分。
@@ -820,11 +866,12 @@ function decor3dValidate(items, storeOrPlan) {
  * 应用的招牌，null 是开局样子）；招牌造价并进整店造价，档次
  * 同样只加进环境舒适度的软装分一处，与墙面地面同一个出口、
  * 封顶不变，不另开一条来客通道防双计。 */
-function decor3dMetrics(items, store, style, sign) {
+function decor3dMetrics(items, store, style, sign, planOverride) {
   var P = DECOR3D_PARAMS;
   /* 店面大小按这家店的面积分档（v3.04）：占地、动线、座位
    * 疏密都在本店地面上算；不给店按标准店算，与从前一致。 */
-  var plan = decor3dPlanOf(store);
+  var plan = (planOverride && planOverride.isPlan)
+    ? planOverride : decor3dPlanOf(store);
   var styleNorm = decor3dStyleOf(style, store);
   var styleCost = decor3dStyleCost(styleNorm, store);
   var signNorm = decor3dSignOf(sign, store);
@@ -1011,9 +1058,10 @@ function _d3ApplyInner(store, items, style, sign) {
   }
   var styleNorm = decor3dStyleOf(style, store);
   var signNorm = decor3dSignOf(sign, store);
-  var v = decor3dValidate(savedItems, store);
+  var v = _d3ValidateNewLayout(store, savedItems);
   if (!v.ok) return { ok: false, reason: v.reason };
-  var metrics = decor3dMetrics(savedItems, store, styleNorm, signNorm);
+  var metrics = decor3dMetrics(savedItems, store, styleNorm, signNorm,
+    _d3EffectivePlan(store, savedItems));
   if (metrics.cost > metrics.budgetLimit) {
     return { ok: false, reason: '这套装修造价 ' + _d3Money(metrics.cost) + '（家具 ' +
       _d3Money(metrics.furnitureCost) + ' + 墙面地面 ' + _d3Money(metrics.styleCost) +
@@ -1151,7 +1199,8 @@ function decor3dEnsure(store) {
    * 门头招牌同理清洗：认不出回开局的品牌发光字且不另存。 */
   var styleNorm = decor3dStyleOf(d.style);
   var signNorm = decor3dSignOf(d.sign);
-  var metrics = decor3dMetrics(clean, store, styleNorm, signNorm);
+  var metrics = decor3dMetrics(clean, store, styleNorm, signNorm,
+    _d3EffectivePlan(store, clean));
   var appliedCost = _d3Num(d.appliedCost, NaN);
   /* 只留摆法/风格/招牌/已付造价/测算/应用日子，坏档塞的杂字段不进存档。 */
   Object.keys(d).forEach(function (k) {
@@ -1864,7 +1913,10 @@ function openDecor3D(store) {
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.style.display = 'none'; }, 4200);
   }
-  function metrics() { return decor3dMetrics(S.items, S.store, S.style, S.sign); }
+  function metrics() {
+    return decor3dMetrics(S.items, S.store, S.style, S.sign,
+      _d3EffectivePlan(S.store, S.items));
+  }
   /* 撤销一并记下当时的墙面地面与门头招牌，退回去样子和预算一起退。 */
   function pushUndo() {
     S.undoStack.push(JSON.stringify({ items: S.items, style: S.style, sign: S.sign }));
@@ -2055,7 +2107,7 @@ function openDecor3D(store) {
       b.onclick = function () {
         var t = (_d3Templates() || [])[+b.getAttribute('data-tpl')];
         if (!t || !Array.isArray(t.items)) return;
-        var v = decor3dValidate(t.items, S.store);
+        var v = _d3ValidateNewLayout(S.store, t.items);
         if (!v.ok) {
           toast('这套模板是给更大的店面摆的，这家' + S.plan.tierName +
             '摆不下：' + v.reason);
@@ -2089,7 +2141,8 @@ function openDecor3D(store) {
   /* ---- 底部数据条 ---- */
   function refreshStats() {
     var m = metrics();
-    var charged = Math.max(0, m.cost - S.appliedCost);
+    var charged = Math.max(0, m.cost -
+      Math.min(Math.max(0, S.appliedCost || 0), m.budgetLimit));
     var pct = m.budgetLimit > 0 ? Math.min(100, Math.round(m.cost / m.budgetLimit * 100)) : 0;
     var flowWord = m.flow >= 90 ? '极佳' : m.flow >= 80 ? '顺畅' : m.flow >= 65 ? '略挤' : '拥堵';
     var turnTxt = (m.turnover >= 0 ? '+' : '') + Math.round(m.turnover * 100) + '%';

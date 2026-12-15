@@ -156,6 +156,21 @@ function _coState() {
 }
 function _coDay() { var st = _coState(); return (st && st.time && typeof st.time.day === 'number') ? st.time.day : 0; }
 function _coNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+/* 公司挂牌上市后，股份增减走上市公司那套规矩（回购注销、定向
+ * 增发、可转债转股都有价格底线、限售、停牌与窗口期拦截）：上市前
+ * 这套资本运作的旧入口再改股权，会绕过那些拦截、还会把公众股与
+ * 定增认购股东的占比冲掉。上市后只许现金了结旧账（旧可转债还本/
+ * 提前赎回、二期离职回购、新股东分红支付），不再新发/转股/回购。 */
+function _coListed() {
+  var st = _coState();
+  var L = st && st.capital && st.capital.listed;
+  return !!(L && L.listed && L.code && L.sharesTotal > 0);
+}
+function _coListedGuard(what) {
+  if (!_coListed()) return null;
+  return { ok: false, reason: '公司已经挂牌上市，' + what
+    + '要走上市公司那套规矩（回购注销、定向增发、可转债都在上市公司界面办，价格、限售、停牌与窗口期都有拦截）；上市前这套旧入口不再改股权，旧账的还本、赎回与分红支付照常办。' };
+}
 function _coMoney(yuan) {
   if (yuan == null) return '暂无';
   var n = Math.round(yuan);
@@ -608,11 +623,44 @@ function _coApplyDeltas(sharesIn, totalIn, d) {
 }
 function _coProjectedEquity() {
   var eq = _coEqRaw();
-  var base = _coSharesFromEq(eq);
-  if (!base) return null;
+  if (!eq) return null;
   var s = _coPeek();
   var d = s ? _coPendingDeltas(s) : _coPendingDeltas(null);
-  var applied = _coHasPending(d) ? _coApplyDeltas(base.shares, base.total, d)
+  /* 上市后读数以上市公司股权账为准（含公众股与定增认购股东）：
+   * 旧整数份额账没有这两户，拿它归一化会把创始人占比冲高；
+   * 旧账待写回量也不再叠加投影，免得同一屏两个占比打架。 */
+  if (_coListed()) {
+    var st0 = _coState();
+    var total0 = Math.round(st0.capital.listed.sharesTotal);
+    var pcts0 = {}, shares0 = {};
+    CO_HOLDERS.forEach(function (h) {
+      var pv = _coNum(eq[h.pct]);
+      pcts0[h.key] = pv == null ? 0 : Math.max(0, Math.min(100, pv));
+      shares0[h.key] = Math.round(total0 * pcts0[h.key] / 100);
+    });
+    var holders0 = CO_HOLDERS.map(function (h) {
+      return { key: h.key, label: h.label, shares: shares0[h.key], pct: pcts0[h.key] };
+    });
+    [['public', 'publicPct', '公众股东'], ['placement', 'placementPct', '定向增发认购股东']]
+      .forEach(function (x) {
+        var pv = _coNum(eq[x[1]]);
+        pcts0[x[0]] = pv == null ? 0 : Math.max(0, Math.min(100, pv));
+        shares0[x[0]] = Math.round(total0 * pcts0[x[0]] / 100);
+        if (pcts0[x[0]] > 0) holders0.push({ key: x[0], label: x[2],
+          shares: shares0[x[0]], pct: pcts0[x[0]] });
+      });
+    return { eq: eq, totalShares: total0, shares: shares0,
+      holders: holders0, pcts: pcts0, pending: d,
+      outstandingShares: total0 - (shares0.treasury || 0),
+      founderPct: pcts0.founder, familyPct: pcts0.family,
+      controlWarning: pcts0.founder < CAPOPS_PARAMS.founderControlPct,
+      controlNear: pcts0.founder >= CAPOPS_PARAMS.founderControlPct &&
+        pcts0.founder < CAPOPS_PARAMS.founderWarnPct };
+  }
+  var base = _coSharesFromEq(eq);
+  if (!base) return null;
+  var applied = _coHasPending(d)
+    ? _coApplyDeltas(base.shares, base.total, d)
     : { shares: base.shares, total: base.total, steps: [] };
   var holders = _coHoldersList(applied.shares, applied.total);
   var pcts = _coPctOf(applied.shares, applied.total);
@@ -653,6 +701,10 @@ function _coPctTxt(pct) {
 function _coSyncEquity(s) {
   if (!s) return null;
   var d = _coPendingDeltas(s);
+  /* 上市后持股结构以上市公司股权账为准（含公众股与定增认购
+   * 股东）：旧账待写回量不再写回，免得把这两户占比冲掉、创始人
+   * 占比虚增。待写回量留账上明示，不落股权。 */
+  if (_coListed()) return { synced: false, pending: d, listed: true };
   if (!_coHasPending(d)) return { synced: false, pending: d };
   var eq = _coEqRaw();
   var base = _coSharesFromEq(eq);
@@ -760,6 +812,8 @@ function _coBondsOutstanding(s) {
 
 /* ================= 1) 可转债发行 ================= */
 function capopsIssueBond(amountYuan) {
+  var _listedGuard = _coListedGuard('发行可转债');
+  if (_listedGuard) return _listedGuard;
   var amount = Math.round(+amountYuan || 0);
   if (amount < CAPOPS_PARAMS.cbMinYuan || amount > CAPOPS_PARAMS.cbMaxYuan) {
     return { ok: false, reason: '一笔可转债要在 ' + _coMoney(CAPOPS_PARAMS.cbMinYuan) + ' 到 ' +
@@ -820,6 +874,8 @@ function _coFindBond(s, bondId) {
 }
 /* 转股：新份额真实写回持股结构，债主入账为新股东，原股东等比摊薄。 */
 function capopsConvertBond(bondId, opts) {
+  var _listedGuard = _coListedGuard('可转债转股');
+  if (_listedGuard) return _listedGuard;
   var peek = _coPeek();
   var bond = _coFindBond(peek, bondId);
   if (!bond) return { ok: false, reason: '没有这笔可转债。' };
@@ -981,6 +1037,8 @@ function _coBondDay(s, bond, day) {
 
 /* ================= 2) 股份回购 ================= */
 function capopsBuyback(sharesWanted, opts) {
+  var _listedGuard = _coListedGuard('股份回购');
+  if (_listedGuard) return _listedGuard;
   var shares = Math.round(+sharesWanted || 0);
   if (shares <= 0) return { ok: false, reason: '先定要买回多少份。' };
   var relGate = _coRelGate();
@@ -1038,6 +1096,8 @@ function capopsBuyback(sharesWanted, opts) {
 }
 /* 注销库存股：不动现金；总份额真减少并写回持股结构，占比重算恒 100%。 */
 function capopsCancelTreasury(sharesWanted, opts) {
+  var _listedGuard = _coListedGuard('注销库存股');
+  if (_listedGuard) return _listedGuard;
   var peek = _coPeek();
   if (!peek || peek.treasuryShares <= 0) return { ok: false, reason: '眼下没有库存股可注销。先回购，才有得注销。' };
   var shares = Math.round(+sharesWanted || 0);
@@ -1077,6 +1137,8 @@ function capopsCancelTreasury(sharesWanted, opts) {
 }
 /* 库存股划给员工持股计划二期：不动现金，库存股转为二期持有并写回持股结构。 */
 function capopsAllocateTreasuryToEsop2(sharesWanted, opts) {
+  var _listedGuard = _coListedGuard('库存股划转');
+  if (_listedGuard) return _listedGuard;
   var peek = _coPeek();
   if (!peek || !peek.esop2) return { ok: false, reason: '员工持股计划二期还没设立，库存股先没处划。先设立二期。' };
   if (peek.treasuryShares <= 0) return { ok: false, reason: '眼下没有库存股可划。先回购，才有得划。' };
@@ -1115,6 +1177,8 @@ function capopsAllocateTreasuryToEsop2(sharesWanted, opts) {
 
 /* ================= 3) 员工持股计划二期 ================= */
 function capopsSetupEsop2(opts) {
+  var _listedGuard = _coListedGuard('设立员工持股计划二期');
+  if (_listedGuard) return _listedGuard;
   opts = opts || {};
   var peek = _coPeek();
   if (peek && peek.esop2) return { ok: false, reason: '员工持股计划二期已经设立了，不用再设一遍。' };
@@ -1159,6 +1223,8 @@ function capopsSetupEsop2(opts) {
       '，锁定期一年后分三批解锁。' };
 }
 function capopsSubscribeEsop2(name, sharesWanted, opts) {
+  var _listedGuard = _coListedGuard('员工持股计划二期认购');
+  if (_listedGuard) return _listedGuard;
   var peek = _coPeek();
   if (!peek || !peek.esop2) return { ok: false, reason: '员工持股计划二期还没设立，先设立再认购。' };
   var names = _coEmployees();

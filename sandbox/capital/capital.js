@@ -1202,6 +1202,11 @@ function capPayFounderSalary(opts) { return capTransfer('salary', 0, opts || {})
 /* 通道三 · 注资：个人银行 → 公司现金。不可逆（无反向接口），按注册资本口径
  * 重算 founderPct 并在 equityStruct.history 留痕（稿 §3.2）。 */
 function _capExecInject(st, amountC, opts) {
+  /* 上市后创始人增持股份只能走定向增发认购（发行价不低于定价
+   * 基准日前20个交易日均价80%、限售18个月、停牌与窗口期不办）：
+   * 按每股面值¥1注资增发会绕过发行价底线与限售，等于低价拿股。 */
+  if (st.listed && st.listed.listed && st.listed.code && st.listed.sharesTotal > 0)
+    return { ok: false, reason: '公司已经挂牌上市，创始人增持股份要走定向增发认购（按发行价认购、限售18个月），不能再按面值注资增发；个人钱想支持公司，先在定向增发预案里认购一部分' };
   var f = st.accounts.founder;
   if (f.bankC < amountC) return { ok: false, reason: '个人账户余额不足' };
   var yuan = Math.floor(amountC / 100);

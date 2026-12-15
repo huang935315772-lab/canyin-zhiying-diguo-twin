@@ -595,41 +595,97 @@ function scmOpsState() {
   if (_scmOpsNum(s.lastCountDay) == null) s.lastCountDay = -9999;
   if (_scmOpsNum(s.seedDay) == null) s.seedDay = day;
   if (_scmOpsNum(s.seq) == null || s.seq < 0) s.seq = 0;
-  s.seq = Math.floor(s.seq);
+  s.seq = Math.min(Math.floor(s.seq), 10000000);
   /* 证照懒种子与清洗：没记过的供应商从今天起算有效期；
    * 写坏的到期日按名册默认天数重记，不凭空判过期。 */
   SCMOPS_ROSTER.forEach(function (r) {
     var c = s.certs[r.id];
     if (!c || typeof c !== 'object' || Array.isArray(c)
-        || _scmOpsNum(c.expireDay) == null || c.expireDay < 0) {
+        || _scmOpsNum(c.expireDay) == null || c.expireDay < 0
+        || c.expireDay > day + 3650) {
       s.certs[r.id] = { expireDay: day + r.certDays, renewingUntilDay: 0 };
       return;
     }
     c.expireDay = Math.floor(c.expireDay);
-    if (_scmOpsNum(c.renewingUntilDay) == null || c.renewingUntilDay < 0) c.renewingUntilDay = 0;
+    if (_scmOpsNum(c.renewingUntilDay) == null || c.renewingUntilDay < 0
+        || c.renewingUntilDay > day + 365) c.renewingUntilDay = 0;
     c.renewingUntilDay = Math.floor(c.renewingUntilDay);
   });
+  /* 验收记录清洗封顶（v3.05 B）：只留最近 200 批，字段钳住，
+   * 老记录不随进货无限涨进存档；台账每条截到 300 字。 */
   Object.keys(s.accepted).forEach(function (k) {
-    var a = s.accepted[k];
-    if (!a || typeof a !== 'object' || Array.isArray(a) || _scmOpsNum(a.day) == null) delete s.accepted[k];
+    var a0 = s.accepted[k];
+    if (a0 && typeof a0 === 'object' && _scmOpsNum(a0.day) != null) {
+      a0.day = Math.min(Math.floor(a0.day), day);
+    }
   });
+  var accKeys = Object.keys(s.accepted).filter(function (k) {
+    var a = s.accepted[k];
+    return k.length <= 64 && a && typeof a === 'object' && !Array.isArray(a)
+      && _scmOpsNum(a.day) != null;
+  }).sort(function (x, y) { return s.accepted[y].day - s.accepted[x].day; })
+    /* 还在验收窗口里的记录一条不清（清了能重复验同一批），
+     * 窗口外的只留最近 200 批。 */
+    .filter(function (k, i) {
+      return i < 200 || Math.min(s.accepted[k].day, day) >= day - SCMOPS_ACCEPT_WINDOW;
+    });
+  var accClean = {};
+  accKeys.forEach(function (k) {
+    var a = s.accepted[k];
+    accClean[k] = {
+      day: Math.min(Math.floor(a.day), day),
+      mode: ['strict', 'normal', 'rejectAll'].indexOf(a.mode) >= 0 ? a.mode : 'normal',
+      rejectQty: Math.max(0, Math.min(1000000,
+        Math.round(_scmOpsNum(a.rejectQty) || 0))),
+      rejectValue: Math.max(0, Math.min(10000000,
+        Math.round(_scmOpsNum(a.rejectValue) || 0))),
+      docNo: typeof a.docNo === 'string' ? a.docNo.slice(0, 32) : '',
+      replacementId: typeof a.replacementId === 'string'
+        ? a.replacementId.slice(0, 32) : '',
+    };
+  });
+  s.accepted = accClean;
   s.ledger = s.ledger.filter(function (x) {
     return x && typeof x === 'object' && _scmOpsNum(x.day) != null && typeof x.text === 'string';
-  }).slice(-60);
+  }).slice(-60).map(function (x) {
+    return { day: Math.floor(x.day), text: x.text.slice(0, 300) };
+  });
   if (s.pendingCount != null) {
     var p = s.pendingCount;
     var bad = !p || typeof p !== 'object' || Array.isArray(p)
       || _scmOpsNum(p.day) == null || !Array.isArray(p.lines) || !p.lines.length
       || _scmOpsNum(p.totalDiffValue) == null || p.totalDiffValue < 0;
     if (!bad) {
-      p.lines = p.lines.filter(function (l) {
-        return l && typeof l.inv === 'string' && _scmOpsNum(l.book) != null
-          && _scmOpsNum(l.actual) != null && _scmOpsNum(l.diffQty) != null
-          && _scmOpsNum(l.diffValue) != null && l.book >= 0 && l.actual >= 0
-          && l.diffQty >= 0 && l.diffValue >= 0;
+      /* 差异行逐行对账（v3.05 B）：同一样货只留一笔（重复行
+       * 处理时会双扣库存），差异量不超过账面，实盘按账面减
+       * 差异重算，价值按现价重算——坏档写出天价差异不造钱。 */
+      var seenInv = {}, cleanLines = [];
+      p.lines.slice(0, 50).forEach(function (l) {
+        if (!l || typeof l.inv !== 'string' || !l.inv || seenInv[l.inv]
+            || _scmOpsNum(l.book) == null || _scmOpsNum(l.diffQty) == null
+            || l.book < 0 || l.diffQty < 0) return;
+        seenInv[l.inv] = true;
+        var book = Math.min(l.book, 10000000);
+        var diffQty = Math.round(Math.min(l.diffQty, book) * 10) / 10;
+        if (!(diffQty > 0)) return;
+        var price = _scmOpsUnitPrice(l.inv);
+        cleanLines.push({
+          inv: l.inv, book: book,
+          actual: Math.round((book - diffQty) * 10) / 10,
+          diffQty: diffQty,
+          diffValue: price > 0
+            ? Math.min(Math.max(0, Math.round(_scmOpsNum(l.diffValue) || 0)),
+                Math.round(diffQty * price * 2))
+            : 0,
+        });
       });
+      p.lines = cleanLines;
       if (!p.lines.length) bad = true;
-      else p.totalDiffValue = p.lines.reduce(function (n, l) { return n + l.diffValue; }, 0);
+      else {
+        p.day = Math.floor(p.day);
+        p.docNo = typeof p.docNo === 'string' ? p.docNo.slice(0, 32) : '';
+        p.totalDiffValue = p.lines.reduce(function (n, l) { return n + l.diffValue; }, 0);
+      }
     }
     if (bad) s.pendingCount = null;
   }
@@ -778,6 +834,24 @@ function scmOpsRenewCert(supId) {
   return { ok: true, supId: supId, docNo: docNo, renewingUntilDay: c.renewingUntilDay,
     renewingText: _scmOpsFmtDate(c.renewingUntilDay) };
 }
+/* 下单前查证照（v3.05 B）：证过期就别下单，货到了也收不了；
+ * 中央厨房下单口调用这里，续证新证下来后照常。名册外的
+ * 供应商不在这里拦（下单口自有名册）。 */
+function scmOpsCertBlock(supId) {
+  if (typeof supId !== 'string' || !supId) return null;
+  scmOpsTick();
+  var s = scmOpsState();
+  if (!s || !s.certs[supId]) return null;
+  var day = _scmOpsDay(), c = s.certs[supId];
+  if (c.expireDay >= day) return null;
+  if (c.renewingUntilDay > 0 && c.renewingUntilDay <= day) return null;
+  var sup = null;
+  _scmOpsSuppliers().forEach(function (x) { if (x.id === supId) sup = x; });
+  return { ok: false, certExpired: true,
+    reason: (sup ? sup.name : '这家供应商') + '的证照'
+      + _scmOpsFmtDate(c.expireDay) + '已经过期，证没续下来之前'
+      + '不能向他下单——先催办续证，或改找备选供应商。' };
+}
 function _scmOpsInvRow(invName) {
   try {
     var items = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.inventory)
@@ -848,8 +922,13 @@ function scmOpsAcceptDelivery(deliveryId, mode) {
   if (!st || !st.supply || !Array.isArray(st.supply.deliveries)) {
     return { ok: false, reason: '中央厨房的到货单眼下读不到，这批货先别验。' };
   }
-  var d = null;
-  st.supply.deliveries.forEach(function (x) { if (x && x.id === deliveryId) d = x; });
+  var d = null, dupCount = 0;
+  st.supply.deliveries.forEach(function (x) {
+    if (x && x.id === deliveryId) { d = x; dupCount += 1; }
+  });
+  if (dupCount > 1) {
+    return { ok: false, reason: '这批货的到货单重了号，先让仓管对清楚是哪一批再验。' };
+  }
   if (!d || _scmOpsNum(d.qty) == null || !(d.qty > 0)
       || _scmOpsNum(d.amount) == null || d.amount < 0
       || _scmOpsNum(d.arriveDay) == null) {
@@ -862,6 +941,10 @@ function scmOpsAcceptDelivery(deliveryId, mode) {
   if (s.accepted[deliveryId]) {
     return { ok: false, reason: '这批货' + _scmOpsFmtDate(s.accepted[deliveryId].day) + '已经验过了，不能重复验、重复退。' };
   }
+  if (d.arriveDay > day) {
+    return { ok: false, reason: '这批货' + _scmOpsFmtDate(d.arriveDay)
+      + '才到仓，还没到就不能验，到了再说。' };
+  }
   if (day - d.arriveDay > SCMOPS_ACCEPT_WINDOW) {
     return { ok: false, reason: '这批货' + _scmOpsFmtDate(d.arriveDay) + '就到仓了，过了验收的日子，默认已经收货，有问题走质量索赔。' };
   }
@@ -869,6 +952,9 @@ function scmOpsAcceptDelivery(deliveryId, mode) {
   _scmOpsSuppliers().forEach(function (x) { if (x.id === d.supId) sup = x; });
   var cert = sup ? s.certs[sup.id] : null;
   var certExpired = !!(cert && cert.expireDay < day && !(cert.renewingUntilDay > 0 && cert.renewingUntilDay <= day));
+  if (!sup && mode !== 'rejectAll') {
+    return { ok: false, reason: '这批货的供应商不在名册里，来路说不清，不能收货，只能整批退货。' };
+  }
   if (certExpired && mode !== 'rejectAll') {
     return { ok: false, certExpired: true,
       reason: (d.supName || '这家供应商') + '的证照' + _scmOpsFmtDate(cert.expireDay)
@@ -882,38 +968,59 @@ function scmOpsAcceptDelivery(deliveryId, mode) {
     + (_scmOpsHash(deliveryId + '|' + (d.supId || '')) % 300) / 100
     + (docs.tempOk === false ? 4 : 0)
     + (docs.quarantineCopy === false ? 3 : 0));
-  var rejectQty = 0;
-  if (mode === 'rejectAll') rejectQty = d.qty;
-  else if (mode === 'strict') rejectQty = Math.min(d.qty, Math.round(d.qty * defectPct / 100));
-  var rejectValue = Math.min(Math.round(d.amount), Math.round(rejectQty * unit));
-  if (mode === 'strict') {
-    if (!_scmOpsSpend(SCMOPS_STRICT_FEE, '到货严格抽检 · ' + (d.supName || '') + ' ' + (d.inv || ''))) {
-      return { ok: false, reason: '账上现金不够付严格抽检的 ' + _scmOpsMoney(SCMOPS_STRICT_FEE) + '，先常规验收或整批退货。' };
-    }
+  /* 到货时已检出的不合格部分（质量账里那笔）不再退第二次
+   * （v3.05 B）：库存到货时就没进那部分，索赔另走质量账，
+   * 验收只退新查出的部分，不双扣同一批。 */
+  var alreadyDefectQty = 0;
+  if (Array.isArray(st.supply.qualityCases)) {
+    st.supply.qualityCases.forEach(function (qc) {
+      if (qc && qc.batchId === deliveryId && _scmOpsNum(qc.qty) != null) {
+        alreadyDefectQty += Math.max(0, qc.qty);
+      }
+    });
   }
-  /* 退货冲账：一笔只冲一处——还没付的冲应付，已付/现款的退现金。 */
+  alreadyDefectQty = Math.min(d.qty, Math.round(alreadyDefectQty));
+  var rejectQty = 0;
+  if (mode === 'rejectAll') rejectQty = d.qty - alreadyDefectQty;
+  else if (mode === 'strict') {
+    rejectQty = Math.max(0,
+      Math.min(d.qty, Math.round(d.qty * defectPct / 100)) - alreadyDefectQty);
+  }
+  var rejectValue = Math.min(Math.round(d.amount), Math.round(rejectQty * unit));
+  /* 退货冲账：一笔只冲一处——还没付的冲应付，已付/现款的退现金。
+   * 顺序守原子性（v3.05 B）：先算清冲多少退多少，退款先进账、
+   * 抽检费后扣，任一步不成整笔不办、什么都不动，不先扣费
+   * 再发现退款进不了账。 */
   var payable = null;
   if (Array.isArray(st.supply.payables)) {
     st.supply.payables.forEach(function (p) { if (p && p.orderId === deliveryId) payable = p; });
   }
   var refunded = 0, offset = 0;
+  var payableOpen = !!(payable && payable.state !== '已付'
+    && _scmOpsNum(payable.amount) != null);
   if (rejectValue > 0) {
-    if (payable && payable.state !== '已付' && _scmOpsNum(payable.amount) != null) {
+    if (payableOpen) {
       offset = Math.min(rejectValue, Math.max(0, Math.round(payable.amount)));
-      payable.amount = Math.max(0, Math.round(payable.amount) - offset);
-      if (payable.amount === 0) { payable.state = '已付'; payable.paidDay = day; }
-      payable.note = (payable.note || '') + '（验收退货冲 ' + _scmOpsMoney(offset) + '）';
-      if (offset < rejectValue) {
-        refunded = rejectValue - offset;
-        if (!_scmOpsEarn(refunded, '验收退货退款 · ' + (d.supName || '') + ' ' + (d.inv || ''))) refunded = 0;
-      }
+      refunded = rejectValue - offset;
     } else {
       refunded = rejectValue;
-      if (!_scmOpsEarn(refunded, '验收退货退款 · ' + (d.supName || '') + ' ' + (d.inv || ''))) {
-        return { ok: false, reason: '退货退款没能进公司账户，这批货先别验，核对清楚再办。' };
-      }
-      if (sup && _scmOpsNum(sup.totalPaid) != null) sup.totalPaid = Math.max(0, sup.totalPaid - refunded);
     }
+  }
+  if (refunded > 0
+      && !_scmOpsEarn(refunded, '验收退货退款 · ' + (d.supName || '') + ' ' + (d.inv || ''))) {
+    return { ok: false, reason: '退货退款没能进公司账户，这批货先别验，核对清楚再办。' };
+  }
+  if (mode === 'strict'
+      && !_scmOpsSpend(SCMOPS_STRICT_FEE, '到货严格抽检 · ' + (d.supName || '') + ' ' + (d.inv || ''))) {
+    if (refunded > 0) _scmOpsSpend(refunded, '验收没办成，退货退款原路退回');
+    return { ok: false, reason: '账上现金不够付严格抽检的 ' + _scmOpsMoney(SCMOPS_STRICT_FEE) + '，先常规验收或整批退货。' };
+  }
+  if (rejectValue > 0 && payableOpen && offset > 0) {
+    payable.amount = Math.max(0, Math.round(payable.amount) - offset);
+    if (payable.amount === 0) { payable.state = '已付'; payable.paidDay = day; }
+    payable.note = (payable.note || '') + '（验收退货冲 ' + _scmOpsMoney(offset) + '）';
+  } else if (rejectValue > 0 && !payableOpen) {
+    if (sup && _scmOpsNum(sup.totalPaid) != null) sup.totalPaid = Math.max(0, sup.totalPaid - refunded);
   }
   var stockCut = rejectQty > 0 ? -_scmOpsAdjustStock(d.inv, -rejectQty) : 0;
   var strike = false;
@@ -969,7 +1076,8 @@ function scmOpsAcceptDelivery(deliveryId, mode) {
   return { ok: true, deliveryId: deliveryId, mode: mode, docNo: docNo,
     defectPct: Math.round(defectPct * 10) / 10,
     rejectQty: rejectQty, rejectValue: rejectValue, offset: offset, refunded: refunded,
-    stockCut: stockCut, fee: mode === 'strict' ? SCMOPS_STRICT_FEE : 0, strike: strike,
+    stockCut: stockCut, alreadyDefectQty: alreadyDefectQty,
+    fee: mode === 'strict' ? SCMOPS_STRICT_FEE : 0, strike: strike,
     docs: docs, invoiceChase: invoiceChase,
     replacement: replacement ? { id: replacement.id, qty: replacement.qty,
       arriveDay: replacement.arriveDay, arriveText: _scmOpsFmtDate(replacement.arriveDay) } : null,
@@ -997,9 +1105,10 @@ function scmOpsStocktake() {
   if (!Array.isArray(items) || !items.length) {
     return { ok: false, reason: '中央仓的库存账眼下读不到，盘点无从下手。' };
   }
-  var lines = [];
+  var lines = [], seenInv = {};
   items.forEach(function (row) {
-    if (!row || typeof row[0] !== 'string') return;
+    if (!row || typeof row[0] !== 'string' || seenInv[row[0]]) return;
+    seenInv[row[0]] = true;
     var book = _scmOpsParseQty(row[1]);
     if (book == null || !(book > 0)) return;
     var shrink = SCMOPS_SHRINK[row[0]] != null ? SCMOPS_SHRINK[row[0]] : 0.006;
@@ -1067,12 +1176,17 @@ function scmOpsResolveStocktake(mode, opts) {
   }
   var recovered = 0;
   if (mode === 'investigate') {
+    /* 赔付先进账、追查费后扣（v3.05 B）：赔付进不了账整笔
+     * 不办，差异原样挂着，不扣了费又清掉差异账。 */
+    recovered = Math.round(p.totalDiffValue * 0.4);
+    if (recovered > 0 && !_scmOpsEarn(recovered, '盘点差异赔付追回')) {
+      return { ok: false, reason: '追回的赔付没能进公司账户，差异先挂着，核对清楚再办。' };
+    }
     if (!_scmOpsSpend(SCMOPS_INVESTIGATE_FEE, '盘点差异追查')) {
+      if (recovered > 0) _scmOpsSpend(recovered, '追查没办成，赔付原路退回');
       return { ok: false, reason: '账上现金不够付追查的 ' + _scmOpsMoney(SCMOPS_INVESTIGATE_FEE)
         + '，差异先挂着，或改走核销。' };
     }
-    recovered = Math.round(p.totalDiffValue * 0.4);
-    if (recovered > 0 && !_scmOpsEarn(recovered, '盘点差异赔付追回')) recovered = 0;
   }
   p.lines.forEach(function (l) { _scmOpsAdjustStock(l.inv, -l.diffQty); });
   s.lastCountDay = p.day;

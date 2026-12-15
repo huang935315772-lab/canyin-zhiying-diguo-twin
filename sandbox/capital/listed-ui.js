@@ -1932,7 +1932,7 @@ function _lstDrawAllocation(body, bank) {
     ctx.strokeStyle = 'rgba(143,163,191,.35)'; ctx.lineWidth = radius - inner;
     ctx.beginPath(); ctx.arc(cx, cy, (radius + inner) / 2, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = _LST_MUT; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('暂无配置', cx, cy + 4);
+    ctx.fillText('还没定下怎么分', cx, cy + 4);
     ctx.textAlign = 'left';
     return;
   }
