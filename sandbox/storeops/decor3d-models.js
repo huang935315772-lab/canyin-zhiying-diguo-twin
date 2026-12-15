@@ -11,6 +11,10 @@
 // 家具库扩充（v3.00）：包间隔断、儿童游乐角、自助调料台、等位长椅、
 // 明档玻璃柜、绿植墙六件新模型，沿用同一调色板与发光/玻璃记号，
 // 占地与家具库 w/d 对齐，缩略图与摆放预览照常走通用路子。
+// 橱窗陈列与外摆区（v3.03）：菜品/烘焙/绿植花艺三种橱窗与
+// 外摆餐桌椅、遮阳伞、隔离花箱围栏六件新模型。橱窗玻璃挂
+// 玻璃记号、柜内灯带与外摆串灯挂发光记号，时段氛围下随档
+// 变化、夜宵最亮；占地与家具库 w/d 对齐，缩略图照常通用。
 // 门头招牌定制（v3.02）：品牌发光字（开局样子）/原木雕刻字/
 // 霓虹灯管字/金属立体字四种，店名现写在招牌上（离线程序画字，
 // 不贴外部素材）；字面挂发光记号，亮度随招牌档次与时段氛围走，
@@ -866,6 +870,91 @@ var Decor3DModels = (function () {
     s = s || 1;
     CY(g, THREE, P.white, 0.085 * s, 0.045 * s, 0.06 * s, x, y + 0.03 * s, z, 18);
     SP(g, THREE, P.mat(foodColor, 0.75), 0.07 * s, x, y + 0.055 * s, z, 1, 0.42, 1);
+  }
+
+  // 橱窗柜体：木格栅柜身 + 整面玻璃 + 黄铜边框 + 柜内灯带，
+  // 三种橱窗共用，里面摆什么各 builder 自己填。withSign 时
+  // 顶部带一块墨绿字牌（与店里其他字牌共用同一张画布）。
+  function windowCase(g, THREE, P, w, withSign) {
+    B(g, THREE, P.woodDark, w, 0.56, 0.78, 0, 0.32, -0.04);
+    slatFront(g, THREE, P, w - 0.18, 0.36, 0.36, P.wood);
+    B(g, THREE, P.black, w - 0.1, 0.09, 0.7, 0, 0.045, -0.05);
+    B(g, THREE, P.marbleTop(w, 0.86), w + 0.06, 0.045, 0.86, 0, 0.625, -0.02);
+    [-w / 4, w / 4].forEach(function (x) {                                      // 柜门缝与铜拉手
+      B(g, THREE, P.woodDark, 0.015, 0.34, 0.01, x, 0.34, 0.375);
+      CY(g, THREE, P.brass, 0.011, 0.011, 0.18, x + 0.12, 0.46, 0.39, 8, 0, 0, Math.PI / 2);
+    });
+    B(g, THREE, P.cream, w - 0.04, 1.02, 0.04, 0, 1.16, -0.4);                 // 背墙
+    var grooves = Math.max(3, Math.round(w / 0.36));
+    for (var t = 0; t <= grooves; t++) {
+      B(g, THREE, P.mat(0xe2d5ba, 0.9), 0.014, 0.98, 0.008,
+        -w / 2 + 0.08 + t * ((w - 0.16) / grooves), 1.16, -0.375);
+    }
+    glassPanel(g, THREE, P, w - 0.04, 1.0, 0.015, 0, 1.16, 0.38);
+    glassPanel(g, THREE, P, w - 0.04, 0.015, 0.78, 0, 1.67, -0.01);
+    glassPanel(g, THREE, P, 0.015, 1.0, 0.78, -w / 2 + 0.01, 1.16, -0.01);
+    glassPanel(g, THREE, P, 0.015, 1.0, 0.78, w / 2 - 0.01, 1.16, -0.01);
+    [[-w / 2 + 0.01, 0.38], [w / 2 - 0.01, 0.38],
+     [-w / 2 + 0.01, -0.4], [w / 2 - 0.01, -0.4]].forEach(function (p) {
+      B(g, THREE, P.brass, 0.04, 1.06, 0.04, p[0], 1.16, p[1]);
+    });
+    B(g, THREE, P.brass, w + 0.02, 0.045, 0.045, 0, 1.69, 0.38);
+    B(g, THREE, P.bulb, w - 0.24, 0.02, 0.04, 0, 1.62, 0.3).castShadow = false; // 柜内灯带
+    if (withSign) {
+      B(g, THREE, P.greenDeep, w * 0.62, 0.3, 0.05, 0, 1.9, -0.05);
+      B(g, THREE, P.brass, w * 0.62 + 0.06, 0.36, 0.025, 0, 1.9, -0.085);
+      var tex = signTexture(THREE, '行无疆', null, '#155c3d', '#f6efe3', '#c9a24b', false);
+      if (tex) {
+        PLANE(g, THREE, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }),
+          w * 0.58, 0.26, 0, 1.9, -0.02);
+      } else {
+        B(g, THREE, P.cream, w * 0.34, 0.12, 0.01, 0, 1.93, -0.02);
+        B(g, THREE, P.mustard, w * 0.22, 0.035, 0.01, 0, 1.8, -0.02);
+      }
+      [-w * 0.36, w * 0.36].forEach(function (x) {
+        B(g, THREE, P.woodDark, 0.04, 0.18, 0.04, x, 1.78, -0.05);
+        SP(g, THREE, P.bulb, 0.033, x, 1.92, 0.02).castShadow = false;
+      });
+    }
+  }
+  // 橱窗里的小价牌：奶油牌面 + 墨绿一行字带，微微后仰
+  function priceCard(g, THREE, P, x, y, z) {
+    B(g, THREE, P.cream, 0.15, 0.09, 0.008, x, y, z, -0.28);
+    B(g, THREE, P.greenDeep, 0.1, 0.028, 0.006, x, y + 0.012, z + 0.008, -0.28);
+    B(g, THREE, P.mustard, 0.06, 0.02, 0.006, x, y - 0.026, z + 0.012, -0.28);
+  }
+  // 一串暖光小灯：黑线垂成弧，灯泡挂发光记号，夜里亮起来
+  function stringLights(g, THREE, P, x0, x1, y, z, sag, n) {
+    var prev = null;
+    for (var i = 0; i <= n; i++) {
+      var t = i / n;
+      var x = x0 + (x1 - x0) * t;
+      var yy = y - Math.sin(t * Math.PI) * sag;
+      if (prev) {
+        var dx = x - prev[0], dy = yy - prev[1];
+        var len = Math.hypot(dx, dy);
+        B(g, THREE, P.black, len, 0.008, 0.008,
+          (x + prev[0]) / 2, (yy + prev[1]) / 2, z, 0, 0, Math.atan2(dy, dx));
+      }
+      if (i > 0 && i < n) {
+        CY(g, THREE, P.black, 0.006, 0.006, 0.05, x, yy - 0.025, z, 6);
+        SP(g, THREE, P.bulb, 0.026, x, yy - 0.075, z).castShadow = false;
+      }
+      prev = [x, yy];
+    }
+  }
+  // 橱窗/外摆小盆栽：陶盆 + 土 + 叶丛 + 一两朵花，y 为盆底
+  function miniPot(g, THREE, P, x, y, z, s, flowerColor) {
+    s = s || 1;
+    CY(g, THREE, P.terra, 0.09 * s, 0.065 * s, 0.13 * s, x, y + 0.065 * s, z, 14);
+    CY(g, THREE, P.terra, 0.095 * s, 0.095 * s, 0.025 * s, x, y + 0.135 * s, z, 14);
+    CY(g, THREE, P.soil, 0.08 * s, 0.08 * s, 0.02 * s, x, y + 0.145 * s, z, 14);
+    ICO(g, THREE, P.leaf1, 0.11 * s, x, y + 0.26 * s, z, 1.15, 0.9, 1, x * 3 + z);
+    ICO(g, THREE, P.leaf4, 0.075 * s, x + 0.06 * s, y + 0.34 * s, z + 0.03 * s, 1, 0.85, 1, z * 5);
+    if (flowerColor) {
+      SP(g, THREE, P.mat(flowerColor, 0.7), 0.028 * s, x - 0.07 * s, y + 0.32 * s, z + 0.06 * s);
+      SP(g, THREE, P.mat(flowerColor, 0.7), 0.023 * s, x + 0.09 * s, y + 0.27 * s, z - 0.04 * s);
+    }
   }
 
   // ---------- 各单品建模 ----------
@@ -1873,6 +1962,265 @@ var Decor3DModels = (function () {
         CY(g, THREE, P.black, 0.035, 0.045, 0.07, x, 0.035, 0.42, 12);
         SP(g, THREE, P.bulb, 0.026, x, 0.085, 0.42).castShadow = false;
       });
+    },
+
+    dishWindow: function (g, THREE, P) {
+      // 菜品展示橱窗：三层阶梯台摆招牌菜，保温灯照着，
+      // 临街玻璃后一眼看得见，路过的人先馋了
+      windowCase(g, THREE, P, 2.86, true);
+      var foodCols = [0xd96c3f, 0xb45a28, 0x57a85e, 0xe8a34c,
+        0xc22f1e, 0xf2b134, 0x8a5a34, 0xd94f6a];
+      var tiers = [
+        { y: 0.65, z: 0.14 }, { y: 0.95, z: -0.06 }, { y: 1.25, z: -0.24 },
+      ];
+      tiers.forEach(function (tier, ti) {
+        B(g, THREE, P.woodPanel(2.6, 0.34), 2.6, 0.04, 0.36, 0, tier.y, tier.z);
+        B(g, THREE, P.woodDark, 2.6, tier.y - 0.63, 0.04, 0,
+          0.65 + (tier.y - 0.65) / 2, tier.z + 0.16);
+        for (var i = 0; i < 4; i++) {
+          var x = -0.98 + i * 0.65;
+          var col = foodCols[(ti * 4 + i) % foodCols.length];
+          CY(g, THREE, P.white, 0.19, 0.13, 0.03, x, tier.y + 0.035, tier.z, 22);
+          SP(g, THREE, P.mat(col, 0.42, 0.05, { envMapIntensity: 0.85 }),
+            0.14, x, tier.y + 0.07, tier.z, 1.15, 0.5, 1);
+          ICO(g, THREE, P.leaf2, 0.045, x + 0.07, tier.y + 0.13, tier.z + 0.05,
+            1.2, 0.6, 1, ti + i);
+          SP(g, THREE, P.mat(0xc22f1e, 0.6), 0.028, x - 0.08, tier.y + 0.12, tier.z - 0.04);
+          if (ti === 0) priceCard(g, THREE, P, x, 0.72, 0.34);
+        }
+      });
+      // 两盏铜罩保温灯悬在菜上方，暖光随夜里更亮
+      [-0.7, 0.7].forEach(function (x) {
+        CY(g, THREE, P.black, 0.007, 0.007, 0.14, x, 1.6, 0.05, 6);
+        CY(g, THREE, P.copper, 0.04, 0.15, 0.16, x, 1.46, 0.05, 20);
+        SP(g, THREE, P.amberLamp, 0.045, x, 1.38, 0.05).castShadow = false;
+      });
+      // 柜台两头小碟与葱花碗，客人点单顺手
+      bowlFood(g, THREE, P, -1.28, 0.65, 0.24, 0x57a85e, 0.9);
+      bowlFood(g, THREE, P, 1.28, 0.65, 0.24, 0xc22f1e, 0.9);
+      // 顶部两头小红灯笼，临街喜庆
+      [-1.3, 1.3].forEach(function (x) {
+        CY(g, THREE, P.black, 0.006, 0.006, 0.12, x, 1.78, 0.34, 6);
+        SP(g, THREE, P.mat(0xd94f3a, 0.65), 0.085, x, 1.63, 0.34, 1, 0.88, 1);
+        CY(g, THREE, P.brass, 0.035, 0.035, 0.025, x, 1.715, 0.34, 12);
+        CY(g, THREE, P.mustard, 0.012, 0.02, 0.09, x, 1.51, 0.34, 8);
+      });
+    },
+
+    bakeryWindow: function (g, THREE, P) {
+      // 烘焙面包橱窗：三层木架排满面包蛋糕，顶上条纹遮阳
+      // 棚，暖光打在面包上，香气像要飘出玻璃
+      windowCase(g, THREE, P, 2.86, false);
+      var breadCols = [0xe0a95c, 0xc98a44, 0xf0c078, 0xb47a38];
+      [0.68, 1.0, 1.32].forEach(function (sy, si) {
+        B(g, THREE, P.woodPanel(2.6, 0.5), 2.6, 0.035, 0.52, 0, sy, -0.02);
+        [-1.24, 1.24].forEach(function (x) {
+          B(g, THREE, P.brass, 0.03, 0.3, 0.03, x, sy - 0.15, 0.18);
+        });
+        for (var i = 0; i < 4; i++) {
+          var x = -0.98 + i * 0.65;
+          B(g, THREE, P.steel, 0.5, 0.02, 0.36, x, sy + 0.028, -0.02);       // 烤盘
+          if ((si + i) % 3 === 2) {
+            // 小蛋糕：糕身 + 奶油顶 + 樱桃
+            CY(g, THREE, P.mat(0xf6e3c8, 0.75), 0.15, 0.16, 0.13, x, sy + 0.1, -0.02, 20);
+            CY(g, THREE, P.mat(i % 2 ? 0xf2b8c6 : 0xfff6ea, 0.6), 0.155, 0.15, 0.045, x, sy + 0.185, -0.02, 20);
+            SP(g, THREE, P.mat(0xc22f3e, 0.35), 0.032, x, sy + 0.235, -0.02);
+            SP(g, THREE, P.leaf2, 0.02, x + 0.04, sy + 0.225, 0.01, 1.3, 0.5, 0.8);
+          } else if ((si + i) % 3 === 1) {
+            // 牛角包一对：弯月形，烤得金黄
+            [-0.11, 0.11].forEach(function (dx) {
+              TOR(g, THREE, P.mat(breadCols[(si + i) % 4], 0.62), 0.085, 0.042,
+                x + dx, sy + 0.075, -0.02, Math.PI / 2, 0, dx > 0 ? 0.5 : 2.2, Math.PI * 1.25);
+            });
+          } else {
+            // 圆面包一只，顶上划两道口
+            SP(g, THREE, P.mat(breadCols[(si * 2 + i) % 4], 0.65), 0.16,
+              x, sy + 0.1, -0.02, 1.25, 0.62, 1);
+            B(g, THREE, P.cream, 0.2, 0.014, 0.035, x, sy + 0.185, -0.02, 0, 0.35, 0.12);
+            B(g, THREE, P.cream, 0.16, 0.014, 0.03, x + 0.03, sy + 0.175, 0.04, 0, 0.35, 0.12);
+          }
+          if (si === 0) priceCard(g, THREE, P, x, 0.75, 0.3);
+        }
+      });
+      // 条纹遮阳棚：墨绿奶油相间，斜斜撑在橱窗上方
+      for (var a = 0; a < 8; a++) {
+        B(g, THREE, P.fabric(a % 2 ? 0xf6efe3 : 0x1e7350, 0.36, 0.5),
+          0.355, 0.03, 0.56, -1.26 + a * 0.36, 1.92, 0.2, 0.52);
+        SP(g, THREE, P.fabric(a % 2 ? 0xf6efe3 : 0x1e7350, 0.12, 0.12),
+          0.075, -1.26 + a * 0.36, 1.79, 0.43, 1.15, 0.55, 0.6);
+      }
+      B(g, THREE, P.woodDark, 2.9, 0.05, 0.05, 0, 2.05, -0.02);
+      [-1.38, 1.38].forEach(function (x) {
+        CY(g, THREE, P.black, 0.012, 0.012, 0.55, x, 1.88, 0.24, 8, 0.9);
+      });
+      // 柜台一角麦穗瓶与小黑板，烘焙店的招牌气
+      CY(g, THREE, P.teal, 0.055, 0.07, 0.2, -1.28, 0.75, 0.2, 14);
+      for (var wI = 0; wI < 5; wI++) {
+        CY(g, THREE, P.mustard, 0.006, 0.006, 0.34,
+          -1.3 + wI * 0.02, 0.98, 0.2, 6, 0, 0, (wI - 2) * 0.14);
+        SP(g, THREE, P.mat(0xe8c078, 0.8), 0.028,
+          -1.3 + wI * 0.02 - (wI - 2) * 0.045, 1.17, 0.2, 0.7, 1.7, 0.7);
+      }
+      B(g, THREE, P.mat(0x2b3a33, 0.85), 0.34, 0.42, 0.02, 1.24, 0.88, 0.22, -0.14, -0.2);
+      B(g, THREE, P.wood, 0.38, 0.46, 0.012, 1.24, 0.88, 0.205, -0.14, -0.2);
+      B(g, THREE, P.cream, 0.2, 0.035, 0.008, 1.24, 0.98, 0.235, -0.14, -0.2);
+      B(g, THREE, P.mustard, 0.14, 0.03, 0.008, 1.24, 0.88, 0.24, -0.14, -0.2);
+    },
+
+    greenWindow: function (g, THREE, P) {
+      // 绿植花艺橱窗：两层花架 + 吊盆 + 串灯，鲜花绿植
+      // 装点临街面，客人还没进门心情先好起来
+      windowCase(g, THREE, P, 1.86, true);
+      var flowerCols = [0xd94f6a, 0xf2b134, 0xe88ca0, 0xf6efe3, 0xa58fd0, 0xe4572e];
+      [0.68, 1.08].forEach(function (sy, si) {
+        B(g, THREE, P.woodPanel(1.62, 0.44), 1.62, 0.035, 0.46, 0, sy, -0.04);
+        [-0.76, 0.76].forEach(function (x) {
+          B(g, THREE, P.brass, 0.028, 0.34, 0.028, x, sy - 0.17, 0.12);
+        });
+        for (var i = 0; i < 3; i++) {
+          miniPot(g, THREE, P, -0.54 + i * 0.54, sy + 0.02, -0.04,
+            si ? 0.92 : 1.05, flowerCols[(si * 3 + i) % flowerCols.length]);
+        }
+      });
+      // 顶部吊盆三只，垂藤垂下来
+      [-0.58, 0, 0.58].forEach(function (x, i) {
+        CY(g, THREE, P.black, 0.006, 0.006, 0.2, x, 1.58, 0.16, 6);
+        CY(g, THREE, i === 1 ? P.teal : P.terra, 0.1, 0.07, 0.12, x, 1.42, 0.16, 14);
+        ICO(g, THREE, P.leaf2, 0.13, x, 1.56, 0.16, 1.2, 0.8, 1, i * 1.3);
+        ICO(g, THREE, P.leaf1, 0.07, x + 0.1, 1.36, 0.2, 0.8, 1.5, 0.8, i);
+        SP(g, THREE, P.mat(flowerCols[i % flowerCols.length], 0.7),
+          0.028, x - 0.08, 1.6, 0.24);
+      });
+      // 柜台上花瓶与洒水壶，花艺师刚忙完的样子
+      CY(g, THREE, P.mat(0x6fb3d9, 0.3, 0.1), 0.05, 0.075, 0.24, -0.72, 0.77, 0.24, 14);
+      for (var f = 0; f < 4; f++) {
+        CY(g, THREE, P.leaf3, 0.006, 0.006, 0.3, -0.74 + f * 0.03, 1.0, 0.24, 6,
+          0, 0, (f - 1.5) * 0.16);
+        SP(g, THREE, P.mat(flowerCols[f % flowerCols.length], 0.65), 0.042,
+          -0.74 + f * 0.03 - (f - 1.5) * 0.05, 1.17, 0.24, 1, 0.85, 1);
+      }
+      CY(g, THREE, P.copper, 0.09, 0.11, 0.18, 0.7, 0.74, 0.24, 16);
+      CY(g, THREE, P.copper, 0.016, 0.026, 0.24, 0.58, 0.8, 0.24, 8, 0, 0, 0.85);
+      TOR(g, THREE, P.copper, 0.075, 0.012, 0.79, 0.82, 0.24, 0, 0, -0.5, Math.PI);
+      // 玻璃上沿一串小灯，夜里花影映在玻璃上
+      stringLights(g, THREE, P, -0.84, 0.84, 1.66, 0.42, 0.09, 6);
+    },
+
+    outdoorSet: function (g, THREE, P) {
+      // 外摆餐桌椅：木平台上圆桌四椅，临街吹风吃饭，
+      // 座位真实算进店里总座位
+      for (var i = 0; i < 6; i++) {
+        B(g, THREE, i % 2 ? P.woodPanel(1.9, 0.3) : P.woodTop(1.9, 0.3),
+          1.9, 0.045, 0.295, 0, 0.028, -0.79 + i * 0.316);
+      }
+      B(g, THREE, P.woodDark, 1.94, 0.05, 0.05, 0, 0.028, 0.96);
+      B(g, THREE, P.woodDark, 1.94, 0.05, 0.05, 0, 0.028, -0.96);
+      CY(g, THREE, P.woodTop(1.05, 1.05), 0.53, 0.53, 0.045, 0, 0.76, 0, 30);
+      TOR(g, THREE, P.brass, 0.53, 0.014, 0, 0.765, 0, Math.PI / 2);
+      CY(g, THREE, P.black, 0.04, 0.04, 0.7, 0, 0.4, 0, 12);
+      CY(g, THREE, P.black, 0.3, 0.33, 0.035, 0, 0.07, 0, 24);
+      chair(g, THREE, P, 0, -0.72, 0, P.fabric(0x2e8b8b, 0.45, 0.45));
+      chair(g, THREE, P, 0, 0.72, Math.PI, P.fabric(0xe0a93e, 0.45, 0.45));
+      chair(g, THREE, P, -0.72, 0, Math.PI / 2, P.fabric(0xe0a93e, 0.45, 0.45));
+      chair(g, THREE, P, 0.72, 0, -Math.PI / 2, P.fabric(0x2e8b8b, 0.45, 0.45));
+      tableSetting(g, THREE, P, 0, -0.27, 0.785, 0);
+      tableSetting(g, THREE, P, 0, 0.27, 0.785, Math.PI);
+      CY(g, THREE, P.teal, 0.032, 0.042, 0.11, 0, 0.84, 0, 12);
+      SP(g, THREE, P.mat(0xd94f6a, 0.65), 0.04, 0, 0.94, 0, 1, 0.85, 1);
+      ICO(g, THREE, P.leaf2, 0.05, 0.05, 0.9, 0.03, 1.1, 0.7, 1, 0.7);
+      B(g, THREE, P.cream, 0.15, 0.2, 0.012, 0.34, 0.88, -0.3, -0.18, 0.4);
+      // 桌上一盏小提灯，夜里外摆桌也暖起来
+      CY(g, THREE, P.black, 0.055, 0.065, 0.02, -0.34, 0.795, 0.3, 14);
+      SP(g, THREE, P.bulb, 0.042, -0.34, 0.86, 0.3).castShadow = false;
+      CY(g, THREE, P.black, 0.02, 0.06, 0.045, -0.34, 0.93, 0.3, 14);
+      TOR(g, THREE, P.black, 0.035, 0.007, -0.34, 0.975, 0.3, 0, 0, 0, Math.PI);
+      miniPot(g, THREE, P, -0.8, 0.05, 0.8, 0.9, 0xf2b134);
+      miniPot(g, THREE, P, 0.8, 0.05, -0.8, 0.9, 0xd94f6a);
+    },
+
+    shadeUmbrella: function (g, THREE, P) {
+      // 遮阳伞：奶油伞面配墨绿荷叶边，伞下挂一圈小灯，
+      // 白天遮阴、夜里是外摆区的一盏大灯
+      CY(g, THREE, P.black, 0.34, 0.38, 0.1, 0, 0.05, 0, 24);
+      TOR(g, THREE, P.brass, 0.35, 0.016, 0, 0.1, 0, Math.PI / 2);
+      CY(g, THREE, P.woodDark, 0.035, 0.04, 2.2, 0, 1.15, 0, 12);
+      B(g, THREE, P.black, 0.09, 0.14, 0.09, 0.07, 1.05, 0);                   // 摇柄盒
+      CY(g, THREE, P.steel, 0.012, 0.012, 0.16, 0.16, 0.98, 0, 8, 0, 0, 0.7);
+      SP(g, THREE, P.woodLight, 0.028, 0.21, 0.92, 0);
+      var canopy = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.07, 0.96, 0.44, 12),
+        P.fabric(0xf6efe3, 1.9, 0.6));
+      canopy.position.set(0, 2.18, 0);
+      g.add(finish(canopy));
+      var valance = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.96, 0.985, 0.17, 24, 1, true),
+        P.mat(0x1e7350, 0.85, 0, { side: THREE.DoubleSide }));
+      valance.position.set(0, 1.9, 0);
+      g.add(finish(valance));
+      for (var i = 0; i < 12; i++) {
+        var a = i / 12 * Math.PI * 2;
+        SP(g, THREE, i % 2 ? P.cream : P.greenSoft, 0.058,
+          Math.cos(a) * 0.96, 1.82, Math.sin(a) * 0.96, 1, 0.62, 1);
+        CY(g, THREE, P.woodDark, 0.011, 0.011, 0.92,
+          Math.cos(a) * 0.46, 2.02, Math.sin(a) * 0.46, 6,
+          Math.sin(a) * 1.18, 0, -Math.cos(a) * 1.18);
+      }
+      CY(g, THREE, P.brass, 0.045, 0.06, 0.07, 0, 2.43, 0, 12);
+      SP(g, THREE, P.brass, 0.04, 0, 2.51, 0);
+      // 伞下一圈小灯，夜宵时外摆区亮堂堂
+      for (var b = 0; b < 8; b++) {
+        var ba = b / 8 * Math.PI * 2 + 0.39;
+        var bx = Math.cos(ba) * 0.76, bz = Math.sin(ba) * 0.76;
+        CY(g, THREE, P.black, 0.005, 0.005, 0.14, bx, 1.82, bz, 6);
+        SP(g, THREE, P.bulb, 0.03, bx, 1.72, bz).castShadow = false;
+      }
+      // 伞下一张小边几放杯子，旁边一盆花
+      CY(g, THREE, P.woodTop(0.5, 0.5), 0.26, 0.26, 0.035, 0.58, 0.56, 0.52, 22);
+      CY(g, THREE, P.black, 0.028, 0.028, 0.52, 0.58, 0.29, 0.52, 10);
+      CY(g, THREE, P.black, 0.17, 0.19, 0.03, 0.58, 0.035, 0.52, 18);
+      CY(g, THREE, P.white, 0.04, 0.032, 0.08, 0.5, 0.62, 0.46, 14);
+      CY(g, THREE, P.mat(0x6b4226, 0.5), 0.035, 0.035, 0.01, 0.5, 0.655, 0.46, 14);
+      bowlFood(g, THREE, P, 0.68, 0.58, 0.6, 0xe8a34c, 0.85);
+      miniPot(g, THREE, P, -0.66, 0, 0.62, 1.15, 0xe88ca0);
+      miniPot(g, THREE, P, -0.72, 0, -0.58, 0.95, null);
+    },
+
+    flowerFence: function (g, THREE, P) {
+      // 隔离花箱围栏：木花箱种满灌木鲜花，身后矮围栏，
+      // 围出外摆边界，街面整齐，夜里串灯亮起来
+      B(g, THREE, P.woodDark, 2.86, 0.42, 0.5, 0, 0.24, 0.1);
+      slatFront(g, THREE, P, 2.7, 0.3, 0.36, P.wood);
+      B(g, THREE, P.black, 2.76, 0.07, 0.44, 0, 0.035, 0.1);
+      B(g, THREE, P.soil, 2.76, 0.04, 0.42, 0, 0.46, 0.1);
+      B(g, THREE, P.woodLight, 2.92, 0.045, 0.56, 0, 0.47, 0.1);
+      var flowerCols = [0xd94f6a, 0xf2b134, 0xe88ca0, 0xf6efe3];
+      for (var i = 0; i < 7; i++) {
+        var x = -1.2 + i * 0.4;
+        ICO(g, THREE, i % 2 ? P.leaf2 : P.leaf1, 0.19, x, 0.66, 0.1,
+          1.2, 0.9, 1, i * 0.8);
+        ICO(g, THREE, P.leaf4, 0.11, x + 0.14, 0.8, 0.16, 1.1, 0.8, 1, i * 1.4);
+        SP(g, THREE, P.mat(flowerCols[i % 4], 0.65), 0.035, x - 0.1, 0.78, 0.26);
+        SP(g, THREE, P.mat(flowerCols[(i + 1) % 4], 0.65), 0.03, x + 0.12, 0.72, 0.28);
+        SP(g, THREE, P.mat(flowerCols[(i + 2) % 4], 0.65), 0.026, x + 0.02, 0.86, 0.2);
+      }
+      // 身后矮围栏：立柱 + 两道横杆 + 竖条
+      [-1.4, -0.7, 0, 0.7, 1.4].forEach(function (x) {
+        B(g, THREE, P.woodDark, 0.07, 1.06, 0.07, x, 0.53, -0.32);
+        SP(g, THREE, P.brass, 0.045, x, 1.1, -0.32);
+      });
+      B(g, THREE, P.wood, 2.9, 0.06, 0.045, 0, 0.98, -0.32);
+      B(g, THREE, P.wood, 2.9, 0.05, 0.04, 0, 0.58, -0.32);
+      for (var s = 0; s < 13; s++) {
+        B(g, THREE, P.woodLight, 0.04, 0.72, 0.03, -1.32 + s * 0.22, 0.62, -0.32);
+      }
+      // 围栏上两段串灯，夜里勾出外摆的边界
+      stringLights(g, THREE, P, -1.4, 0, 1.04, -0.24, 0.12, 5);
+      stringLights(g, THREE, P, 0, 1.4, 1.04, -0.24, 0.12, 5);
+      // 花箱两头小地灯
+      [-1.32, 1.32].forEach(function (x) {
+        CY(g, THREE, P.black, 0.035, 0.045, 0.07, x, 0.035, 0.44, 12);
+        SP(g, THREE, P.bulb, 0.026, x, 0.085, 0.44).castShadow = false;
+      });
     }
   };
 
@@ -1880,7 +2228,8 @@ var Decor3DModels = (function () {
     'stove', 'fridge', 'prep', 'sink', 'oven', 'cashier', 'bar', 'display',
     'pickup', 'sauceBar', 'mingdang', 'shelf', 'plant', 'planter', 'sofa',
     'boothScreen', 'kidsCorner', 'waitBench', 'pendant', 'brandwall', 'neon',
-    'greenWall'];
+    'greenWall', 'dishWindow', 'bakeryWindow', 'greenWindow', 'outdoorSet',
+    'shadeUmbrella', 'flowerFence'];
 
   function build(THREE, catItem) {
     var g = new THREE.Group();

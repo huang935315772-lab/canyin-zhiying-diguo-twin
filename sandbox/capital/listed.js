@@ -67,6 +67,16 @@ var CAP_LISTED_PARAMS = {
   buybackMaxTermMonths: 12,   // 回购期限自董事会审议通过起不超过12个月
   buybackHistCap: 40,
   buybackExecCap: 400,        // 单个方案逐笔回购记录上限（12个月交易日量级）
+  placementAvgDays: 20,       // 定增定价基准日前20个交易日均价
+  placementFloorPct: 80,      // 发行价不低于定价基准日前20个交易日均价的80%
+  placementMaxSharesPct: 30,  // 发行股数不超过发行前总股本的30%
+  placementFeePct: 2,         // 承销保荐费约募资总额2%（净额中扣除）
+  placementLeadTradingDays: 10, // 预案披露后经股东大会审议，约10个交易日后可发行缴款
+  placementValidDays: 360,    // 批文有效期约12个月，逾期未发行方案作废
+  placementInstLockDays: 180, // 机构/战略投资者认购限售6个月（按自然日近似）
+  placementFounderLockDays: 540, // 创始人/控股股东认购限售18个月
+  placementHistCap: 40,
+  placementLockCap: 80,
 };
 /* 发行时机构配售名册（虚构机构名，确定性分配；权重为占新股比例，余下为公众股东） */
 var CAP_LISTED_INSTITUTIONS = [
@@ -77,6 +87,7 @@ var CAP_LISTED_INSTITUTIONS = [
 ];
 var CAP_LISTED_SHOCK = { // 公告对次一交易日股价的冲击（因果通道，幅度封顶 ±9%）
   '分红': 0.015, '回购': 0.025, '质押': -0.010, '解押': 0.005, '减持': -0.030, '增持': 0.025, '送转': 0.010,
+  '定增': -0.015, '解禁': -0.005,
   '业绩预增': 0.050, '业绩预减': -0.050, '重大合同': 0.030, '处罚': -0.060,
   '定期报告': 0, '上市公告': 0, '停牌': 0, '复牌': 0.005, '股东大会': 0, '其他': 0,
 };
@@ -84,6 +95,7 @@ var CAP_LISTED_EQUITY_KEYS = [
   ['founderPct', '创始人'], ['familyPct', '家族持股'], ['platformPct', '员工持股平台'],
   ['investorPct', '早期投资人'], ['employeePct', '员工行权持股'], ['esop2Pct', '二期员工持股'],
   ['bondholderPct', '可转债转股股东'], ['treasuryPct', '库存股'], ['optionPoolPct', '期权预留'],
+  ['placementPct', '定向增发认购股东'],
 ];
 
 /* ================= 小工具（守卫式读外部口径，缺席不崩） ================= */
@@ -607,12 +619,18 @@ function capListedNormalize(st) {
    * 资本公积只认发行溢价这一笔可核对的账：募资净额扣新股面值入股本
    * 的部分；上市前没有溢价记录的出资不编造。旧档没有这一键时按发行
    * 记录补齐；已有值只清洗不重算，转增扣减后不会被种子冲回。 */
+  _capListedPlacementClean(st, L, today); // 定增方案/历史/限售批次清洗；未上市删键恒不触发
   if (_capListedIsListed(st)) {
     var reserveSeedC = Math.max(0, L.netRaiseC - L.newShares * CAP_LISTED_PARAMS.faceValueC);
+    /* 定增溢价同样进资本公积：上限须含历次定增净额扣面值的部分，
+     * 否则清洗会把真溢价钳掉（转增/回购冲减只会让余额更低） */
+    var placementPremiumC = (L.placementHist || []).reduce(function (s, x) {
+      return s + Math.max(0, x.reserveAddC || 0);
+    }, 0);
     if (typeof L.capitalReserveC !== 'number' || !isFinite(L.capitalReserveC))
       L.capitalReserveC = reserveSeedC;
     L.capitalReserveC = _capClamp(Math.round(L.capitalReserveC), 0,
-      Math.max(reserveSeedC, L.netRaiseC));
+      Math.max(reserveSeedC, L.netRaiseC) + placementPremiumC);
     L.priceAdjFactor = _capClamp(_capListedNum(L.priceAdjFactor, 1), 1, 1000);
     if (!L.bonusPlan || typeof L.bonusPlan !== 'object' || Array.isArray(L.bonusPlan)) L.bonusPlan = null;
     if (L.bonusPlan) {
@@ -1342,6 +1360,12 @@ function capListedTick() { // 日推进入口：补齐到今天的日线、到�
   var st = capState(), L = capListedNormalize(st);
   if (!_capListedIsListed(st)) return null;
   var day = capDay();
+  /* 定增批文到期未发行先终止公告；限售批次到期解禁进流通并公告。
+   * 停牌/定期报告窗口期不披露终止，解禁等复牌（不在停牌中上市流通） */
+  if (L.placementPlan && day > L.placementPlan.expireDay
+      && !_capListedIsHalted(L, day) && !_capListedSensitivePeriod())
+    _capListedPlacementExpire(st, L);
+  _capListedPlacementUnlockDue(st, L, day);
   /* 回购期限届满先结案公告再生成到期后行情，冲击进次一交易日；
    * 停牌/定期报告窗口期不披露，结案公告顺延到窗口结束（期间不可再实施） */
   if (L.buybackPlan && day > L.buybackPlan.expireDay
@@ -1597,13 +1621,16 @@ function capListedTopHolders() {
   var rows = [];
   var labels = { founderPct: '创始人（控股股东）', familyPct: '家族持股', platformPct: '员工持股平台',
     investorPct: '早期投资人', employeePct: '员工行权持股', esop2Pct: '二期员工持股',
-    bondholderPct: '可转债转股股东', treasuryPct: '库存股' };
+    bondholderPct: '可转债转股股东', treasuryPct: '库存股',
+    placementPct: '定向增发认购股东' };
   Object.keys(labels).forEach(function (k) {
     var pct = _capClamp(_capListedNum(st.equityStruct[k], 0), 0, 100);
     if (pct > 0) rows.push({ name: labels[k], shares: Math.round(total * pct / 100), pct: Math.round(pct * 100) / 100,
       changeShares: 0, kind: '上市前股东',
       lockNote: k === 'founderPct' || k === 'familyPct' ? '限售36个月'
-        : k === 'platformPct' || k === 'esop2Pct' ? '限售12个月' : k === 'investorPct' ? '限售12个月' : '' });
+        : k === 'platformPct' || k === 'esop2Pct' ? '限售12个月' : k === 'investorPct' ? '限售12个月'
+        : k === 'placementPct' && (L.placementLocks || []).some(function (x) {
+            return !x.released && x.holder !== '创始人'; }) ? '认购股份限售中' : '' });
   });
   var instTotal = 0;
   L.institutions.forEach(function (inst) {
@@ -1700,6 +1727,17 @@ function capListedCalendar() {
     '回购金额 ' + capMoneyC(L.buybackPlan.amountLowC) + '–' + capMoneyC(L.buybackPlan.amountHighC)
     + '，已回购注销 ' + (L.buybackPlan.cumShares || 0).toLocaleString() + ' 股、'
     + capMoneyC(L.buybackPlan.cumGrossC || 0) + '，回购股份用于注销');
+  if (L.placementPlan) {
+    push(L.placementPlan.issueFromDay, '定增', '定向增发可发行缴款',
+      '发行 ' + L.placementPlan.shares.toLocaleString() + ' 股×'
+      + capPriceC(L.placementPlan.priceC) + ' 元，募资用于' + L.placementPlan.purpose);
+    push(L.placementPlan.expireDay, '定增', '定向增发批文到期',
+      '逾期未发行，方案终止并公告');
+  }
+  (L.placementLocks || []).forEach(function (x) {
+    if (!x.released) push(x.unlockDay, '解禁', '定向增发限售股解禁',
+      x.holder + '认购的 ' + x.shares.toLocaleString() + ' 股上市流通');
+  });
   if (L.halt) push(L.halt.untilDay, '停牌', '停牌预计结束', L.halt.reason);
   return out.filter(function (x) { return x.day >= day - 30; })
     .sort(function (a, b) { return a.day - b.day; }).slice(0, 24);
@@ -3277,6 +3315,31 @@ function _capListedBonusImplement(st, L, exDay) {
     x.sharesCap = Math.max(100, Math.round(scale(x.sharesCap) / 100) * 100);
     x.cumShares = scale(x.cumShares || 0); x.avg30C = adjPx(x.avg30C || 0);
   });
+  /* 定增在途方案同比例调整：发行股数/创始人认购股数同比例增，
+   * 发行价/均价/底价除权下调，募资总额不变（按新股数×新价重算，
+   * 取整差在元级）；已发行历史与限售批次同样调整，解锁日不变 */
+  if (L.placementPlan) {
+    var pp = L.placementPlan;
+    pp.shares = scale(pp.shares);
+    pp.founderShares = Math.min(pp.shares, scale(pp.founderShares || 0));
+    pp.priceC = adjPx(pp.priceC); pp.avg20C = adjPx(pp.avg20C);
+    pp.floorPriceC = Math.ceil(pp.avg20C * CAP_LISTED_PARAMS.placementFloorPct / 100);
+    if (pp.priceC < pp.floorPriceC) pp.priceC = pp.floorPriceC;
+    pp.grossC = pp.shares * pp.priceC;
+    pp.feeC = Math.round(pp.grossC * CAP_LISTED_PARAMS.placementFeePct / 100);
+    pp.netC = pp.grossC - pp.feeC;
+  }
+  (L.placementHist || []).forEach(function (x) {
+    x.shares = scale(x.shares);
+    x.founderShares = Math.min(x.shares, scale(x.founderShares || 0));
+    x.priceC = adjPx(x.priceC); x.avg20C = adjPx(x.avg20C || 0);
+    x.floorPriceC = adjPx(x.floorPriceC || 0);
+    x.sharesBefore = scale(x.sharesBefore || 0);
+    x.sharesAfter = scale(x.sharesAfter || 0);
+  });
+  (L.placementLocks || []).forEach(function (x) {
+    x.shares = scale(x.shares); x.priceC = adjPx(x.priceC || 0);
+  });
   (L.institutions || []).forEach(function (x) { x.shares0 = scale(x.shares0); });
   /* 成本批次摊薄：每批股数同比例增、总成本不变，取整差落最大一批，
    * 合计恒等于除权后的创始人持股 */
@@ -4073,6 +4136,723 @@ function capListedBuybackExecute(shares, opts) {
       + '。进展公告一出，股价先有支撑' };
 }
 
+/* ================= 定向增发（再融资）（v3.03） =================
+ * 按真实 A 股向特定对象发行规则：董事会审议通过后披露预案，
+ * 发行价不低于定价基准日（董事会决议公告日）前 20 个交易日
+ * 交易均价（成交总额/成交总量）的 80%，发行股数不超过发行前
+ * 总股本的 30%，募资用途须真实明确（扩店/中央厨房/偿债/补充
+ * 流动资金）；预案尚需股东大会审议（创始人认购属关联交易，
+ * 关联股东回避表决），审议通过后约 10 个交易日可发行缴款，
+ * 批文有效期约 12 个月，逾期未发行终止并公告。停牌与定期
+ * 报告披露前窗口期不披露预案、不实施发行；在途方案未走完
+ * 不能再发新方案。
+ * 认购方为机构/战略投资者，创始人可认购一部分：认购款只从
+ * 个人账户出、与集团账严格隔离，个人钱不够整笔拒绝。限售期
+ * 机构/战略投资者 6 个月、创始人 18 个月，限售批次逐批登记、
+ * 到期解禁进流通并公告；限售期内新增股份不进流通股。
+ * 发行落账：募资总额扣承销保荐费（约 2%）的净额真进公司
+ * 现金（整元），总股本真增、流通股不动，注册资本按面值增，
+ * 净额超面值部分进资本公积；各股东股数不变（创始人认购的
+ * 另加），占比按新股本重算、摊薄明说，跨 50%/30% 警示。
+ * 创始人认购股份按发行价进持股成本批次。募资进现金后扩店、
+ * 偿债都读同一本现金账（预览明说现金与已知负债对照）。
+ * 每股收益/每股净资产/股价基本面锚都读发行后总股本这一处
+ * 同源重算，不另加一笔「定增溢价」；预案/发行/解禁三段公告
+ * 的情绪冲击封顶计入公告冲击，与基本面锚分开不双计。
+ * 现金出口过大事门：预案披露按募资总额过股权变动大事门
+ * （董事会表决/退居二线拍板/同类聚合），发行缴款再过创始人
+ * 聚合门；被拦、个人钱不够或公司入账失败整笔零副作用、
+ * 过门账回滚。送转除权时在途方案同比例调整（见送转一节）。 */
+var CAP_LISTED_PLACEMENT_PURPOSES = ['扩店', '中央厨房', '偿债', '补充流动资金'];
+var CAP_LISTED_PLACEMENT_SUBSCRIBERS = ['机构投资者', '战略投资者'];
+function _capListedPlacementAvg20C(L, beforeDay) {
+  var bars = (L.bars || []).filter(function (b) { return b.d < beforeDay; })
+    .slice(-CAP_LISTED_PARAMS.placementAvgDays);
+  var amtC = 0, vol = 0;
+  bars.forEach(function (b) {
+    vol += b.v || 0;
+    amtC += (b.amtC > 0 ? b.amtC : (b.v || 0) * (b.c || 0));
+  });
+  return { bars: bars.length, vol: vol, amtC: amtC,
+    avgC: (bars.length >= CAP_LISTED_PARAMS.placementAvgDays && vol > 0)
+      ? Math.round(amtC / vol) : 0 };
+}
+function _capListedPlacementFloorC(avg20C) {
+  return avg20C > 0
+    ? Math.ceil(avg20C * CAP_LISTED_PARAMS.placementFloorPct / 100) : 0;
+}
+function _capListedPlacementClean(st, L, today) {
+  if (!_capListedIsListed(st)) { // 未上市恒不触发、开局零变化
+    delete L.placementPlan; delete L.placementHist; delete L.placementLocks;
+    return;
+  }
+  var amtCap = 1000000000000000;
+  var cleanCommon = function (raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    var day = _capListedStrictInt(raw.day);
+    var shares = _capListedStrictInt(raw.shares);
+    var priceC = _capListedStrictInt(raw.priceC);
+    var avg20C = _capListedStrictInt(raw.avg20C);
+    var founderShares = _capListedStrictInt(raw.founderShares);
+    if (!(day >= L.listDay && !(today > 0 && day > today)
+        && shares > 0 && shares <= 100000000000
+        && priceC > CAP_LISTED_PARAMS.faceValueC && priceC <= 10000000
+        && avg20C > 0 && founderShares >= 0 && founderShares <= shares))
+      return null;
+    var floorPriceC = _capListedPlacementFloorC(avg20C);
+    /* 发行价拿定价基准日前20日均价复核：坏数据把发行价写低了不认
+     * （送转除权取整差 1 分内认原账） */
+    if (priceC < floorPriceC - 1) return null;
+    var grossC = shares * priceC;
+    if (!(grossC > 0 && grossC <= amtCap)) return null;
+    var feeC = Math.round(grossC * CAP_LISTED_PARAMS.placementFeePct / 100);
+    return { day: day, shares: shares, priceC: priceC, avg20C: avg20C,
+      floorPriceC: floorPriceC, founderShares: founderShares,
+      purpose: CAP_LISTED_PLACEMENT_PURPOSES.indexOf(raw.purpose) >= 0
+        ? raw.purpose : '补充流动资金',
+      subscriberType: CAP_LISTED_PLACEMENT_SUBSCRIBERS.indexOf(raw.subscriberType) >= 0
+        ? raw.subscriberType : '机构投资者',
+      grossC: grossC, feeC: feeC, netC: grossC - feeC };
+  };
+  var plan = cleanCommon(L.placementPlan);
+  if (plan) {
+    var rawPlan = L.placementPlan;
+    var issueFromDay = _capListedStrictInt(rawPlan.issueFromDay);
+    var expireDay = _capListedStrictInt(rawPlan.expireDay);
+    if (!(issueFromDay > plan.day)) issueFromDay = plan.day + 14;
+    if (!(expireDay > issueFromDay))
+      expireDay = plan.day + CAP_LISTED_PARAMS.placementValidDays;
+    plan.issueFromDay = issueFromDay;
+    plan.expireDay = expireDay;
+    plan.sharesBefore = Math.max(0, _capListedStrictInt(rawPlan.sharesBefore) || 0);
+  }
+  L.placementPlan = plan;
+  L.placementHist = (Array.isArray(L.placementHist) ? L.placementHist : [])
+    .map(function (raw) {
+      var h = cleanCommon(raw);
+      if (!h) return null;
+      var issueDay = _capListedStrictInt(raw.issueDay);
+      if (raw.status === '期限届满未实施' || raw.status === '终止实施') {
+        h.status = raw.status;
+        h.endDay = _capListedStrictInt(raw.endDay);
+        if (!(h.endDay >= h.day && !(today > 0 && h.endDay > today))) return null;
+        h.issueDay = 0; h.netYuan = 0; h.reserveAddC = 0;
+        h.sharesBefore = Math.max(0, _capListedStrictInt(raw.sharesBefore) || 0);
+        h.sharesAfter = h.sharesBefore;
+        return h;
+      }
+      if (!(issueDay >= h.day && !(today > 0 && issueDay > today))) return null;
+      h.status = '发行完成';
+      h.issueDay = issueDay; h.endDay = issueDay;
+      h.netYuan = Math.round(h.netC / 100);
+      h.reserveAddC = Math.max(0,
+        h.netYuan * 100 - h.shares * CAP_LISTED_PARAMS.faceValueC);
+      h.sharesBefore = Math.max(0, _capListedStrictInt(raw.sharesBefore) || 0);
+      h.sharesAfter = h.sharesBefore > 0 ? h.sharesBefore + h.shares : 0;
+      return h;
+    }).filter(function (x) { return !!x; })
+    .slice(-CAP_LISTED_PARAMS.placementHistCap);
+  L.placementLocks = (Array.isArray(L.placementLocks) ? L.placementLocks : [])
+    .map(function (raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+      var day = _capListedStrictInt(raw.day);
+      var shares = _capListedStrictInt(raw.shares);
+      var unlockDay = _capListedStrictInt(raw.unlockDay);
+      var holder = ['机构投资者', '战略投资者', '创始人'].indexOf(raw.holder) >= 0
+        ? raw.holder : null;
+      if (!(holder && day >= L.listDay && !(today > 0 && day > today)
+          && shares > 0 && shares <= L.sharesTotal
+          && unlockDay > day)) return null;
+      return { day: day, holder: holder, shares: shares,
+        priceC: Math.max(0, _capListedStrictInt(raw.priceC) || 0),
+        unlockDay: unlockDay, released: raw.released === true };
+    }).filter(function (x) { return !!x; })
+    .slice(-CAP_LISTED_PARAMS.placementLockCap);
+}
+function _capListedPlacementPlanView(plan) {
+  if (!plan) return null;
+  var day = capDay();
+  return { day: plan.day, dateLabel: _capListedDateLabel(plan.day),
+    issueFromDay: plan.issueFromDay,
+    issueFromDateLabel: _capListedDateLabel(plan.issueFromDay),
+    expireDay: plan.expireDay, expireDateLabel: _capListedDateLabel(plan.expireDay),
+    shares: plan.shares, priceC: plan.priceC, avg20C: plan.avg20C,
+    floorPriceC: plan.floorPriceC, founderShares: plan.founderShares,
+    instShares: plan.shares - plan.founderShares,
+    purpose: plan.purpose, subscriberType: plan.subscriberType,
+    grossC: plan.grossC, feeC: plan.feeC, netC: plan.netC,
+    sharesBefore: plan.sharesBefore || 0,
+    stage: day < plan.issueFromDay ? '股东大会审议中'
+      : day <= plan.expireDay ? '可发行缴款' : '批文已到期' };
+}
+function _capListedPlacementHistView(hist) {
+  return (hist || []).slice().reverse().map(function (x) {
+    var v = _capListedPlacementPlanView(x);
+    v.status = x.status; v.issueDay = x.issueDay || 0;
+    v.endDay = x.endDay || x.issueDay || 0;
+    v.endDateLabel = _capListedDateLabel(v.endDay);
+    v.netYuan = x.netYuan || 0; v.reserveAddC = x.reserveAddC || 0;
+    v.sharesAfter = x.sharesAfter || 0;
+    delete v.stage; delete v.issueFromDay; delete v.issueFromDateLabel;
+    delete v.expireDay; delete v.expireDateLabel;
+    return v;
+  });
+}
+function _capListedPlacementLocksView(L) {
+  return (L.placementLocks || []).map(function (x) {
+    return { day: x.day, dateLabel: _capListedDateLabel(x.day),
+      holder: x.holder, shares: x.shares, priceC: x.priceC,
+      unlockDay: x.unlockDay, unlockDateLabel: _capListedDateLabel(x.unlockDay),
+      released: !!x.released };
+  }).sort(function (a, b) { return a.unlockDay - b.unlockDay; });
+}
+function _capListedPlacementBlockReason(st, L, mode) {
+  if (!_capListedIsListed(st)) return '公司还没挂牌上市，定向增发要等上市之后';
+  var day = capDay();
+  if (day < L.listDay) return '还没到挂牌交易日（' + _capListedDateLabel(L.listDay) + '），定向增发先等挂牌';
+  if (_capListedIsHalted(L, day)) return '股票停牌中，定向增发预案与发行都等复牌再办';
+  var sens = _capListedSensitivePeriod();
+  if (sens) return '正处' + sens.label + '披露前窗口期，窗口期内不能披露定向增发预案、也不能实施发行';
+  if (mode === 'propose') {
+    if (L.placementPlan) return '上一套定向增发方案已在' + _capListedDateLabel(L.placementPlan.day)
+      + '披露，批文到' + _capListedDateLabel(L.placementPlan.expireDay)
+      + '；这一套没走完，不能再发新方案';
+    var avg = _capListedPlacementAvg20C(L, day);
+    if (!(avg.avgC > 0)) return '挂牌后交易日还不够20个，定价基准日前20个交易日均价算不出来，发行价底线没法核定，先等交易满20个交易日';
+  }
+  if (mode === 'execute') {
+    if (!L.placementPlan) return '还没有生效的定向增发方案：先经董事会审议并披露预案，才能发行缴款';
+    if (day < L.placementPlan.issueFromDay) return '预案还在股东大会审议中，'
+      + _capListedDateLabel(L.placementPlan.issueFromDay) + '起才能发行缴款';
+    if (day > L.placementPlan.expireDay) return '批文已在'
+      + _capListedDateLabel(L.placementPlan.expireDay) + '到期，不能再发行';
+  }
+  return '';
+}
+function _capListedPlacementAfterFigures(st, L, shares, founderShares, netYuan) {
+  var totalBefore = L.sharesTotal, totalAfter = totalBefore + shares;
+  var founderBefore = _capListedFounderShares(st);
+  var founderAfter = founderBefore + founderShares;
+  var fin = _capListedFin();
+  var netAssetsC = _capListedNetAssetsC();
+  var netInC = netYuan * 100;
+  var epsBeforeC = Math.round(fin.net12C / totalBefore * 100) / 100;
+  var epsAfterC = Math.round(fin.net12C / totalAfter * 100) / 100;
+  var bvpsBeforeC = netAssetsC != null
+    ? Math.round(netAssetsC / totalBefore * 100) / 100 : null;
+  var bvpsAfterC = netAssetsC != null
+    ? Math.round((netAssetsC + netInC) / totalAfter * 100) / 100 : null;
+  var anchorBeforeC = _capListedAnchorC(st);
+  var anchorAfterC = fin.net12C > 0
+    ? Math.max(1, Math.round(fin.net12C * CAP_LISTED_PARAMS.anchorPE / totalAfter))
+    : anchorBeforeC;
+  var cashBeforeC = (typeof capCompanyCashYuan === 'function'
+    ? capCompanyCashYuan() : 0) * 100;
+  var knownLiabC = ((st.accounts.corp && st.accounts.corp.bondLiabC) || 0)
+    + (st.payablesC || 0) + (st.taxPayableC || 0);
+  return { sharesTotalBefore: totalBefore, sharesTotalAfter: totalAfter,
+    floatBefore: L.sharesFloat, floatAfter: L.sharesFloat,
+    newShares: shares, founderNewShares: founderShares,
+    instNewShares: shares - founderShares,
+    newSharesPct: Math.round(shares / totalBefore * 10000) / 100,
+    founderSharesBefore: founderBefore, founderSharesAfter: founderAfter,
+    founderPctBefore: Math.round(_capListedNum(st.equityStruct.founderPct, 0) * 100) / 100,
+    founderPctAfter: Math.round(founderAfter / totalAfter * 10000) / 100,
+    epsBeforeC: epsBeforeC, epsAfterC: epsAfterC,
+    bvpsBeforeC: bvpsBeforeC, bvpsAfterC: bvpsAfterC,
+    netAssetsC: netAssetsC, anchorBeforeC: anchorBeforeC,
+    anchorAfterC: anchorAfterC, net12C: fin.net12C,
+    cashBeforeC: cashBeforeC, cashAfterC: cashBeforeC + netInC,
+    knownLiabC: knownLiabC };
+}
+function _capListedPlacementControlNote(a) {
+  var notes = [];
+  if (a.founderPctBefore >= 50 && a.founderPctAfter < 50)
+    notes.push('你的占比跌破 50%，绝对控股地位没了，股东大会上不再一言九鼎');
+  else if (a.founderPctBefore < 50 && a.founderPctAfter >= 50)
+    notes.push('你的占比回到 50% 以上，绝对控股地位恢复');
+  if (a.founderPctBefore >= 30 && a.founderPctAfter < 30)
+    notes.push('你的占比跌破 30%，控制权明显松动，要防外人举牌抢话语权');
+  else if (a.founderPctBefore < 30 && a.founderPctAfter >= 30)
+    notes.push('你的占比回到 30% 以上，控制权明显稳固');
+  return notes;
+}
+function _capListedPlacementCalc(st, L, input, calcOpts) {
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    return { valid: false, reason: '先填发行股数、发行价与募资用途' };
+  calcOpts = calcOpts || {};
+  var day = capDay();
+  /* 发行复核按定价基准日的均价与底线，不拿发行当日的均价重核
+   * （底线在预案披露时已锁定）；送转调整后的股数不必再是100倍 */
+  var avg = calcOpts.benchmarkAvg20C > 0
+    ? { bars: CAP_LISTED_PARAMS.placementAvgDays, avgC: calcOpts.benchmarkAvg20C }
+    : _capListedPlacementAvg20C(L, day);
+  var floorPriceC = _capListedPlacementFloorC(avg.avgC);
+  var shares = _capListedInputNum(input.shares);
+  var priceC = input.priceC == null ? floorPriceC : _capListedInputNum(input.priceC);
+  var founderShares = input.founderShares == null ? 0
+    : _capListedInputNum(input.founderShares);
+  var purpose = input.purpose == null ? '扩店' : input.purpose;
+  var subscriberType = input.subscriberType == null ? '机构投资者'
+    : input.subscriberType;
+  if (!isFinite(shares) || Math.floor(shares) !== shares || !(shares > 0)
+      || (!calcOpts.fromPlan && shares % 100 !== 0))
+    return { valid: false, reason: '发行股数要填 100 股整数倍的正数' };
+  if (!isFinite(priceC) || Math.floor(priceC) !== priceC || !(priceC > 0))
+    return { valid: false, reason: '发行价要填正数（每股多少元）' };
+  if (floorPriceC > 0 && priceC < floorPriceC)
+    return { valid: false, reason: '发行价不能低于定价基准日前20个交易日均价 '
+      + capPriceC(avg.avgC) + ' 元的80%，即每股不低于 ' + capPriceC(floorPriceC) + ' 元' };
+  if (!isFinite(founderShares) || Math.floor(founderShares) !== founderShares
+      || founderShares < 0 || founderShares > shares
+      || (!calcOpts.fromPlan && founderShares > 0 && founderShares % 100 !== 0))
+    return { valid: false, reason: '你认购的股数要在零到发行股数之间，按 100 股整数倍填' };
+  if (CAP_LISTED_PLACEMENT_PURPOSES.indexOf(purpose) < 0)
+    return { valid: false, reason: '募资用途要选真实去向：扩店、中央厨房、偿债或补充流动资金' };
+  if (CAP_LISTED_PLACEMENT_SUBSCRIBERS.indexOf(subscriberType) < 0)
+    return { valid: false, reason: '发行对象要选机构投资者或战略投资者' };
+  var maxShares = Math.floor(L.sharesTotal
+    * CAP_LISTED_PARAMS.placementMaxSharesPct / 100 / 100) * 100;
+  var grossC = shares * priceC;
+  var feeC = Math.round(grossC * CAP_LISTED_PARAMS.placementFeePct / 100);
+  var netC = grossC - feeC;
+  var netYuan = Math.round(netC / 100);
+  var founderPayC = founderShares * priceC;
+  var bankC = Math.max(0, _capListedInt(
+    st.accounts && st.accounts.founder && st.accounts.founder.bankC, 0));
+  var priceNowC = _capListedLastPriceC(st);
+  var blockers = [], warnings = [];
+  if (shares > maxShares)
+    blockers.push('发行股数不能超过发行前总股本的30%，即最多 '
+      + maxShares.toLocaleString() + ' 股，这套方案超了');
+  if (!(netYuan > 0) || netYuan * 100 <= shares * CAP_LISTED_PARAMS.faceValueC)
+    blockers.push('扣掉承销保荐费后募资净额连新增股本面值都不够，发行价填高一点');
+  if (founderPayC > bankC)
+    blockers.push('你认购要从个人账户出 ' + capMoneyC(founderPayC)
+      + '，个人账户只有 ' + capMoneyC(bankC)
+      + '，不够；认购款不能拿公司钱垫，少认一点或先把个人钱备足');
+  var pctSum = _capListedNum(st.equityStruct.publicPct, 0);
+  CAP_LISTED_EQUITY_KEYS.forEach(function (kv) {
+    pctSum += Math.max(0, _capListedNum(st.equityStruct[kv[0]], 0));
+  });
+  if (pctSum > 100.01)
+    blockers.push('股权登记对不上（各方持股合计超过 100%），先把股权账核清再定增');
+  if (priceNowC > 0 && priceC > priceNowC)
+    warnings.push('发行价 ' + capPriceC(priceC) + ' 元高于现价 ' + capPriceC(priceNowC)
+      + ' 元，机构在市场上买更便宜，认购意愿要打折');
+  var after = _capListedPlacementAfterFigures(st, L, shares, founderShares, netYuan);
+  warnings = warnings.concat(_capListedPlacementControlNote(after));
+  return { valid: true, feasible: blockers.length === 0, blockers: blockers,
+    warnings: warnings, shares: shares, priceC: priceC,
+    avg20C: avg.avgC, avg20Bars: avg.bars, floorPriceC: floorPriceC,
+    maxShares: maxShares, founderShares: founderShares,
+    instShares: shares - founderShares, purpose: purpose,
+    subscriberType: subscriberType, grossC: grossC, feeC: feeC,
+    netC: netC, netYuan: netYuan, founderPayC: founderPayC, bankC: bankC,
+    reserveAddC: Math.max(0, netYuan * 100 - shares * CAP_LISTED_PARAMS.faceValueC),
+    priceNowC: priceNowC, after: after,
+    issueFromDay: capAddTradingDays(day, CAP_LISTED_PARAMS.placementLeadTradingDays),
+    expireDay: day + CAP_LISTED_PARAMS.placementValidDays };
+}
+function _capListedPlacementNote(c) {
+  var a = c.after;
+  return '向' + c.subscriberType + '发行 ' + c.shares.toLocaleString() + ' 股（占发行前总股本 '
+    + a.newSharesPct + '%，上限30%），发行价 ' + capPriceC(c.priceC)
+    + ' 元/股（定价基准日前20个交易日均价 ' + capPriceC(c.avg20C)
+    + ' 元，80% 底线 ' + capPriceC(c.floorPriceC) + ' 元），募资总额 '
+    + capMoneyC(c.grossC) + '，扣承销保荐费 ' + capMoneyC(c.feeC)
+    + '，净额 ' + capMoneyC(c.netYuan * 100) + ' 进公司现金（现金 '
+    + capMoneyC(a.cashBeforeC) + '→' + capMoneyC(a.cashAfterC)
+    + '），用途：' + c.purpose
+    + (c.purpose === '偿债'
+      ? '（账上已知负债 ' + capMoneyC(a.knownLiabC) + '，募资到账后偿债能力真增强）'
+      : '（到账后扩店与日常周转都读这本现金账）')
+    + '。总股本 ' + a.sharesTotalBefore.toLocaleString() + ' 股→'
+    + a.sharesTotalAfter.toLocaleString() + ' 股，新增股份限售（'
+    + c.subscriberType + '6个月'
+    + (c.founderShares > 0 ? '、你认购的 ' + c.founderShares.toLocaleString()
+        + ' 股限售18个月、认购款 ' + capMoneyC(c.founderPayC) + ' 从个人账户出' : '')
+    + '），流通股暂不增；你的持股 ' + a.founderSharesBefore.toLocaleString()
+    + ' 股→' + a.founderSharesAfter.toLocaleString() + ' 股，占比 '
+    + a.founderPctBefore + '%→' + a.founderPctAfter + '%'
+    + (c.founderShares > 0 ? '' : '（被摊薄）')
+    + '；每股收益 ' + capPriceC(a.epsBeforeC) + ' 元→' + capPriceC(a.epsAfterC)
+    + ' 元（股数变多摊薄）'
+    + (a.bvpsBeforeC != null
+      ? '，每股净资产 ' + capPriceC(a.bvpsBeforeC) + ' 元→' + capPriceC(a.bvpsAfterC)
+        + ' 元（募资净额进了净资产）'
+      : '，每股净资产的账暂缺');
+}
+function capListedPlacementInfo() {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { listed: false, plan: null, hist: [], locks: [],
+      reason: '公司还没挂牌上市，定向增发要等上市之后',
+      note: '上市之后才能向机构与战略投资者定向增发股份募资' };
+  capListedTick(); L = capListedNormalize(st);
+  var day = capDay();
+  var avg = _capListedPlacementAvg20C(L, day);
+  var block = _capListedPlacementBlockReason(st, L, 'propose');
+  var execBlock = _capListedPlacementBlockReason(st, L, 'execute');
+  var cashC = (typeof capCompanyCashYuan === 'function' ? capCompanyCashYuan() : 0) * 100;
+  var maxShares = Math.floor(L.sharesTotal
+    * CAP_LISTED_PARAMS.placementMaxSharesPct / 100 / 100) * 100;
+  var suggestShares = Math.floor(L.sharesTotal * 0.10 / 100) * 100;
+  return { listed: true, code: L.code, sharesTotal: L.sharesTotal,
+    sharesFloat: L.sharesFloat, priceC: _capListedLastPriceC(st), cashC: cashC,
+    founderShares: _capListedFounderShares(st),
+    founderPct: Math.round(_capListedNum(st.equityStruct.founderPct, 0) * 100) / 100,
+    bankC: Math.max(0, _capListedInt(st.accounts.founder.bankC, 0)),
+    avg20C: avg.avgC, avg20Bars: avg.bars,
+    floorPriceC: _capListedPlacementFloorC(avg.avgC),
+    maxShares: maxShares,
+    purposes: CAP_LISTED_PLACEMENT_PURPOSES.slice(),
+    subscribers: CAP_LISTED_PLACEMENT_SUBSCRIBERS.slice(),
+    plan: _capListedPlacementPlanView(L.placementPlan),
+    hist: _capListedPlacementHistView(L.placementHist),
+    locks: _capListedPlacementLocksView(L),
+    lockedShares: (L.placementLocks || []).reduce(function (s, x) {
+      return s + (x.released ? 0 : x.shares);
+    }, 0),
+    canPropose: !block, blockReason: block,
+    canExecute: !execBlock, execBlockReason: execBlock,
+    suggest: { shares: suggestShares,
+      priceC: _capListedPlacementFloorC(avg.avgC),
+      founderShares: 0, purpose: '扩店', subscriberType: '机构投资者' },
+    note: '发行价不低于定价基准日前20个交易日均价的80%，发行股数不超过发行前总股本30%，'
+      + '募资扣承销保荐费后进公司现金，新增股份限售（机构6个月、你认购的18个月），'
+      + '停牌与定期报告披露前窗口期不披露、不发行。你的占比会被摊薄，'
+      + '认购一部分可稳住占比，认购款只从个人账户出' };
+}
+function capListedPlacementPreview(input) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，定向增发要等上市之后' };
+  capListedTick(); L = capListedNormalize(st);
+  var c = _capListedPlacementCalc(st, L, input);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  c.ok = true;
+  c.blockReason = _capListedPlacementBlockReason(st, L, 'propose');
+  c.gateReason = '';
+  if (typeof _capMajorGate === 'function') {
+    var gate = _capMajorGate('equity', Math.ceil(c.grossC / 100), { probe: true });
+    if (gate) c.gateReason = gate.reason;
+  }
+  c.note = _capListedPlacementNote(c)
+    + (c.warnings.length ? '；注意：' + c.warnings.join('；') : '')
+    + (c.blockers.length ? '；办不了：' + c.blockers.join('；') : '')
+    + (c.blockReason ? '；眼下也不能披露：' + c.blockReason : '')
+    + (c.gateReason ? '；大事那边还没过：' + c.gateReason : '');
+  return c;
+}
+function capListedPlacementPropose(input, opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，这套方案先不披露' };
+  opts = opts || {};
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，定向增发要等上市之后' };
+  capListedTick(); L = capListedNormalize(st);
+  var block = _capListedPlacementBlockReason(st, L, 'propose');
+  if (block) return { ok: false, reason: block };
+  var c = _capListedPlacementCalc(st, L, input);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  if (!c.feasible) return { ok: false, reason: c.blockers.join('；') };
+  var gateYuan = Math.ceil(c.grossC / 100);
+  if (typeof _capMajorGate === 'function') {
+    var gate = _capMajorGate('equity', gateYuan, opts);
+    if (gate) return gate; // 被拦零副作用：方案不落、公告不发
+  }
+  var day = capDay();
+  L.placementPlan = { day: day, issueFromDay: c.issueFromDay,
+    expireDay: c.expireDay, shares: c.shares, priceC: c.priceC,
+    avg20C: c.avg20C, floorPriceC: c.floorPriceC,
+    founderShares: c.founderShares, purpose: c.purpose,
+    subscriberType: c.subscriberType, grossC: c.grossC, feeC: c.feeC,
+    netC: c.netC, sharesBefore: L.sharesTotal };
+  if (typeof _capConsumeMajor === 'function') _capConsumeMajor('equity', gateYuan);
+  capListedDisclose('定增', '行无疆向特定对象发行股票预案公告',
+    '董事会审议通过向特定对象发行股票预案：向' + c.subscriberType + '发行 '
+    + c.shares.toLocaleString() + ' 股（不超过发行前总股本 '
+    + L.sharesTotal.toLocaleString() + ' 股的30%），发行价 ' + capPriceC(c.priceC)
+    + ' 元/股，不低于定价基准日前20个交易日交易均价 ' + capPriceC(c.avg20C)
+    + ' 元的80%（底线 ' + capPriceC(c.floorPriceC) + ' 元）。募资总额 '
+    + capMoneyC(c.grossC) + '，扣承销保荐费后净额约 ' + capMoneyC(c.netYuan * 100)
+    + '，募资用途为' + c.purpose + '。'
+    + (c.founderShares > 0
+      ? '创始人拟以自有资金认购 ' + c.founderShares.toLocaleString()
+        + ' 股（认购款 ' + capMoneyC(c.founderPayC)
+        + ' 从个人账户出），属关联交易，股东大会审议时关联股东回避表决；'
+        + '创始人认购股份限售18个月，其余认购股份限售6个月。'
+      : c.subscriberType + '认购股份限售6个月。')
+    + '发行后总股本增至 ' + c.after.sharesTotalAfter.toLocaleString()
+    + ' 股，新增股份限售期内不上市流通；每股收益由 '
+    + capPriceC(c.after.epsBeforeC) + ' 元摊薄到 ' + capPriceC(c.after.epsAfterC)
+    + ' 元，创始人持股占比由 ' + c.after.founderPctBefore + '% 变为约 '
+    + c.after.founderPctAfter + '%。预案尚需股东大会审议，批文有效期至'
+    + _capListedDateLabel(c.expireDay) + '。');
+  capEmit('placement-plan');
+  return { ok: true, plan: _capListedPlacementPlanView(L.placementPlan),
+    preview: c,
+    reason: '定向增发预案已披露：' + _capListedPlacementNote(c)
+      + '。股东大会审议后约10个交易日可发行缴款（'
+      + _capListedDateLabel(c.issueFromDay) + '起），批文到'
+      + _capListedDateLabel(c.expireDay) + '；预案一披露，市场先按摊薄定价' };
+}
+function capListedPlacementExecPreview() {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，定向增发要等上市之后' };
+  capListedTick(); L = capListedNormalize(st);
+  var block = _capListedPlacementBlockReason(st, L, 'execute');
+  if (block) return { ok: false, reason: block };
+  var plan = L.placementPlan;
+  var c = _capListedPlacementCalc(st, L, { shares: plan.shares,
+    priceC: plan.priceC, founderShares: plan.founderShares,
+    purpose: plan.purpose, subscriberType: plan.subscriberType },
+    { fromPlan: true, benchmarkAvg20C: plan.avg20C });
+  if (!c.valid) return { ok: false, reason: c.reason };
+  c.ok = true;
+  c.gateReason = '';
+  if (typeof _capFounderGate === 'function') {
+    var gate = _capFounderGate('equity', Math.ceil(c.grossC / 100), { probe: true });
+    if (gate) c.gateReason = gate.reason;
+  }
+  c.note = '发行缴款预览：' + _capListedPlacementNote(c)
+    + (c.warnings.length ? '；注意：' + c.warnings.join('；') : '')
+    + (c.blockers.length ? '；办不了：' + c.blockers.join('；') : '')
+    + (c.gateReason ? '；大事那边还没过：' + c.gateReason : '');
+  return c;
+}
+function capListedPlacementExecute(opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，这次发行先不办' };
+  opts = opts || {};
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，不能定向增发' };
+  capListedTick(); L = capListedNormalize(st);
+  var block = _capListedPlacementBlockReason(st, L, 'execute');
+  if (block) return { ok: false, reason: block };
+  var plan = L.placementPlan, day = capDay();
+  /* 发行时按当前股本/个人钱复核：方案披露后股本变过（回购注销
+   * 让30%上限收紧、个人钱花掉）都整笔拒绝，不做一半 */
+  var c = _capListedPlacementCalc(st, L, { shares: plan.shares,
+    priceC: plan.priceC, founderShares: plan.founderShares,
+    purpose: plan.purpose, subscriberType: plan.subscriberType },
+    { fromPlan: true, benchmarkAvg20C: plan.avg20C });
+  if (!c.valid) return { ok: false, reason: c.reason };
+  if (plan.priceC < plan.floorPriceC - 1)
+    return { ok: false, reason: '发行价低于定价基准日前20个交易日均价80%的底线 '
+      + capPriceC(plan.floorPriceC) + ' 元，这次发行先停下' };
+  if (!c.feasible) return { ok: false, reason: c.blockers.join('；') };
+  var gateYuan = Math.ceil(c.grossC / 100);
+  if (typeof _capFounderGate === 'function') {
+    var gate = _capFounderGate('equity', gateYuan, opts);
+    if (gate) return gate;
+  }
+  var eq = st.equityStruct, totalBefore = L.sharesTotal;
+  var holderShares = {}, othersShares = 0;
+  CAP_LISTED_EQUITY_KEYS.forEach(function (kv) {
+    holderShares[kv[0]] = Math.round(totalBefore
+      * _capClamp(_capListedNum(eq[kv[0]], 0), 0, 100) / 100);
+    othersShares += holderShares[kv[0]];
+  });
+  var publicSharesBefore = Math.max(0, totalBefore - othersShares);
+  /* 先真进钱，成功后才改股权；入账失败整笔零副作用、过门账回滚。
+   * 创始人认购款在入账成功后才从个人账户扣（余额已复核，不会扣穿） */
+  var earned = false;
+  try {
+    earned = (typeof _capCompanyEarnYuan === 'function')
+      ? _capCompanyEarnYuan(c.netYuan, '定向增发募资到账（已扣承销保荐费）')
+      : !!(GAME.mut.money.earn(c.netYuan, '定向增发募资到账（已扣承销保荐费）'));
+  } catch (e) { earned = false; }
+  if (!earned) {
+    if (typeof governanceMajorGateRollback === 'function')
+      governanceMajorGateRollback(opts);
+    return { ok: false, reason: '募资款没能进公司账户，这次发行整笔停下，股本与方案一分不动' };
+  }
+  if (typeof governanceMajorGateCommit === 'function')
+    governanceMajorGateCommit(opts);
+  if (c.founderPayC > 0) st.accounts.founder.bankC -= c.founderPayC;
+  var a = c.after, totalAfter = a.sharesTotalAfter;
+  var reserveBeforeC = L.capitalReserveC || 0;
+  L.sharesTotal = totalAfter;
+  L.sharesOld = totalAfter - L.newShares;
+  eq.regCapitalC = _capListedInt(eq.regCapitalC, 0)
+    + c.shares * CAP_LISTED_PARAMS.faceValueC;
+  L.capitalReserveC = reserveBeforeC + c.reserveAddC;
+  holderShares.founderPct += c.founderShares;
+  holderShares.placementPct = (holderShares.placementPct || 0) + c.instShares;
+  var pctSumAfter = 0;
+  CAP_LISTED_EQUITY_KEYS.forEach(function (kv) {
+    eq[kv[0]] = Math.round(holderShares[kv[0]] / totalAfter * 10000000000) / 100000000;
+    pctSumAfter += eq[kv[0]];
+  });
+  eq.publicPct = Math.round(publicSharesBefore / totalAfter * 10000000000) / 100000000;
+  /* 限售批次逐批登记：机构/战略6个月、创始人18个月，到期解禁进流通 */
+  if (!Array.isArray(L.placementLocks)) L.placementLocks = [];
+  if (c.instShares > 0) L.placementLocks.push({ day: day,
+    holder: c.subscriberType, shares: c.instShares, priceC: c.priceC,
+    unlockDay: day + CAP_LISTED_PARAMS.placementInstLockDays, released: false });
+  if (c.founderShares > 0) L.placementLocks.push({ day: day,
+    holder: '创始人', shares: c.founderShares, priceC: c.priceC,
+    unlockDay: day + CAP_LISTED_PARAMS.placementFounderLockDays, released: false });
+  if (L.placementLocks.length > CAP_LISTED_PARAMS.placementLockCap)
+    L.placementLocks.splice(0, L.placementLocks.length - CAP_LISTED_PARAMS.placementLockCap);
+  /* 创始人认购股份按发行价进成本批次（公告清洗对账前先落账，
+   * 合计与新持股对得上，不被对账按平均成本补记） */
+  if (c.founderShares > 0) {
+    if (!Array.isArray(L.costLots)) L.costLots = [];
+    L.costLots.push({ day: day, source: '定向增发认购',
+      shares: c.founderShares, costC: c.founderPayC });
+    L.costLots = _capListedCostMergeCap(L.costLots);
+  }
+  var rec = { day: plan.day, issueDay: day, endDay: day, status: '发行完成',
+    shares: c.shares, priceC: c.priceC, avg20C: plan.avg20C,
+    floorPriceC: plan.floorPriceC, founderShares: c.founderShares,
+    purpose: c.purpose, subscriberType: c.subscriberType,
+    grossC: c.grossC, feeC: c.feeC, netC: c.netC, netYuan: c.netYuan,
+    reserveAddC: c.reserveAddC, sharesBefore: totalBefore,
+    sharesAfter: totalAfter };
+  if (!Array.isArray(L.placementHist)) L.placementHist = [];
+  L.placementHist.push(rec);
+  if (L.placementHist.length > CAP_LISTED_PARAMS.placementHistCap)
+    L.placementHist.splice(0, L.placementHist.length - CAP_LISTED_PARAMS.placementHistCap);
+  L.placementPlan = null;
+  if (!Array.isArray(eq.history)) eq.history = [];
+  eq.history.push({ day: day, kind: '定向增发',
+    note: '向' + c.subscriberType + '发行 ' + c.shares.toLocaleString() + ' 股×'
+      + capPriceC(c.priceC) + ' 元，募资净额 ' + capMoneyC(c.netYuan * 100)
+      + ' 用于' + c.purpose + '，总股本 ' + totalBefore.toLocaleString()
+      + ' 股→' + totalAfter.toLocaleString() + ' 股，创始人占比 '
+      + a.founderPctBefore + '%→' + a.founderPctAfter + '%' });
+  if (eq.history.length > 200) eq.history.splice(0, eq.history.length - 200);
+  try { _capLedger(st, 'company', '定向增发募资', c.netYuan * 100,
+    '向' + c.subscriberType + '发行 ' + c.shares.toLocaleString() + ' 股×'
+    + capPriceC(c.priceC) + ' 元，募资总额 ' + capMoneyC(c.grossC)
+    + '，扣承销保荐费 ' + capMoneyC(c.feeC) + '，净额到账用于' + c.purpose,
+    L.code); } catch (e) {}
+  if (c.founderPayC > 0) try { _capLedger(st, 'founderBank', '定向增发认购',
+    -c.founderPayC, '以自有资金认购定向增发 ' + c.founderShares.toLocaleString()
+    + ' 股×' + capPriceC(c.priceC) + ' 元，限售18个月', L.code); } catch (e) {}
+  var shock = _capClamp(-0.01 - a.newSharesPct / 100 * 0.05, -0.025, -0.01);
+  capListedDisclose('定增', '行无疆向特定对象发行股票发行结果暨新增股份上市公告',
+    '定向增发发行完成：向' + c.subscriberType + '发行 ' + c.shares.toLocaleString()
+    + ' 股，发行价 ' + capPriceC(c.priceC) + ' 元/股（不低于定价基准日前20个交易日均价 '
+    + capPriceC(plan.avg20C) + ' 元的80%），募资总额 ' + capMoneyC(c.grossC)
+    + '，扣承销保荐费 ' + capMoneyC(c.feeC) + '，募资净额 '
+    + capMoneyC(c.netYuan * 100) + ' 已进公司账户，用于' + c.purpose
+    + '。总股本由 ' + totalBefore.toLocaleString() + ' 股增至 '
+    + totalAfter.toLocaleString() + ' 股，注册资本相应增加，溢价部分计入资本公积；'
+    + '新增股份限售（' + c.subscriberType + '6个月'
+    + (c.founderShares > 0 ? '，创始人认购的 ' + c.founderShares.toLocaleString()
+        + ' 股限售18个月' : '')
+    + '），限售期内不上市流通，流通股仍为 ' + L.sharesFloat.toLocaleString() + ' 股。'
+    + '每股收益由 ' + capPriceC(a.epsBeforeC) + ' 元摊薄到 ' + capPriceC(a.epsAfterC) + ' 元'
+    + (a.bvpsBeforeC != null ? '，每股净资产由 ' + capPriceC(a.bvpsBeforeC)
+        + ' 元变为 ' + capPriceC(a.bvpsAfterC) + ' 元' : '')
+    + '；创始人持股 ' + a.founderSharesAfter.toLocaleString() + ' 股，占比由 '
+    + a.founderPctBefore + '% 变为 ' + a.founderPctAfter + '%。',
+    { shock: shock });
+  capEmit('placement-issue');
+  var control = _capListedPlacementControlNote(a);
+  return { ok: true, shares: c.shares, priceC: c.priceC, grossC: c.grossC,
+    feeC: c.feeC, netC: c.netC, netYuan: c.netYuan,
+    founderShares: c.founderShares, founderPayC: c.founderPayC,
+    instShares: c.instShares, purpose: c.purpose,
+    subscriberType: c.subscriberType,
+    cashYuan: (typeof capCompanyCashYuan === 'function') ? capCompanyCashYuan() : null,
+    bankC: st.accounts.founder.bankC,
+    sharesTotalBefore: totalBefore, sharesTotalAfter: totalAfter,
+    floatBefore: a.floatBefore, floatAfter: L.sharesFloat,
+    founderSharesBefore: a.founderSharesBefore,
+    founderSharesAfter: a.founderSharesAfter,
+    founderPctBefore: a.founderPctBefore, founderPctAfter: a.founderPctAfter,
+    epsBeforeC: a.epsBeforeC, epsAfterC: a.epsAfterC,
+    bvpsBeforeC: a.bvpsBeforeC, bvpsAfterC: a.bvpsAfterC,
+    anchorBeforeC: a.anchorBeforeC, anchorAfterC: _capListedAnchorC(st),
+    capitalReserveBeforeC: reserveBeforeC,
+    capitalReserveAfterC: L.capitalReserveC,
+    locks: _capListedPlacementLocksView(L),
+    reason: '定向增发发行完成：' + c.shares.toLocaleString() + ' 股×'
+      + capPriceC(c.priceC) + ' 元，募资净额 ' + capMoneyC(c.netYuan * 100)
+      + ' 已进公司现金（承销保荐费 ' + capMoneyC(c.feeC) + ' 已扣除），用于'
+      + c.purpose + '；总股本增至 ' + totalAfter.toLocaleString()
+      + ' 股，新增股份限售、流通股暂不增，你的占比 ' + a.founderPctBefore
+      + '%→' + a.founderPctAfter + '%'
+      + (control.length ? '（' + control.join('；') + '）' : '')
+      + '，每股收益 ' + capPriceC(a.epsBeforeC) + ' 元→' + capPriceC(a.epsAfterC)
+      + ' 元。发行结果公告一出，股价先按摊薄定价' };
+}
+function _capListedPlacementFinalize(st, L, status, endDay, shock) {
+  var plan = L.placementPlan;
+  if (!plan) return null;
+  var rec = { day: plan.day, issueDay: 0, endDay: endDay, status: status,
+    shares: plan.shares, priceC: plan.priceC, avg20C: plan.avg20C,
+    floorPriceC: plan.floorPriceC, founderShares: plan.founderShares,
+    purpose: plan.purpose, subscriberType: plan.subscriberType,
+    grossC: plan.grossC, feeC: plan.feeC, netC: plan.netC, netYuan: 0,
+    reserveAddC: 0, sharesBefore: L.sharesTotal, sharesAfter: L.sharesTotal };
+  if (!Array.isArray(L.placementHist)) L.placementHist = [];
+  L.placementHist.push(rec);
+  if (L.placementHist.length > CAP_LISTED_PARAMS.placementHistCap)
+    L.placementHist.splice(0, L.placementHist.length - CAP_LISTED_PARAMS.placementHistCap);
+  L.placementPlan = null;
+  capListedDisclose('定增',
+    status === '期限届满未实施' ? '行无疆向特定对象发行股票批文到期终止公告'
+      : '行无疆向特定对象发行股票终止公告',
+    '原定向增发方案（向' + plan.subscriberType + '发行 ' + plan.shares.toLocaleString()
+    + ' 股×' + capPriceC(plan.priceC) + ' 元，募资用于' + plan.purpose + '）'
+    + (status === '期限届满未实施'
+      ? '批文已于' + _capListedDateLabel(plan.expireDay) + '到期仍未发行，经董事会审议终止实施'
+      : '经董事会审议终止实施')
+    + '，总股本与各股东持股不变，公司现金未受影响。之后可以再披露新方案。',
+    { shock: shock, day: Math.min(endDay, capDay()) });
+  capEmit('placement-cancel');
+  return rec;
+}
+function _capListedPlacementExpire(st, L) {
+  var plan = L.placementPlan;
+  if (!plan) return null;
+  return _capListedPlacementFinalize(st, L, '期限届满未实施',
+    plan.expireDay, 0.005);
+}
+function capListedPlacementCancel(opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，这套方案先不终止' };
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，没有定向增发方案可终止' };
+  capListedTick(); L = capListedNormalize(st);
+  if (!L.placementPlan) return { ok: false, reason: '眼下没有在途的定向增发方案' };
+  if (_capListedIsHalted(L, capDay()))
+    return { ok: false, reason: '股票停牌中，终止公告等复牌再发' };
+  var sens = _capListedSensitivePeriod();
+  if (sens) return { ok: false, reason: '正处' + sens.label
+    + '披露前窗口期，终止公告等定期报告披露后再发' };
+  var rec = _capListedPlacementFinalize(st, L, '终止实施', capDay(), 0.005);
+  return { ok: true, hist: _capListedPlacementHistView([rec])[0],
+    reason: '定向增发方案已终止并公告，总股本与现金一分不动，之后可以再披露新方案' };
+}
+function _capListedPlacementUnlockDue(st, L, day) {
+  if (!_capListedIsListed(st) || !Array.isArray(L.placementLocks)) return;
+  L.placementLocks.forEach(function (x) {
+    if (x.released || day < x.unlockDay) return;
+    if (_capListedIsHalted(L, day)) return; // 停牌中不上市流通，复牌后解禁
+    x.released = true;
+    L.sharesFloat = Math.min(L.sharesTotal, L.sharesFloat + x.shares);
+    capListedDisclose('解禁', '行无疆定向增发限售股份上市流通公告',
+      x.holder + '认购的定向增发限售股份 ' + x.shares.toLocaleString()
+      + ' 股限售期已满，自' + _capListedDateLabel(day) + '起上市流通；'
+      + '流通股增至 ' + L.sharesFloat.toLocaleString() + ' 股，总股本 '
+      + L.sharesTotal.toLocaleString() + ' 股不变。解禁股份能不能卖、卖多少，'
+      + '由持有人自己决定，集中抛售会对股价形成压力。',
+      { shock: -0.005, day: day });
+    capEmit('placement-unlock');
+  });
+}
+
 /* ================= 注册入口（集成组拼接后自动生效，守卫式） ================= */
 function capListedInstall() {
   try {
@@ -4140,6 +4920,16 @@ function capListedInstall() {
       GAME.mut.capital.listedBuybackPropose = capListedBuybackPropose;
       GAME.mut.capital.listedBuybackExecute = capListedBuybackExecute;
       GAME.mut.capital.listedBuybackFinish = capListedBuybackFinish;
+    }
+    if (GAME.sel && !GAME.sel.capListedPlacementInfo) {
+      GAME.sel.capListedPlacementInfo = capListedPlacementInfo;
+      GAME.sel.capListedPlacementPreview = capListedPlacementPreview;
+      GAME.sel.capListedPlacementExecPreview = capListedPlacementExecPreview;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.listedPlacementPropose) {
+      GAME.mut.capital.listedPlacementPropose = capListedPlacementPropose;
+      GAME.mut.capital.listedPlacementExecute = capListedPlacementExecute;
+      GAME.mut.capital.listedPlacementCancel = capListedPlacementCancel;
     }
     if (typeof GAME.on === 'function' && !GAME._capListedHook) {
       GAME._capListedHook = true;

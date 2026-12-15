@@ -31,6 +31,14 @@
  * 同一个出口走、封顶不变；摆法模板一并记下招牌样子，没记
  * 招牌的旧模板按开局样子套用、不另收招牌的钱。时段氛围下
  * 招牌亮度随档变化，夜宵最亮。
+ * 橱窗陈列与外摆区（v3.03）：家具库新添「橱窗外摆」一类，
+ * 菜品/烘焙/绿植花艺三种橱窗与外摆餐桌椅、遮阳伞、隔离
+ * 花箱围栏六件。外摆座位真实计入总座位（日客流上限跟着
+ * 走），橱窗与外摆的档次只进环境舒适度一处，再顺来客
+ * 系数同一个出口走、封顶 0.92–1.10 不变，不另开一条来客
+ * 通道防双计。默认摆法不含新件，开局 49 座/动线 87 与
+ * 旧档零变化；摆了新件的店存档照常读，坏件照常逐件清洗。
+ * 时段氛围下橱窗灯带与外摆串灯随档变化，夜宵最亮。
  * 界面文案只写店里世界的事（摆什么、花多少钱、客人走得顺不顺），
  * 不写实现口径。就绪旗 DECOR3D_READY：函数声明会提升、var 初始化不会，
  * 守卫只认它。
@@ -63,8 +71,10 @@ var DECOR3D_PARAMS = {
   templateCap: 12,                     // 摆法模板最多存 12 套
 };
 
-/* 家具与设备库：cat 五类 seats 桌椅卡座 / kitchen 后厨设备 /
- * counter 收银吧台 / green 软装绿植 / light 灯光墙面。
+/* 家具与设备库：cat 六类 seats 桌椅卡座 / kitchen 后厨设备 /
+ * counter 收银吧台 / green 软装绿植 / light 灯光墙面 /
+ * storefront 橱窗外摆（zone 标橱窗 window 还是外摆 outdoor，
+ * 只供底部报临街面样子，数值仍只走座位与舒适度两处）。
  * w/d 为占地格数（rot 90/270 时互换）；comfort 为舒适加分；
  * price 为单件造价（元），seats 为座位数。 */
 var DECOR3D_CATALOG = [
@@ -96,6 +106,12 @@ var DECOR3D_CATALOG = [
   { id: 'brandwall',  cat: 'light',   name: '品牌形象墙',     price: 6800,  seats: 0, w: 3, d: 1, comfort: 0.10, desc: '进门第一眼就认出招牌' },
   { id: 'neon',       cat: 'light',   name: '霓虹灯牌',       price: 2900,  seats: 0, w: 2, d: 1, comfort: 0.06, desc: '夜里老远看得见' },
   { id: 'greenWall',  cat: 'light',   name: '绿植墙',         price: 5600,  seats: 0, w: 3, d: 1, comfort: 0.13, desc: '一整面绿意，进门心情就好' },
+  { id: 'dishWindow', cat: 'storefront', zone: 'window', name: '菜品展示橱窗', price: 8600, seats: 0, w: 3, d: 1, comfort: 0.11, desc: '招牌菜摆在临街玻璃后，路过的人一眼就馋' },
+  { id: 'bakeryWindow', cat: 'storefront', zone: 'window', name: '烘焙面包橱窗', price: 7200, seats: 0, w: 3, d: 1, comfort: 0.10, desc: '刚出炉的面包排在橱窗里，香气飘到街上' },
+  { id: 'greenWindow', cat: 'storefront', zone: 'window', name: '绿植花艺橱窗', price: 5800, seats: 0, w: 2, d: 1, comfort: 0.12, desc: '鲜花绿植装点临街面，客人进门心情就好' },
+  { id: 'outdoorSet', cat: 'storefront', zone: 'outdoor', name: '外摆餐桌椅', price: 3200, seats: 4, w: 2, d: 2, comfort: 0.09, desc: '临街摆开一桌，吹着风吃饭更惬意' },
+  { id: 'shadeUmbrella', cat: 'storefront', zone: 'outdoor', name: '遮阳伞', price: 2600, seats: 0, w: 2, d: 2, comfort: 0.08, desc: '大伞撑开一片阴凉，午市坐在外面不怕晒' },
+  { id: 'flowerFence', cat: 'storefront', zone: 'outdoor', name: '隔离花箱围栏', price: 2400, seats: 0, w: 3, d: 1, comfort: 0.10, desc: '花箱围出外摆的边界，街面整齐又好看' },
 ];
 var DECOR3D_CATS = [
   { id: 'seats', name: '桌椅卡座' },
@@ -103,6 +119,7 @@ var DECOR3D_CATS = [
   { id: 'counter', name: '收银吧台' },
   { id: 'green', name: '软装绿植' },
   { id: 'light', name: '灯光墙面' },
+  { id: 'storefront', name: '橱窗外摆' },
 ];
 
 /* 墙面与地面风格（v2.96）：每种带整店造价与舒适加分（进环境舒适度
@@ -537,6 +554,9 @@ function decor3dMetrics(items, store, style, sign) {
   var signCost = decor3dSignCost(signNorm);
   var list = Array.isArray(items) ? items : [];
   var cost = 0, seats = 0, comfortSum = 0;
+  /* 临街面样子（v3.03）：橱窗几处、外摆几件几座，只供底部
+   * 报给老板看；数值仍只走座位与环境舒适度，不另开通道。 */
+  var windowCount = 0, outdoorCount = 0, outdoorSeats = 0;
   var occ = [], x, z, i;
   for (z = 0; z < DECOR3D_ROWS; z++) { occ.push([]); for (x = 0; x < DECOR3D_COLS; x++) occ[z].push(false); }
   var occCells = 0;
@@ -563,6 +583,8 @@ function decor3dMetrics(items, store, style, sign) {
     cost += c.price;
     seats += c.seats;
     comfortSum += c.comfort;
+    if (c.zone === 'window') windowCount += 1;
+    else if (c.zone === 'outdoor') { outdoorCount += 1; outdoorSeats += c.seats; }
     for (var dz = 0; dz < f.d; dz++) {
       for (var dx = 0; dx < f.w; dx++) {
         var cx = it.x + dx, cz = it.z + dz;
@@ -654,6 +676,9 @@ function decor3dMetrics(items, store, style, sign) {
     signCost: signCost,
     sign: signNorm,
     seats: seats,
+    windowCount: windowCount,
+    outdoorCount: outdoorCount,
+    outdoorSeats: outdoorSeats,
     flow: flow,
     turnover: _d3R4(turnover),
     comfort: _d3R2(comfort),
@@ -875,7 +900,7 @@ function decor3dEnsure(store) {
  * 编辑中的摆法是副本，点「应用装修」之前不动店里一分一毫。
  * 左键拖动转视角、滚轮缩放、右键拖动挪视角；点家具卡再点地面放下，
  * 点已摆的家具浮出旋转/拆除。关掉界面就停下画面，不拖慢经营。 */
-var _d3CatColor = { seats: '#2e8b6e', kitchen: '#7a8699', counter: '#b07a3f', green: '#4c9a4c', light: '#c9a227' };
+var _d3CatColor = { seats: '#2e8b6e', kitchen: '#7a8699', counter: '#b07a3f', green: '#4c9a4c', light: '#c9a227', storefront: '#2e8b8b' };
 
 /* 一套模板记下的墙面地面：没记（旧模板）、记坏了（认不出的
  * 墙面/地面、超长的假名字、塞进来的杂字段）都按开局样子认，
@@ -1011,6 +1036,8 @@ var _d3SeatSpots = {
   sofa: [[-0.44, 0.02, 0], [0.44, 0.02, 0]],
   stool: [[0, 0, Math.PI]],
   waitBench: [[-0.85, 0.02, 0], [0, 0.02, 0], [0.85, 0.02, 0]],
+  /* 外摆桌四边各一位，临街吃饭的人也算店里的人气样子 */
+  outdoorSet: [[0, -0.72, 0], [0, 0.72, Math.PI], [-0.72, 0, Math.PI / 2], [0.72, 0, -Math.PI / 2]],
 };
 /* 当班位置：[本地 x, 本地 z, 面朝 rotY, 差事]，按这个顺序优先上人 */
 var _d3StaffSpots = {
@@ -1338,7 +1365,7 @@ function openDecor3D(store) {
         '<div class="d3-toast" id="d3Toast"></div>' +
       '</div>' +
       '<div class="d3-side">' +
-        '<h3>装修家具、墙面地面与门头招牌</h3>' +
+        '<h3>店里店外，一起布置</h3>' +
         '<div class="d3-tabs" id="d3Tabs"></div>' +
         '<div class="d3-cards" id="d3Cards"></div>' +
         '<div class="d3-tpl"><h4>已存摆法模板（套用时摆法、墙面地面与门头招牌一起换过来先看）</h4><div id="d3Tpls"></div></div>' +
@@ -1593,6 +1620,7 @@ function openDecor3D(store) {
       '<span>门头招牌 <b>' + _d3Esc(_d3SignById[S.sign].name) + '</b> ' +
         (m.signCost > 0 ? _d3Money(m.signCost) : '不另收费') + '</span>' +
       '<span>总座位数 <b>' + m.seats + '座</b></span>' +
+      '<span>临街面 <b>橱窗' + m.windowCount + '处 · 外摆' + m.outdoorSeats + '座</b></span>' +
       '<span>动线通畅度 <b>' + m.flow + '（' + flowWord + '）</b></span>' +
       '<span>预计翻台率加成 <b>' + turnTxt + '</b></span>' +
       '<span>环境舒适度 <b>' + m.comfort.toFixed(1) + ' ★</b></span>' +
@@ -2220,7 +2248,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     return mood;
   }
 
-  var _d3Heights = { seats: 0.85, kitchen: 1.05, counter: 1.05, green: 0.9, light: 1.6 };
+  var _d3Heights = { seats: 0.85, kitchen: 1.05, counter: 1.05, green: 0.9, light: 1.6, storefront: 1.5 };
   function fallbackPiece(c) {
     var g = new THREE.Group();
     var h = _d3Heights[c.cat] || 0.9;

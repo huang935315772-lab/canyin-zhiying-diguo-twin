@@ -1225,10 +1225,10 @@ function _capExecInject(st, amountC, opts) {
   /* v2.93 深查跨域修复：上市后公众股 publicPct 同样等比稀释并在
    * 投资人残差里扣除——原公式漏扣，公众股 25% 被投资人吞掉、
    * 持股合计穿 100%。总股本按面值 ¥1/股同步增发创始人新股。 */
-  ['familyPct', 'platformPct', 'optionPoolPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct', 'publicPct'].forEach(function (k) {
+  ['familyPct', 'platformPct', 'optionPoolPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct', 'publicPct', 'placementPct'].forEach(function (k) {
     eq[k] = Math.round((+eq[k] || 0) * _scale * 10000) / 10000;
   });
-  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - (eq.bondholderPct || 0) - (eq.treasuryPct || 0) - (eq.esop2Pct || 0) - (eq.publicPct || 0)) * 10000) / 10000;
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - (eq.bondholderPct || 0) - (eq.treasuryPct || 0) - (eq.esop2Pct || 0) - (eq.publicPct || 0) - (eq.placementPct || 0)) * 10000) / 10000;
   if (st.listed && st.listed.sharesTotal > 0) {
     st.listed.sharesTotal += Math.round(paidC / 100);
     if (st.listed.sharesFloat > 0) st.listed.floatPct = Math.round(st.listed.sharesFloat / st.listed.sharesTotal * 10000) / 100;
@@ -2796,10 +2796,11 @@ function capEsopOverview() {
     treasuryPct: _capPrepNum(eq.treasuryPct, 0),
     esop2Pct: _capPrepNum(eq.esop2Pct, 0),
     publicPct: _capPrepNum(eq.publicPct, 0),
+    placementPct: _capPrepNum(eq.placementPct, 0),
   };
   breakdown.totalPct = Math.round((breakdown.founderPct + breakdown.familyPct + breakdown.platformPct +
     breakdown.investorPct + breakdown.optionPoolPct + breakdown.employeePct +
-    breakdown.bondholderPct + breakdown.treasuryPct + breakdown.esop2Pct + breakdown.publicPct) * 10000) / 10000;
+    breakdown.bondholderPct + breakdown.treasuryPct + breakdown.esop2Pct + breakdown.publicPct + breakdown.placementPct) * 10000) / 10000;
   return { poolPct: poolPct, grantedPct: grantedPct,
     availablePct: Math.round(Math.max(0, poolPct - grantedPct) * 10000) / 10000,
     grants: prep.esop.grants, spentC: prep.esop.spentC, poolSetupDay: prep.esop.poolSetupDay,
@@ -2825,12 +2826,12 @@ function capEsopSetupPool(addPct, opts) {
   var pay = _capPrepSpend(st, cost, first ? '设立股权激励期权池（律师与持股平台手续）' : '扩充股权激励期权池（手续）', prep.esop);
   if (!pay.ok) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return pay; }
   var founderBefore = eq.founderPct, familyBefore = _capPrepNum(eq.familyPct, 0);
-  ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct', 'publicPct'].forEach(function (k) {
+  ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct', 'publicPct', 'placementPct'].forEach(function (k) {
     eq[k] = Math.round(_capPrepNum(eq[k], 0) * scale * 10000) / 10000;
   });
   eq.optionPoolPct = Math.round(poolAfter * 10000) / 10000;
   /* 尾差归投资人，保证总和恒 100（对账不双计）；公众股同样扣除（v2.93） */
-  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - _capPrepNum(eq.bondholderPct, 0) - _capPrepNum(eq.treasuryPct, 0) - _capPrepNum(eq.esop2Pct, 0) - _capPrepNum(eq.publicPct, 0)) * 10000) / 10000;
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - _capPrepNum(eq.bondholderPct, 0) - _capPrepNum(eq.treasuryPct, 0) - _capPrepNum(eq.esop2Pct, 0) - _capPrepNum(eq.publicPct, 0) - _capPrepNum(eq.placementPct, 0)) * 10000) / 10000;
   if (first) prep.esop.poolSetupDay = capDay();
   if (!Array.isArray(eq.history)) eq.history = [];
   eq.history.push({ day: capDay(), kind: '期权池', note: '期权池' + (first ? '设立' : '扩充') + '至 ' + eq.optionPoolPct + '%，创始人持股 ' + founderBefore + '% → ' + eq.founderPct + '%' });

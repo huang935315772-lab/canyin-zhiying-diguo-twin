@@ -1739,7 +1739,12 @@
      长江索道塔、天津之眼/津塔、东方之门/虎丘塔、长沙IFS
      国金中心/橘子洲头毛泽东青年艺术雕塑），口径与预算上限
      照旧；同批加地标名牌开关（默认关，晴天广州画面零变化，
-     打开才在地标旁挂名牌，名牌只读派生、不落存档）。 */
+     打开才在地标旁挂名牌，名牌只读派生、不落存档）。
+     v3.03 再扩围郑州、青岛、厦门、昆明各两处（中原福塔/
+     二七纪念塔、五月的风/青岛电视塔、厦门双子塔/鼓浪屿
+     日光岩、金马碧鸡坊/西山龙门），口径与预算上限照旧，
+     名牌开关兼容新城；日光岩与西山龙门高度口径特殊，
+     如实标注不编造（见表内注释）。 */
   var LANDMARK_CITIES = {
     '广州': [
       { id: 'gz-canton-tower', name: '广州塔', lngLat: [113.3240, 23.1089], heightM: 604, footprintM: 50, form: 'hyperboloid-tower', tone: '#D6DEE6', litTone: '#F2C14E',
@@ -1848,6 +1853,54 @@
         profile: [[0, 1], [0.55, 0.85], [0.88, 0.66], [1, 0.45]] },
       { id: 'cs-orange-isle-statue', name: '橘子洲头毛泽东青年艺术雕塑', lngLat: [112.9547, 28.1710], heightM: 32, footprintM: 41, aspect: 2.02, form: 'bust-monument', tone: '#B07A5A', litTone: '#FFC978',
         profile: [[0, 1], [0.35, 0.85], [0.65, 0.95], [0.88, 0.8], [1, 0.55]] }
+    ],
+    /* v3.03 再扩围四城（坐标/高度为公开通行数值，WGS-84 四位小数，
+       2026-12-15 联网核对维基百科等公开条目）：
+       郑州中原福塔总高 388 米（塔主体 268 米、桅杆 120 米，
+       塔楼在 255–268 米约六成半高处，剖面在该处鼓出）；
+       二七纪念塔高 63 米共 14 层（基座 3 层约占两成，塔身
+       仿古飞檐逐层收分、塔顶钟楼，东西相连双塔 aspect 1.4）。
+       青岛五月的风高 30 米、直径 27 米（footprintM 取直径，
+       红色螺旋火焰剖面中段最宽）；青岛电视塔塔高 232 米
+       （太平山海拔 116 米是山高、不计入塔高，钢桁架塔身
+       中上段观光层鼓出）。青岛尚不在城市中心表里，地标编排
+       先收录，切到青岛即出本城两处。
+       厦门双子塔（世茂海峡大厦）双塔构架顶均 300 米（屋面
+       249.9 米约在八成三高处收分，双塔并排 aspect 1.6）；
+       鼓浪屿日光岩岩顶海拔 92.68 米为鼓浪屿最高点、巨石
+       本身高 40 多米——heightM 按海拔取示意体量（岛屿贴海
+       面，岩顶离海面即约此高），heightKnown 为假，名牌上
+       只写海拔，不把 92.68 米说成石高；不足百米不装航空
+       障碍灯。厦门尚不在城市中心表里，编排先收录。
+       昆明金马碧鸡坊双坊各高 12 米、宽 18 米（footprintM
+       取坊宽、双坊并排 aspect 2.2，牌坊剖面檐口回宽）；
+       西山龙门是崖壁石窟（龙门门坊高 2.83 米、石窟崖壁段
+       长约 66.5 米），没有单体建筑高度——heightM 暂按崖壁
+       段长 66.5 米取示意体量，heightKnown 为假，名牌上只写
+       暂缺与段长，不把 66.5 米说成建筑高。 */
+    '郑州': [
+      { id: 'zz-zhongyuan-tower', name: '中原福塔', lngLat: [113.7228, 34.7247], heightM: 388, footprintM: 72, form: 'steel-lattice-tower-pod', tone: '#C9D2D8', litTone: '#F2C14E',
+        profile: [[0, 1], [0.3, 0.62], [0.6, 0.42], [0.66, 0.58], [0.7, 0.5], [0.78, 0.18], [1, 0.03]] },
+      { id: 'zz-erqi-tower', name: '二七纪念塔', lngLat: [113.6604, 34.7533], heightM: 63, footprintM: 26, aspect: 1.4, form: 'twin-pentagon-memorial-tower', tone: '#8A9A8B', litTone: '#F2C14E',
+        profile: [[0, 1], [0.21, 0.95], [0.26, 0.78], [0.55, 0.7], [0.8, 0.62], [0.9, 0.55], [0.96, 0.3], [1, 0.08]] }
+    ],
+    '青岛': [
+      { id: 'qd-wind-of-may', name: '五月的风', lngLat: [120.3853, 36.0615], heightM: 30, footprintM: 27, form: 'spiral-flame-sculpture', tone: '#C0392B', litTone: '#FF6B4A',
+        profile: [[0, 0.55], [0.25, 1], [0.55, 0.82], [0.8, 0.5], [1, 0.12]] },
+      { id: 'qd-tv-tower', name: '青岛电视塔', lngLat: [120.3502, 36.0690], heightM: 232, footprintM: 36, form: 'lattice-tv-tower', tone: '#B8C4CC', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.45, 0.45], [0.62, 0.62], [0.72, 0.4], [0.88, 0.22], [1, 0.05]] }
+    ],
+    '厦门': [
+      { id: 'xm-shimao-twin-towers', name: '厦门双子塔', lngLat: [118.0887, 24.4356], heightM: 300, footprintM: 90, aspect: 1.6, form: 'twin-sail-towers', tone: '#8FB4D6', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.5, 0.88], [0.83, 0.7], [0.9, 0.55], [1, 0.3]] },
+      { id: 'xm-sunlight-rock', name: '鼓浪屿日光岩', lngLat: [118.0657, 24.4440], heightM: 92.68, heightKnown: false, heightNote: '岩顶海拔92.68米', footprintM: 80, form: 'granite-summit-rock', tone: '#9A8F7D', litTone: '#FFC978',
+        profile: [[0, 1], [0.4, 0.85], [0.7, 0.62], [0.92, 0.4], [1, 0.28]] }
+    ],
+    '昆明': [
+      { id: 'km-jinma-biji-archways', name: '金马碧鸡坊', lngLat: [102.7083, 25.0363], heightM: 12, footprintM: 18, aspect: 2.2, form: 'twin-paifang-archways', tone: '#A85B3A', litTone: '#FFC978',
+        profile: [[0, 1], [0.55, 0.92], [0.8, 0.98], [1, 0.85]] },
+      { id: 'km-xishan-longmen', name: '西山龙门', lngLat: [102.6390, 24.9522], heightM: 66.5, heightKnown: false, heightNote: '高度暂缺，石窟崖壁段长约66.5米', footprintM: 48, form: 'cliff-grotto-pavilion', tone: '#8E9A7E', litTone: '#FFC978',
+        profile: [[0, 1], [0.35, 0.9], [0.65, 0.78], [0.88, 0.62], [1, 0.4]] }
     ]
   };
   var LANDMARK_MAX_SITES = 4;       /* 每城地标上限：广州既有 4 处即封顶，不放宽 */

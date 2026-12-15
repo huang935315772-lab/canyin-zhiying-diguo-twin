@@ -1168,6 +1168,250 @@ function _lstBindBuyback(body, st, el, B, d) {
     });
   }
 }
+/* 定向增发：方案填写与实时预览、实施进度与发行缴款。
+ * 预览只改画面不落账；披露/发行/终止先确认把规则与后果说清，
+ * 退居二线大事须亲手拍板时再确认一次带确认重办。 */
+function _lstPlacementInfo() {
+  try { if (typeof capListedPlacementInfo === 'function') return capListedPlacementInfo() || null; } catch (e) {}
+  return null;
+}
+function _lstPlacementPreviewHtml(p) {
+  if (!p || !p.ok)
+    return _lstEsc((p && p.reason) || '填发行股数、发行价与募资用途，这里当场算预计募资、摊薄后占比与每股收益变化。');
+  var a = p.after || {};
+  return '<b style="color:#F5C86B">方案预览</b><br>' +
+    '向' + _lstEsc(p.subscriberType) + '发行 <b>' + _lstShares(p.shares) + '</b>（占发行前总股本 ' +
+    _lstPct(a.newSharesPct) + '，上限30%），发行价 <b>' + _lstPriceC(p.priceC) +
+    ' 元/股</b>（定价基准日前20个交易日均价 ' + _lstPriceC(p.avg20C) +
+    ' 元，80% 底线 ' + _lstPriceC(p.floorPriceC) + ' 元）<br>' +
+    '募资总额 ' + _lstMoneyC(p.grossC) + '，扣承销保荐费 ' + _lstMoneyC(p.feeC) +
+    '，募资净额 <b>' + _lstMoneyC(p.netYuan * 100) + '</b> 进公司现金（' +
+    _lstMoneyC(a.cashBeforeC) + ' → ' + _lstMoneyC(a.cashAfterC) + '），用途：' +
+    _lstEsc(p.purpose) + '<br>' +
+    '总股本 ' + _lstShares(a.sharesTotalBefore) + ' → ' + _lstShares(a.sharesTotalAfter) +
+    '，新增股份限售、流通股暂不增（' + _lstShares(a.floatBefore) + '）<br>' +
+    '你的持股 ' + _lstShares(a.founderSharesBefore) + ' → ' + _lstShares(a.founderSharesAfter) +
+    '，占比 ' + _lstPct(a.founderPctBefore) + ' → <b>' + _lstPct(a.founderPctAfter) + '</b>' +
+    (p.founderShares > 0
+      ? '（你认购 ' + _lstShares(p.founderShares) + '，认购款 ' + _lstMoneyC(p.founderPayC) +
+        ' 从个人账户出，限售18个月）'
+      : '（被摊薄）') + '<br>' +
+    '每股收益 ' + _lstPriceC(a.epsBeforeC) + ' 元 → <b>' + _lstPriceC(a.epsAfterC) + ' 元</b>' +
+    (_lstNum(a.bvpsBeforeC) != null
+      ? ' · 每股净资产 ' + _lstPriceC(a.bvpsBeforeC) + ' 元 → ' + _lstPriceC(a.bvpsAfterC) + ' 元'
+      : ' · 每股净资产暂缺') +
+    (p.warnings && p.warnings.length
+      ? '<br><span style="color:#F5C86B">注意：' + _lstEsc(p.warnings.join('；')) + '</span>' : '') +
+    (p.blockers && p.blockers.length
+      ? '<br><span style="color:#FF9D9D">办不了：' + _lstEsc(p.blockers.join('；')) + '</span>' : '') +
+    (p.blockReason
+      ? '<br><span style="color:#FF9D9D">眼下也不能披露：' + _lstEsc(p.blockReason) + '</span>' : '') +
+    (p.gateReason
+      ? '<br><span style="color:#FF9D9D">大事那边还没过：' + _lstEsc(p.gateReason) + '</span>' : '');
+}
+function _lstPlacementHtml(info) {
+  var h = '<div class="miniCard glass" style="margin-top:10px"><h4>定向增发</h4>';
+  if (!info || !info.listed)
+    return h + _lstEmpty('上市之后公司才能向机构与战略投资者定向增发股份募资。') + '</div>';
+  h += _lstKv('总股本 / 流通股', _lstShares(info.sharesTotal) + ' / ' + _lstShares(info.sharesFloat) +
+      (_lstNum(info.lockedShares) > 0 ? '（定增限售中 ' + _lstShares(info.lockedShares) + '）' : '')) +
+    _lstKv('公司现金', _lstMoneyC(info.cashC)) +
+    _lstKv('你的持股', _lstShares(info.founderShares) + '（' + _lstPct(info.founderPct) +
+      '，定增后占比会被摊薄，认购一部分可稳住）') +
+    _lstKv('个人账户', _lstMoneyC(info.bankC) + '（你认购的钱从这里出，不动公司账）') +
+    _lstKv('定价基准日前20个交易日均价', _lstNum(info.avg20C) > 0
+      ? _lstPriceC(info.avg20C) + ' 元（发行价底线 ' + _lstPriceC(info.floorPriceC) +
+        ' 元，最多发行 ' + _lstShares(info.maxShares) + '）'
+      : '交易日还不够20个，均价暂算不出来');
+  var inpStyle = 'style="width:96px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"';
+  if (info.plan) {
+    var plan = info.plan;
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:6px">' +
+      '已披露的方案：向' + _lstEsc(plan.subscriberType) + '发行 ' + _lstShares(plan.shares) +
+      ' × ' + _lstPriceC(plan.priceC) + ' 元，募资总额 ' + _lstMoneyC(plan.grossC) +
+      '，用途：' + _lstEsc(plan.purpose) +
+      (plan.founderShares > 0 ? '，你认购 ' + _lstShares(plan.founderShares) : '') +
+      '。</div>' +
+      _lstKv('实施进度', _lstEsc(plan.stage) + '（' + _lstEsc(plan.issueFromDateLabel) +
+        '起可发行缴款，批文到' + _lstEsc(plan.expireDateLabel) + '）') +
+      _lstKv('眼下能不能发行', info.canExecute
+        ? '可以发行缴款，募资净额 ' + _lstMoneyC(plan.netC) + ' 将进公司现金'
+        : _lstEsc(info.execBlockReason || '眼下不能发行'));
+    h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+      '<button class="actBtn" id="lstPlacementExecBtn" style="min-height:44px">发行缴款</button>' +
+      '<button class="actBtn blue" id="lstPlacementCancelBtn" style="min-height:44px">终止方案</button>' +
+      '</div>' +
+      '<div id="lstPlacementExecPreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+      'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+      '发行前这里当场算募资净额、摊薄后占比与每股收益变化。</div>';
+  } else {
+    var sg = info.suggest || {};
+    var sharesWan = Math.max(0, Math.round((_lstNum(sg.shares) || 0) / 10000));
+    var priceYuan = _lstNum(sg.priceC) > 0 ? (_lstNum(sg.priceC) / 100).toFixed(2) : '';
+    var purposeOpts = (info.purposes || []).map(function (x) {
+      return '<option value="' + _lstEsc(x) + '"' + (x === sg.purpose ? ' selected' : '') +
+        '>' + _lstEsc(x) + '</option>';
+    }).join('');
+    var subOpts = (info.subscribers || []).map(function (x) {
+      return '<option value="' + _lstEsc(x) + '"' + (x === sg.subscriberType ? ' selected' : '') +
+        '>' + _lstEsc(x) + '</option>';
+    }).join('');
+    h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+      '<label style="font-size:12.5px;font-weight:700">发行 ' +
+      '<input id="lstPlacementSharesWan" type="number" min="0" step="10" value="' + sharesWan + '" ' + inpStyle +
+      '> 万股</label>' +
+      '<label style="font-size:12.5px;font-weight:700">发行价 ' +
+      '<input id="lstPlacementPrice" type="number" min="0" step="0.01" value="' + priceYuan + '" ' + inpStyle +
+      '> 元/股</label>' +
+      '<label style="font-size:12.5px;font-weight:700">你认购 ' +
+      '<input id="lstPlacementFounderWan" type="number" min="0" step="10" value="0" ' + inpStyle +
+      '> 万股</label>' +
+      '<label style="font-size:12.5px;font-weight:700">发行对象 ' +
+      '<select id="lstPlacementSubscriber" ' + inpStyle + '>' + subOpts + '</select></label>' +
+      '<label style="font-size:12.5px;font-weight:700">募资用途 ' +
+      '<select id="lstPlacementPurpose" ' + inpStyle + '>' + purposeOpts + '</select></label>' +
+      '<button class="actBtn" id="lstPlacementBtn" style="min-height:44px">披露定增预案</button></div>' +
+      '<div id="lstPlacementPreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+      'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+      '填发行股数、发行价与募资用途，这里当场算预计募资、摊薄后占比与每股收益变化。</div>';
+  }
+  if (info.locks && info.locks.length) {
+    h += '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">限售批次：' +
+      info.locks.map(function (x) {
+        return _lstEsc(x.holder) + ' ' + _lstShares(x.shares) + '（' +
+          (x.released ? '已解禁上市流通' : _lstEsc(x.unlockDateLabel) + '解禁') + '）';
+      }).join('；') + '</div>';
+  }
+  if (info.hist && info.hist.length) {
+    var last = info.hist[0];
+    h += _lstKv('最近一次定增', _lstEsc(last.endDateLabel) + ' · ' + _lstEsc(last.status) +
+      '，发行 ' + _lstShares(last.shares) + ' × ' + _lstPriceC(last.priceC) + ' 元' +
+      (last.status === '发行完成' ? '，募资净额 ' + _lstMoneyC(last.netYuan * 100) +
+        ' 用于' + _lstEsc(last.purpose) : ''));
+  }
+  h += '<div style="font-size:11.5px;color:var(--mut);line-height:1.7;margin-top:8px">' +
+    '发行价不低于定价基准日前20个交易日均价的80%，发行股数不超过发行前总股本30%，' +
+    '募资扣承销保荐费后进公司现金，新增股份限售（机构与战略投资者6个月、你认购的18个月），' +
+    '限售期内不上市流通；停牌与定期报告披露前窗口期不披露预案、不实施发行。' +
+    '你的占比会被摊薄，每股收益随股数变多摊薄，募资到账后扩店、偿债都读这本现金账。</div>' +
+    '<div id="lstPlacementMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function _lstBindPlacement(body, st, el, B, d) {
+  var msg = _lstQ(body, '#lstPlacementMsg');
+  var showMsg = function (text, ok) {
+    if (msg) { msg.textContent = text; msg.style.color = ok ? '#7BC98F' : '#FF9D9D'; }
+    _lstToast(text);
+  };
+  var readInput = function () {
+    var sharesWan = parseFloat((_lstQ(body, '#lstPlacementSharesWan') || {}).value);
+    var priceYuan = parseFloat((_lstQ(body, '#lstPlacementPrice') || {}).value);
+    var founderWan = parseFloat((_lstQ(body, '#lstPlacementFounderWan') || {}).value);
+    var input = {
+      shares: isFinite(sharesWan) ? Math.round(sharesWan * 10000) : NaN,
+      founderShares: isFinite(founderWan) ? Math.round(founderWan * 10000) : NaN,
+      purpose: (_lstQ(body, '#lstPlacementPurpose') || {}).value,
+      subscriberType: (_lstQ(body, '#lstPlacementSubscriber') || {}).value
+    };
+    if (isFinite(priceYuan) && priceYuan > 0) input.priceC = Math.round(priceYuan * 100);
+    return input;
+  };
+  var planBox = _lstQ(body, '#lstPlacementPreview');
+  var updatePlan = function () {
+    if (!planBox) return;
+    var p = null;
+    if (typeof capListedPlacementPreview === 'function') {
+      try { p = capListedPlacementPreview(readInput()); } catch (e) { p = null; }
+    }
+    planBox.innerHTML = _lstPlacementPreviewHtml(p);
+  };
+  ['#lstPlacementSharesWan', '#lstPlacementPrice', '#lstPlacementFounderWan',
+   '#lstPlacementPurpose', '#lstPlacementSubscriber'].forEach(function (sel) {
+    var inp = _lstQ(body, sel);
+    if (inp && inp.addEventListener) {
+      inp.addEventListener('input', updatePlan);
+      inp.addEventListener('change', updatePlan);
+    }
+  });
+  updatePlan();
+  var planBtn = _lstQ(body, '#lstPlacementBtn');
+  if (planBtn && planBtn.addEventListener) {
+    planBtn.addEventListener('click', function () {
+      var input = readInput();
+      if (!_lstConfirm('确认经董事会审议并披露定向增发预案？\n发行 ' +
+        _lstShares(isFinite(input.shares) ? input.shares : 0) + '，募资用途：' +
+        (input.purpose || '') + '。预案一披露，市场先按摊薄定价，披露了不能随意改。')) return;
+      var run = function (opts) {
+        try {
+          if (typeof capListedPlacementPropose === 'function')
+            return capListedPlacementPropose(input, opts);
+        } catch (e) {}
+        return null;
+      };
+      var r = run(null);
+      if (r && !r.ok && r.needFounderConfirm
+          && _lstConfirm((r.reason || '这件大事得等老板亲自拍板。') +
+            '\n\n你确认亲手拍板办这件事吗？'))
+        r = run({ founderConfirmed: true });
+      if (!r || !r.ok) {
+        showMsg((r && r.reason) || '定向增发的通道还没开通，稍后再试', false);
+        updatePlan();
+        return;
+      }
+      _lstToast(r.reason || '定向增发预案已披露');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+  var execBox = _lstQ(body, '#lstPlacementExecPreview');
+  if (execBox && typeof capListedPlacementExecPreview === 'function') {
+    var ep = null;
+    try { ep = capListedPlacementExecPreview(); } catch (e) { ep = null; }
+    execBox.innerHTML = ep && ep.ok ? _lstPlacementPreviewHtml(ep)
+      : _lstEsc((ep && ep.reason) || '发行前这里当场算募资净额、摊薄后占比与每股收益变化。');
+  }
+  var execBtn = _lstQ(body, '#lstPlacementExecBtn');
+  if (execBtn && execBtn.addEventListener) {
+    execBtn.addEventListener('click', function () {
+      if (!_lstConfirm('确认发行缴款？\n募资净额进公司现金，总股本真增，新增股份进入限售期，' +
+        '你的占比会被摊薄，这一步回不了头。')) return;
+      var run = function (opts) {
+        try {
+          if (typeof capListedPlacementExecute === 'function')
+            return capListedPlacementExecute(opts);
+        } catch (e) {}
+        return null;
+      };
+      var r = run(null);
+      if (r && !r.ok && r.needFounderConfirm
+          && _lstConfirm((r.reason || '这件大事得等老板亲自拍板。') +
+            '\n\n你确认亲手拍板办这件事吗？'))
+        r = run({ founderConfirmed: true });
+      if (!r || !r.ok) {
+        showMsg((r && r.reason) || '定向增发的通道还没开通，稍后再试', false);
+        return;
+      }
+      _lstToast(r.reason || '定向增发发行完成');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+  var cancelBtn = _lstQ(body, '#lstPlacementCancelBtn');
+  if (cancelBtn && cancelBtn.addEventListener) {
+    cancelBtn.addEventListener('click', function () {
+      if (!_lstConfirm('确认终止这套定向增发方案并公告？\n终止后总股本与现金一分不动，之后可以再披露新方案。')) return;
+      var r = null;
+      try {
+        if (typeof capListedPlacementCancel === 'function') r = capListedPlacementCancel();
+      } catch (e) { r = null; }
+      if (!r || !r.ok) {
+        showMsg((r && r.reason) || '定向增发的通道还没开通，稍后再试', false);
+        return;
+      }
+      _lstToast(r.reason || '定向增发方案已终止');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+}
 function capRenderListedMarket(body, st, el, B, d) {
   if (!body) return false;
   var status = _lstStatus();
@@ -1204,11 +1448,13 @@ function capRenderListedMarket(body, st, el, B, d) {
     _lstValuationHtml(q) + _lstHoldersHtml() + '</div></div>';
   h += _lstBonusHtml(_lstBonusInfo());
   h += _lstBuybackHtml(_lstBuybackInfo());
+  h += _lstPlacementHtml(_lstPlacementInfo());
   h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
     _lstDisclosuresHtml() + _lstFlowHtml() + _lstCalendarHtml() + '</div>';
   body.innerHTML = h;
   _lstBindBonus(body, st, el, B, d);
   _lstBindBuyback(body, st, el, B, d);
+  _lstBindPlacement(body, st, el, B, d);
   _lstQA(body, '[data-lstperiod]').forEach(function (btn) {
     if (!btn.addEventListener) return;
     btn.addEventListener('click', function () {
