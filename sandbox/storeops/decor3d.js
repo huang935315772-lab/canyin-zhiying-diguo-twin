@@ -119,17 +119,26 @@ DECOR3D_FLOOR_STYLES.forEach(function (s) { _d3FloorById[s.id] = s; });
 
 /* 认一套墙面地面风格：认不出的部分回到开局样子（坏档清洗与读
  * 存档走这里）；没给（undefined）表示沿用这家店已应用的风格，
- * 给了 null 表示明确用开局样子。 */
+ * 给了 null 表示明确用开局样子；只给一面（只换墙面或只换地面）
+ * 时另一面沿用这家店现用的，不悄悄丢掉已付过钱的那一面。 */
 function decor3dStyleOf(style, store) {
-  if (style === undefined) {
-    var cur = store && store.decor3d && typeof store.decor3d === 'object'
-      ? store.decor3d.style : null;
-    return decor3dStyleOf(cur == null ? null : cur);
+  var curRaw = (store && store.decor3d && typeof store.decor3d === 'object' &&
+    store.decor3d.style && typeof store.decor3d.style === 'object')
+    ? store.decor3d.style : {};
+  var cur = {
+    wall: _d3WallById[curRaw.wall] ? curRaw.wall : DECOR3D_DEFAULT_STYLE.wall,
+    floor: _d3FloorById[curRaw.floor] ? curRaw.floor : DECOR3D_DEFAULT_STYLE.floor,
+  };
+  if (style === undefined) return cur;
+  if (style === null) {
+    return { wall: DECOR3D_DEFAULT_STYLE.wall, floor: DECOR3D_DEFAULT_STYLE.floor };
   }
-  var s = (style && typeof style === 'object') ? style : {};
+  var s = (typeof style === 'object' && !Array.isArray(style)) ? style : {};
   return {
-    wall: _d3WallById[s.wall] ? s.wall : DECOR3D_DEFAULT_STYLE.wall,
-    floor: _d3FloorById[s.floor] ? s.floor : DECOR3D_DEFAULT_STYLE.floor,
+    wall: s.wall === undefined ? cur.wall
+      : (_d3WallById[s.wall] ? s.wall : DECOR3D_DEFAULT_STYLE.wall),
+    floor: s.floor === undefined ? cur.floor
+      : (_d3FloorById[s.floor] ? s.floor : DECOR3D_DEFAULT_STYLE.floor),
   };
 }
 function _d3StyleIsDefault(style) {
@@ -361,6 +370,15 @@ function decor3dMetrics(items, store, style) {
         Math.floor(it.x) !== it.x || Math.floor(it.z) !== it.z) continue;
     var f = _d3Foot(it);
     if (it.x < 0 || it.z < 0 || it.x + f.w > DECOR3D_COLS || it.z + f.d > DECOR3D_ROWS) continue;
+    /* 与先摆的家具叠在一起的坏件整件不计（v2.97 B4）：造价、座位、
+     * 舒适分都不双份，与校验/清洗逐件剔除同一口径。 */
+    var overlaps = false;
+    for (var oz = 0; oz < f.d && !overlaps; oz++) {
+      for (var ox = 0; ox < f.w; ox++) {
+        if (occ[it.z + oz][it.x + ox]) { overlaps = true; break; }
+      }
+    }
+    if (overlaps) continue;
     cost += c.price;
     seats += c.seats;
     comfortSum += c.comfort;
@@ -505,10 +523,22 @@ function _d3ApplyInner(store, items, style) {
       '），超过这家店 ' + _d3Money(metrics.budgetLimit) +
       ' 的装修预算，先撤掉几件贵的或换套便宜些的风格再应用。' };
   }
-  /* 已付造价按整数认、封顶预算限额：小数/负数/天价坏数不造差额。 */
-  var prevCost = (store.decor3d && typeof store.decor3d.appliedCost === 'number' &&
-    isFinite(store.decor3d.appliedCost))
-    ? Math.min(Math.max(0, Math.round(store.decor3d.appliedCost)), metrics.budgetLimit) : 0;
+  /* 已付造价按整数认、封顶预算限额：小数/天价坏数不造差额。
+   * 负数/NaN/读不出的已付造价按店里现摆法对齐（与清洗同一口径，
+   * v2.97 B5），不把已付过的家具钱再收一遍。 */
+  var prevRaw = store.decor3d ? store.decor3d.appliedCost : undefined;
+  var prevCost;
+  if (typeof prevRaw === 'number' && isFinite(prevRaw) && prevRaw >= 0) {
+    prevCost = Math.min(Math.round(prevRaw), metrics.budgetLimit);
+  } else if (store.decor3d && Array.isArray(store.decor3d.items) &&
+      decor3dValidate(store.decor3d.items).ok) {
+    prevCost = Math.min(
+      decor3dMetrics(store.decor3d.items, store,
+        decor3dStyleOf(store.decor3d.style)).cost,
+      metrics.budgetLimit);
+  } else {
+    prevCost = 0;
+  }
   var charged = Math.max(0, metrics.cost - prevCost);
   if (charged > 0) {
     var cash = _d3CashInfo();
@@ -561,7 +591,8 @@ function _d3ApplyInner(store, items, style) {
  * 只顺着环境舒适度进这一个出口，不另开一条来客通道。 */
 function decor3dTrafficFactor(store) {
   var real = _d3ResolveStore(store);
-  if (!real || !real.decor3d || typeof real.decor3d !== 'object') return 1;
+  if (!real || _d3Closed(real)) return 1;
+  if (!real.decor3d || typeof real.decor3d !== 'object') return 1;
   if (!Array.isArray(real.decor3d.items)) return 1;
   if (!decor3dValidate(real.decor3d.items).ok) return 1;
   var tf = decor3dMetrics(real.decor3d.items, real, decor3dStyleOf(real.decor3d.style)).trafficFactor;
@@ -622,7 +653,16 @@ function decor3dEnsure(store) {
    * 坏档写出天价也不占便宜；负数/读不出按当前摆法造价对齐。 */
   d.appliedCost = (isFinite(appliedCost) && appliedCost >= 0)
     ? Math.min(Math.round(appliedCost), Math.max(metrics.cost, metrics.budgetLimit)) : metrics.cost;
-  d.metrics = metrics;
+  /* 测算快照形状与应用时存的一致，不另塞风格字段，旧档清洗后
+   * 存档不长个（v2.97 B8）。 */
+  d.metrics = {
+    cost: metrics.cost, furnitureCost: metrics.furnitureCost,
+    styleCost: metrics.styleCost,
+    seats: metrics.seats, flow: metrics.flow,
+    turnover: metrics.turnover, comfort: metrics.comfort,
+    dailyCap: metrics.dailyCap, budgetLimit: metrics.budgetLimit,
+    trafficFactor: metrics.trafficFactor,
+  };
   d.appliedDay = (typeof d.appliedDay === 'number' && isFinite(d.appliedDay) && d.appliedDay > 0)
     ? Math.min(Math.floor(d.appliedDay), 36500) : _d3Day();
   return store;
@@ -712,9 +752,18 @@ function decor3dPeoplePlan(items) {
     if (!c) return;
     var rot = (it.rot == null) ? 0 : it.rot;
     if (rot !== 0 && rot !== 90 && rot !== 180 && rot !== 270) return;
-    if (typeof it.x !== 'number' || typeof it.z !== 'number') return;
+    /* 没落在格子上的坏件不上人（v2.97 B3）：NaN/小数坐标与校验、
+     * 测算同一口径，不把人算到没法站的位置。 */
+    if (typeof it.x !== 'number' || typeof it.z !== 'number' ||
+        Math.floor(it.x) !== it.x || Math.floor(it.z) !== it.z) return;
     var f = _d3Foot(it);
     if (it.x < 0 || it.z < 0 || it.x + f.w > DECOR3D_COLS || it.z + f.d > DECOR3D_ROWS) return;
+    /* 与先摆的家具叠在一起的坏件不双份上人。 */
+    for (var oz = 0; oz < f.d; oz++) {
+      for (var ox = 0; ox < f.w; ox++) {
+        if (occ[(it.x + ox) + ',' + (it.z + oz)]) return;
+      }
+    }
     valid.push(it);
     for (var dz = 0; dz < f.d; dz++) {
       for (var dx = 0; dx < f.w; dx++) occ[(it.x + dx) + ',' + (it.z + dz)] = true;
@@ -747,8 +796,11 @@ function decor3dPeoplePlan(items) {
       if (valid[i].id !== id) continue;
       var spot = _d3StaffSpots[id];
       var w = toWorld(valid[i], spot[0], spot[1], spot[2]);
-      /* 后厨当班站在灶台前那格要是被别的家具占了，就不上人 */
-      if (spot[3] === 'kitchen' && !cellFree(w.x, w.z)) break;
+      /* 当班位置落到店外（柜台贴墙/转向）就不上这个人（v2.97 B3），
+       * 换同类下一件再试；后厨当班那格被别的家具占了同样跳过。 */
+      if (w.x < -DECOR3D_COLS / 2 || w.x >= DECOR3D_COLS / 2 ||
+          w.z < -DECOR3D_ROWS / 2 || w.z >= DECOR3D_ROWS / 2) continue;
+      if (spot[3] === 'kitchen' && !cellFree(w.x, w.z)) continue;
       people.push({
         role: 'staff', duty: spot[3], pose: 'stand',
         x: w.x, z: w.z, rotY: w.rotY,
@@ -1792,8 +1844,9 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   /* ---- 家具卡缩略图：离屏把每件家具单独画一遍 ----
    * 一次画几件、不堵打开界面；画好的存进缓存，卡片随画随换。
    * 画完就把离屏画布放掉，关界面时没画完的直接停。 */
-  var thumbTimer = null, thumbsPending = false;
+  var thumbTimer = null, thumbsPending = false, thumbCleanup = null;
   function makeThumbs(onProgress) {
+    if (disposed || thumbsPending) return;
     var missing = DECOR3D_CATALOG.filter(function (c) { return !_d3ThumbCache[c.id]; });
     /* 眼前这一类先画，剩下的在后台慢慢补齐 */
     missing.sort(function (a, b) {
@@ -1839,19 +1892,26 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       shadowPlane.receiveShadow = true;
       tScene.add(shadowPlane);
     } catch (e) {
-      if (tr) { try { tr.dispose(); } catch (e2) {} }
+      if (tr) {
+        try { tr.dispose(); } catch (e2) {}
+        try { if (tr.forceContextLoss) tr.forceContextLoss(); } catch (e2) {}
+      }
       return;
     }
     var idx = 0;
     thumbsPending = true;
     function cleanup() {
       thumbsPending = false;
+      if (thumbCleanup === cleanup) thumbCleanup = null;
       if (thumbTimer != null) { clearTimeout(thumbTimer); thumbTimer = null; }
       if (shadowPlane) disposeObj(shadowPlane);
       if (tSun.shadow && tSun.shadow.map) { tSun.shadow.map.dispose(); tSun.shadow.map = null; }
       try { tr.dispose(); } catch (e) {}
       try { if (tr.forceContextLoss) tr.forceContextLoss(); } catch (e) {}
     }
+    /* 关界面时靠它放离屏画布（v2.97 B9）：画到一半关掉也不能把
+     * 离屏上下文攒着，反复进出会把画面挤没。 */
+    thumbCleanup = cleanup;
     function step() {
       thumbTimer = null;
       if (disposed) { cleanup(); return; }
@@ -2101,6 +2161,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       if (rafId != null) cancelAnimationFrame(rafId);
       rafId = null;
       if (idleTimer != null) { clearTimeout(idleTimer); idleTimer = null; }
+      if (thumbCleanup) thumbCleanup();
       if (thumbTimer != null) { clearTimeout(thumbTimer); thumbTimer = null; }
       if (ro) ro.disconnect();
       window.removeEventListener('resize', resize);

@@ -668,6 +668,18 @@ function _cust2DelivF() {
   if (typeof f !== 'number' || !isFinite(f) || f < 0) f = 1;
   return f;
 }
+/* v2.97 C1 逐店外卖城市偏离：大盘分流（广州 takeout）已在
+ * curDelivF 里，这里只补本城比广州天气差/好的那一截，
+ * 与 sim 聚合路径 wxTakeoutFactor 同口径，不双计。 */
+function _cust2WxTakeout(store, day) {
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxTakeoutFactor === 'function') {
+      var f = DynCity.wxTakeoutFactor(store, day);
+      if (typeof f === 'number' && isFinite(f) && f > 0) return f;
+    }
+  } catch (e) {}
+  return 1;
+}
 function _cust2ChannelFor(seg, rng, delivF) {
   var ch = CUST2_CHANNEL[seg] || CUST2_CHANNEL.office;
   /* v2.96 坏天气外卖涌进来：delivF>1 时外卖占比按倍数抬高（封顶
@@ -891,7 +903,7 @@ function cust2DemandSlice(abs, minutes) {
         try {
           if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyPatienceFactor === 'function') patience *= custJourneyPatienceFactor(pc.store);
         } catch (e) {}
-        var channel = _cust2ChannelFor(seg, rng, _cust2Rt.curDelivF);
+        var channel = _cust2ChannelFor(seg, rng, _cust2Rt.curDelivF * _cust2WxTakeout(pc.store, day));
         var dishId = _cust2PickDish(rng);
         _cust2PendPush(pc.store.id, { seg: seg, channel: channel, patienceMin: patience, causeSeq: chEv ? chEv.seq : 0, dishId: dishId, arriveAbs: abs });
       } else {

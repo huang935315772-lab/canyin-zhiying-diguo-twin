@@ -113,7 +113,7 @@ function _lstDate(day) {
   var n = _lstNum(day); if (n == null) return '—';
   try { if (typeof fmtDateShort === 'function') return fmtDateShort(n); } catch (e) {}
   try { if (typeof fmtDate === 'function') return fmtDate(n); } catch (e) {}
-  return '第' + Math.round(n) + '天';
+  return '日期暂缺';
 }
 function _lstDateFull(day) {
   var n = _lstNum(day); if (n == null) return '—';
@@ -1262,6 +1262,7 @@ function _lstCreditHtml(bank) {
     h += _lstKv('私人银行授信额度', _lstMoneyC(limit)) +
       _lstKv('质押融资占用', _lstMoneyC(_lstNum(credit.pledgeUsedC) != null ? credit.pledgeUsedC : (used || 0))) +
       (_lstNum(credit.drawnC) ? _lstKv('已提款占用', _lstMoneyC(credit.drawnC)) : '') +
+      (_lstNum(credit.accruedC) ? _lstKv('其中已计利息', _lstMoneyC(credit.accruedC)) : '') +
       _lstKv('还能用', _lstMoneyC(_lstNum(credit.creditLineC) != null ? credit.creditLineC : Math.max(0, limit - (used || 0)))) +
       (credit.rateQuote ? _lstKv('提款年利率', credit.rateQuote.ratePct.toFixed(2) + '%（一年期 LPR '
         + credit.rateQuote.lprPct.toFixed(2) + '% + 信用等级 ' + credit.rateQuote.grade

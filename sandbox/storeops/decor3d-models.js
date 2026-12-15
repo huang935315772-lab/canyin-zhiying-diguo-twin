@@ -13,7 +13,7 @@ var Decor3DModels = (function () {
 
   // ---------- 材质调色板（每件模型独立缓存，避免跨 THREE 实例串扰） ----------
   function palette(THREE) {
-    var cache = {};
+    var cache = Object.create(null);
     function mat(color, rough, metal, extra) {
       var key = color + '|' + rough + '|' + metal + '|' + (extra ? JSON.stringify(extra) : '');
       if (cache[key]) return cache[key];
@@ -37,7 +37,8 @@ var Decor3DModels = (function () {
     // 带程序纹理的材质：kind 见 TEX_RECIPES，w/h 为表面大致米数，决定纹理重复尺度。
     // 同一调色板内按 种类+颜色+重复 记忆；无 canvas 时降级纯色，不报错。
     function texMat(kind, color, wMeters, hMeters) {
-      var recipe = TEX_RECIPES[kind];
+      var recipe = Object.prototype.hasOwnProperty.call(TEX_RECIPES, kind)
+        ? TEX_RECIPES[kind] : null;
       if (!recipe) return mat(color == null ? 0xf6efe3 : color, 0.8);
       var rep = textureRepeat(kind, wMeters, hMeters);
       var key = 'tex|' + kind + '|' + color + '|' + rep.x + '|' + rep.y;
@@ -218,7 +219,8 @@ var Decor3DModels = (function () {
   var TEX_CACHE_MAX = 8;
 
   function materialRecipe(kind) {
-    var r = TEX_RECIPES[kind];
+    var r = Object.prototype.hasOwnProperty.call(TEX_RECIPES, kind)
+      ? TEX_RECIPES[kind] : null;
     if (!r) return null;
     var out = { kind: kind };
     for (var k in r) out[k] = r[k];
@@ -226,7 +228,8 @@ var Decor3DModels = (function () {
   }
   // 表面米数 -> 纹理重复次数：按配方密度换算，钳在 0.25–24，坏输入按 1 米算。
   function textureRepeat(kind, wMeters, hMeters) {
-    var r = TEX_RECIPES[kind];
+    var r = Object.prototype.hasOwnProperty.call(TEX_RECIPES, kind)
+      ? TEX_RECIPES[kind] : null;
     var per = r ? r.repeatPerMeter : 1;
     function one(v) {
       var m = (typeof v === 'number' && isFinite(v) && v > 0) ? v : 1;
@@ -236,7 +239,8 @@ var Decor3DModels = (function () {
     return { x: one(wMeters), y: one(hMeters) };
   }
   function textureCacheKey(kind) {
-    return TEX_RECIPES[kind] ? 'decor3d-tex:' + kind + ':' + TEX_RECIPES[kind].size : null;
+    return Object.prototype.hasOwnProperty.call(TEX_RECIPES, kind)
+      ? 'decor3d-tex:' + kind + ':' + TEX_RECIPES[kind].size : null;
   }
 
   // ---------- 墙面地面风格配方（v2.96，纯数据，可单测） ----------
@@ -255,8 +259,10 @@ var Decor3DModels = (function () {
     darkWood:    { kind: 'floor', color: 0x8f7156, roughness: 0.38, clearcoat: 0.45, fallback: 0x6b4226 }
   };
   function roomStylePlan(wallStyle, floorStyle) {
-    var wId = ROOM_WALL_STYLES[wallStyle] ? wallStyle : 'warmPlaster';
-    var fId = ROOM_FLOOR_STYLES[floorStyle] ? floorStyle : 'oakFloor';
+    var wId = Object.prototype.hasOwnProperty.call(ROOM_WALL_STYLES, wallStyle)
+      ? wallStyle : 'warmPlaster';
+    var fId = Object.prototype.hasOwnProperty.call(ROOM_FLOOR_STYLES, floorStyle)
+      ? floorStyle : 'oakFloor';
     function copy(src, id) {
       var out = { id: id };
       for (var k in src) out[k] = src[k];
@@ -267,7 +273,7 @@ var Decor3DModels = (function () {
 
   // 画布缓存：每类只画一次，缩略图与正场景共用画布、各建各的贴图；
   // 贴图随模型释放，画布在场景关闭时由 clearTextureCache 一并放掉。
-  var _texCanvasCache = {};
+  var _texCanvasCache = Object.create(null);
   function textureCacheInfo() {
     var kinds = Object.keys(_texCanvasCache);
     var bytes = 0;
@@ -277,7 +283,7 @@ var Decor3DModels = (function () {
     });
     return { canvases: kinds.length, maxCanvases: TEX_CACHE_MAX, kinds: kinds, bytes: bytes };
   }
-  var _auxCanvasCache = {};   // 招牌/菜单/光晕小图，上限 6 张
+  var _auxCanvasCache = Object.create(null);   // 招牌/菜单/光晕小图，上限 6 张
   function auxCanvas(key, w, h, paint) {
     if (_auxCanvasCache[key]) return _auxCanvasCache[key];
     var c = makeCanvas(w, h);
@@ -517,7 +523,8 @@ var Decor3DModels = (function () {
     brick: paintBrick, checker: paintChecker
   };
   function textureCanvas(kind) {
-    var recipe = TEX_RECIPES[kind];
+    var recipe = Object.prototype.hasOwnProperty.call(TEX_RECIPES, kind)
+      ? TEX_RECIPES[kind] : null;
     if (!recipe) return null;
     if (_texCanvasCache[kind]) return _texCanvasCache[kind];
     if (Object.keys(_texCanvasCache).length >= TEX_CACHE_MAX) return null;
@@ -530,7 +537,7 @@ var Decor3DModels = (function () {
     return c;
   }
   function floorTexture(THREE, cols, rows, kind) {
-    var k = TEX_RECIPES[kind] ? kind : 'floor';
+    var k = Object.prototype.hasOwnProperty.call(TEX_RECIPES, kind) ? kind : 'floor';
     var canvas = textureCanvas(k);
     if (!canvas || !THREE.CanvasTexture) return null;
     var tex = toTexture(THREE, canvas);
@@ -1354,15 +1361,19 @@ var Decor3DModels = (function () {
 
   function build(THREE, catItem) {
     var g = new THREE.Group();
-    var item = catItem || {};
+    var item = (catItem && typeof catItem === 'object') ? catItem : {};
     g.name = 'decor3d_' + (item.id || 'unknown');
     var P = palette(THREE);
-    var fn = builders[item.id];
+    var fn = Object.prototype.hasOwnProperty.call(builders, item.id)
+      ? builders[item.id] : null;
     if (fn) {
       fn(g, THREE, P);
     } else {
-      // 未知 id 占位盒
-      var w = item.w || 1, d = item.d || 1;
+      // 未知 id 占位盒，尺寸坏数按一格算、封顶十格
+      function dim(v) {
+        return (typeof v === 'number' && isFinite(v) && v > 0) ? Math.min(v, 10) : 1;
+      }
+      var w = dim(item.w), d = dim(item.d);
       B(g, THREE, P.mat(0xe0a93e, 0.8), w * 0.9, 0.8, d * 0.9, 0, 0.4, 0);
       B(g, THREE, P.woodDark, w * 0.94, 0.06, d * 0.94, 0, 0.83, 0);
       B(g, THREE, P.black, w * 0.94, 0.08, d * 0.94, 0, 0.04, 0);
@@ -1430,10 +1441,10 @@ var Decor3DModels = (function () {
     return plan;
   }
   function buildPerson(THREE, opts) {
-    opts = opts || {};
+    opts = (opts && typeof opts === 'object') ? opts : {};
     var plan = personDetailPlan(opts);
     var P = palette(THREE);
-    var variant = Math.abs(Math.floor(opts.variant || 0));
+    var variant = plan.variant;   // 已清洗：无穷/字符串等坏数按普通客人算
     var staff = opts.role === 'staff';
     var sit = opts.pose === 'sit';
     var skin = P.mat(PERSON_SKIN[variant % PERSON_SKIN.length], 0.62);
@@ -1709,8 +1720,13 @@ var Decor3DModels = (function () {
 
   // ---------- 房间 ----------
   function buildRoom(THREE, opts) {
-    opts = opts || {};
-    var cols = opts.cols || 14, rows = opts.rows || 10;
+    opts = (opts && typeof opts === 'object') ? opts : {};
+    // 店堂格数有界：坏数回开局 14×10，超大数封顶，免得格线画到没完
+    function dim(v, dft) {
+      return (typeof v === 'number' && isFinite(v) && v > 0)
+        ? Math.max(1, Math.min(64, Math.floor(v))) : dft;
+    }
+    var cols = dim(opts.cols, 14), rows = dim(opts.rows, 10);
     var W = cols, D = rows, H = 3.4;
     var g = new THREE.Group();
     g.name = 'decor3d_room';

@@ -281,12 +281,13 @@ function delivProviderFeeFor(providerId, distKm) {
   if (!p || p.id === 'self') return 0;
   return Math.round(p.baseFee + p.feePerKm * (distKm || 0));
 }
-/* 企业补贴：高峰或天气差（SIM 天气系数 < 0.92，即小雨及以上）时，
+/* 企业补贴：高峰或天气差（SIM 天气系数 <= 0.92，即小雨及以上；
+ * v2.97 大盘同源后小雨 dine 正好 0.92，阈值含等号）时，
  * 给第三方骑手的单均激励 ¥3；自营骑手不另补（人力已在工资里）。 */
 function delivSubsidyFor(providerId, day) {
   if (providerId === 'self') return 0;
   var badWx = false;
-  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') badWx = SIM.weatherFactor(day == null ? delivNow().day : day) < 0.92; } catch (e) {}
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') badWx = SIM.weatherFactor(day == null ? delivNow().day : day) <= 0.92; } catch (e) {}
   /* v2.96 任一门店城市赶上暴雨/寒潮/高温等极端天气，补贴照样发 */
   try {
     if (!badWx && typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxForecast === 'function' &&

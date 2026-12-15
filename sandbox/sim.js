@@ -63,7 +63,7 @@ SIM._curvePerMin = SIM._curveNorm.map(v => v / 60); // 每分钟到店占比，�
 SIM.setSeed = function (seed) {
   SIM.seed = seed >>> 0;
   SIM._rng = _simRng(SIM.seed);
-  SIM._weatherCache = {}; SIM._dayFactorCache = {};
+  SIM._weatherCache = {}; SIM._dayFactorCache = {}; SIM._wxDelivDay = -1;
   Object.keys(SIM.flows).forEach(k => { delete SIM.flows[k]._expDay; delete SIM.flows[k]._jitterDay; });
   /* 阶段 2：顾客专用流按切片重取种子，重置即清切片缓存（cust2ResetRng） */
   if (typeof cust2ResetRng === 'function') { try { cust2ResetRng(); } catch (e) {} }
@@ -436,12 +436,23 @@ if (typeof gameDate !== 'function') {
 }
 SIM.dateOf = function (day) { return gameDate(day); };
 SIM.weekdayOf = function (day) { return gameDate(day).getDay(); }; // 0=周日 … 6=周六；第 1 天=2026-05-04 周一
+/* v2.97 C1 大盘天气与城市天气同源：DynCity 在场时，大盘系数就是
+ * 广州当天天气的到店系数（WX_OPS 唯一表），逐店再乘 wxStoreFactor
+ * 的城市偏离与品类——界面明说的幅度与经营实际同数，不双计不漏压。
+ * 旧独立随机档与广州实际天气毫无关系（暴雨多半不压、晴天反被压），
+ * 只在 DynCity 不在场（lean 世界）时回退，且回退值不缓存，
+ * DynCity 后加载时同源口径自动接管。 */
 SIM.weatherFactor = function (day) {
   if (SIM._weatherCache[day] !== undefined) return SIM._weatherCache[day];
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity &&
+        typeof DynCity.wxForecast === 'function' && typeof DynCity.wxOpsFactors === 'function') {
+      const f = DynCity.wxOpsFactors(DynCity.wxForecast(day, { city: '广州' })).dine;
+      if (isFinite(f) && f > 0) { SIM._weatherCache[day] = f; return f; }
+    }
+  } catch (e) {}
   const r = _simRng(SIM.seed + day * 13 + 5)();
-  const f = r < 0.6 ? 1.0 : r < 0.8 ? 0.92 : r < 0.92 ? 0.85 : 0.72;
-  SIM._weatherCache[day] = f;
-  return f;
+  return r < 0.6 ? 1.0 : r < 0.8 ? 0.92 : r < 0.92 ? 0.85 : 0.72;
 };
 SIM.seasonFactor = function (day) { return [0.95, 0.96, 1.0, 1.02, 1.05, 1.06, 1.08, 1.06, 1.03, 1.0, 0.97, 0.95][SIM.dateOf(day).getMonth()]; };
 SIM.holidayFactor = function (day) {
@@ -455,7 +466,14 @@ SIM.holidayFactor = function (day) {
  * （seasonFactor + holidayFactor 各调一次 dateOf），是快进的第二大热点。 */
 SIM._dayFactor = function (day) {
   let d = SIM._dayFactorCache[day];
-  if (d) return d;
+  if (d) {
+    /* v2.97 C1 缓存是在 DynCity 加载前用回退档算的，DynCity 到场后自愈。 */
+    if (SIM._weatherCache[day] === undefined && typeof DynCity !== 'undefined' && DynCity && DynCity.wxForecast) {
+      const wf = SIM.weatherFactor(day);
+      if (wf !== d.weather) { d.weather = wf; d.all = d.wk * d.weather * d.season * d.holiday; }
+    }
+    return d;
+  }
   const wd = SIM.weekdayOf(day);
   d = {
     wk: (wd === 0 || wd === 6) ? 1.12 : 1.0,
@@ -1726,6 +1744,7 @@ SIM.reset = function (opts) {
   SIM.queue = []; SIM.logArr = []; SIM.seq = 0;
   SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 };
   SIM.lastSettle = null; SIM.flags = {}; SIM.settled = {}; SIM.flows = {}; SIM._weatherCache = {}; SIM._dayFactorCache = {};
+  SIM._wxDelivDay = -1; SIM._wxDelivBoost = 1; SIM._dynFlowKey = null;
   SIM._payAgg = {}; SIM._delivSettledC = {}; SIM._payEvents = []; SIM._aggBatches = []; SIM._aggGenDays = {}; SIM._aggDayIndex = {}; SIM._invEvents = [];
   SIM.payroll = { slips: [], arrears: [], storeAccruedC: {}, lastSlipDay: -1 }; SIM.dlvDailySlips = [];
   SIM.flagshipId = null; SIM.speed = 1; SIM.running = true;
@@ -1764,8 +1783,19 @@ SIM._flowAll = function (minutes, sliceHour, sliceAbs) {
   const hasDeliv = _myEnv.delivReady;
   if (SIM._wxDelivDay !== SIM.day) {
     SIM._wxDelivDay = SIM.day;
+    /* v2.97 C1 外卖分流大盘就是广州当天天气的 takeout 系数
+       （暴雨 +45% 与界面明说同数），逐店再乘 wxTakeoutFactor
+       的城市偏离；DynCity 不在场回退旧档。 */
     const wf = SIM.weatherFactor(SIM.day);
-    SIM._wxDelivBoost = wf < 0.88 ? 1.35 : wf < 0.96 ? 1.15 : 1.0;
+    let boost = wf < 0.88 ? 1.35 : wf < 0.96 ? 1.15 : 1.0;
+    try {
+      if (typeof DynCity !== 'undefined' && DynCity &&
+          typeof DynCity.wxForecast === 'function' && typeof DynCity.wxOpsFactors === 'function') {
+        const t = DynCity.wxOpsFactors(DynCity.wxForecast(SIM.day, { city: '广州' })).takeout;
+        if (isFinite(t) && t > 0) boost = t;
+      }
+    } catch (e) {}
+    SIM._wxDelivBoost = boost;
   }
   const delivF = (hasDeliv ? delivDemandFactor() : 1) * SIM._wxDelivBoost;
   if (minutes <= 5) {
