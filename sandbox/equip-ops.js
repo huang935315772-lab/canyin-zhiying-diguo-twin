@@ -159,9 +159,10 @@ function _eqoBlank(today) {
  * 只清洗已有状态、不给旧档添新格（只看不落键）。 */
 function _eqoClean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _eqoDay();
   st.v = 1;
   st.seq = Math.round(_eqoNum(st.seq, 0, 1000000, 0));
-  st.engagedDay = Math.round(_eqoNum(st.engagedDay, 0, 100000, 0));
+  st.engagedDay = Math.min(today, Math.round(_eqoNum(st.engagedDay, 0, 100000, 0)));
   var stores = {};
   var raw = (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores)) ? st.stores : {};
   Object.keys(raw).slice(0, 400).forEach(function (k) {
@@ -170,14 +171,16 @@ function _eqoClean(st) {
     if (!r || typeof r !== 'object' || Array.isArray(r)) return;
     var rec = {
       health: (r.health == null || !isFinite(+r.health)) ? null : Math.round(_eqoNum(r.health, 0, 98, 80) * 10) / 10,
-      healthDay: Math.round(_eqoNum(r.healthDay, 0, 100000, st.engagedDay)),
-      lastCareDay: (r.lastCareDay == null || !isFinite(+r.lastCareDay)) ? null : Math.round(_eqoNum(r.lastCareDay, 0, 100000, 0)),
+      healthDay: Math.min(today, Math.round(_eqoNum(r.healthDay, 0, 100000, st.engagedDay))),
+      lastCareDay: (r.lastCareDay == null || !isFinite(+r.lastCareDay)) ? null
+        : (Math.round(_eqoNum(r.lastCareDay, 0, 100000, 0)) > today ? 0
+          : Math.round(_eqoNum(r.lastCareDay, 0, 100000, 0))),
       overhaul: null, retrofit: null,
       faultWarned: r.faultWarned ? 1 : 0,
     };
     var oh = r.overhaul;
     if (oh && typeof oh === 'object' && !Array.isArray(oh)) {
-      var start = Math.round(_eqoNum(oh.startDay, 0, 100000, 0));
+      var start = Math.min(today, Math.round(_eqoNum(oh.startDay, 0, 100000, 0)));
       rec.overhaul = {
         startDay: start,
         doneDay: Math.round(_eqoNum(oh.doneDay, start, start + 30, start + 3)),
@@ -189,13 +192,14 @@ function _eqoClean(st) {
     if (rt && typeof rt === 'object' && !Array.isArray(rt)) {
       var cost = Math.round(_eqoNum(rt.cost, 0, 200000, 0));
       var capTotal = Math.round(_eqoNum(rt.capTotal, 0, Math.round(cost * EQUIP_OPS_PARAMS.totalSaveCapMul), Math.round(cost * EQUIP_OPS_PARAMS.totalSaveCapMul)));
+      var rtDay = Math.min(today, Math.round(_eqoNum(rt.day, 0, 100000, 0)));
       rec.retrofit = {
-        day: Math.round(_eqoNum(rt.day, 0, 100000, 0)),
+        day: rtDay,
         cost: cost,
         dailySave: Math.round(_eqoNum(rt.dailySave, 0, EQUIP_OPS_PARAMS.dailySaveCap, 0)),
         capTotal: capTotal,
         savedTotal: Math.round(_eqoNum(rt.savedTotal, 0, capTotal, 0)),
-        lastSettleDay: Math.round(_eqoNum(rt.lastSettleDay, 0, 100000, 0)),
+        lastSettleDay: Math.round(_eqoNum(rt.lastSettleDay, rtDay, today, rtDay)),
         paybackDays: Math.round(_eqoNum(rt.paybackDays, 0, 10000, 0)),
         paybackLogged: rt.paybackLogged ? 1 : 0,
         done: rt.done ? 1 : 0,
@@ -465,6 +469,15 @@ function _eqoOpts(opts) {
  * 真扣钱。拒绝时不落键、一分不动。 */
 function equipOpsDo(storeId, modeId, opts) {
   opts = _eqoOpts(opts);
+  /* 这家店有到期未结的大修/节能账时先懒结算，报价认最新账；
+   * 没到期账时不惊动别家店，拒绝保持零副作用。 */
+  var preSt = _eqoPeek();
+  var preRec = preSt ? _eqoRec(preSt, storeId) : null;
+  if (preRec && ((preRec.overhaul && _eqoDay() >= preRec.overhaul.doneDay) ||
+      (preRec.retrofit && !preRec.retrofit.done &&
+        _eqoDay() > preRec.retrofit.lastSettleDay))) {
+    equipOpsTick();
+  }
   var s = _eqoStore(storeId);
   if (!s || !_eqoMode(modeId)) {
     return { ok: false, reason: 'none', msg: '没找着这家门店或这种办法，先看各店设备状况再办。' };
@@ -561,7 +574,10 @@ function equipOpsTick(day) {
       if (!s || !_eqoIsOpen(s)) {
         rt.lastSettleDay = today; /* 关店期间不省，之后不追溯补 */
       } else {
-        var amount = Math.min(rt.dailySave * days, rt.capTotal - rt.savedTotal);
+        /* 省回不超当下真水电：改造当天营收定的是上限，生意淡了
+         * 水电本身就少，省下的不能比账单还多。 */
+        var perDay = Math.min(rt.dailySave, _eqoDailySave(s));
+        var amount = Math.min(perDay * days, rt.capTotal - rt.savedTotal);
         if (amount > 0 && _eqoPost(amount, 'util', s, name + '节能改造省回水电费')) {
           rt.savedTotal += amount;
           st.stats.savedTotal += amount;
@@ -577,6 +593,8 @@ function equipOpsTick(day) {
             _eqoLog(st, today, name + '这一轮节能改造省满封顶了：累计省回 ' + _eqoMoney(rt.savedTotal) +
               '（改造成本 ' + _eqoMoney(rt.cost) + ' 的 1.6 倍），这一轮结清，想再省可以再办一轮改造。');
           }
+        } else if (perDay <= 0) {
+          rt.lastSettleDay = today; /* 这阵子没水电可省，不追溯补 */
         } else if (amount <= 0) {
           rt.done = 1;
           rt.lastSettleDay = today;

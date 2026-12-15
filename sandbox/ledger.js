@@ -187,6 +187,15 @@ const LEDGER = {
     if (!st || !o) return null;
     var m = st.money;
     var amountC = Math.round(+o.amountC || 0);
+    /* v3.25 B 组：无限数/天文分不进总账（与存档分口径封顶同界）。
+     * 返回真值哨兵而非 null——调用方见 null 会回退直改现金，
+     * 那样反而把毒金额写进现金（双计/绕过）；哨兵表示已受理
+     * 但金额为零，现金与流水逐位不动。 */
+    if (!isFinite(amountC) || Math.abs(amountC) > 1e14) {
+      return { seq: 0, day: st.time.day, min: st.time.min, acct: 'misc',
+        amountC: 0, balanceAfterC: Math.round((+m.cash || 0) * 100),
+        bizRef: { type: 'legacy' }, memo: '', rejected: true };
+    }
     var acct = LEDGER_ACCTS.indexOf(o.acct) >= 0 ? o.acct : 'misc';
     var day = st.time.day, min = st.time.min;
     var balanceAfterC = Math.round((+m.cash || 0) * 100) + amountC;

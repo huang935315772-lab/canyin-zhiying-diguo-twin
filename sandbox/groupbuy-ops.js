@@ -139,6 +139,7 @@ function _gbBlank() {
  * 不给旧档添新格（只看不落键）。 */
 function _gbClean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _gbDay();
   st.v = 1;
   st.seq = Math.round(_gbNum(st.seq, 0, 1000000, 0));
   var leaders = {};
@@ -147,11 +148,15 @@ function _gbClean(st) {
     var def = _gbLeaderDef(k);
     var r = rawL[k];
     if (!def || !r || typeof r !== 'object' || Array.isArray(r)) return;
+    var signedDay = r.signedDay == null ? null
+      : Math.min(today, Math.round(_gbNum(r.signedDay, 0, 100000, 0)));
     leaders[k] = {
       signed: !!r.signed,
-      signedDay: r.signedDay == null ? null : Math.round(_gbNum(r.signedDay, 0, 100000, 0)),
-      untilDay: r.untilDay == null ? null : Math.round(_gbNum(r.untilDay, 0, 100000, 0)),
-      cooldownUntil: r.cooldownUntil == null ? null : Math.round(_gbNum(r.cooldownUntil, 0, 100000, 0)),
+      signedDay: signedDay,
+      untilDay: r.untilDay == null ? null : Math.round(_gbNum(r.untilDay, 0,
+        (signedDay == null ? today : signedDay) + GROUPBUY_OPS_PARAMS.signTermDays - 1, 0)),
+      cooldownUntil: r.cooldownUntil == null ? null : Math.round(_gbNum(r.cooldownUntil, 0,
+        today + GROUPBUY_OPS_PARAMS.resignCooldownDays, 0)),
       relation: Math.round(_gbNum(r.relation, 0, 100, 50)),
       campaigns: Math.round(_gbNum(r.campaigns, 0, 100000, 0)),
       totalRedeemed: Math.round(_gbNum(r.totalRedeemed, 0, 10000000, 0)),
@@ -178,7 +183,7 @@ function _gbClean(st) {
       if (dd < startDay || dd > startDay + days - 1 || seenDay[dd]) return;
       seenDay[dd] = 1;
       daily.push({ day: dd,
-        redeemed: Math.round(_gbNum(d.redeemed, 0, 100000, 0)),
+        redeemed: Math.round(_gbNum(d.redeemed, 0, Math.ceil(def.fans * 0.008), 0)),
         prepFactor: Math.round(_gbNum(d.prepFactor, 0, 1, 1) * 1000) / 1000,
         note: String(d.note || '').slice(0, 120) });
     });
@@ -194,7 +199,7 @@ function _gbClean(st) {
       days: days, startDay: startDay, endDay: startDay + days - 1,
       status: c.status,
       traffic: Math.round(_gbNum(c.traffic, 0, GROUPBUY_OPS_PARAMS.trafficCapEach, 0) * 10000) / 10000,
-      expectedRedeem: Math.round(_gbNum(c.expectedRedeem, 0, 100000, 0)),
+      expectedRedeem: Math.round(_gbNum(c.expectedRedeem, 0, Math.ceil(def.fans * 0.008) * days, 0)),
       daily: daily.slice(0, GROUPBUY_OPS_PARAMS.dailyCap),
       redeemed: redeemed,
       commission: c.status === '已结算' ? Math.round(_gbNum(c.commission, 0, GROUPBUY_OPS_PARAMS.commissionCap, 0)) : 0,
@@ -205,7 +210,14 @@ function _gbClean(st) {
       createdDay: Math.round(_gbNum(c.createdDay, 0, 100000, 0)),
     });
   });
-  st.campaigns = camps.slice(-GROUPBUY_OPS_PARAMS.campaignCap);
+  if (camps.length > GROUPBUY_OPS_PARAMS.campaignCap) {
+    var liveCamps = camps.filter(function (c) {
+      return c.status !== '已结算' && c.status !== '已取消'; });
+    var doneCamps = camps.filter(function (c) {
+      return c.status === '已结算' || c.status === '已取消'; });
+    st.campaigns = doneCamps.slice(-Math.max(0,
+      GROUPBUY_OPS_PARAMS.campaignCap - liveCamps.length)).concat(liveCamps);
+  } else st.campaigns = camps;
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
   st.stats = {
     signed: Math.round(_gbNum(stats.signed, 0, 100000, 0)),
@@ -306,8 +318,8 @@ function groupbuyOpsPackages() {
           if (!d || !(+d.price > 0)) return;
           out.push({ id: 'dish:' + d.id, name: String(d.name || '招牌菜').slice(0, 40) + '团购券',
             cat: String(d.cat || '').slice(0, 20),
-            price: Math.max(1, Math.round(+d.price * 0.85)),
-            listPrice: Math.round(+d.price), kind: '团购券' });
+            price: Math.min(500, Math.max(1, Math.round(+d.price * 0.85))),
+            listPrice: Math.round(_gbNum(d.price, 1, 500, 50)), kind: '团购券' });
         });
       }
     }
@@ -320,7 +332,8 @@ function groupbuyOpsPackages() {
         var p = parseFloat(String(m[2] || '').replace(/[¥,]/g, '')) || 0;
         if (!(p > 0)) return;
         out.push({ id: 'menu:' + i, name: String(m[0]).slice(0, 40) + '团购券', cat: '',
-          price: Math.max(1, Math.round(p * 0.85)), listPrice: Math.round(p), kind: '团购券' });
+          price: Math.min(500, Math.max(1, Math.round(p * 0.85))),
+          listPrice: Math.round(_gbNum(p, 1, 500, 50)), kind: '团购券' });
       });
     } catch (e) {}
   }
@@ -669,6 +682,14 @@ function groupbuyOpsOpen(leaderId, packageId, opts) {
   });
   if (overlap) return { ok: false, reason: 'active', msg: def.name + '那几天已经有一场团了，一位团长同时只能带一场，换个日子。' };
   var row = _gbLeaderRow(st0, def, today);
+  var gapHit = camps.some(function (c) {
+    return c.leaderId === leaderId && c.status !== '已结算' && c.status !== '已取消' &&
+      pre.startDay <= c.endDay + GROUPBUY_OPS_PARAMS.campaignGapDays &&
+      c.startDay <= pre.endDay + GROUPBUY_OPS_PARAMS.campaignGapDays;
+  });
+  if (gapHit) {
+    return { ok: false, reason: 'cooldown', msg: def.name + '手头已经排了团，群里要歇几天再开下一场，换个日子或换位团长。' };
+  }
   if (row.lastEndDay != null && pre.startDay - row.lastEndDay <= GROUPBUY_OPS_PARAMS.campaignGapDays
       && pre.startDay > row.lastEndDay) {
     return { ok: false, reason: 'cooldown', msg: def.name + '上一场团 ' + _gbDate(row.lastEndDay) +
@@ -681,6 +702,10 @@ function groupbuyOpsOpen(leaderId, packageId, opts) {
     return { ok: false, reason: 'active', msg: '那几天已经有 ' + activeN + ' 场团在跑了，店里忙不过来，先把手头的办完。' };
   }
   if (!_gbStores().length) return { ok: false, reason: 'none', msg: '眼下还没有营业中的门店，团开了客人没地方核销。' };
+  if (camps.length >= GROUPBUY_OPS_PARAMS.campaignCap &&
+      !camps.some(function (c) { return c.status === '已结算' || c.status === '已取消'; })) {
+    return { ok: false, reason: 'active', msg: '手头没结清的团已经排满了，先把之前的办完结清再开新团。' };
+  }
   /* 来客那一截按预计核销占全店日单量的比例算，单场有上限；
    * 真正进客流时与其它活动共用总上限（见文件头集成说明）。 */
   var dailyOrders = 0;
@@ -699,8 +724,13 @@ function groupbuyOpsOpen(leaderId, packageId, opts) {
     memberCredited: false, settledDay: null, prepNote: '', createdDay: today,
   };
   st.campaigns.push(camp);
-  if (st.campaigns.length > GROUPBUY_OPS_PARAMS.campaignCap) {
-    st.campaigns.splice(0, st.campaigns.length - GROUPBUY_OPS_PARAMS.campaignCap);
+  while (st.campaigns.length > GROUPBUY_OPS_PARAMS.campaignCap) {
+    var evictAt = -1;
+    for (var ei = 0; ei < st.campaigns.length; ei++) {
+      if (st.campaigns[ei].status === '已结算' || st.campaigns[ei].status === '已取消') { evictAt = ei; break; }
+    }
+    if (evictAt < 0) break; /* 没结清的团不许挤掉，佣金账不能凭空没了 */
+    st.campaigns.splice(evictAt, 1);
   }
   var msg = def.name + '在' + def.community + '开团了：「' + pkg.name + '」团购价 ' + _gbMoney(pkg.price) +
     '，佣金 ' + _gbPct(pre.rate) + ' 起、核销越多档位越高，' + _gbDate(pre.startDay) + ' 到 ' +
@@ -725,7 +755,7 @@ function groupbuyOpsSettle(campaignId, opts) {
   if (camp0.status === '已结算') {
     return { ok: false, reason: 'done', msg: '这一场已经结算过了，佣金 ' + _gbMoney(camp0.commission) + '，不用重复付。' };
   }
-  if (camp0.status !== '待结算') {
+  if (camp0.status !== '待结算' || today <= camp0.endDay) {
     return { ok: false, reason: 'active', msg: '这一场团还没办完（' + _gbDate(camp0.endDay) + ' 结束），办完再按核销结算。' };
   }
   var def = _gbLeaderDef(camp0.leaderId);

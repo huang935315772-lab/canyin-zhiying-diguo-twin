@@ -958,6 +958,13 @@ function startScreenCSS() {
     '#twin-start-screen .ss-rule{background:linear-gradient(90deg,#efc26b,#35d0a5 58%,transparent)}',
     '#twin-start-screen .ss-foot{color:#b7c8e4}',
     '#twin-start-screen button.ss-phase-btn[aria-pressed="true"]{box-shadow:inset 0 -3px 0 #efc26b,inset 4px 0 0 rgba(239,194,107,.75)}',
+    /* v3.25 提质感：铜牌浮雕、账本数字等宽、菜单够得着；
+       选中靠粗字加金线加浮雕，不只靠颜色；只动样子 */
+    '#twin-start-screen button.ss-btn{min-height:64px;touch-action:manipulation;box-shadow:inset 4px 0 0 rgba(217,164,91,.62),inset 0 1px 0 rgba(255,233,188,.42),inset 0 -2px 0 rgba(90,55,8,.55),0 16px 44px rgba(3,8,24,.48)}',
+    '#twin-start-screen .ss-ledger{box-shadow:inset 4px 0 0 rgba(217,164,91,.82),inset 0 1px 0 rgba(255,233,188,.30),0 20px 48px rgba(3,8,24,.52);font-variant-numeric:tabular-nums}',
+    '#twin-start-screen .ss-saveinfo b{white-space:nowrap;font-variant-numeric:tabular-nums}',
+    '#twin-start-screen .ss-skip{min-height:44px;touch-action:manipulation}',
+    '#twin-start-screen .ss-skip input{width:20px;height:20px}',
     '@media (prefers-reduced-motion:reduce){#twin-start-screen{transition:none}',
     '#twin-start-screen .ss-brand,#twin-start-cover .ss-cover-brand{animation:none}',
     '#twin-start-screen canvas.ss-night{transition:none}',

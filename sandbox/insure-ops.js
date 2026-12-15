@@ -202,7 +202,8 @@ function _ioClean(st) {
   st.lastChangeDay = st.lastChangeDay == null ? null
     : Math.min(today, Math.round(_ioNum(st.lastChangeDay, 0, 100000, 0)));
   st.nextPremiumDay = (st.tier === 'none' || st.nextPremiumDay == null) ? null
-    : Math.round(_ioNum(st.nextPremiumDay, 0, today + 366, today + INSURE_OPS_PARAMS.premiumCycleDays));
+    : Math.round(_ioNum(st.nextPremiumDay, 0, today + INSURE_OPS_PARAMS.premiumCycleDays,
+        today + INSURE_OPS_PARAMS.premiumCycleDays));
   st.lastRiskDay = Math.min(today, Math.round(_ioNum(st.lastRiskDay, 0, 100000, today)));
   var seen = {}, seenEvent = {}, claims = [];
   (Array.isArray(st.claims) ? st.claims : []).forEach(function (c) {
@@ -214,9 +215,17 @@ function _ioClean(st) {
     if (seenEvent[evKey]) return;
     seenEvent[evKey] = 1;
     seen[c.id] = 1;
-    var medical = Math.round(_ioNum(c.medical, 0, 1000000, 0));
-    var wageLoss = Math.round(_ioNum(c.wageLoss, 0, 1000000, 0));
-    var legal = Math.round(_ioNum(c.legal, 0, 1000000, 0));
+    var sevCfg = INSURE_OPS_SEV[Math.round(_ioNum(c.sev, 1, 3, 1))];
+    var tierCfg = _ioTier(c.tierAtEvent);
+    var medCap = sevCfg.medHi;
+    if (tierCfg && tierCfg.coverRate > 0) {
+      medCap = Math.max(medCap,
+        Math.ceil(tierCfg.payoutCap / tierCfg.coverRate) + tierCfg.deductible);
+    }
+    var medical = Math.round(_ioNum(c.medical, 0, medCap, 0));
+    var wageLoss = Math.round(_ioNum(c.wageLoss, 0,
+      sevCfg.restHi * INSURE_OPS_PARAMS.wageLossPerDay, 0));
+    var legal = Math.round(_ioNum(c.legal, 0, sevCfg.legal, 0));
     var tier = _ioTier(c.tierAtEvent) ? c.tierAtEvent : 'none';
     var status = c.status;
     if (tier === 'none' && status === 'reviewing') status = c.reportDay == null ? 'pending' : 'settled';
@@ -230,14 +239,19 @@ function _ioClean(st) {
       medical: medical, wageLoss: wageLoss, legal: legal,
       total: medical + wageLoss + legal,
       tierAtEvent: tier,
-      expectedPayout: Math.min(_ioPayoutCapOf(tier), medical + wageLoss + legal, Math.round(_ioNum(c.expectedPayout, 0, 1000000, 0))),
+      /* 赔款按出事档位复算，不认存档里写的数，防改档套赔款 */
+      expectedPayout: _ioPayoutOf(tier, medical, wageLoss, legal),
       status: status,
       reportDay: c.reportDay == null ? null : Math.min(today, Math.round(_ioNum(c.reportDay, 0, 100000, eventDay))),
       dueDay: status === 'reviewing'
-        ? Math.round(_ioNum(c.dueDay, 0, today + 366, today + INSURE_OPS_SEV[Math.round(_ioNum(c.sev, 1, 3, 1))].reviewDays))
+        ? Math.min(
+            (c.reportDay == null ? today
+              : Math.min(today, Math.round(_ioNum(c.reportDay, 0, 100000, eventDay)))) + sevCfg.reviewDays,
+            Math.round(_ioNum(c.dueDay, 0, today + 366, today + sevCfg.reviewDays)))
         : (c.dueDay == null ? null : Math.round(_ioNum(c.dueDay, 0, today + 366, today))),
-      payout: Math.round(_ioNum(c.payout, 0, 1000000, 0)),
-      restUntilDay: Math.round(_ioNum(c.restUntilDay, eventDay, eventDay + 180, eventDay)),
+      payout: Math.min(_ioPayoutOf(tier, medical, wageLoss, legal),
+        Math.round(_ioNum(c.payout, 0, 1000000, 0))),
+      restUntilDay: Math.round(_ioNum(c.restUntilDay, eventDay, eventDay + sevCfg.restHi, eventDay)),
       returned: !!c.returned, overdueLogged: !!c.overdueLogged,
     });
   });
@@ -263,9 +277,11 @@ function _ioClean(st) {
     if (!_ioStoreKeyOk(k)) return;
     var v = rawT[k];
     if (!v || typeof v !== 'object' || Array.isArray(v)) return;
+    var trainLast = Math.min(today, Math.round(_ioNum(v.lastDay, 0, 100000, 0)));
     trainings[k] = {
-      lastDay: Math.min(today, Math.round(_ioNum(v.lastDay, 0, 100000, 0))),
-      protectUntilDay: Math.round(_ioNum(v.protectUntilDay, 0, today + 366, 0)),
+      lastDay: trainLast,
+      protectUntilDay: Math.round(_ioNum(v.protectUntilDay, 0,
+        trainLast + INSURE_OPS_PARAMS.trainProtectDays, 0)),
       count: Math.round(_ioNum(v.count, 0, 1000, 0)),
     };
   });

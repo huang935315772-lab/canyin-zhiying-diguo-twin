@@ -277,8 +277,7 @@ function _pkClean(st) {
       crossCity: !!t.crossCity,
       days: days, startDay: startDay, endDay: endDay,
       subsidy: subsidy, transport: transport, cost: subsidy + transport,
-      fatiguePerDay: Math.round(_pkNum(t.fatiguePerDay, 1, 30,
-        tier.fatiguePerDay + (t.crossCity ? 3 : 0))),
+      fatiguePerDay: tier.fatiguePerDay + (t.crossCity ? 3 : 0),
       fatigue: 0,
       departedLogged: !!t.departedLogged, returned: !!t.returned,
       fatigueApplied: !!t.fatigueApplied,
@@ -298,7 +297,7 @@ function _pkClean(st) {
     var v = rawC[k];
     if (!v || typeof v !== 'object' || Array.isArray(v)) return;
     cooldowns[k] = {
-      untilDay: Math.round(_pkNum(v.untilDay, 0, today + 30, 0)),
+      untilDay: Math.round(_pkNum(v.untilDay, 0, today + 10, 0)),
       fatigue: Math.round(_pkNum(v.fatigue, 0, PEAK_OPS_PARAMS.fatigueCap, 0)),
     };
   });

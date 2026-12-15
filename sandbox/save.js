@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.24';
+var TWIN_GAME_VERSION = 'v3.25';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -212,36 +212,47 @@ var _SAVE_CENTS_MAX = 1e14;
  * 两侧同裁，毒档不再一轮轮自续进本地档与云端。 */
 var _SAVE_DEEP_ARRAY_CAP = 20000;
 var _SAVE_DEEP_STRING_CAP = 262144;
-var _SAVE_DEEP_DEPTH_CAP = 16;
+/* v3.25 B 组：深裁不再到 16 层停手——毒数据嵌深一层就绕过
+ * 上限原样自续。改用总节点预算兜底（正常档远够不着，环形
+ * 引用塞进来也不会无限转），单对象键数同数组上限封顶，
+ * 几万个键的毒对象恢复后不再整包留着。 */
+var _SAVE_DEEP_KEY_CAP = 20000;
+var _SAVE_DEEP_NODE_BUDGET = 2000000;
 function _saveTrimDeep(root) {
   var trimmed = false;
-  var stack = [{ v: root, d: 0 }];
+  var stack = [root];
+  var budget = _SAVE_DEEP_NODE_BUDGET;
   while (stack.length) {
-    var cur = stack.pop();
-    var v = cur.v;
+    if (--budget < 0) { trimmed = true; break; }
+    var v = stack.pop();
     if (!v || typeof v !== 'object') continue;
     if (Array.isArray(v)) {
       if (v.length > _SAVE_DEEP_ARRAY_CAP) {
         v.length = _SAVE_DEEP_ARRAY_CAP;
         trimmed = true;
       }
-      if (cur.d >= _SAVE_DEEP_DEPTH_CAP) continue;
       for (var i = 0; i < v.length; i++) {
         var el = v[i];
         if (typeof el === 'string' && el.length > _SAVE_DEEP_STRING_CAP) {
           v[i] = el.slice(0, _SAVE_DEEP_STRING_CAP);
           trimmed = true;
-        } else if (el && typeof el === 'object') stack.push({ v: el, d: cur.d + 1 });
+        } else if (el && typeof el === 'object') stack.push(el);
       }
     } else {
-      if (cur.d >= _SAVE_DEEP_DEPTH_CAP) continue;
       var keys = Object.keys(v);
+      if (keys.length > _SAVE_DEEP_KEY_CAP) {
+        for (var x = _SAVE_DEEP_KEY_CAP; x < keys.length; x++) {
+          try { delete v[keys[x]]; } catch (e) {}
+        }
+        keys = keys.slice(0, _SAVE_DEEP_KEY_CAP);
+        trimmed = true;
+      }
       for (var j = 0; j < keys.length; j++) {
         var val = v[keys[j]];
         if (typeof val === 'string' && val.length > _SAVE_DEEP_STRING_CAP) {
           v[keys[j]] = val.slice(0, _SAVE_DEEP_STRING_CAP);
           trimmed = true;
-        } else if (val && typeof val === 'object') stack.push({ v: val, d: cur.d + 1 });
+        } else if (val && typeof val === 'object') stack.push(val);
       }
     }
   }
@@ -1677,10 +1688,12 @@ function twinSaveRestorePayload(payload, opts) {
   _saveForceSubkey(GAME.state.employees, g && g.employees, 'hrV249');
   _saveForceSubkey(GAME.state.employees, g && g.employees, 'org');
   _saveForceSubkey(GAME.state.projects, g && g.projects, 'strategy');
-  _saveForceSubkey(GAME.state.cross, g && g.cross, 'ictrl');
-  _saveForceSubkey(GAME.state.cross, g && g.cross, 'law');
-  _saveForceSubkey(GAME.state.cross, g && g.cross, 'qa');
-  _saveForceSubkey(GAME.state.cross, g && g.cross, 'opsPatrol');
+  /* v3.25 B 组补接线：内控/法务/质安/街区巡查四格的 Restore
+   * 此前漏登记，只强制覆盖不清洗，毒档坏形状原样进活状态。 */
+  try { if (typeof ictrlRestore === 'function') ictrlRestore(g && g.cross ? _saveClone(g.cross.ictrl) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'ictrl'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof lawRestore === 'function') lawRestore(g && g.cross ? _saveClone(g.cross.law) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'law'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof qaRestore === 'function') qaRestore(g && g.cross ? _saveClone(g.cross.qa) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'qa'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof opsPatrolRestore === 'function') opsPatrolRestore(g && g.cross ? _saveClone(g.cross.opsPatrol) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'opsPatrol'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   /* v2.48 组织深化状态以存档为准强制覆盖，旧档无键清残留防串档。 */
   try { if (typeof org248Restore === 'function') org248Restore(g && g.cross ? _saveClone(g.cross.org248) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'org248'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   /* v3.18 卫星厨房台账以存档为准强制覆盖，旧档无键清残留防串档，坏数据读时清洗。 */
@@ -1688,6 +1701,12 @@ function twinSaveRestorePayload(payload, opts) {
   /* v3.20 审计与客服台账以存档为准强制覆盖，旧档无键清残留防串档，坏数据读时清洗。 */
   try { if (typeof auditOpsRestore === 'function') auditOpsRestore(g && g.cross ? _saveClone(g.cross.auditops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'auditops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof csOpsRestore === 'function') csOpsRestore(g && g.cross ? _saveClone(g.cross.csops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'csops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.25 B 组补接线：筹开台账（v3.12）与信息技术台账（v3.16）
+   * 的 Restore 此前漏登记进恢复清单——同会话读旧档上一局残留
+   * 串档（筹开租金/空转费、信息技术单子照旧结算），读带这两格
+   * 的档又因 overlay 只补新键而留旧账、毒数据不清洗。 */
+  try { if (typeof expPrepRestore === 'function') expPrepRestore(g && g.cross ? _saveClone(g.cross.expPrep) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'expPrep'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof itOpsRestore === 'function') itOpsRestore(g && g.cross ? _saveClone(g.cross.itops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'itops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   /* v3.22 提成租约/雇主责任险/社群团购台账以存档为准强制覆盖，旧档无键清残留防串档。 */
   try { if (typeof rentOpsRestore === 'function') rentOpsRestore(g && g.cross ? _saveClone(g.cross.rentops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'rentops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof insureOpsRestore === 'function') insureOpsRestore(g && g.cross ? _saveClone(g.cross.insureops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'insureops'); } catch (e) { notePartial('domain:cross:restore-threw'); }

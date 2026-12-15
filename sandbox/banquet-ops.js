@@ -200,7 +200,7 @@ function _bqoClean(st) {
       balancePaid: !!b.balancePaid, foodPaid: !!b.foodPaid, laborPaid: !!b.laborPaid,
       settledDay: b.settledDay == null ? null
         : Math.round(_bqoNum(b.settledDay, 0, today, today)),
-      settleWarned: !!b.settleWarned,
+      settleWarned: !!b.settleWarned, cancelWarned: !!b.cancelWarned,
       cancelBy: b.cancelBy === 'boss' ? 'boss' : b.cancelBy === 'customer' ? 'customer' : null,
       refund: Math.round(_bqoNum(b.refund, 0, 10000000, 0)),
       penalty: Math.round(_bqoNum(b.penalty, 0, 10000000, 0)),
@@ -421,13 +421,17 @@ function banquetOpsQuote(inquiryId, opts) {
   var clash = _bqoClash(store.id, eventDay, null);
   var st = _bqoPeek();
   var already = !!(st && st.bookings.some(function (b) {
-    return b.inquiryId === q.id && b.status !== 'cancelled';
+    return b.inquiryId === q.id;
+  }));
+  var alreadyCancelled = !!(st && st.bookings.some(function (b) {
+    return b.inquiryId === q.id && b.status === 'cancelled';
   }));
   var declined = !!(st && st.declined.some(function (x) { return x.id === q.id; }));
   var factor = Math.max(_bqoParams.trafficFloor,
     1 - _bqoParams.trafficCut * Math.min(1, q.seats ? p.guests / q.seats : 1));
   var canAccept = !overSeat && !clash && !already && !declined;
-  var blockMsg = already ? '这单已经接下了，台账里能看到，别重复接。'
+  var blockMsg = alreadyCancelled ? '这单已经取消了，客人另找别家了，不能再接。'
+    : already ? '这单已经接下了，台账里能看到，别重复接。'
     : declined ? '这单已经婉拒了，客人另找别家了。'
     : overSeat ? q.storeName + '大厅真能坐下约 ' + q.capacity + ' 人（' + q.seats + ' 个座' +
         (q.area ? '、' + q.area + ' 平米' : '') + '），' + tables + ' 桌 ' + p.guests +
@@ -495,7 +499,7 @@ function banquetOpsView() {
   if (st) {
     st.declined.forEach(function (x) { declinedIds[x.id] = 1; });
     st.bookings.forEach(function (b) {
-      if (b.inquiryId && b.status !== 'cancelled') bookedInquiryIds[b.inquiryId] = 1;
+      if (b.inquiryId) bookedInquiryIds[b.inquiryId] = 1;
     });
   }
   var inquiries = _bqoStores().filter(_bqoOpen).map(function (s) {
@@ -573,6 +577,12 @@ function banquetOpsAccept(inquiryId, opts) {
   var q = banquetOpsQuote(inquiryId, opts);
   if (!q.ok) return q;
   if (!q.canAccept) return { ok: false, reason: 'blocked', msg: q.blockMsg, today: q.today };
+  var stCap = _bqoPeek();
+  if (stCap && stCap.bookings.length >= _bqoParams.bookingCap &&
+      !stCap.bookings.some(function (b) { return b.status !== 'booked'; })) {
+    return { ok: false, reason: 'blocked', today: q.today,
+      msg: '台账里没办完的宴会已经排满了，先把手头的办完再接新单。' };
+  }
   var what = '接下' + q.storeName + '的' + q.kindName;
   var blocked = _bqoGate(q.total, opts, what);
   if (blocked) return blocked;
@@ -592,11 +602,18 @@ function banquetOpsAccept(inquiryId, opts) {
     balance: q.balance, foodCost: q.foodCost, laborCost: q.laborCost,
     bookDay: q.today, eventDay: q.eventDay, status: 'booked',
     balancePaid: false, foodPaid: false, laborPaid: false,
-    settledDay: null, settleWarned: false,
+    settledDay: null, settleWarned: false, cancelWarned: false,
     cancelBy: null, refund: 0, penalty: 0, impulseApplied: false,
   };
   st.bookings.unshift(booking);
-  if (st.bookings.length > _bqoParams.bookingCap) st.bookings.length = _bqoParams.bookingCap;
+  while (st.bookings.length > _bqoParams.bookingCap) {
+    var evictAt = -1;
+    for (var ei = st.bookings.length - 1; ei >= 0; ei--) {
+      if (st.bookings[ei].status !== 'booked') { evictAt = ei; break; }
+    }
+    if (evictAt < 0) break; /* 没办完的单不许挤掉，定金义务不能凭空没了 */
+    st.bookings.splice(evictAt, 1);
+  }
   st.stats.accepted++;
   st.stats.depositIn += q.deposit;
   var text = q.guestName + '在' + q.storeName + '订下' + q.kindName + '：' + q.eventTxt +
@@ -755,6 +772,45 @@ function banquetOpsTick(day) {
   var st = _bqoEnsure();
   if (!st) return out;
   var today = (day == null) ? _bqoDay() : Math.round(_bqoNum(day, 0, 100000, _bqoDay()));
+  /* 客人取消是客人的事，不是老板能点的：少数单子客人会自己改主意，
+   * 哪天取消由这张询单定死，同一单每次算都一样；退款按取消那天
+   * 离举办还有几天算，退不出就挂着下次再退，不假装取消了。 */
+  st.bookings.forEach(function (b) {
+    if (b.status !== 'booked' || today >= b.eventDay) return;
+    var span = b.eventDay - b.bookDay;
+    if (span < 3) return;
+    var h = _bqoHash((b.inquiryId || b.id) + '|cancel');
+    if (h % 100 >= 8) return;
+    var cancelDay = b.bookDay + 1 + (h % (span - 1));
+    if (today < cancelDay) return;
+    var daysBefore = b.eventDay - cancelDay;
+    var refund = daysBefore >= 7 ? b.deposit
+      : daysBefore >= 3 ? Math.round(b.deposit / 2) : 0;
+    if (refund > 0 && !_bqoSpend(refund,
+        '宴会退定金：' + b.guestName + '在' + b.storeName + '的' +
+        _bqoKind(b.kind).name + '客人取消，按规矩退', 'refund')) {
+      if (!b.cancelWarned) {
+        b.cancelWarned = true;
+        _bqoLog(st, today, b.guestName + '取消了在' + b.storeName + '的' +
+          _bqoKind(b.kind).name + '，该退定金 ' + _bqoMoney(refund) +
+          '，可账上现金不够退，先挂着，现金回来再退。');
+      }
+      out.pending++;
+      return;
+    }
+    b.status = 'cancelled';
+    b.cancelBy = 'customer';
+    b.refund = refund;
+    st.stats.cancelled++;
+    st.stats.refundOut += refund;
+    out.cancelled = (out.cancelled || 0) + 1;
+    _bqoLog(st, cancelDay, b.guestName + '取消了在' + b.storeName + '的' +
+      _bqoKind(b.kind).name + '（原定' + _bqoDate(b.eventDay) + '、' + b.tables +
+      ' 桌）：' + (refund >= b.deposit ? '提前够久，定金 ' + _bqoMoney(refund) + ' 全退。'
+        : refund > 0 ? '定金退一半 ' + _bqoMoney(refund) + '，另一半留下补备菜排班的损失。'
+        : '离举办太近，定金 ' + _bqoMoney(b.deposit) + ' 按规矩不退。') +
+      _bqoDate(b.eventDay) + '的大厅空出来了，照常接散客。');
+  });
   st.bookings.slice().sort(function (a, b) { return a.eventDay - b.eventDay; }).forEach(function (b) {
     if (b.status !== 'booked' || b.eventDay > today) return;
     var kind = _bqoKind(b.kind);
@@ -840,7 +896,6 @@ function banquetOpsHTML() {
   var bookingRows = v.bookings.slice(0, 6).map(function (b) {
     var actions = b.status === 'booked'
       ? '<span style="display:flex;gap:6px;flex-wrap:wrap">' +
-        '<button class="actBtn" data-bqo-cancel-customer="' + _bqoEsc(b.id) + '" style="' + btn + '">客人取消</button>' +
         '<button class="actBtn" data-bqo-cancel-boss="' + _bqoEsc(b.id) + '" style="' + btn + '">我们毁约</button></span>'
       : '';
     return '<div class="kvR"><span><b>' + _bqoEsc(b.storeName) + ' · ' + b.kindName + '</b> ' +
@@ -925,7 +980,6 @@ function banquetOpsBind(root, rerender) {
       });
     });
   };
-  bindCancel('data-bqo-cancel-customer', 'customer');
   bindCancel('data-bqo-cancel-boss', 'boss');
 }
 /* 运营管理中心页挂载：把宴会卡摆到运营眼前，按钮点完重画。 */

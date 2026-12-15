@@ -1437,6 +1437,14 @@ function storeOpsTrafficFactor(storeOrId, day) {
       if (typeof _bqF === 'number' && isFinite(_bqF) && _bqF > 0) f *= _bqF;
     }
   } catch (e) {}
+  /* v3.25 等位安抚：排长队那天亲手安抚过，次日来客多一截，
+   * 只乘这一次（封顶已在安抚模块内算好）；没安排恒 1。 */
+  try {
+    if (typeof queueCareTrafficFactor === 'function') {
+      var _qcF = queueCareTrafficFactor(store, d);
+      if (typeof _qcF === 'number' && isFinite(_qcF) && _qcF > 0) f *= _qcF;
+    }
+  } catch (e) {}
   /* v2.90 3D装修布局：应用过的摆法按动线/座位/舒适度进来到客里，
    * 只乘这一次并封顶（decor3d.js 未拼入或没应用过恒 1，默认摆法
    * 校准约 1.00 不扰动开局）。 */

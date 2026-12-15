@@ -182,20 +182,26 @@ function _roClean(st) {
     if (!c || typeof c !== 'object' || Array.isArray(c)) return;
     if (c.mode !== 'baseShare' && c.mode !== 'pureShare') return;
     var startDay = Math.round(_roNum(c.startDay, 0, 100000, 0));
+    var fixedM = Math.round(_roNum(c.fixedMonthly, 0, 5000000, 0));
+    if (fixedM <= 0) return; /* 没有固定月租的提成合同是假合同，不进账 */
+    var rateFloor = c.mode === 'pureShare' ? RENT_OPS_PARAMS.pureRate : RENT_OPS_PARAMS.shareRate;
     contracts[k] = {
       storeId: k, mode: c.mode,
-      fixedMonthly: Math.round(_roNum(c.fixedMonthly, 0, 5000000, 0)),
-      baseMonthly: c.mode === 'baseShare' ? Math.round(_roNum(c.baseMonthly, 0, 5000000, 0)) : 0,
-      rate: _roNum(c.rate, 0, 0.3, c.mode === 'pureShare' ? RENT_OPS_PARAMS.pureRate : RENT_OPS_PARAMS.shareRate),
+      fixedMonthly: fixedM,
+      baseMonthly: c.mode === 'baseShare'
+        ? Math.round(_roNum(c.baseMonthly, Math.round(fixedM * RENT_OPS_PARAMS.baseRatio), 5000000,
+            Math.round(fixedM * RENT_OPS_PARAMS.baseRatio))) : 0,
+      rate: _roNum(c.rate, rateFloor, 0.3, rateFloor),
       startDay: startDay,
-      endDay: Math.round(_roNum(c.endDay, startDay, 100000, startDay + RENT_OPS_PARAMS.termDays)),
-      cycleStartDay: Math.round(_roNum(c.cycleStartDay, 0, 100000, startDay)),
+      endDay: Math.round(_roNum(c.endDay, startDay, startDay + RENT_OPS_PARAMS.termDays,
+        startDay + RENT_OPS_PARAMS.termDays)),
+      cycleStartDay: Math.round(_roNum(c.cycleStartDay, startDay, startDay + RENT_OPS_PARAMS.termDays, startDay)),
       revBase: _roNum(c.revBase, 0, 1e12, 0),
       lastSettleDay: c.lastSettleDay == null ? null : Math.round(_roNum(c.lastSettleDay, 0, 100000, 0)),
       lastMonthRev: c.lastMonthRev == null ? null : Math.round(_roNum(c.lastMonthRev, 0, 50000000, 0)),
       lastDue: c.lastDue == null ? null : Math.round(_roNum(c.lastDue, 0, 12500000, 0)),
       lastAdj: c.lastAdj == null ? null : Math.round(_roNum(c.lastAdj, -5000000, 12500000, 0)),
-      lastCheckDay: Math.round(_roNum(c.lastCheckDay, 0, 100000, startDay)),
+      lastCheckDay: Math.min(_roDay(), Math.round(_roNum(c.lastCheckDay, 0, 100000, startDay))),
       warned: !!c.warned,
     };
   });
@@ -210,7 +216,8 @@ function _roClean(st) {
     talks.push({
       id: String(t.id), storeId: String(t.storeId), mode: t.mode,
       fee: Math.round(_roNum(t.fee, 0, 1000000, 0)),
-      earlyFee: Math.round(_roNum(t.earlyFee, 0, 5000000, 0)),
+      earlyFee: Math.round(_roNum(t.earlyFee, 0,
+        Math.round(_roNum(t.fixedMonthly, 0, 5000000, 0)), 0)),
       score: Math.round(_roNum(t.score, 0, 100, 0)),
       fixedMonthly: Math.round(_roNum(t.fixedMonthly, 0, 5000000, 0)),
       startDay: Math.round(_roNum(t.startDay, 0, 100000, 0)),
@@ -452,8 +459,8 @@ function _roFinishTalk(st, talk, today, out) {
   var store = _roStore(talk.storeId);
   var name = store ? String(store.name || '这家店') : '这家店';
   var mode = _roMode(talk.mode);
-  st.stats.talksDone++;
   if (talk.score < RENT_OPS_PARAMS.scoreCounter) {
+    st.stats.talksDone++;
     st.stats.broken++;
     st.failUntil[String(talk.storeId)] = today + RENT_OPS_PARAMS.failCooldownDays;
     _roLog(st, today, name + '跟商场谈' + mode.name + '谈崩了：商场说这家店营收还撑不起提成，租金绑在营收上他们怕收不回。谈判费 ' +
@@ -466,8 +473,9 @@ function _roFinishTalk(st, talk, today, out) {
     ? Math.round(talk.fixedMonthly * RENT_OPS_PARAMS.counterFixedUp) : 0;
   if (talk.earlyFee + counterFee > 0) {
     var memo = name + (counterFee > 0 ? '改回固定租金改约费' : '提前改租约违约金');
-    if (!_roPost(talk.earlyFee + counterFee, store, memo)) return false; /* 没付出去就留单下次再办 */
+    if (!_roPost(talk.earlyFee + counterFee, store, memo)) return false; /* 没付出去就留单下次再办，计数也不涨 */
   }
+  st.stats.talksDone++;
   st.stats.signed++;
   st.lastSwitch[String(talk.storeId)] = today;
   delete st.failUntil[String(talk.storeId)];
@@ -596,8 +604,10 @@ function rentOpsNegotiate(storeId, modeId, opts) {
   if (cash != null && cash < q.fee) {
     return { ok: false, reason: 'cash', cost: q.fee, cash: cash, msg: '账上现金只有 ' + _roMoney(cash) + '，谈判费要 ' + _roMoney(q.fee) + '，先把现金腾出来再谈，一分没动。' };
   }
-  var blocked = _roGate(q.fee, opts, what);
-  if (blocked) return blocked;
+  /* 大额门看整笔承诺：谈判费加上谈成后要付的提前改约违约金，
+   * 不能只拿谈判费过门、违约金在办结日绕过去。 */
+  var blocked = _roGate(q.fee + q.earlyFee, opts, what);
+  if (blocked) { blocked.cost = q.fee + q.earlyFee; return blocked; }
   if (!_roSpend(q.fee, what + '谈判费')) {
     _roGateRollback(opts);
     return { ok: false, reason: 'cash', cost: q.fee, msg: what + '没办成，钱一分没动，稍后再谈。' };

@@ -638,6 +638,7 @@ function secHQ(B, tab) {
     hqRefStripHTML(hqSum);
   if (typeof morningBriefMount === 'function') morningBriefMount(B);
   if (typeof cashCalMount === 'function') cashCalMount(B);
+  if (typeof queueCareMount === 'function') queueCareMount(B);
   mountTable('#deptTbl', {
     listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [

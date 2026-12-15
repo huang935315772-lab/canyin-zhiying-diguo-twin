@@ -105,6 +105,8 @@ SIM.data = {
    * v24 时包装层拦截不落账；非 v24 时最终仍落到这里进总账，现金只动一次。 */
   addCash(n, acct, bizRef) {
     const amt = +n || 0;
+    /* v3.25 B 组：无限数/天文数不进现金（与资金出口封顶同界） */
+    if (!isFinite(amt) || Math.abs(amt) > 1e12) return 0;
     if (amt && typeof LEDGER !== 'undefined' && LEDGER && typeof LEDGER.post === 'function' && _hasGame() && GAME.state) {
       const entry = LEDGER.post({ acct: acct || 'misc', amountC: Math.round(amt * 100), bizRef: bizRef || { type: 'legacy' }, memo: 'SIM.data.addCash' });
       if (entry) { if (GAME.emit) GAME.emit('money', { type: 'ledger', entry: entry, cash: GAME.state.money.cash, loan: GAME.state.money.loan }); return amt; }
@@ -145,6 +147,7 @@ SIM.data = {
  * 内部同样转发 LEDGER），_ev 只进运行时缓冲——最终口径以 S0 落地为准。 */
 SIM._post = function (acct, amountC, bizRef, memo) {
   amountC = Math.round(amountC || 0);
+  if (!isFinite(amountC) || Math.abs(amountC) > 1e14) return null; /* v3.25 B 组 */
   if (!amountC) return null;
   if (typeof LEDGER !== 'undefined' && LEDGER && typeof LEDGER.post === 'function') {
     return LEDGER.post({ acct: acct, amountC: amountC, bizRef: bizRef || { type: 'legacy' }, memo: memo || '' });

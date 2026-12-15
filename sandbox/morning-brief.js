@@ -95,7 +95,11 @@ function _mbYesterday(st, today) {
     if (ba && (ba.rev_store != null || ba.rev_dlv != null)) {
       var net = function (v) {
         if (typeof v === 'number' && isFinite(v)) return v;
-        if (v && typeof v === 'object') return (v.inC || 0) - (v.outC || 0);
+        if (v && typeof v === 'object') {
+          var inC = (typeof v.inC === 'number' && isFinite(v.inC)) ? v.inC : 0;
+          var outC = (typeof v.outC === 'number' && isFinite(v.outC)) ? v.outC : 0;
+          return inC - outC;
+        }
         return 0;
       };
       return { rev: Math.round((net(ba.rev_store) + net(ba.rev_dlv)) / 100),
@@ -113,13 +117,13 @@ function _mbPayableDue(st, today) {
   var rows = [];
   var entries = scf.payTerms && Array.isArray(scf.payTerms.entries) ? scf.payTerms.entries : [];
   entries.forEach(function (e) {
-    if (e && e.status !== '已付' && _mbNum(e.dueDay) != null && _mbNum(e.amount) != null)
+    if (e && e.status !== '已付' && _mbNum(e.dueDay) != null && _mbNum(e.amount) != null && e.amount > 0)
       rows.push({ dueDay: Math.floor(e.dueDay), amount: e.amount + Math.max(0, _mbNum(e.penaltyOwed) || 0),
         name: typeof e.supName === 'string' ? e.supName : '' });
   });
   var notes = Array.isArray(scf.notes) ? scf.notes : [];
   notes.forEach(function (n) {
-    if (n && n.status !== '已兑付' && _mbNum(n.dueDay) != null && _mbNum(n.amount) != null)
+    if (n && n.status !== '已兑付' && _mbNum(n.dueDay) != null && _mbNum(n.amount) != null && n.amount > 0)
       rows.push({ dueDay: Math.floor(n.dueDay), amount: n.amount + Math.max(0, _mbNum(n.penaltyOwed) || 0),
         name: typeof n.supName === 'string' ? n.supName : '' });
   });
@@ -156,6 +160,7 @@ function morningBriefView() {
       Array.isArray(st.cross.law.licenses)) {
     var lics = st.cross.law.licenses.filter(function (l) {
       return l && _mbNum(l.expiryDay) != null && l.status !== '年检中' &&
+        l.status !== '已注销' && l.status !== '已失效' &&
         (l.expiryDay - today <= MORNING_BRIEF_PARAMS.licenseWindowDays);
     }).sort(function (a, b) { return a.expiryDay - b.expiryDay; });
     if (lics.length) {
@@ -238,7 +243,7 @@ function morningBriefView() {
   /* 待审批：件数与最大一单决定排位 */
   if (apprList && apprList.length) {
     var big = apprList.slice().sort(function (a, b) {
-      return (b.amount || 0) - (a.amount || 0);
+      return (Math.max(0, _mbNum(b.amount) || 0)) - (Math.max(0, _mbNum(a.amount) || 0));
     })[0];
     var bigAmt = Math.max(0, _mbNum(big.amount) || 0);
     push('appr',

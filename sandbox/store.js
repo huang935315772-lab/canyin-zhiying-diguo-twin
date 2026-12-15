@@ -301,7 +301,8 @@ const GAME = (function () {
     money: {
       spend: function (amount, why, opts) {
         amount = Math.round(+amount || 0);
-        if (amount <= 0) return false;
+        /* v3.25 B 组：无限数/天文数不进资金出口（与存档现金封顶同界） */
+        if (!isFinite(amount) || amount <= 0 || amount > 1e12) return false;
         if (state.money.cash < amount) return false;
         /* 储值存管备付约束（MEMBER 稿 §5.3/§5.5，v1.5.1 修复落点）：
          * 冻结是会员储值池自身的备付约束，不是公司现金的支出闸门——
@@ -339,7 +340,7 @@ const GAME = (function () {
       },
       earn: function (amount, why, opts) {
         amount = Math.round(+amount || 0);
-        if (amount <= 0) return false;
+        if (!isFinite(amount) || amount <= 0 || amount > 1e12) return false;
         var o = moneyOpts(why, opts);
         var entry = ledgerPostOrNull({ acct: o.acct, amountC: amount * 100, bizRef: o.bizRef, memo: o.memo });
         if (!entry) { state.money.cash += amount; bump(); }
@@ -348,7 +349,7 @@ const GAME = (function () {
       },
       borrow: function (amount) {
         amount = Math.ceil((+amount || 0) / 10000) * 10000;
-        if (amount <= 0) return 0;
+        if (!isFinite(amount) || amount <= 0 || amount > 1e12) return 0;
         state.money.loan += amount;
         /* 现金经总账落 loan_in（银行放款等走此入口，不落账会打穿总账恒等式；
          * 按万取整等旧语义不变，ledger.js 未加载时回退直改现金） */
@@ -382,7 +383,7 @@ const GAME = (function () {
        * 旧 borrow 的语义不动（按万取整、不记台账）。 */
       borrowOp385: function (amount) {
         amount = Math.round(+amount || 0);
-        if (amount <= 0) return 0;
+        if (!isFinite(amount) || amount <= 0 || amount > 1e12) return 0;
         var loans = state.money.loans || (state.money.loans = []);
         var ln = { id: 'op385-' + (loans.length + 1), kind: 'op385', principal: amount, balance: amount, rate: OP385_RATE, takenDay: state.time.day, lastInterestDay: state.time.day };
         loans.push(ln);
@@ -407,8 +408,11 @@ const GAME = (function () {
           var days = day - last;
           if (days <= 0) return;
           ln.lastInterestDay = day;
-          var interest = Math.round(ln.balance * (ln.rate || OP385_RATE) * days / 365);
-          if (interest <= 0) return;
+          /* v3.25 B 组：台账利率写坏（天文数）不把利息打成无穷滚进本金 */
+          var rate = (typeof ln.rate === 'number' && isFinite(ln.rate) && ln.rate > 0)
+            ? Math.min(1, ln.rate) : OP385_RATE;
+          var interest = Math.round(ln.balance * rate * days / 365);
+          if (!isFinite(interest) || interest <= 0) return;
           var pay = Math.min(interest, state.money.cash);
           /* 实付利息经总账逐笔落 interest（bizRef 指向该笔贷款）；利滚入本金的部分
            * 不动现金、不落 journal（总账只记现金流），余额/债务总额照旧同步。 */
@@ -425,16 +429,21 @@ const GAME = (function () {
     time: {
       advanceDays: function (n) {
         n = Math.round(+n || 0);
-        if (!n) return state.time.day;
-        state.time.day += n;
+        /* v3.25 B 组：无限数不进时钟，天数封顶与存档同界 [1,36500] */
+        if (!isFinite(n) || !n) return state.time.day;
+        state.time.day = Math.max(1, Math.min(36500, state.time.day + n));
         bump(); emit('time', { day: state.time.day, min: state.time.min });
         return state.time.day;
       },
       advanceMinutes: function (m) {
         m = +m || 0;
-        state.time.min += m;
-        while (state.time.min >= 1440) { state.time.min -= 1440; state.time.day++; }
-        while (state.time.min < 0) { state.time.min += 1440; state.time.day--; }
+        /* v3.25 B 组：旧实现逐分钟 while 归一，Infinity/天文分钟
+         * 永不返回（挂死）；改算术归一，无限数直接不动时钟。 */
+        if (!isFinite(m)) return state.time.day;
+        var total = state.time.min + m;
+        var dayDelta = Math.floor(total / 1440);
+        state.time.min = total - dayDelta * 1440;
+        state.time.day = Math.max(1, Math.min(36500, state.time.day + dayDelta));
         bump(); emit('time', { day: state.time.day, min: state.time.min });
         return state.time.day;
       },
@@ -461,6 +470,9 @@ const GAME = (function () {
       setHealth: function (id, h) {
         var s = sel.storeById(id);
         if (!s) return false;
+        h = +h;
+        if (!isFinite(h)) return false; /* v3.25 B 组：健康分不吃无限数 */
+        h = Math.max(0, Math.min(100, h));
         var oldH = (typeof s.health === 'number') ? s.health : 80;
         s.health = h;
         bump(); emit('stores', { type: 'health', id: id, health: h });
@@ -486,7 +498,7 @@ const GAME = (function () {
       raise: function (emp, amount) {
         if (!emp) return false;
         amount = Math.round(+amount);
-        if (!isFinite(amount) || amount <= 0) return false; /* v2.81: 负数/坏数不许把月薪打负 */
+        if (!isFinite(amount) || amount <= 0 || amount > 1e9) return false; /* v2.81: 负数/坏数不许把月薪打负；v3.25 天文加薪同拒 */
         emp.salary = Math.max(0, (emp.salary || 0) + amount);
         emp.risk = '低';
         bump(); emit('employees', { type: 'raise', emp: emp, amount: amount });
@@ -507,7 +519,7 @@ const GAME = (function () {
         var d = sel.dept(deptId);
         if (!d) return false;
         n = Math.round(+n || 0);
-        if (n <= 0) return false;
+        if (!isFinite(n) || n <= 0 || n > 100000) return false; /* v3.25 B 组 */
         var oc = d.cap || d.hc;
         d.hc += n; d.cap = oc + n; d._x = null;
         bump(); emit('depts', { type: 'expand', dept: deptId, n: n, hc: d.hc });
@@ -517,7 +529,7 @@ const GAME = (function () {
         var d = sel.dept(deptId);
         if (!d) return false;
         n = Math.round(+n || 0);
-        if (n <= 0) return false;
+        if (!isFinite(n) || n <= 0 || n > 100000) return false; /* v3.25 B 组 */
         var staffed = (typeof deptStaffed === 'function') ? deptStaffed(deptId) : d.hc - 1;
         var oc = d.cap || d.hc;
         d.hc = Math.max(staffed, d.hc - n); d.cap = Math.max(d.hc, oc - n); d._x = null;
@@ -577,13 +589,13 @@ const GAME = (function () {
   }
 
   /* ---------------- 旧全局量代理：读写都走 GAME.state ---------------- */
-  pxGlobal('gDay', function () { return state.time.day; }, function (v) { v = Math.round(+v || 0); if (v !== state.time.day) { state.time.day = v; bump(); emit('time', { day: v, min: state.time.min }); } });
-  pxGlobal('gMin', function () { return state.time.min; }, function (v) { v = +v || 0; if (v !== state.time.min) { state.time.min = v; bump(); emit('time', { day: state.time.day, min: v }); } });
-  pxGlobal('speed', function () { return state.time.speed; }, function (v) { state.time.speed = +v || 0; });
-  pxGlobal('GAME_CASH', function () { return state.money.cash; }, function (v) { v = Math.round(+v || 0); var delta = v - state.money.cash; var entry = delta !== 0 ? ledgerPostOrNull({ acct: 'misc', amountC: delta * 100, bizRef: { type: 'legacy' }, memo: 'GAME_CASH 直写' }) : null; if (!entry) state.money.cash = v; if (!entry) bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
-  pxGlobal('GAME_LOAN', function () { return state.money.loan; }, function (v) { state.money.loan = Math.round(+v || 0); bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
-  pxGlobal('GAME_STORES', function () { return state.stores.total; }, function (v) { state.stores.total = Math.round(+v || 0); bump(); emit('stores', { total: state.stores.total, gz: state.stores.gz }); });
-  pxGlobal('GAME_GZ_STORES', function () { return state.stores.gz; }, function (v) { state.stores.gz = Math.round(+v || 0); bump(); emit('stores', { total: state.stores.total, gz: state.stores.gz }); });
+  pxGlobal('gDay', function () { return state.time.day; }, function (v) { v = Math.round(+v || 0); if (!isFinite(v)) return; if (v !== state.time.day) { state.time.day = v; bump(); emit('time', { day: v, min: state.time.min }); } });
+  pxGlobal('gMin', function () { return state.time.min; }, function (v) { v = +v || 0; if (!isFinite(v)) return; if (v !== state.time.min) { state.time.min = v; bump(); emit('time', { day: state.time.day, min: v }); } });
+  pxGlobal('speed', function () { return state.time.speed; }, function (v) { v = +v || 0; if (isFinite(v)) state.time.speed = v; });
+  pxGlobal('GAME_CASH', function () { return state.money.cash; }, function (v) { v = Math.round(+v || 0); if (!isFinite(v) || Math.abs(v) > 1e12) return; var delta = v - state.money.cash; var entry = delta !== 0 ? ledgerPostOrNull({ acct: 'misc', amountC: delta * 100, bizRef: { type: 'legacy' }, memo: 'GAME_CASH 直写' }) : null; if (!entry) state.money.cash = v; if (!entry) bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
+  pxGlobal('GAME_LOAN', function () { return state.money.loan; }, function (v) { v = Math.round(+v || 0); if (!isFinite(v) || Math.abs(v) > 1e12) return; state.money.loan = v; bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
+  pxGlobal('GAME_STORES', function () { return state.stores.total; }, function (v) { v = Math.round(+v || 0); if (!isFinite(v)) return; state.stores.total = v; bump(); emit('stores', { total: state.stores.total, gz: state.stores.gz }); });
+  pxGlobal('GAME_GZ_STORES', function () { return state.stores.gz; }, function (v) { v = Math.round(+v || 0); if (!isFinite(v)) return; state.stores.gz = v; bump(); emit('stores', { total: state.stores.total, gz: state.stores.gz }); });
   pxGlobal('EMP', function () { return state.employees.list; }, function (v) { state.employees.list = v; bump(); emit('employees', { count: v ? v.length : 0 }); });
   pxGlobal('XFLOWS', function () { return state.employees.flows; }, function (v) { state.employees.flows = v || []; bump(); emit('employees', { type: 'flows' }); });
   pxGlobal('APPR', function () { return state.approvals.list; }, function (v) { state.approvals.list = v; bump(); emit('approvals', { count: v ? v.length : 0 }); });

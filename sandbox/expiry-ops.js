@@ -153,6 +153,8 @@ function _exoInvRows() {
     var name = null, qty = null, daily = null, unit = '';
     if (Array.isArray(row)) {
       name = row[0];
+      if (/^\s*-/.test(String(row[1] == null ? '' : row[1])) ||
+          /^\s*-/.test(String(row[2] == null ? '' : row[2]))) return; /* 负数库存是坏账，不摆批 */
       var qm = String(row[1] == null ? '' : row[1]).match(/[\d,]+(?:\.\d+)?/);
       var dm = String(row[2] == null ? '' : row[2]).match(/[\d,]+(?:\.\d+)?/);
       if (qm) { qty = +qm[0].replace(/,/g, ''); unit = String(row[1]).replace(/[\d,]+(?:\.\d+)?/, '').trim(); }
@@ -200,9 +202,10 @@ function _exoBlank(today) {
  * 只清洗已有状态、不给旧档添新格（只看不落键）。 */
 function _exoClean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _exoDay();
   st.v = 1;
   st.seq = Math.round(_exoNum(st.seq, 0, 1000000, 0));
-  st.engagedDay = Math.round(_exoNum(st.engagedDay, 0, 100000, 0));
+  st.engagedDay = Math.min(today, Math.round(_exoNum(st.engagedDay, 0, 100000, 0)));
   var handled = {};
   var rawH = (st.handled && typeof st.handled === 'object' && !Array.isArray(st.handled)) ? st.handled : {};
   Object.keys(rawH).slice(0, 400).forEach(function (k) {
@@ -225,11 +228,11 @@ function _exoClean(st) {
   var specials = [];
   (Array.isArray(st.specials) ? st.specials : []).forEach(function (sp) {
     if (!sp || typeof sp !== 'object' || Array.isArray(sp) || _exoBadId(sp.storeId)) return;
-    var from = Math.round(_exoNum(sp.fromDay, 0, 100000, 0));
+    var from = Math.min(today, Math.round(_exoNum(sp.fromDay, 0, 100000, 0)));
     specials.push({
       storeId: String(sp.storeId), inv: String(sp.inv || '').slice(0, 40),
       fromDay: from,
-      untilDay: Math.round(_exoNum(sp.untilDay, from, from + 7, from + 1)),
+      untilDay: Math.round(_exoNum(sp.untilDay, from, from + 1, from + 1)),
       bonus: Math.round(_exoNum(sp.bonus, 0, EXPIRY_OPS_PARAMS.specialBonusCap, 0) * 10000) / 10000,
     });
   });
@@ -239,7 +242,8 @@ function _exoClean(st) {
     var src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
     Object.keys(src).slice(0, 200).forEach(function (k) {
       if (_exoBadId(k) || Object.keys(out).length >= 60) return;
-      out[k] = Math.round(_exoNum(src[k], 0, 100000, 0));
+      var dv = Math.round(_exoNum(src[k], 0, 100000, 0));
+      out[k] = dv > today ? 0 : dv; /* 写到未来的上次处置日是坏账，不锁冷却 */
     });
     return out;
   };
@@ -569,6 +573,12 @@ function expiryOpsDispose(batchId, modeId, opts) {
   var q = expiryOpsQuote(batchId, modeId);
   var what = '把仓里临期的' + batch.inv + '（' + batch.qty + ' ' + batch.unit + '）' + q.modeName;
   if (!q.can) return { ok: false, reason: batch.expired ? 'expired' : 'active', cost: q.cost, msg: q.reason };
+  var stockHit = null;
+  _exoInvRows().forEach(function (r) { if (r.name === batch.inv) stockHit = r; });
+  if (!stockHit || stockHit.qty < batch.qty) {
+    return { ok: false, reason: 'stock', cost: q.cost,
+      msg: '仓里这批' + batch.inv + '对不上数，先盘点核对再处置，钱一分没动，货一斤不少。' };
+  }
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
     return { ok: false, reason: 'state', cost: q.cost, msg: what + '眼下办不了，钱一分没动，货一斤不少。' };
   }

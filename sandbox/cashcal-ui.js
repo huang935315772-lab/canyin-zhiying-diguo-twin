@@ -190,17 +190,19 @@ function cashCalView(selDay) {
       var cyc = _ccalNum(c.cycleStartDay), cEnd = _ccalNum(c.endDay);
       if (cyc == null) return;
       var settle = Math.floor(cyc) + 30;
-      if (cEnd != null && settle > Math.floor(cEnd)) return;
-      if (!inWin(settle)) return;
+      while (settle + 30 <= today) settle += 30; /* 逾期的只摆最近一期 */
       var store = storeById[String(c.storeId != null ? c.storeId : k)];
       var name = store && _ccalStr(store.name) ? store.name : '门店';
       var base = _ccalNum(c.baseMonthly);
-      push('rentcheck', '租金对账', settle, null,
-        name + '租金对账日',
-        name,
-        (c.mode === 'baseShare'
-          ? '保底加提成' + (base != null && base > 0 ? '，保底 ' + _ccalMoney(base) : '')
-          : '纯提成，没有保底') + '；差额按这个月营收对账才定，没算进合计');
+      while (inWin(settle) && (cEnd == null || settle <= Math.floor(cEnd))) {
+        push('rentcheck', '租金对账', settle, null,
+          name + '租金对账日',
+          name,
+          (c.mode === 'baseShare'
+            ? '保底加提成' + (base != null && base > 0 ? '，保底 ' + _ccalMoney(base) : '')
+            : '纯提成，没有保底') + '；差额按这个月营收对账才定，没算进合计');
+        settle += 30; /* 窗口内下一期对账也摆上 */
+      }
     });
   }
 
@@ -284,11 +286,16 @@ function cashCalView(selDay) {
   if (insure) {
     sources++;
     if (insure.tier && insure.tier !== 'none' &&
-        _ccalNum(insure.nextPremiumDay) != null && inWin(insure.nextPremiumDay)) {
+        _ccalNum(insure.nextPremiumDay) != null) {
       var tierName = insure.tier === 'full' ? '足额档' : insure.tier === 'basic' ? '基础档' : '';
-      push('insure', '保险保费', insure.nextPremiumDay, null,
-        '雇主责任险' + tierName + '下一期保费', '全公司员工',
-        '按当下在职人数扣，金额到那天才定，没算进合计');
+      var premDay = Math.floor(insure.nextPremiumDay);
+      while (premDay + 30 <= today) premDay += 30;
+      while (inWin(premDay)) {
+        push('insure', '保险保费', premDay, null,
+          '雇主责任险' + tierName + '下一期保费', '全公司员工',
+          '按当下在职人数扣，金额到那天才定，没算进合计');
+        premDay += 30;
+      }
     }
   }
   var risk = st.riskmgmt && typeof st.riskmgmt === 'object' ? st.riskmgmt : null;
@@ -335,9 +342,10 @@ function cashCalView(selDay) {
       (b.amount || 0) - (a.amount || 0) ||
       (a.title < b.title ? -1 : a.title > b.title ? 1 : 0);
   });
-  items = items.slice(0, CASH_CAL_PARAMS.itemCap);
   items.forEach(function (it, i) { it.rank = i + 1; });
+  var truncated = Math.max(0, items.length - CASH_CAL_PARAMS.itemCap);
 
+  /* 合计认全部真账，摆件上限只截列表，不截金额 */
   var totalKnown = 0, knownCount = 0, unknownCount = 0;
   var overdueCount = 0, overdueTotal = 0, next7Total = 0;
   var byDay = {};
@@ -375,8 +383,10 @@ function cashCalView(selDay) {
 
   var sel = selDay === undefined ? _ccalSel : selDay;
   if (sel != null && (_ccalNum(sel) == null || sel < today || sel > endDay)) sel = null;
-  var shown = sel == null ? items
+  var shownAll = sel == null ? items
     : items.filter(function (it) { return it.displayDay === sel; });
+  var shown = shownAll.slice(0, CASH_CAL_PARAMS.itemCap);
+  items = items.slice(0, CASH_CAL_PARAMS.itemCap);
 
   return { today: today, dateTxt: _ccalDate(today), endTxt: _ccalDate(endDay),
     cash: cash != null ? Math.round(cash) : null,
@@ -384,7 +394,8 @@ function cashCalView(selDay) {
     totalKnown: totalKnown, knownCount: knownCount, unknownCount: unknownCount,
     overdueCount: overdueCount, overdueTotal: overdueTotal,
     next7Total: next7Total, shortfall: shortfall, enough: enough,
-    tightDay: tightDay, tightCum: tightCum, sources: sources };
+    tightDay: tightDay, tightCum: tightCum, sources: sources,
+    truncated: truncated };
 }
 /* 点某一天筛选（传 null 看全部）：只存页面变量，不落存档。
  * 返回当前选中的游戏日或 null。 */
