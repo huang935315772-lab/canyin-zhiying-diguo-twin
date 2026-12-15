@@ -2610,6 +2610,7 @@ function capCapitalHome(el, B, d) {
     try {
       if (typeof macroOpsMount === 'function') macroOpsMount(body);
       if (typeof bankBsMount === 'function') bankBsMount(body);
+      if (typeof sectorInvMount === 'function') sectorInvMount(body);
     } catch (e) {}
     if (capUiAcct === 'founder') {
       /* 银证转账入口（稿 §3.2 末）：只调 GAME.mut.capital.bankSecTransfer（唯一写入口），

@@ -1448,6 +1448,8 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof storeOrderTick === 'function') storeOrderTick(day); } catch (e) {}
   try { if (typeof mktLedgerTick === 'function') mktLedgerTick(day); } catch (e) {}
   try { if (typeof popSocialTick === 'function') popSocialTick(day); } catch (e) {}
+  try { if (typeof fin3Tick === 'function') fin3Tick(day); } catch (e) {}
+  try { if (typeof kitchen331Tick === 'function') kitchen331Tick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案

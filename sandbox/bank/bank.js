@@ -563,6 +563,9 @@ function bankCreditLine(bankId) {
     if (typeof bankCreditFactor === 'function') {
       var _bsF = bankCreditFactor();
       if (typeof _bsF === 'number' && isFinite(_bsF) && _bsF > 0 && _bsF !== 1) line = Math.round(line * _bsF);
+      /* v3.31 自家负债率过高时新授信再打一截折（0.90–1.00，
+       * 只认负债率，与银行家底各管一截防双计；开局恒 1）。 */
+      if (typeof fin3CreditFactor === 'function') { var _f3F = fin3CreditFactor(); if (typeof _f3F === 'number' && isFinite(_f3F) && _f3F > 0 && _f3F !== 1) line = Math.round(line * _f3F); }
     }
   } catch (e) {}
   var used = bankUsedLine(bankId);

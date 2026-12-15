@@ -1452,6 +1452,8 @@ function storeOpsTrafficFactor(storeOrId, day) {
       var _soF = storeOrderTrafficFactor(store, d);
       if (typeof _soF === 'number' && isFinite(_soF) && _soF > 0) f *= _soF;
     }
+    /* v3.31 厨房帮厨与打包台共用 +2% 总上限（模块内只补差额）。 */
+    if (typeof kitchen331TrafficFactor === 'function') { var _kF = kitchen331TrafficFactor(store, d); if (typeof _kF === 'number' && isFinite(_kF) && _kF > 0) f *= _kF; }
   } catch (e) {}
   /* v3.30 结伴下馆子：来客只经 popSocialCombinedTrafficFactor
    * 一处出口（已含街坊环境那截与群体套餐增量、共用封顶
