@@ -885,6 +885,17 @@ function startScreenCSS() {
     '#twin-start-screen .ss-foot .ss-ver{white-space:nowrap}',
     '#twin-start-cover .ss-cover-line{max-width:88vw;text-wrap:balance;line-height:1.7}',
     '#twin-start-cover .ss-cover-company{white-space:nowrap}',
+    /* v3.17 提质感：账本金脊与横线、按钮顶边柔光、题下刻度，
+       昼夜两档都读得清；只动样子，不动入口与文案 */
+    '#twin-start-screen .ss-ledger{box-shadow:inset 3px 0 0 rgba(232,184,92,.72),inset 0 1px 0 rgba(255,244,214,.20),0 18px 44px rgba(3,8,24,.48)}',
+    '#twin-start-screen .ss-ledger-head{letter-spacing:.14em}',
+    '#twin-start-screen button.ss-btn{box-shadow:inset 0 1px 0 rgba(255,244,214,.22),0 16px 42px rgba(3,8,24,.46)}',
+    '#twin-start-screen button.ss-btn .ss-btn-sub{line-height:1.6;text-wrap:pretty}',
+    '#twin-start-screen .ss-line{line-height:1.85}',
+    '#twin-start-screen .ss-moment{font-variant-numeric:tabular-nums}',
+    '#twin-start-screen .ss-notice{line-height:1.75}',
+    '#twin-start-screen .ss-foot{color:#a9b6d4;line-height:1.7}',
+    '#twin-start-cover .ss-cover-line{text-wrap:balance}',
     '@media (hover:none){#twin-start-screen button.ss-primary:hover,#twin-start-screen button.ss-ghost:hover{transform:none}}',
     '@media (prefers-reduced-motion:reduce){#twin-start-screen{transition:none}',
     '#twin-start-screen button.ss-btn{transition:none}',

@@ -253,7 +253,7 @@ function valDebtAdapter() {
     var ps = valEnsureParamSet();
     var oldRateBp = (ps.values && ps.values.oldLoanRateBp) || 0;
     if (out.oldLoanC > 0 && oldRateBp > 0) { wSum += out.oldLoanC * oldRateBp; wBal += out.oldLoanC; out.kdNote = '旧贷按补录利率 ' + _valPctBp(oldRateBp) + ' 计入债务成本（仅估值口径）'; }
-    else if (out.oldLoanC > 0) out.kdNote = '旧贷无利率参数，未计入债务成本';
+    else if (out.oldLoanC > 0) out.kdNote = '旧贷没记下利率，未计入债务成本';
     out.kdBp = wBal > 0 ? Math.round(wSum / wBal) : null;
     if (out.kdBp == null) out.missing.push('无可计息债务，债务成本不可算');
   } catch (e) { out.missing.push('债务数据读取异常'); }

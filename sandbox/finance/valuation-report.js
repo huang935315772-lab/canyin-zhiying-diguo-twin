@@ -98,7 +98,7 @@ function valReportHTML(rep) {
   var ctx = rep.compTx || {};
   h += '<h4 style="margin-top:14px">估值结果</h4>';
   h += _valTable(['方法', '结果', '说明'], [
-    ['收益法（现金流折现）', dcf.ok ? _valMoneyC(dcf.evPerpC) : '不出值', dcf.ok ? ('按永续增长法算；按退出倍数法算 ' + (dcf.evExitC != null ? _valMoneyC(dcf.evExitC) : '—')) : _valEsc(dcf.message || '参数不全')],
+    ['收益法（现金流折现）', dcf.ok ? _valMoneyC(dcf.evPerpC) : '不出值', dcf.ok ? ('按永续增长法算；按退出倍数法算 ' + (dcf.evExitC != null ? _valMoneyC(dcf.evExitC) : '—')) : _valEsc(dcf.message || '数字不全')],
     ['市场法（可比公司）', comp.ok ? _valMoneyC(comp.evFromEbitdaC) : '不出值', comp.ok ? ('倍数 ' + (comp.pickedMultBp / 100).toFixed(1) + ' 倍 · 样本 ' + comp.multStats.n + ' 家') : _valEsc(comp.note || comp.reason || '样本不足')],
     ['市场法（可比交易）', ctx.ok ? '已统计倍数' : '不出值', _valEsc(ctx.note || '')],
   ]);

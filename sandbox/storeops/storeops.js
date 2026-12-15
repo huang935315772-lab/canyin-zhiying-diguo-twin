@@ -3265,6 +3265,8 @@ function storeRosterPlan(storeOrId, mode) {
 function storeRosterSet(storeOrId, mode, opts) {
   var plan = storeRosterPlan(storeOrId, mode);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  /* 改档前先把旧档未结的工时钱结清到今天，不白干也不白省 */
+  try { _soRosterTick(plan.day); } catch (e) {}
   if (plan.commitment14 > 0) {
     var gate = _soActivityMajorGate(opts, plan.commitment14,
       '给' + plan.storeName + '定充足排班');
@@ -3354,7 +3356,7 @@ function _soRosterTick(day) {
     if (day <= from) return;
     var to = Math.min(day, from + 366);
     var open = _soStatus(store) === '营业中' && !_soRenoing(store);
-    var settled = 0, downgraded = false;
+    var settled = 0, downgraded = false, modeBefore = rec.mode;
     if (open && rec.mode !== 'standard') {
       var daily = _soRosterDailyDelta(store, rec.mode);
       for (var d = from + 1; d <= to; d++) {
@@ -3377,7 +3379,8 @@ function _soRosterTick(day) {
         }
         settled++;
       }
-      if (settled > 0) _soRosterApplyCrew(rec.storeId, settled, rec.mode);
+      /* 心气按已付天数的档位落：中途回标准档也不吞已付那截 */
+      if (settled > 0) _soRosterApplyCrew(rec.storeId, settled, modeBefore);
     } else if (open) {
       settled = to - from;
     }

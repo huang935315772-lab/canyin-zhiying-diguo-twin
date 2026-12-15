@@ -160,6 +160,13 @@ function _cloudStorage() {
   try { if (typeof window !== 'undefined' && window && window.localStorage) return window.localStorage; } catch (e) {}
   return null;
 }
+/* v3.17 B 组：失败原因只透传自家中文提示，外部原文（英文报错/
+ * 状态码）一律换成通用说法，不摆到老板面前。 */
+function _cloudErrText(e, fallback) {
+  var m = (e && e.message) ? String(e.message) : '';
+  if (m && m.length <= 60 && /[\u4e00-\u9fff]/.test(m) && !/[A-Za-z]{4,}|\d{3}/.test(m)) return m;
+  return fallback;
+}
 function _cloudParseTime(v) {
   if (!v) return 0;
   var t = Date.parse(v);
@@ -264,7 +271,7 @@ function twinCloudExpireSession() {
 /* 带鉴权的 REST 调用：401 时拿 refresh_token 换一次再重试（与 V20 一致）。 */
 function twinCloudAuthFetch(path, opts) {
   var f = _cloudFetchImpl();
-  if (!f) return Promise.reject(new Error('当前环境没有 fetch'));
+  if (!f) return Promise.reject(new Error('这台机器暂时连不上云存档，稍后再试'));
   opts = opts || {};
   opts.headers = opts.headers || {};
   opts.headers.apikey = TWIN_CLOUD_KEY;
@@ -284,16 +291,16 @@ function twinCloudSendLoginLink(email) {
   var f = _cloudFetchImpl();
   email = String(email || '').trim();
   if (!email || email.indexOf('@') < 0) return Promise.resolve({ ok: false, reason: '请先填写正确的邮箱' });
-  if (!f) return Promise.resolve({ ok: false, reason: '当前环境没有 fetch' });
+  if (!f) return Promise.resolve({ ok: false, reason: '这台机器暂时连不上云存档，稍后再试' });
   var redirect = '';
   try { redirect = location.href.split('#')[0]; } catch (e) { redirect = ''; }
   return f(TWIN_CLOUD_URL + '/auth/v1/otp', {
     method: 'POST', headers: { apikey: TWIN_CLOUD_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: email, create_user: true, email_redirect_to: redirect })
   }).then(function (r) {
-    if (!r.ok) return r.text().then(function (t) { return { ok: false, reason: '发送失败 ' + r.status + ' ' + String(t || '').slice(0, 120) }; });
+    if (!r.ok) return { ok: false, reason: '登录链接没发出去，稍后再试' };
     return { ok: true, reason: '登录链接已发送到邮箱，点开邮件里的链接回到本页即完成登录' };
-  }).catch(function (e) { return { ok: false, reason: (e && e.message) || '发送失败' }; });
+  }).catch(function () { return { ok: false, reason: '登录链接没发出去，稍后再试' }; });
 }
 /* ---- 密码注册/登录（主通道，§3.2）：注册关闭邮箱确认时提交即得 session，全程不依赖邮件 ---- */
 function _cloudPasswordAuth(path, email, password) {
@@ -302,7 +309,7 @@ function _cloudPasswordAuth(path, email, password) {
   password = String(password || '');
   if (!email || email.indexOf('@') < 0) return Promise.resolve({ ok: false, reason: '请先填写正确的邮箱' });
   if (password.length < 6) return Promise.resolve({ ok: false, reason: '密码至少 6 位' });
-  if (!f) return Promise.resolve({ ok: false, reason: '当前环境没有 fetch' });
+  if (!f) return Promise.resolve({ ok: false, reason: '这台机器暂时连不上云存档，稍后再试' });
   return f(TWIN_CLOUD_URL + path, {
     method: 'POST', headers: { apikey: TWIN_CLOUD_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: email, password: password })
@@ -322,9 +329,16 @@ function _cloudPasswordAuth(path, email, password) {
       /* 邮箱确认尚未关闭时注册只建号不给 session：如实提示，不假装登录成功 */
       return { ok: false, needConfirm: true, reason: '账号已创建，还需要点邮件里的确认链接后才能登录' };
     }
-    var msg = (d && (d.msg || d.message || d.error_description)) || ('请求失败 ' + x.r.status);
-    return { ok: false, reason: String(msg).slice(0, 120) };
-  }).catch(function (e) { return { ok: false, reason: (e && e.message) || '请求失败' }; });
+    /* v3.17 B 组：服务端原文与状态码不摆给老板，常见情形译成人话 */
+    var raw = String((d && (d.msg || d.message || d.error_description)) || '');
+    var reason = /invalid login credentials/i.test(raw) ? '邮箱或密码不对，再核对一下'
+      : /email not confirmed/i.test(raw) ? '这个邮箱还没确认，先点邮件里的确认链接'
+      : /already registered|already exists/i.test(raw) ? '这个邮箱已经注册过了，直接登录'
+      : /password/i.test(raw) ? '密码不合要求，换一串至少 6 位的再试'
+      : /rate limit|too many/i.test(raw) ? '试得太勤了，歇一会儿再来'
+      : '这次没登录上，稍后再试';
+    return { ok: false, reason: reason };
+  }).catch(function () { return { ok: false, reason: '这次没登录上，稍后再试' }; });
 }
 function twinCloudSignUp(email, password) { return _cloudPasswordAuth('/auth/v1/signup', email, password); }
 function twinCloudSignIn(email, password) { return _cloudPasswordAuth('/auth/v1/token?grant_type=password', email, password); }
@@ -355,15 +369,27 @@ function _cloudWriteJsonKey(key, val) {
   if (!st) return;
   try { st.setItem(key, JSON.stringify(val)); } catch (e) {}
 }
+/* v3.17 B 组：版本计数只认注册表里的槽，坏形状（数组/字符串）
+ * 与已下线槽位的老键读时清掉，不再越积越多、也不写不回去。 */
+function _cloudRevClean() {
+  var raw = _cloudReadJsonKey(TWIN_CLOUD_REV_KEY, {});
+  var map = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    TWIN_CLOUD_SLOTS.forEach(function (def) {
+      var v = raw[def.slot];
+      if (typeof v === 'number' && isFinite(v) && v > 0) map[def.slot] = Math.floor(v);
+    });
+  }
+  return map;
+}
 function twinCloudGetRev(slot) {
-  var map = _cloudReadJsonKey(TWIN_CLOUD_REV_KEY, {});
-  var v = map[slot || TWIN_CLOUD_SLOT];
-  return (typeof v === 'number' && v > 0) ? Math.floor(v) : 0;
+  var map = _cloudRevClean();
+  return map[twinCloudSlotDef(slot).slot] || 0;
 }
 function _cloudBumpRev(slot) {
-  slot = slot || TWIN_CLOUD_SLOT;
-  var map = _cloudReadJsonKey(TWIN_CLOUD_REV_KEY, {});
-  map[slot] = twinCloudGetRev(slot) + 1;
+  slot = twinCloudSlotDef(slot).slot;
+  var map = _cloudRevClean();
+  map[slot] = (map[slot] || 0) + 1;
   _cloudWriteJsonKey(TWIN_CLOUD_REV_KEY, map);
   return map[slot];
 }
@@ -379,7 +405,7 @@ function twinCloudSetDeviceName(name) {
   name = String(name || '').trim().slice(0, 24);
   if (!name) return { ok: false, reason: '设备名不能为空' };
   var st = _cloudStorage();
-  if (!st) return { ok: false, reason: '没有本地存储' };
+  if (!st) return { ok: false, reason: '这台机器暂时存不了东西，先换个浏览器再试' };
   try { st.setItem(TWIN_CLOUD_DEVICE_KEY, name); } catch (e) { return { ok: false, reason: '保存失败' }; }
   return { ok: true, device: name };
 }
@@ -387,13 +413,28 @@ function twinCloudSetDeviceName(name) {
 /* ---------------- 离线队列（§4.4：只记待办标记，上传时读本地当前原文） ---------------- */
 function twinCloudQueueLoad() {
   if (_cloudQueue) return _cloudQueue;
-  _cloudQueue = _cloudReadJsonKey(TWIN_CLOUD_QUEUE_KEY, {});
-  if (!_cloudQueue || typeof _cloudQueue !== 'object') _cloudQueue = {};
+  /* v3.17 B 组：队列只认注册表里的槽与像样的条目，已下线槽位
+   * 的老键、坏条目、数组形状读时清掉，免得冲刷时拿坏槽去同步。 */
+  var raw = _cloudReadJsonKey(TWIN_CLOUD_QUEUE_KEY, {});
+  _cloudQueue = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    TWIN_CLOUD_SLOTS.forEach(function (def) {
+      var e = raw[def.slot];
+      if (!e || typeof e !== 'object' || Array.isArray(e)) return;
+      _cloudQueue[def.slot] = {
+        slot: def.slot,
+        digest: typeof e.digest === 'string' ? e.digest.slice(0, 128) : '',
+        queuedAt: typeof e.queuedAt === 'string' ? e.queuedAt.slice(0, 40) : '',
+        tries: (typeof e.tries === 'number' && isFinite(e.tries) && e.tries > 0) ? Math.min(999, Math.floor(e.tries)) : 0,
+        nextAt: (typeof e.nextAt === 'number' && isFinite(e.nextAt) && e.nextAt > 0) ? e.nextAt : 0,
+      };
+    });
+  }
   return _cloudQueue;
 }
 function _cloudQueueSave() { _cloudWriteJsonKey(TWIN_CLOUD_QUEUE_KEY, twinCloudQueueLoad()); }
 function twinCloudQueueMark(slot, digest) {
-  slot = slot || TWIN_CLOUD_SLOT;
+  slot = twinCloudSlotDef(slot).slot;
   var q = twinCloudQueueLoad();
   var prev = q[slot];
   q[slot] = { slot: slot, digest: digest || '', queuedAt: (prev && prev.queuedAt) || new Date().toISOString(), tries: (prev && prev.tries) || 0, nextAt: (prev && prev.nextAt) || 0 };
@@ -402,7 +443,7 @@ function twinCloudQueueMark(slot, digest) {
 }
 function twinCloudQueueClear(slot) {
   var q = twinCloudQueueLoad();
-  delete q[slot || TWIN_CLOUD_SLOT];
+  delete q[twinCloudSlotDef(slot).slot];
   _cloudQueueSave();
 }
 function twinCloudQueueList() {
@@ -467,7 +508,7 @@ function twinCloudBuildSettingsRaw(storage) {
 }
 function twinCloudApplySettingsRaw(raw, storage) {
   var st = storage || _cloudStorage();
-  if (!st) return { ok: false, reason: '没有本地存储' };
+  if (!st) return { ok: false, reason: '这台机器暂时存不了东西，先换个浏览器再试' };
   var obj = null;
   try { obj = JSON.parse(raw); } catch (e) { return { ok: false, reason: '设置内容异常，已取消' }; }
   if (!obj || typeof obj !== 'object' || !obj.values || typeof obj.values !== 'object') return { ok: false, reason: '设置内容异常，已取消' };
@@ -531,7 +572,7 @@ function twinCloudValidateLocalRaw(raw, slot) {
   var p = null;
   try { p = JSON.parse(raw); } catch (e) { return { ok: false, reason: '本地存档已损坏，未上传' }; }
   if (!p || typeof p !== 'object') return { ok: false, reason: '本地存档已损坏，未上传' };
-  if (twinCloudSlotDef(slot).kind !== 'settings' && p.format !== 1) return { ok: false, reason: '本地存档版本不对，未上传' };
+  if (twinCloudSlotDef(slot).kind !== 'settings' && p.format !== 1) return { ok: false, reason: '这份存档眼下认不出，先不上传，免得把云端那份冲掉' };
   return { ok: true };
 }
 
@@ -542,7 +583,7 @@ function twinCloudFetchRow(slot) {
   if (!uid) return Promise.resolve({ ok: false, reason: '请先登录' });
   return twinCloudAuthFetch('/rest/v1/game_saves?user_id=eq.' + encodeURIComponent(uid) + '&slot_key=eq.' + encodeURIComponent(slot) + '&select=payload,digest,game_day,updated_at', { method: 'GET' })
     .then(function (r) {
-      if (!r.ok) return r.text().then(function (t) { throw new Error('拉取失败 ' + r.status + ' ' + String(t || '').slice(0, 120)); });
+      if (!r.ok) throw new Error('云端存档没取回来，稍后再试');
       return r.json();
     })
     .then(function (rows) {
@@ -551,7 +592,7 @@ function twinCloudFetchRow(slot) {
       if (!row || !row.payload) return { ok: true, row: null };
       return { ok: true, row: row };
     })
-    .catch(function (e) { return { ok: false, reason: (e && e.message) || '拉取失败' }; });
+    .catch(function (e) { return { ok: false, reason: _cloudErrText(e, '拉取失败') }; });
 }
 function twinCloudRowInfo(row) {
   if (!row || !row.payload) return null;
@@ -579,7 +620,7 @@ function twinCloudFetchMeta(slot) {
   var sel = 'digest,updated_at,game_day,savedAt:payload->>savedAt,rev:payload->>rev,device:payload->>device';
   return twinCloudAuthFetch('/rest/v1/game_saves?user_id=eq.' + encodeURIComponent(uid) + '&slot_key=eq.' + encodeURIComponent(slot) + '&select=' + encodeURIComponent(sel), { method: 'GET' })
     .then(function (r) {
-      if (!r.ok) return r.text().then(function (t) { throw new Error('拉取失败 ' + r.status + ' ' + String(t || '').slice(0, 120)); });
+      if (!r.ok) throw new Error('云端存档没取回来，稍后再试');
       return r.json();
     })
     .then(function (rows) {
@@ -595,7 +636,7 @@ function twinCloudFetchMeta(slot) {
         rev: rev, device: m.device || '', updatedAt: m.updated_at || '', packed: null, row: null
       } };
     })
-    .catch(function (e) { return { ok: false, reason: (e && e.message) || '拉取失败' }; });
+    .catch(function (e) { return { ok: false, reason: _cloudErrText(e, '拉取失败') }; });
 }
 /* ---------------- 云端历史（§6.3 / §7.1） ---------------- */
 /* 上传覆盖前归档旧行：先 insert 历史、后 upsert 主行，顺序不可反。历史表未建（404）时不阻断同步，记一笔待控制台执行 SQL。 */
@@ -609,8 +650,8 @@ function _cloudArchiveRow(row, slot) {
   }).then(function (r) {
     if (r.ok) return _cloudTrimHistory(slot).then(function () { return { ok: true }; });
     if (r.status === 404) return { ok: true, skipped: true, noTable: true };
-    return r.text().then(function (t) { return { ok: false, reason: '归档失败 ' + r.status + ' ' + String(t || '').slice(0, 100) }; });
-  }).catch(function (e) { return { ok: false, reason: (e && e.message) || '归档失败' }; });
+    return { ok: false, reason: '旧存档没留住底，这回先不传' };
+  }).catch(function (e) { return { ok: false, reason: _cloudErrText(e, '归档失败') }; });
 }
 /* 每槽只留最近 10 版：查第 11 条起的旧版 id 并删自己名下的行。 */
 function _cloudTrimHistory(slot) {
@@ -631,7 +672,7 @@ function twinCloudListHistory(slot, storage) {
   if (!uid) return Promise.resolve({ ok: false, reason: '请先登录' });
   return twinCloudAuthFetch('/rest/v1/game_save_history?user_id=eq.' + encodeURIComponent(uid) + '&slot_key=eq.' + encodeURIComponent(slot) + '&select=id,payload,digest,game_day,saved_at,archived_at&order=archived_at.desc&limit=' + TWIN_CLOUD_HISTORY_KEEP, { method: 'GET' })
     .then(function (r) {
-      if (!r.ok) return r.text().then(function (t) { throw new Error('拉取历史失败 ' + r.status + ' ' + String(t || '').slice(0, 100)); });
+      if (!r.ok) throw new Error('历史存档没取回来，稍后再试');
       return r.json();
     })
     .then(function (rows) {
@@ -642,7 +683,7 @@ function twinCloudListHistory(slot, storage) {
       });
       return { ok: true, list: list };
     })
-    .catch(function (e) { return { ok: false, reason: (e && e.message) || '拉取历史失败' }; });
+    .catch(function (e) { return { ok: false, reason: _cloudErrText(e, '拉取历史失败') }; });
 }
 
 /* ---------------- 比较：纯函数，可单测 ----------------
@@ -693,7 +734,7 @@ function twinCloudPush(opts) {
       headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
       body: JSON.stringify(body)
     }).then(function (r) {
-      if (!r.ok) return r.text().then(function (t) { throw new Error('上传失败 ' + r.status + ' ' + String(t || '').slice(0, 120)); });
+      if (!r.ok) throw new Error('存档没传上去，稍后再试');
       _slotSet(slot, { lastPushedDigest: local.digest, lastSyncAt: new Date().toISOString(), lastResult: 'ok', lastAction: 'upload', pending: null });
       twinCloudQueueClear(slot);
       return { ok: true, action: 'upload', slot: slot, savedAt: payload.savedAt, digest: local.digest, rev: rev };
@@ -711,7 +752,7 @@ function twinCloudPush(opts) {
       })
     : Promise.resolve(null);
   return chain.then(doUpsert).catch(function (e) {
-    _slotSet(slot, { lastResult: (e && e.message) || '上传失败' });
+    _slotSet(slot, { lastResult: _cloudErrText(e, '上传失败') });
     twinCloudQueueMark(slot, local.digest);
     _cloudQueueFail(slot);
     return { ok: false, slot: slot, reason: _slotState(slot).lastResult };
@@ -753,7 +794,7 @@ function twinCloudApplyCloud(packed, storage, opts) {
   var slot = opts.slot || TWIN_CLOUD_SLOT;
   var def = twinCloudSlotDef(slot);
   var st = storage || _cloudStorage();
-  if (!st) return { ok: false, reason: '没有本地存储' };
+  if (!st) return { ok: false, reason: '这台机器暂时存不了东西，先换个浏览器再试' };
   if (!packed || typeof packed !== 'string') return { ok: false, reason: '云端存档格式异常，已取消恢复' };
   if (def.kind === 'settings') {
     var sr = twinCloudApplySettingsRaw(packed, st);
@@ -771,7 +812,7 @@ function twinCloudApplyCloud(packed, storage, opts) {
     var cur = st.getItem(localKey);
     if (cur) _cloudBackupPush(st, slot, cur);
     st.setItem(localKey, packed);
-  } catch (e) { return { ok: false, reason: '写入本地失败：' + (e && e.message) }; }
+  } catch (e) { return { ok: false, reason: '存档没写进去，稍后再试' }; }
   var restored = 'local-only';
   if (slot === TWIN_CLOUD_SLOT && typeof twinSaveRestorePayload === 'function') {
     restored = 'reload';
@@ -803,7 +844,7 @@ function twinCloudRollback(historyId, opts) {
   if (!uid) return Promise.resolve({ ok: false, reason: '请先登录' });
   return twinCloudAuthFetch('/rest/v1/game_save_history?id=eq.' + encodeURIComponent(historyId) + '&select=id,payload,digest,game_day,saved_at,archived_at', { method: 'GET' })
     .then(function (r) {
-      if (!r.ok) return r.text().then(function (t) { throw new Error('拉取历史版本失败 ' + r.status + ' ' + String(t || '').slice(0, 100)); });
+      if (!r.ok) throw new Error('历史存档没取回来，稍后再试');
       return r.json();
     })
     .then(function (rows) {
@@ -821,7 +862,7 @@ function twinCloudRollback(historyId, opts) {
         });
       });
     })
-    .catch(function (e) { return { ok: false, reason: (e && e.message) || '回滚失败' }; });
+    .catch(function (e) { return { ok: false, reason: _cloudErrText(e, '回滚失败') }; });
 }
 
 /* ---------------- 冲突确认 ----------------
@@ -896,7 +937,7 @@ function twinCloudSync(opts) {
     });
   }).catch(function (e) {
     /* 同步异常只落状态，绝不冒泡（§5） */
-    _slotSet(slot, { lastResult: (e && e.message) || '同步失败' });
+    _slotSet(slot, { lastResult: _cloudErrText(e, '同步失败') });
     return { ok: false, slot: slot, reason: _slotState(slot).lastResult };
   });
 }
@@ -907,7 +948,7 @@ function twinCloudSyncAll(opts) {
   var chain = Promise.resolve();
   TWIN_CLOUD_SLOTS.forEach(function (def) {
     chain = chain.then(function () {
-      return twinCloudSync({ slot: def.slot, interactive: opts.interactive, storage: opts.storage }).then(function (r) { results[def.slot] = r; }).catch(function (e) { results[def.slot] = { ok: false, reason: (e && e.message) || '同步失败' }; });
+      return twinCloudSync({ slot: def.slot, interactive: opts.interactive, storage: opts.storage }).then(function (r) { results[def.slot] = r; }).catch(function (e) { results[def.slot] = { ok: false, reason: _cloudErrText(e, '同步失败') }; });
     });
   });
   return chain.then(function () {

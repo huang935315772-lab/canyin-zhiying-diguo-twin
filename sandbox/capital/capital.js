@@ -353,7 +353,7 @@ function capFinQuarter(st, inst, year, q) {
       growth = ((b.quality || quality) - 70) / 400 + (p.growth || 0.08) / 4;
       quality = b.quality || quality;
       source = '同行经营';
-    } else source = '自有参数'; // rivals 缺席降级（任务书契约 6）
+    } else source = '自家账目'; // rivals 缺席降级（任务书契约 6）
   }
   var baseRev = (p.sharesOut || 500000000) * (p.anchorC / 100) * 0.055; // 营收基数与市值量级挂钩（轻量模型）
   if (stores) baseRev = stores * 920000 * (0.8 + quality / 250);

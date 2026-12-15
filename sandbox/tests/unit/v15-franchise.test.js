@@ -127,6 +127,7 @@ test('巡店分档边界：49/50/59/60/69/70/84/85 逐档处置与罚款', () =>
   const { sid } = openedStore(g);
   const cases = [[49, '整改', 0], [50, '罚款整改', 20000], [59, '罚款整改', 20000], [60, '整改', 0], [69, '整改', 0], [70, '合格', 0], [84, '合格', 0], [85, '优秀', 0], [100, '优秀', 0]];
   for (const [score, disp, fine] of cases) {
+    adv(g, 1); // v3.17 同日重复巡店只罚一次，逐档各隔一天查
     const r = ev(g, `GAME.mut.franchise.inspect('${sid}', { score: ${score} })`);
     expect([score, r.disposition, r.fine]).toEqual([score, disp, fine]);
     const parts = r.parts;

@@ -1316,7 +1316,7 @@ function riskmgmtMigrateAggregateClaims() {
     return { ok: true, changed: false, migratedCount: 0,
       sourceMarkedCount: 0,
       composition: _riskAggregateClaimAnchor(),
-      text: '还没有这类店的出险理赔记录，没有旧记录要迁移。' };
+      text: '还没有这类店的出险理赔记录，没有旧记录要对。' };
   }
   var before = _riskAggregateClaimRecords(s).records;
   var unstamped = before.filter(function (r) { return !r.marked; }).length;
@@ -1329,10 +1329,10 @@ function riskmgmtMigrateAggregateClaims() {
     sourceMarkedCount: sourceUnstamped,
     composition: composition,
     text: changed
-      ? '旧记录已经按台账字段判读并记下，来历记号也逐笔补齐了：' +
+      ? '旧记录已经逐笔对过台账、补齐了来历：' +
         composition.compositionText +
         '。历史损失与已赔的钱都没有改。'
-      : '旧记录此前已经迁移过了，这次没有重复迁移，参算也没有重复降。' +
+      : '旧记录此前已经迁移过了，这次没有重复迁移，保费也没有重复降。' +
         (composition.compositionText
           ? composition.compositionText + '。' : '') };
 }

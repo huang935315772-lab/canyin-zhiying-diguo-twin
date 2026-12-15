@@ -2514,6 +2514,35 @@ function finPayBind(el, redraw) {
     });
   });
 }
+/* v3.17 B 组：卡片按钮直调的入口办不成时把原因当场说给老板听
+ *（此前只重渲染，现金不够/条件没到都像没点中）。只包按钮会调的
+ * 入口：日推进/自检/刷新/下载/显隐不包，免得后台调用也弹窗；
+ * 大事确认不包提示，原因已在确认框里说。重复挂载只包一次。 */
+function _hqCardMsgWrap(namespaces) {
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.mut) return;
+    (namespaces || []).forEach(function (ns) {
+      var bag = GAME.mut[ns];
+      if (!bag || typeof bag !== 'object') return;
+      Object.keys(bag).forEach(function (k) {
+        if (/^(tick|checkNow|refresh|restore|download|show)/.test(k)) return;
+        /* 这几支界面入口自己会提示原因，包了会说两遍 */
+        if (k === 'esop2Leave' || k === 'fileClaim' || k === 'trustMemberLeave' ||
+            k === 'issueNote' || k === 'signGuarantee') return;
+        var fn = bag[k];
+        if (typeof fn !== 'function' || fn._v317Msg) return;
+        var wrapped = function () {
+          var r = fn.apply(this, arguments);
+          if (r && r.ok === false && !r.needFounderConfirm && r.reason &&
+              typeof toastMsg === 'function') toastMsg('⚠ ' + r.reason);
+          return r;
+        };
+        wrapped._v317Msg = true;
+        bag[k] = wrapped;
+      });
+    });
+  } catch (e) {}
+}
 function renderMod(el, d, mod) {
   if (!mod.sp) {
     if (d.id === 'fin' && typeof finPatchStaticRows === 'function') finPatchStaticRows(mod);
@@ -2746,6 +2775,8 @@ function renderMod(el, d, mod) {
     // v2.60 集团战略峰会（summit.js）
     if (typeof summitHTML === 'function') { try { el.innerHTML += '<div data-v260-card="summit">' + summitHTML() + '</div>'; } catch (e) {} }
     el.querySelectorAll('[data-v260-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
+    /* v3.17 B 组：上面几张卡的按钮办不成要说原因（税务卡已有同款） */
+    _hqCardMsgWrap(['guide', 'pace', 'monthreport', 'region', 'scfinance', 'overseas', 'capops', 'riskmgmt', 'groupfin', 'summit']);
     try {
       if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.taxfile) {
         ['fileWithholding', 'prepayQuarter', 'annualSettle', 'hireAdvisor', 'applySuggestion'].forEach(k => {

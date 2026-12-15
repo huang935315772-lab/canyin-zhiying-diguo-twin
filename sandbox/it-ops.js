@@ -106,7 +106,9 @@ function _itoClean(st) {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return;
     var count = Math.round(_itoNum(v.count, 0, 3, 0));
     if (!count) return;
-    hazards[k] = { count: count, foundDay: Math.round(_itoNum(v.foundDay, 0, 100000, 0)) };
+    var foundDay = Math.round(_itoNum(v.foundDay, 0, 100000, 0));
+    hazards[k] = { count: count, foundDay: foundDay,
+      lastDragDay: Math.round(_itoNum(v.lastDragDay, 0, 100000, foundDay + ITO_PARAMS.hazardGraceDays)) };
   });
   st.hazards = hazards;
   var drill = (st.drill && typeof st.drill === 'object' && !Array.isArray(st.drill)) ? st.drill : {};
@@ -305,7 +307,9 @@ function itOpsEffect() {
  * 复巡不刷新已查出隐患的起算日，免得拖着拖着把逾期洗掉。 */
 function _itoRecordHazards(st, storeIds, today) {
   var found = 0;
+  var fixing = _itoFixingStoreIds(st);
   storeIds.forEach(function (id) {
+    if (fixing[String(id)]) return; /* 整改中的隐患不被复巡改写或销掉 */
     var store = null;
     _itoStores().forEach(function (s) { if (String(s.id) === String(id)) store = s; });
     if (!store) return;
@@ -317,7 +321,9 @@ function _itoRecordHazards(st, storeIds, today) {
     var key = String(store.id);
     if (!count) { delete st.hazards[key]; return; }
     var old = st.hazards[key];
-    st.hazards[key] = { count: count, foundDay: old ? Math.min(old.foundDay, today) : today };
+    var foundDay = old ? Math.min(old.foundDay, today) : today;
+    st.hazards[key] = { count: count, foundDay: foundDay,
+      lastDragDay: old ? old.lastDragDay : foundDay + ITO_PARAMS.hazardGraceDays };
     found += count;
   });
   return found;
@@ -333,28 +339,31 @@ function itOpsTick(day) {
   var remain = [];
   st.jobs.forEach(function (j) {
     if (j.dueDay > today) { remain.push(j); return; }
+    /* 办结日按到期日算：跳天懒结算不白送有效期、不吞期间新离职的人 */
+    var doneDay = Math.min(j.dueDay, today);
     if (j.kind === 'inspect') {
-      var found = _itoRecordHazards(st, j.storeIds, today);
+      var found = _itoRecordHazards(st, j.storeIds, doneDay);
       out.hazardsFound += found;
-      _itoLog(st, today, '门店系统巡检跑完了 ' + j.storeIds.length + ' 家店，' +
+      _itoLog(st, doneDay, '门店系统巡检跑完了 ' + j.storeIds.length + ' 家店，' +
         (found ? '查出 ' + found + ' 项隐患（收银机、打印机、店里网络），两周内整改不伤店况，拖久了结账天天卡。'
                : '各店收银打印和网络都稳当，没查出隐患。'));
     } else if (j.kind === 'fix') {
       j.storeIds.forEach(function (id) { delete st.hazards[String(id)]; });
-      _itoLog(st, today, '隐患整改办结了 ' + j.hazardCount + ' 项，涉及门店的收银结账恢复顺畅，陈工把单子销了。');
+      _itoLog(st, doneDay, '隐患整改办结了 ' + j.hazardCount + ' 项，涉及门店的收银结账恢复顺畅，陈工把单子销了。');
     } else if (j.kind === 'drill') {
-      st.drill.lastDay = today;
-      _itoLog(st, today, '备份恢复演练做完了：账目和会员资料真恢复了一遍，能用。这一趟管到 ' + _itoDate(today + ITO_PARAMS.drillValidDays) + '，到期前再演练一次。');
+      st.drill.lastDay = doneDay;
+      _itoLog(st, doneDay, '备份恢复演练做完了：账目和会员资料真恢复了一遍，能用。这一趟管到 ' + _itoDate(doneDay + ITO_PARAMS.drillValidDays) + '，到期前再演练一次。');
     } else if (j.kind === 'acct') {
-      st.acct.lastCleanDay = today;
+      /* 清查只关开工时登记的那批：锚点记开工日，之后离职的重新计数 */
+      st.acct.lastCleanDay = j.startDay;
       st.acct.cleanedTotal += j.acctCount;
       st.acct.cleanDayCount = 0;
       try {
         (GAME.state.employees.flows || []).forEach(function (f) {
-          if (f && f.kind === '离职' && f.day === today) st.acct.cleanDayCount++;
+          if (f && f.kind === '离职' && f.day === j.startDay) st.acct.cleanDayCount++;
         });
       } catch (e) {}
-      _itoLog(st, today, '离职账号清查办结：' + j.acctCount + ' 个离职同事的账号一并关掉了，人走了，门也锁上了。');
+      _itoLog(st, doneDay, '离职账号清查办结：' + j.acctCount + ' 个离职同事的账号一并关掉了，人走了，门也锁上了。');
     }
     out.done.push(j.id);
   });
@@ -363,13 +372,17 @@ function itOpsTick(day) {
   var fixing = _itoFixingStoreIds(st);
   Object.keys(st.hazards).forEach(function (k) {
     var hz = st.hazards[k];
-    if (fixing[k] || today - hz.foundDay <= ITO_PARAMS.hazardGraceDays) return;
-    var doneToday = (st.causal.day === today ? st.causal.byStore[k] : 0) || 0;
-    if (doneToday <= -ITO_PARAMS.healthDragPerDay) return;
+    if (fixing[k]) { hz.lastDragDay = Math.max(hz.lastDragDay || 0, today); return; }
+    /* 拖欠天数一次补齐：跳天懒结算与逐日推进掉的健康一致，每天封顶 1 分 */
+    var dragFrom = Math.max(hz.foundDay + ITO_PARAMS.hazardGraceDays,
+      hz.lastDragDay || (hz.foundDay + ITO_PARAMS.hazardGraceDays));
+    var owed = today - dragFrom;
+    if (owed <= 0) return;
     var store = null;
     _itoStores().forEach(function (s) { if (String(s.id) === k) store = s; });
     if (!store || typeof store.health !== 'number') return;
-    var next = Math.max(40, store.health - ITO_PARAMS.healthDragPerDay);
+    hz.lastDragDay = today;
+    var next = Math.max(40, store.health - owed * ITO_PARAMS.healthDragPerDay);
     var real = next - store.health;
     if (!real) return;
     try {
@@ -377,7 +390,7 @@ function itOpsTick(day) {
       else store.health = next;
     } catch (e) { store.health = next; }
     if (st.causal.day !== today) st.causal = { day: today, byStore: {} };
-    st.causal.byStore[k] = doneToday + real;
+    st.causal.byStore[k] = -ITO_PARAMS.healthDragPerDay;
     out.healthDelta += real;
     _itoLog(st, today, _itoStoreName(store) + '的系统隐患拖过两周还没整改，收银结账天天卡顿，店况掉了一截，赶紧派人去修。');
   });

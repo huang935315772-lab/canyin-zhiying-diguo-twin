@@ -132,7 +132,7 @@ test('广州零变化：既有四处坐标高度照旧，晴天总编排既有�
   /* 切到别城只换地标，其余画面数值不动 */
   const sz = D.mapRenderPlan({ ...DAY, weather: 'sun', city: '深圳' });
   expect(sz.landmarks.sites.map((s) => s.name)).toEqual(['平安金融中心', '京基100']);
-  const strip = (p) => { const c = { ...p }; delete c.landmarks; return c; };
+  const strip = (p) => { const c = { ...p }; delete c.landmarks; delete c.daylight; return c; }; /* v3.15 daylight 随城市经纬度变，切城只换地标与光影 */
   expect(strip(sz)).toEqual(strip(sun));
 });
 

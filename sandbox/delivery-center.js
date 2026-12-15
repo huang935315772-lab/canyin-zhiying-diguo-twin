@@ -1363,6 +1363,7 @@ function dlvStoreDispatchSign(tripId, storeId, opts) {
   var found = _dlvSdFindStop(sd, tripId, storeId);
   if (!found) return { ok: false, reason: 'notfound', msg: '没找到这趟车这一站，先确认今日车次再签收。' };
   var trip = found.trip, stop = found.stop;
+  if (trip.day > _dlvSdDay()) return { ok: false, reason: 'future', msg: '这趟车还没发车，货到了店里再签收。' };
   if (stop.status !== '待签收') return { ok: false, reason: 'signed', msg: stop.storeName + '这一站已经' + stop.status + '了，不重复签。' };
   var shortQty = Math.round(_dlvSdNum(opts.shortQty, 0, stop.demand, 0));
   var damagedQty = Math.round(_dlvSdNum(opts.damagedQty, 0, stop.demand, 0));
@@ -1404,9 +1405,10 @@ function dlvStoreDispatchSign(tripId, storeId, opts) {
     sd.claims.push(claim);
     sd.claims = sd.claims.slice(-DLV_SD.claimCap);
   }
+  /* 健康封顶按签收当天算：攒多天旧车次同一天签，不逐趟刷分 */
   var healthDelta = _dlvSdHealth(sd, stop.storeId,
     (rejected || !onTime && arriveMin - trip.dueMin >= 60 || stop.stockoutPortions > 0) ? -1
-      : (onTime && claimQty === 0 ? 1 : 0), trip.day);
+      : (onTime && claimQty === 0 ? 1 : 0), _dlvSdDay());
   var msg = rejected
     ? '✘ ' + stop.storeName + '整批拒收：车厢 ' + tempC + '℃ 超过 ' + DLV_SD.tempRejectC + '℃，这批货不上桌，已登记索赔 ' + dlvMoney(claimAmount) + '，增派补送或冲账二选一。'
     : '✔ ' + stop.storeName + '已签收 ' + accepted + ' / ' + stop.demand + ' 份，' + _dlvSdFmtMin(arriveMin) + ' 到店' + (onTime ? '，赶在 9:00 前' : '，迟到 ' + (arriveMin - trip.dueMin) + ' 分钟')
@@ -1459,6 +1461,14 @@ function dlvStoreDispatchExtra(storeId, opts) {
     stop.status === '已拒收' ||
     (stop.status === '已签收' && ((stop.shortQty || 0) + (stop.damagedQty || 0)) > 0);
   if (!need) return { ok: false, reason: 'noneed', msg: stop.storeName + '今天的货按时足量，不用增派，钱省下来。' };
+  /* 索赔已冲账进钱的站不能再补送：赔的钱和补的货只能得一样，防双得 */
+  var paidClaim = null;
+  sd.claims.forEach(function (c) {
+    if (c.id === stop.claimId && c.status === '已冲账' && c.mode !== '自营' && c.amount > 0) paidClaim = c;
+  });
+  if (paidClaim) {
+    return { ok: false, reason: 'claimed', msg: stop.storeName + '这站的索赔 ' + dlvMoney(paidClaim.amount) + ' 已经冲账到账了，赔的钱和补的货只能得一样，不再增派。' };
+  }
   var fee = _dlvSdExtraFee(stop);
   var cash = dlvCash();
   if (cash != null && cash < fee) {

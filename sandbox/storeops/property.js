@@ -655,7 +655,9 @@ function propSignLease(storeOrId, opts) {
   p.endDay = plan.endDay;
   p.termYears = plan.termYears;
   p.escPct = plan.escPct;
-  p.freeDaysLeft = (p.freeDaysLeft || 0) + plan.freeDays;
+  /* 免租不叠加：新约免租与没用完的旧免租取大者，封顶一档上限 */
+  p.freeDaysLeft = Math.min(PROPERTY_PARAMS.freeMonthsCap * 30,
+    Math.max(_propNum(p.freeDaysLeft, 0), plan.freeDays));
   p.lastEscDay = day;
   p.expiryWarnedFor = null;
   p.talk = null;
@@ -821,7 +823,8 @@ function propLeaseRenewAccept(storeOrId, opts) {
       : lease.mode === 'closed' ? '这家店已经关了。' : '这家店住在自家楼里，免租金，不用续租。' };
   }
   var agreed = lease.talk && lease.talk.status === 'agreed';
-  if (!ledger.window.open && !agreed) {
+  /* 窗口外谈妥也不走这条：接受续签是到期前半年的事，防提前反复续刷免租 */
+  if (!ledger.window.open) {
     return { ok: false, reason: '还没到续租窗口：' + ledger.window.opensText + '起（到期前半年）房东才正式开价，到时再定续不续。', ledger: ledger };
   }
   var hadProp = !!(store.property && typeof store.property === 'object');
@@ -854,7 +857,9 @@ function propLeaseClosePlan(storeOrId) {
   if (lease.mode !== 'lease') { plan.ok = false; plan.reason = lease.mode === 'closed' ? '这家店已经关了。' : '这间铺子是自家的或住在自家楼里，关店止损是退租时办的。'; return plan; }
   if (lease.relocatingUntil != null && day < lease.relocatingUntil) { plan.ok = false; plan.reason = '这家店正在搬，搬完再说。'; return plan; }
   var expired = lease.endDay != null && day > lease.endDay;
-  var broken = !!(lease.talk && lease.talk.status === 'broken');
+  /* 谈崩免提前退租罚金只限续租窗口内：窗口外故意谈崩不算数 */
+  var broken = !!(lease.talk && lease.talk.status === 'broken' &&
+    lease.endDay != null && lease.endDay - day <= P.leaseWindowDays);
   plan.expired = expired; plan.broken = broken;
   plan.depositHeld = lease.depositHeld;
   plan.clearFee = P.leaseCloseClearFee;
@@ -1996,6 +2001,14 @@ function propDayTick(day) {
     }
     var p = store.property;
     var lease = propLeaseOf(store);
+    /* 逾期上浮前的样子留底：快进多日时租金差额按逐月上浮分段算，
+     * 与逐日推进收的钱一致，不把最后一档价 retro 套到整段日子。 */
+    var odOrigEnd = (lease.mode === 'lease' && lease.endDay != null && lease.endDay < d &&
+      !(lease.relocatingUntil != null && d < lease.relocatingUntil))
+      ? lease.endDay : null;
+    var odOrigRent = _propClamp(_propNum(p.rentPerSqm, P.baseRentPerSqm), 0, 2000);
+    var odOrigMonths = Math.max(0, Math.floor(_propNum(p.overdueMonths, 0)));
+    var odFinalRent = null, odFinalEnd = null;
     /* 逾期不处理：自动按上浮价续一个月并催告，逐月累、封顶六个月；
      * 上浮只改每平租金这一处，照旧走下面的租金差额进门店成本，不另扣一笔。 */
     if (lease.mode === 'lease' && lease.endDay != null && lease.endDay < d &&
@@ -2017,6 +2030,7 @@ function propDayTick(day) {
         summary.overdue.push(store.id);
       }
       lease = propLeaseOf(store);
+      odFinalRent = p.rentPerSqm; odFinalEnd = p.endDay;
     }
     /* 综合体续约到期生效在租金差额结算时分段办（见下），
      * 免得快进多日时新条件提前算到旧合同的日子上。 */
@@ -2061,6 +2075,16 @@ function propDayTick(day) {
     function rentAdjSegment(segLease, segFrom, segTo) {
       var total = 0;
       for (var sd = segFrom + 1; sd <= segTo; sd++) {
+        if (odOrigEnd != null) {
+          /* 这一天该交哪一档逾期价：到期后每满一个月上浮一档（封顶六档） */
+          var odMonths = sd <= odOrigEnd ? 0 : Math.ceil((sd - odOrigEnd) / P.leaseOverdueStepDays);
+          var odUplifts = Math.max(0, Math.min(odOrigMonths + odMonths, P.leaseOverdueCapMonths) -
+            Math.min(odOrigMonths, P.leaseOverdueCapMonths));
+          var odRent = odOrigRent;
+          for (var oi = 0; oi < odUplifts; oi++) odRent = _propR2(odRent * (1 + P.leaseOverdueUpliftPct));
+          p.rentPerSqm = odRent;
+          p.endDay = odOrigEnd + odMonths * P.leaseOverdueStepDays;
+        }
         if (segLease.mode !== 'owned' && _propNum(p.freeDaysLeft, 0) > 0 &&
             !(segLease.relocatingUntil != null && sd < segLease.relocatingUntil)) {
           p.freeDaysLeft = Math.max(0, Math.floor(p.freeDaysLeft) - 1);
@@ -2088,6 +2112,7 @@ function propDayTick(day) {
       } else {
         adjTotal += rentAdjSegment(lease, fromDay, d);
       }
+      if (odOrigEnd != null && odFinalRent != null) { p.rentPerSqm = odFinalRent; p.endDay = odFinalEnd; }
       if (adjTotal !== 0) {
         var memo = adjTotal > 0
           ? (store.name || '门店') + (lease.mode === 'selfDev'

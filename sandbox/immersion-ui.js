@@ -1805,6 +1805,199 @@ function uiInstallLayer313() {
 }
 try { uiInstallLayer313(); } catch (e) {}
 
+/* ---------- v3.17 界面深优：江夜柔光，账册有脊 ---------- 
+ * 这一档不换样子，只把质感做实：深蓝是江夜，黄铜金是
+ * 店招与账册烫金，墨绿只垫安稳处，暖白柔光落在卡面
+ * 顶边，像吊灯落在桌面。顶栏数字下加一道细刻度，账表
+ * 行间是账册横线、合计行双线封口，待办像桌上便签留
+ * 一道金脊，私人银行与房产底条沉一档、行情表头钉住。
+ * 字分四档不变，注脚再提亮半档；长名两行封顶，金额
+ * 永不截断；悬停只给真鼠标，键盘金圈双层，选中另加
+ * 内描边不只靠颜色，禁用明说。动效只走位移与透明，
+ * 系统开了「减少动态」就静止。顶栏、左栏、地图、城市
+ * 面板、底卡、总部各中心、部门工作台、门店装修、资本
+ * 市场、私人银行、创始人房产、设置、弹窗、待办逐屏
+ * 对齐。纯样式：不改字、不改数、不绑新动作、不落存档
+ * 键。放在 v3.13 块之后、v2.89 块之前，注入在后。 */
+var UI_LAYER317_CSS = [
+  ':root{--ui317-night:#071426;--ui317-ink:#F4F8FF;--ui317-mut:#BFD2E8;--ui317-faint:#A3BAD3;--ui317-brass:#E8B85C;--ui317-brass-hi:#FFE1A1;--ui317-jade:#2FBF96;--ui317-jade-deep:#0B3328;--ui317-hair:rgba(163,186,211,.18);--ui317-hair-gold:rgba(232,184,92,.46);--ui317-sheen:inset 0 1px 0 rgba(255,244,214,.18);--ui317-sheen-soft:inset 0 1px 0 rgba(255,244,214,.10);--ui317-spine:inset 3px 0 0 var(--ui317-brass);--ui317-tick:linear-gradient(90deg,var(--ui317-brass) 0 18px,transparent 18px);--ui317-ring:0 0 0 2px rgba(7,20,38,.92),0 0 0 4px var(--ui317-brass-hi);--ui317-e1:0 6px 18px rgba(1,4,10,.34);--ui317-e2:0 14px 34px rgba(1,4,10,.48);--ui317-e3:0 24px 54px rgba(1,4,10,.60);--ui317-t-big:21px;--ui317-t-title:15.5px;--ui317-t-body:13px;--ui317-t-note:11.5px;--ui317-dur:.18s;--ui317-ease:cubic-bezier(.22,.61,.21,1)}',
+  '::selection{background:rgba(232,184,92,.40);color:#FFF8E2}',
+  'body{color:var(--ui317-ink)}',
+  'button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid transparent;outline-offset:2px;box-shadow:var(--ui317-ring)}',
+  'button[aria-current="true"],button[aria-selected="true"],button[aria-pressed="true"]{color:#FFF3D6;font-weight:900;box-shadow:inset 0 0 0 1px var(--ui317-hair-gold),var(--ui317-sheen-soft)}',
+  'input,select,textarea{caret-color:var(--ui317-brass-hi);accent-color:var(--ui317-brass)}',
+  '.wbBody,.kbCol,.cap-table-wrap,#sheetBody,#evPanel{overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(232,184,92,.44) rgba(10,20,36,.35)}',
+  /* 顶栏：毛玻璃江夜底，数字下黄铜刻度，速度档选中说清 */
+  '#top{background:linear-gradient(180deg,rgba(16,38,66,.92),rgba(7,20,38,.94));box-shadow:var(--ui317-sheen-soft),0 14px 34px rgba(1,4,10,.46);border-bottom:1px solid var(--ui317-hair-gold)}',
+  '.tstat{box-shadow:var(--ui317-sheen-soft),var(--ui317-e1);min-width:0;border:1px solid var(--ui317-hair)}',
+  '.tstat .v{color:#FFF9EC;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:clamp(14px,1.35vw,16.5px);padding-bottom:3px;background-image:var(--ui317-tick);background-repeat:no-repeat;background-size:100% 1px;background-position:0 100%}',
+  '.tstat .l{color:var(--ui317-faint);font-size:var(--ui317-t-note);letter-spacing:.04em}',
+  '.tbtn{min-height:36px;box-shadow:var(--ui317-sheen-soft)}',
+  '.tbtn:active{transform:translateY(1px) scale(.98)}',
+  '.spd button{min-height:32px;font-variant-numeric:tabular-nums}',
+  '.spd button.on{background:linear-gradient(160deg,rgba(232,184,92,.34),rgba(11,51,40,.46));color:#FFF3D6;box-shadow:inset 0 0 0 1px var(--ui317-hair-gold),var(--ui317-sheen-soft);font-weight:900}',
+  '#ticker{color:var(--ui317-mut);font-size:var(--ui317-t-body)}',
+  '.badge{font-variant-numeric:tabular-nums;box-shadow:var(--ui317-sheen-soft)}',
+  /* 左栏：选中金脊加柔光，名字两行封顶 */
+  '#rail{box-shadow:var(--ui317-sheen-soft),var(--ui317-e2);border-right:1px solid var(--ui317-hair)}',
+  '#rail button{min-height:46px;overflow-wrap:break-word;line-height:1.35}',
+  '#rail button.on{box-shadow:var(--ui317-spine),var(--ui317-sheen-soft),0 10px 22px rgba(1,4,10,.38);color:#FFF3D6;font-weight:900}',
+  '#rail button:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  /* 地图与城市面板：商圈牌像店招，工具钮够得着，热力只留柔光边 */
+  '#districts button{min-height:38px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:var(--ui317-sheen-soft)}',
+  '#districts button.on{background:linear-gradient(160deg,rgba(232,184,92,.32),rgba(11,51,40,.44));color:#FFF3D6;border-color:var(--ui317-hair-gold);font-weight:900}',
+  '#mapTools{box-shadow:var(--ui317-sheen-soft),var(--ui317-e2);border:1px solid var(--ui317-hair)}',
+  '#mapTools button{min-height:34px}',
+  '#mapTools button.on{background:rgba(232,184,92,.26);color:#FFF3D6;box-shadow:inset 0 0 0 1px var(--ui317-hair-gold);font-weight:900}',
+  '#tradeCard{box-shadow:var(--ui317-sheen),var(--ui317-e3);border:1px solid var(--ui317-hair-gold)}',
+  '#tradeCard .tn{font-size:var(--ui317-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}',
+  '#tradeCard .tr{border-bottom:1px dashed var(--ui317-hair);padding:4px 0}',
+  '#tradeCard .tr:last-child{border-bottom:none}',
+  '#tradeCard .tr b{font-variant-numeric:tabular-nums;white-space:nowrap;color:#FFDF9E}',
+  '#cityPanel{box-shadow:var(--ui317-sheen-soft),var(--ui317-e2)}',
+  '.cityHead .cn{font-size:var(--ui317-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}',
+  '.cpRow{border-bottom:1px dashed var(--ui317-hair)}',
+  '.cpRow:last-child{border-bottom:none}',
+  '.cpRow>span{color:var(--ui317-mut);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.cpRow b{font-variant-numeric:tabular-nums;white-space:nowrap}',
+  '.cpNote,.cpCap{color:var(--ui317-mut);font-size:var(--ui317-t-note);line-height:1.65;text-wrap:pretty}',
+  /* 底卡：排行与待办便签金脊，机会卡柔光压阵 */
+  '.bcard{box-shadow:var(--ui317-sheen-soft),var(--ui317-e2);min-width:0}',
+  '.bcard h3,#cityPanel h3{font-size:var(--ui317-t-title);color:#FFF6E0;padding-bottom:7px;border-bottom:1px solid var(--ui317-hair);background-image:var(--ui317-tick);background-repeat:no-repeat;background-size:100% 1px;background-position:0 100%}',
+  '.kpi3 .v{white-space:nowrap;font-variant-numeric:tabular-nums;font-size:clamp(15px,1.5vw,17.5px);color:#FFF9EC}',
+  '.kpi3 .l{color:var(--ui317-faint);font-size:var(--ui317-t-note)}',
+  '.rankRow,.todoRow{min-height:36px;border-bottom:1px dashed var(--ui317-hair)}',
+  '.rankRow:last-child,.todoRow:last-child{border-bottom:none}',
+  '.todoRow{box-shadow:var(--ui317-spine);padding-left:10px}',
+  '.rankRow .rn,.todoRow .tg{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}',
+  '#oppCard{box-shadow:var(--ui317-sheen),var(--ui317-e2);border:1px solid var(--ui317-hair-gold)}',
+  '#oppCard .ot{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word;line-height:1.6}',
+  /* 总部各中心：大题压阵，部门卡题下刻度，组织节点安稳墨绿垫底 */
+  '#sheet{box-shadow:var(--ui317-sheen-soft),var(--ui317-e3)}',
+  '#sheet .sh{border-bottom:1px solid var(--ui317-hair-gold)}',
+  '#sheet .sh .st{font-size:20px;color:#FFF9EC;text-wrap:balance}',
+  '#sheet .sh .ss{color:var(--ui317-mut);font-size:var(--ui317-t-body);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:pretty}',
+  '.crumb{color:var(--ui317-faint);font-size:var(--ui317-t-note)}',
+  '#sheetTabs button{min-height:40px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '#sheetBody{font-size:var(--ui317-t-body);line-height:1.65}',
+  '#sheetBody h3{font-size:var(--ui317-t-title);color:#FFF6E0;text-wrap:balance;scroll-margin-top:14px}',
+  '.miniCard{box-shadow:var(--ui317-sheen-soft),var(--ui317-e1);min-width:0;overflow-wrap:break-word}',
+  '.miniCard h4{font-size:var(--ui317-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-bottom:6px;border-bottom:1px dashed var(--ui317-hair)}',
+  '.kpiS{box-shadow:var(--ui317-sheen-soft),var(--ui317-e1);min-width:0}',
+  '.kpiS .v{font-size:clamp(17px,1.8vw,var(--ui317-t-big));white-space:nowrap;font-variant-numeric:tabular-nums;color:#FFF9EC}',
+  '.kpiS .l,.kpiS .d{color:var(--ui317-faint);font-size:var(--ui317-t-note);line-height:1.55}',
+  '.kvR{border-bottom:1px dashed var(--ui317-hair)}',
+  '.kvR:last-child{border-bottom:none}',
+  '.kvR>span{color:var(--ui317-mut);min-width:0;overflow-wrap:break-word}',
+  '.kvR b{font-variant-numeric:tabular-nums;white-space:nowrap;flex:none;color:#FFDF9E}',
+  '.dept,.camp,.revCard{box-shadow:var(--ui317-sheen-soft),var(--ui317-e1);min-width:0;overflow-wrap:break-word}',
+  '.dept:active,.camp:active,.revCard:active{transform:translateY(1px) scale(.995)}',
+  '.orgNode{min-width:0;overflow-wrap:break-word;border:1px solid var(--ui317-hair)}',
+  '.orgNode.gold{box-shadow:var(--ui317-sheen),var(--ui317-e1);border-color:var(--ui317-hair-gold);background:linear-gradient(160deg,rgba(232,184,92,.16),rgba(11,51,40,.34))}',
+  '.staffBar{box-shadow:inset 0 1px 3px rgba(1,4,10,.48);border-radius:99px;overflow:hidden}',
+  '.bar2,.progWrap{box-shadow:inset 0 1px 3px rgba(1,4,10,.48)}',
+  /* 部门工作台：导航金脊，看板列沉底，卡片便签感 */
+  '.wbNav button{min-height:42px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}',
+  '.wbNav button.on{font-weight:900;color:#FFF3D6;box-shadow:var(--ui317-spine),var(--ui317-sheen-soft)}',
+  '.wbNav button:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.wbBody{line-height:1.65;min-width:0}',
+  '.kbCol{background:rgba(7,20,38,.46);border:1px solid var(--ui317-hair);box-shadow:var(--ui317-sheen-soft)}',
+  '.kbCard{box-shadow:var(--ui317-spine),var(--ui317-sheen-soft),var(--ui317-e1);overflow-wrap:break-word}',
+  '.kbCard .sn,.kbCard .rc{color:var(--ui317-mut);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.pipeNode,.apprLv{border:1px solid var(--ui317-hair);overflow-wrap:break-word;line-height:1.55}',
+  '.pipeNode.on,.apprLv.on{border-color:var(--ui317-hair-gold);background:linear-gradient(160deg,rgba(232,184,92,.20),rgba(11,51,40,.34));color:#FFF3D6;font-weight:900}',
+  /* 按钮徽标提醒：按压沉半步，禁用不装能点 */
+  '.actBtn{min-height:38px;box-shadow:var(--ui317-sheen-soft)}',
+  '.actBtn:active:not(:disabled){transform:translateY(1px) scale(.98)}',
+  '.actBtn:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.pill{font-size:var(--ui317-t-note);font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}',
+  '.pill.gold{color:#FFF3D6;border-color:var(--ui317-hair-gold);background:rgba(232,184,92,.18)}',
+  '.pill.warn{color:#FFE1A8;border-color:rgba(255,194,77,.58);background:rgba(255,194,77,.15)}',
+  '.alertChip,.alertStrip{min-height:34px;max-width:100%;overflow-wrap:break-word;line-height:1.6}',
+  '.alertStrip{box-shadow:var(--ui317-spine),var(--ui317-sheen-soft)}',
+  '.glass{box-shadow:var(--ui317-sheen-soft),var(--ui317-e1)}',
+  /* 门店装修与创始人房产：工具够得着，底条账册沉底，数字等宽 */
+  '.d3-btn,.hd3-btn{min-height:38px;box-shadow:var(--ui317-sheen-soft)}',
+  '.d3-btn.on,.hd3-btn.on{background:linear-gradient(160deg,rgba(232,184,92,.32),rgba(11,51,40,.44));color:#FFF3D6;box-shadow:inset 0 0 0 1px var(--ui317-hair-gold),var(--ui317-sheen-soft);font-weight:900}',
+  '.d3-btn:disabled,.hd3-btn:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.d3-tab,.hd3-tab{min-height:34px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.d3-tab.on,.hd3-tab.on{background:rgba(232,184,92,.28);color:#FFF3D6;box-shadow:inset 0 0 0 1px var(--ui317-hair-gold);font-weight:900}',
+  '.d3-card,.d3-tpl,.hd3-card{box-shadow:var(--ui317-sheen-soft),var(--ui317-e1);overflow-wrap:break-word;min-width:0}',
+  '.d3-swatch,.hd3-swatch{min-width:30px;min-height:30px;box-shadow:var(--ui317-sheen-soft)}',
+  '.d3-title,.hd3-title{font-size:var(--ui317-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:balance}',
+  '.d3-stats,.hd3-stats{font-variant-numeric:tabular-nums;font-size:var(--ui317-t-body)}',
+  '.d3-bottom,.hd3-bottom{background:linear-gradient(180deg,rgba(11,51,40,.42),rgba(7,20,38,.94));box-shadow:var(--ui317-sheen-soft),0 -14px 32px rgba(1,4,10,.50);border-top:1px solid var(--ui317-hair-gold)}',
+  '.d3-hint,.hd3-hint{color:var(--ui317-mut);font-size:var(--ui317-t-note);line-height:1.65;text-wrap:pretty}',
+  '.d3-selbar,.hd3-selbar{box-shadow:var(--ui317-sheen),var(--ui317-e2);border:1px solid var(--ui317-hair-gold)}',
+  '.d3-toast,.hd3-toast{box-shadow:var(--ui317-e3);border:1px solid var(--ui317-hair-gold)}',
+  /* 资本市场与私人银行：账册横线，表头钉住，合计双线封口 */
+  '.cap-table-wrap{overflow-x:auto;overscroll-behavior:contain;border:1px solid var(--ui317-hair);box-shadow:var(--ui317-sheen-soft)}',
+  'table.pl,table.tbl{font-size:var(--ui317-t-body);font-variant-numeric:tabular-nums}',
+  'table.pl caption,table.tbl caption{text-align:left;font-size:var(--ui317-t-title);color:#FFF6E0;padding:9px 10px;text-wrap:balance}',
+  'table.pl thead th,table.tbl thead th{position:sticky;top:0;background:rgba(10,28,50,.97);color:#FFDF9E;border-bottom:1px solid var(--ui317-hair-gold);z-index:1}',
+  'table.pl tbody td,table.tbl tbody td{border-bottom:1px dashed var(--ui317-hair);overflow-wrap:break-word}',
+  'table.pl tbody tr:nth-child(even) td,table.tbl tbody tr:nth-child(even) td{background:rgba(163,186,211,.05)}',
+  'table.pl td.r,table.tbl td.r{white-space:nowrap;text-align:right}',
+  'table.pl tfoot td,table.tbl tfoot td{border-top:3px double var(--ui317-hair-gold);color:#FFF3D6;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}',
+  /* 设置与填数：标签退后读得清，开关够大，错处就近说 */
+  '.setRow{min-height:50px;border-bottom:1px dashed var(--ui317-hair)}',
+  '.setRow:last-child{border-bottom:none}',
+  '.setRow .sd{color:var(--ui317-mut);font-size:var(--ui317-t-note);overflow-wrap:break-word;line-height:1.6}',
+  '.tgl{min-width:46px;min-height:28px;box-shadow:var(--ui317-sheen-soft)}',
+  '.toolbar input,.toolRow input,.formGrid input,.toolbar select,.toolRow select,.formGrid select{min-height:40px;font-variant-numeric:tabular-nums}',
+  '.formGrid label{color:var(--ui317-mut);font-size:var(--ui317-t-note)}',
+  '.toolbar:focus-within,.toolRow:focus-within,.formGrid:focus-within{border-color:var(--ui317-hair-gold)}',
+  /* 弹窗待办来信：遮罩沉，信纸暖，待办便签金脊，空态体面 */
+  '.imm-overlay{overscroll-behavior:contain;backdrop-filter:blur(3px)}',
+  '.imm-dialog{box-shadow:var(--ui317-sheen),var(--ui317-e3);border:1px solid var(--ui317-hair-gold)}',
+  '.imm-title{font-size:20px;color:#FFF9EC;text-wrap:balance}',
+  '.imm-body-p{color:var(--ui317-ink);overflow-wrap:break-word;line-height:1.75;text-wrap:pretty}',
+  '.imm-sp-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.imm-sp-role{color:var(--ui317-faint);font-size:var(--ui317-t-note)}',
+  '.imm-kind{letter-spacing:.04em;border-color:var(--ui317-hair-gold);color:#FFDF9E}',
+  '.imm-fact{border-bottom:1px dashed var(--ui317-hair);padding-bottom:5px}',
+  '.imm-fv{font-variant-numeric:tabular-nums;white-space:nowrap;color:#FFDF9E}',
+  '.imm-opt{min-height:50px;box-shadow:var(--ui317-sheen-soft)}',
+  '.imm-opt:active:not(:disabled){transform:translateY(1px) scale(.99)}',
+  '.imm-opt:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.imm-opt-hint{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.imm-qrow,.imm-pay-row,.imm-mrow{min-height:42px;min-width:0;border-bottom:1px dashed var(--ui317-hair)}',
+  '.imm-qrow{box-shadow:var(--ui317-spine);padding-left:10px}',
+  '.imm-q-title,.imm-pay-title{overflow-wrap:break-word}',
+  '.imm-q-sub,.imm-pay-sub{color:var(--ui317-mut);font-size:var(--ui317-t-note)}',
+  '.imm-pay-amt{font-variant-numeric:tabular-nums;white-space:nowrap;color:#FFDF9E}',
+  '.imm-empty{min-height:76px;display:flex;align-items:center;justify-content:center;text-wrap:pretty;color:var(--ui317-mut);line-height:1.7}',
+  '.imm-letter{box-shadow:var(--ui317-sheen),var(--ui317-e2);line-height:1.85}',
+  '.imm-letter-body p{overflow-wrap:break-word;text-wrap:pretty}',
+  '#immQueueHost .imm-queue{box-shadow:var(--ui317-sheen),var(--ui317-e3);border:1px solid var(--ui317-hair-gold)}',
+  '#toast{max-width:min(580px,92vw);overflow-wrap:break-word;text-align:center;border:1px solid var(--ui317-hair-gold);box-shadow:var(--ui317-e3)}',
+  '#evPanel{box-shadow:var(--ui317-sheen-soft),var(--ui317-e3)}',
+  '#evPanel .ev{min-height:40px;overflow-wrap:break-word;border-bottom:1px dashed var(--ui317-hair)}',
+  '#evPanel .ev:last-child{border-bottom:none}',
+  /* 悬停只给真鼠标；动效只走位移与透明 */
+  '@media (hover:hover){.tstat:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.d3-card:hover,.d3-tpl:hover,.hd3-card:hover{transform:translateY(-1px)}table.pl tbody tr:hover td,table.tbl tbody tr:hover td{background:rgba(232,184,92,.09)}.rankRow:hover,.todoRow:hover{background:rgba(232,184,92,.07)}}',
+  '@media (hover:none){.tstat:hover,.tbtn:hover,#rail button:hover,#districts button:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.actBtn:hover:not(:disabled),.imm-opt:hover:not(:disabled),.d3-card:hover,.d3-tpl:hover,.hd3-card:hover,.d3-swatch:hover,.hd3-swatch:hover{transform:none}}',
+  '@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.tstat:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.d3-card:hover,.d3-tpl:hover,.hd3-card:hover,.actBtn:active:not(:disabled),.tbtn:active,#rail button:active,.wbNav button:active,.d3-btn:active,.hd3-btn:active,.imm-opt:active:not(:disabled){transform:none}.tstat,.tbtn,#rail button,#districts button,#mapTools button,.miniCard,.dept,.camp,.revCard,.kbCard,.actBtn,.imm-opt,.d3-btn,.hd3-btn,.d3-tab,.hd3-tab,.d3-card,.d3-tpl,.hd3-card,.d3-swatch,.hd3-swatch,#toast{transition:none;animation:none}.imm-overlay{backdrop-filter:none}}'
+].join('\n');
+var _uiLayer317Installed = false;
+function uiInstallLayer317() {
+  if (_uiLayer317Installed) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiDeep4Style')) {
+      _uiLayer317Installed = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiDeep4Style';
+    style.textContent = UI_LAYER317_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiLayer317Installed = true;
+  return true;
+}
+try { uiInstallLayer317(); } catch (e) {}
+
 /* ---------- v2.89 界面手感：账表十字对数格 ----------
  * 纯样式层，只上色、不改字不改数、不绑按键、不落存档键：
  * 钉住一行、只看一列（或按一列排顺序）一起用时，行与列

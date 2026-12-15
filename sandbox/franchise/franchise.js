@@ -1427,7 +1427,10 @@ function franchiseDispatchOpeningSupervision(storeId, opts) {
   if (gate) return gate; // 大事门拦下：零副作用，没扣钱、没记督导单
   var paid = false;
   try { paid = GAME.mut.money.spend(cfg.fee, '加盟店开业督导驻店') !== false; } catch (e) { paid = false; }
-  if (!paid) return { ok: false, reason: '现金不够派开业督导（要 ' + frMoney(cfg.fee) + '），先不派，也没扣钱' };
+  if (!paid) {
+    try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+    return { ok: false, reason: '现金不够派开业督导（要 ' + frMoney(cfg.fee) + '），先不派，也没扣钱' };
+  }
   s.openingSupervision = {
     startDay: frDay(), endDay: frDay() + cfg.days, days: cfg.days, fee: cfg.fee,
     revK: cfg.revK, inspectAdj: cfg.inspectAdj, state: '进行中',
@@ -1766,17 +1769,21 @@ function franchiseInspect(storeId, opts) {
       dimensions.push({ key: d.key, label: d.label, score: pts, max: d.max, pct: d.max ? Math.round(pts / d.max * 100) : 0 });
     });
   }
+  /* 同一天重复巡店照常看整改，但均分只记当天第一趟，免得反复巡刷分 */
+  var repeatSameDay = s.lastInspectDay === frDay() && (s.inspectCount || 0) > 0;
   s.lastInspectDay = frDay();
-  s.inspectAvg = s.inspectCount ? Math.round(((s.inspectAvg * s.inspectCount) + score) / (s.inspectCount + 1)) : score;
-  s.inspectCount++;
+  if (!repeatSameDay) {
+    s.inspectAvg = s.inspectCount ? Math.round(((s.inspectAvg * s.inspectCount) + score) / (s.inspectCount + 1)) : score;
+    s.inspectCount++;
+  }
   var openTasks = frSyncRectifyTasks(st, s, dimensions);
   var disp = '', fine = 0;
   if (score >= 70) disp = score >= 85 ? '优秀' : '合格';
   else if (score >= 60) disp = '整改';
   else if (score >= 50) {
     disp = '罚款整改';
-    /* 同一轮整改复检没过不再罚，不重复收费（新一轮巡店查出新问题照常罚） */
-    if (!(opts.reinspect && hadOpenTasks)) {
+    /* 同一轮整改复检没过不再罚，同一天重复巡也不重复罚（新一天查出问题照常罚） */
+    if (!(opts.reinspect && hadOpenTasks) && s.lastFineDay !== frDay()) {
       fine = FR_PARAMS.fineRectify;
       try { GAME.mut.money.earn(fine, '加盟店巡店罚款'); } catch (e) {}
       frLedger(st, '罚款', fine, s.partnerId, s.id, '巡店' + score + '分');

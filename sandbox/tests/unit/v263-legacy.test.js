@@ -165,7 +165,7 @@ test('迁移逐笔补齐来历记号：幂等、不改历史金额、详细店�
   const first = J(g, 'GAME.mut.riskmgmt.migrateAggregateClaims()');
   expect(first).toMatchObject({ ok: true, changed: true,
     migratedCount: 2, sourceMarkedCount: 2 });
-  expect(first.text).toContain('来历记号也逐笔补齐了');
+  expect(first.text).toContain('旧记录已经逐笔对过台账、补齐了来历');
   expect(first.text).toContain('历史损失与已赔的钱都没有改');
   const st = J(g, 'GAME.state.riskmgmt');
   expect(st.incidents.filter(x => x.aggregate)

@@ -727,13 +727,32 @@ function _cityHistStore() {
   try { if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') return localStorage; } catch (e) {}
   return null;
 }
+/* v3.17 B 组：历史读回来先清洗——坏条目（空/字符串/日子与金额
+ * 不是数）丢弃，同城同日只留最后一笔，超 30 天滚动窗截断；
+ * 旧写法原样返回，坏条目会让记历史与看趋势当场崩。 */
+function _cityHistClean(h) {
+  if (!Array.isArray(h)) return [];
+  var byKey = {}, order = [];
+  h.forEach(function (r) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) return;
+    var day = (typeof r.day === 'number' && isFinite(r.day)) ? Math.floor(r.day) : null;
+    var ourRev = (typeof r.ourRev === 'number' && isFinite(r.ourRev) && r.ourRev >= 0) ? Math.round(r.ourRev) : null;
+    var city = (typeof r.city === 'number' && isFinite(r.city) && r.city > 0) ? Math.round(r.city) : null;
+    if (day === null || day < 0 || day > 36500 || ourRev === null || city === null) return;
+    var name = (typeof r.cityName === 'string' && r.cityName) ? r.cityName.slice(0, 16) : '广州';
+    var key = name + '|' + day;
+    if (!byKey[key]) order.push(key);
+    byKey[key] = { day: day, cityName: name, ourRev: ourRev, city: city };
+  });
+  return order.map(function (k) { return byKey[k]; }).slice(-30);
+}
 function cityHistLoad() {
   var st = _cityHistStore();
   if (st) {
-    try { var raw = st.getItem(CITY_HIST_KEY); if (raw) { var h = JSON.parse(raw); if (Array.isArray(h)) return h; } } catch (e) {}
+    try { var raw = st.getItem(CITY_HIST_KEY); if (raw) return _cityHistClean(JSON.parse(raw)); } catch (e) {}
     return [];
   }
-  return _cityHistMem || [];
+  return _cityHistClean(_cityHistMem || []);
 }
 function cityHistSave(hist) {
   var st = _cityHistStore();

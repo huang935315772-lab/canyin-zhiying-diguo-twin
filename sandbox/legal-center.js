@@ -84,16 +84,26 @@ function _lgcHasState() {
 /* 年报截止日：每年 6 月 30 日（真实年报窗口 1 月 1 日至 6 月 30 日）。
  * 今天离截止不足一个月或已过截止，算下一年的截止——刚补进台账的
  * 年报永远是有效的，不一开局就催人。 */
+function _lgcBizDayOf(yy) {
+  /* 游戏日历锚点：第 214 天 = 2026 年 12 月 3 日 */
+  return 214 + Math.round((Date.UTC(yy, 5, 30) - Date.UTC(2026, 11, 3)) / 864e5);
+}
 function _lgcBizDeadline(today) {
   var y = 2027;
   try { y = gameDate(today).getFullYear(); } catch (e) {}
-  var dayOf = function (yy) {
-    /* 游戏日历锚点：第 214 天 = 2026 年 12 月 3 日 */
-    return 214 + Math.round((Date.UTC(yy, 5, 30) - Date.UTC(2026, 11, 3)) / 864e5);
-  };
-  var d = dayOf(y);
-  if (d - today < 30) d = dayOf(y + 1);
+  var d = _lgcBizDayOf(y);
+  if (d - today < 30) d = _lgcBizDayOf(y + 1);
   return d;
+}
+/* 到期日正落在某年 6 月 30 日的年报是真截止，不许对齐逻辑把它
+ * 往后滚——临近截止时 _lgcBizDeadline 给的是下一年，照滚年报
+ * 永远不过期。 */
+function _lgcIsBizDeadline(day, today) {
+  if (typeof day !== 'number' || !isFinite(day)) return false;
+  var y = 2027;
+  try { y = gameDate(today).getFullYear(); } catch (e) {}
+  for (var yy = y - 2; yy <= y + 2; yy++) if (_lgcBizDayOf(yy) === Math.round(day)) return true;
+  return false;
 }
 function _lgcBizSeed(store, today) {
   return {
@@ -167,7 +177,8 @@ function _lgcEnsureBiz(st, today) {
     var mine = null;
     st.licenses.forEach(function (l) { if (String(l.storeId) === String(s.id) && l.type === 'biz') mine = l; });
     if (!mine) { st.licenses.push(_lgcBizSeed(s, today)); return; }
-    if (mine.status === '有效' && !mine.renewals && !mine.lastFee && !mine.finePaid && !mine.fineDue && mine.expiryDay !== deadline) {
+    if (mine.status === '有效' && !mine.renewals && !mine.lastFee && !mine.finePaid && !mine.fineDue &&
+        mine.expiryDay !== deadline && !_lgcIsBizDeadline(mine.expiryDay, today)) {
       mine.expiryDay = deadline;
       mine.reminded30 = false;
     }
@@ -299,7 +310,8 @@ function legalCenterView() {
   var bizDeadline = _lgcBizDeadline(today);
   licenses.forEach(function (l) {
     /* 没办过、没交过罚款的年报，截止日一律对齐每年 6 月 30 日 */
-    if (l.type === 'biz' && l.status === '有效' && !l.renewals && !l.lastFee && !l.finePaid && !l.fineDue && l.expiryDay !== bizDeadline) {
+    if (l.type === 'biz' && l.status === '有效' && !l.renewals && !l.lastFee && !l.finePaid && !l.fineDue &&
+        l.expiryDay !== bizDeadline && !_lgcIsBizDeadline(l.expiryDay, today)) {
       l.expiryDay = bizDeadline;
       l.daysLeft = bizDeadline - today;
       l.expiringSoon = l.daysLeft >= 0 && l.daysLeft <= LGC.remindDays;

@@ -1300,10 +1300,40 @@ function orgBossName(bossId) {
   const d = deptById(bossId);
   return d ? d.name : '董事会';
 }
+/* v3.17 审批积压拖办事速度：桌上压着的待批件数，过去只在
+ * 健康分里报个数，不真拖事。真实公司里采购、招聘、装修款
+ * 都等签字，压得越多，下面的人越只能干等。本中心待批在
+ * 4 件以内是寻常日子（开局每中心至多 4 件，恒为 0、开局
+ * 零变化）；超出后每多压 2 件办事慢 1 分，封顶慢 3 分。
+ * 只经 orgEffMod 一处进部门效率（单一出口），不另扣钱、
+ * 不另扣来客；健康分那一维只是报数，不重复算。只读现有
+ * 审批单，不替玩家建单、不落新键；单子还没打开时恒为 0。 */
+var APPR_DRAG_PARAMS = { free: 4, per: 2, cap: 3 };
+function apprDragView(d) {
+  var none = { pending: 0, drag: 0, text: '' };
+  if (!d || !d.name) return none;
+  var list = null;
+  try { list = (typeof APPR !== 'undefined' && Array.isArray(APPR)) ? APPR : null; } catch (e) { list = null; }
+  if (!list) return none;
+  var pending = 0;
+  list.forEach(function (a) {
+    if (a && a.status === '待审批' && a.dept === d.name) pending++;
+  });
+  var over = pending - APPR_DRAG_PARAMS.free;
+  var drag = over > 0
+    ? -Math.min(APPR_DRAG_PARAMS.cap, Math.ceil(over / APPR_DRAG_PARAMS.per)) : 0;
+  return { pending: pending, drag: drag,
+    text: drag < 0
+      ? '桌上压着 ' + pending + ' 件待批的事，采购和排期都得等签字，这阵子办事慢了约 ' +
+        (-drag) + ' 分；批掉几件，手头就顺了。'
+      : '' };
+}
+function apprDragMod(d) { return apprDragView(d).drag; }
 /* 组织对部门效率的长期/过渡影响（默认开局恒为 0，不动既有数值） */
 function orgEffMod(d) {
+  const drag = apprDragMod(d);
   const o = _orgState(false);
-  if (!o || !d) return 0;
+  if (!o || !d) return drag;
   let mod = 0;
   o.transitions.forEach(t => {
     if (t.deptId !== d.id || gDay >= t.untilDay) return;
@@ -1335,7 +1365,7 @@ function orgEffMod(d) {
     mod += ORG_KPI_SCHEMES[o.kpi.scheme].effMod;
     if (o.kpi.cycle === 30) mod -= 1;
   }
-  return mod;
+  return mod + drag;
 }
 function orgMergeCheck(fromId, intoId) {
   seedTalent(); orgEnsure();
