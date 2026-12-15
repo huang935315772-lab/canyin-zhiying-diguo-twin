@@ -207,12 +207,12 @@ test('界面文案只写游戏世界的事，无禁用词，按钮调 pace 前�
     '对标', '指标', '看板', '口径', '数据治理', '驾驶舱', '系统', '社会责任',
     '三层架构', 'GOAP', 'Utility', 'LLM', '内部模型', '模型口径'];
   for (const w of banned) expect(html, '禁词：' + w).not.toContain(w);
-  for (const fn of ['paceSelectDifficulty', 'paceConfirmRestart', 'paceSetSpeed',
-    'paceStopDelegate', 'paceSetDelegateScope']) {
-    expect(html).toContain(`onclick="${fn}(`);
+  for (const act of ['selectDifficulty', 'confirmRestart', 'setSpeed',
+    'stopDelegate', 'setDelegateScope']) {
+    expect(html).toContain(`onclick="paceBtnClick('${act}'`);
   }
   // 托管关着时是「请区域经理代管」按钮
-  expect(ev(newGame(), 'paceHTML()')).toContain('onclick="paceStartDelegate()');
+  expect(ev(newGame(), 'paceHTML()')).toContain('onclick="paceBtnClick(\'startDelegate\')');
   expect(html).toContain('按这个难度重新开始');
   expect(html).toContain('托管日志');
 });

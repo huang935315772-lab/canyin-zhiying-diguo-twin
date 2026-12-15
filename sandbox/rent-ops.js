@@ -352,6 +352,17 @@ function rentOpsQuote(storeId, modeId) {
   var contract = _roContractOf(st, store.id);
   var curMode = contract ? contract.mode : 'fixed';
   var fixedMonthly = contract ? contract.fixedMonthly : _roFixedMonthly(store);
+  /* v3.27 宏观形势：楼市景气决定新签/续签报价的月租，只乘报价
+   * 这一处（谈成后按这个数签新合同）；已签合同的应付走
+   * rentOpsDueFor 读合同价，不回头改。开局形势平稳恒 1。 */
+  try {
+    if (typeof macroRentFactor === 'function') {
+      var _macR = macroRentFactor();
+      if (typeof _macR === 'number' && isFinite(_macR) && _macR > 0) {
+        fixedMonthly = Math.round(fixedMonthly * _macR);
+      }
+    }
+  } catch (e) {}
   var baseMonthly = modeId === 'baseShare' ? Math.round(fixedMonthly * RENT_OPS_PARAMS.baseRatio) : 0;
   var rate = modeId === 'baseShare' ? RENT_OPS_PARAMS.shareRate
     : modeId === 'pureShare' ? RENT_OPS_PARAMS.pureRate : 0;

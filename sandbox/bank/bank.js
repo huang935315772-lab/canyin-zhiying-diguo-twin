@@ -671,10 +671,21 @@ function bankRefreshQuotes(day, force) {
   var govBp = bankGovernanceBp();
   /* 同日缓存也要看收紧与老板名声有没有变：捐款、审查落定当天报价就得跟上 */
   var esgBpNow = (typeof _bankEsgQuoteBp === 'function') ? _bankEsgQuoteBp(st.mainBankId) : 0;
+  /* v3.27 宏观形势：基准利率高低决定新贷款利息贵贱，系数进
+   * 每日报价合成这一处（显示与申请同价）；形势变了同日缓存
+   * 也要重算。开局形势平稳恒 1。 */
+  var macroLoanF = 1;
+  try {
+    if (typeof macroLoanCostFactor === 'function') {
+      var _mlf = macroLoanCostFactor();
+      if (typeof _mlf === 'number' && isFinite(_mlf) && _mlf > 0) macroLoanF = _mlf;
+    }
+  } catch (e) {}
   if (!force && st.market.day === day && st.market.quotes && st.market.quotes[st.mainBankId]
     && (st.market.tightenBp || 0) === tighten.rateAddBp
     && (st.market.founderRepBp || 0) === founderRep.rateBp
     && (st.market.govBp || 0) === govBp.rateBp
+    && (st.market.macroLoanF || 1) === macroLoanF
     && (st.market.esgBp || 0) === esgBpNow) return st.market.quotes;
   _bankEvolveState(st, day);
   var credit = bankRecalcCredit(false);
@@ -760,6 +771,19 @@ function bankRefreshQuotes(day, force) {
     }
     raw.govBp = govBp.rateBp;
     raw.govScore = govBp.started ? govBp.score : null;
+    /* v3.27 宏观形势：新贷款报价利率乘宏观系数一处（四类贷款
+     * 同口径，下限照旧不压穿贷款市场报价利率；存款报价不动，
+     * 已签合同读合同自己的 rate，不回头改）。 */
+    if (macroLoanF !== 1) {
+      ['loanCredit', 'loanOp', 'loanMortgage', 'loanAcq'].forEach(function (f) {
+        raw[f] = Math.round(raw[f] * macroLoanF * 10000) / 10000;
+        if (f === 'loanCredit' || f === 'loanMortgage') raw[f] = Math.max(raw[f], st.lpr.y1);
+        if (f === 'loanOp') raw[f] = Math.max(raw[f], st.lpr.y1 + 0.001);
+        if (f === 'loanAcq') raw[f] = Math.max(raw[f], st.lpr.y5);
+        if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((raw[f] - pq[f]) * 10000);
+      });
+    }
+    raw.macroLoanF = macroLoanF;
     quotes[prof.id] = raw;
   });
   if (st.market.day !== day) st.market.prevQuotes = st.market.quotes || {};
@@ -767,6 +791,7 @@ function bankRefreshQuotes(day, force) {
   st.market.tightenBp = tighten.rateAddBp;
   st.market.founderRepBp = founderRep.rateBp;
   st.market.govBp = govBp.rateBp;
+  st.market.macroLoanF = macroLoanF;
   st.market.esgBp = esgBpNow;
   st.market.day = day;
   st.market.seed = BANK_PARAMS.marketSeedBase + day;

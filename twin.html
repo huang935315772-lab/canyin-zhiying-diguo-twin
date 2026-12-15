@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.26）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.27）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -57318,6 +57318,9 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof equipOpsTick === 'function') equipOpsTick(day); } catch (e) {}
   try { if (typeof banquetOpsTick === 'function') banquetOpsTick(day); } catch (e) {}
   try { if (typeof popOpsTick === 'function') popOpsTick(day); } catch (e) {}
+  /* v3.27 宏观形势：每月初公布新读数（补齐到期月份、重复调不
+   * 重复公布）；第一次到日界落锚，当月系数恒 1。 */
+  try { if (typeof macroOpsTick === 'function') macroOpsTick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案
@@ -57593,7 +57596,19 @@ SIM.settleDay = function (store, day) {
   try { if (typeof digitalStoreEffect === 'function') _dgLaborSave = Math.min(50, Math.max(0, digitalStoreEffect(store.id).laborSavePct || 0)); } catch (e) {}
   const laborC = Math.round(staff * SIM.LABOR_PER_DAY * 100 * (100 - _dgLaborSave) / 100); // 只累计进发薪单据，不进利润、不在结算扣现金
   SIM.payroll.storeAccruedC[store.id] = (SIM.payroll.storeAccruedC[store.id] || 0) + laborC;
-  const foodC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100) + ((typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishTakeFoodDeltaC === 'function') ? dishTakeFoodDeltaC(store.id) : 0); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；菜品配方差额与配送食材并列并账（契约逐字保留）
+  const _foodBaseC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100) + ((typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishTakeFoodDeltaC === 'function') ? dishTakeFoodDeltaC(store.id) : 0); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；菜品配方差额与配送食材并列并账（契约逐字保留）
+  /* v3.27 宏观形势：物价涨幅决定食材进价，只在门店日结算食材
+   * 这一处乘（堂食计提、配送食材、菜品配方差额合起来乘一次，
+   * 菜单成本率与配送实扣不再各乘一遍，防双计）；封顶
+   * 0.92–1.08 已在宏观模块内算好，开局形势平稳恒 1。 */
+  let _macFoodF = 1;
+  try {
+    if (typeof macroFoodCostFactor === 'function') {
+      const _mf = macroFoodCostFactor();
+      if (typeof _mf === 'number' && isFinite(_mf) && _mf > 0) _macFoodF = _mf;
+    }
+  } catch (e) {}
+  const foodC = _macFoodF === 1 ? _foodBaseC : Math.round(_foodBaseC * _macFoodF);
   const profitC = revC - rentC - foodC;
   const rev = revC / 100, rent = rentC / 100, labor = laborC / 100;
   const food = Math.round(foodC / 100);
@@ -68015,6 +68030,17 @@ function rentOpsQuote(storeId, modeId) {
   var contract = _roContractOf(st, store.id);
   var curMode = contract ? contract.mode : 'fixed';
   var fixedMonthly = contract ? contract.fixedMonthly : _roFixedMonthly(store);
+  /* v3.27 宏观形势：楼市景气决定新签/续签报价的月租，只乘报价
+   * 这一处（谈成后按这个数签新合同）；已签合同的应付走
+   * rentOpsDueFor 读合同价，不回头改。开局形势平稳恒 1。 */
+  try {
+    if (typeof macroRentFactor === 'function') {
+      var _macR = macroRentFactor();
+      if (typeof _macR === 'number' && isFinite(_macR) && _macR > 0) {
+        fixedMonthly = Math.round(fixedMonthly * _macR);
+      }
+    }
+  } catch (e) {}
   var baseMonthly = modeId === 'baseShare' ? Math.round(fixedMonthly * RENT_OPS_PARAMS.baseRatio) : 0;
   var rate = modeId === 'baseShare' ? RENT_OPS_PARAMS.shareRate
     : modeId === 'pureShare' ? RENT_OPS_PARAMS.pureRate : 0;
@@ -75795,6 +75821,416 @@ function popOpsMount(el, d) {
   };
   draw();
 }
+/* ================= 街坊环境反应深化（sandbox/pop-env-ops.js）v3.27 B组 =================
+ * v3.26 已把周边居民画像与一截环境差（天气/周末节假日/发薪旬/
+ * 促销/拥堵，封顶 ±2.5 个百分点）接进来客。本文件在它之上把
+ * 「同一场雨、同一场堵，对不同街坊不一样」算细一层：
+ *   ① 构成差异化：步行来的多，雨天掉得狠但外卖补一截；开车
+ *      来的多，堵车与大雾掉得狠；家庭多，节假日周末涨、雨天
+ *      带孩子出门更谨慎；年轻人多，高温夜宵与促销响应旺；
+ *      上班族多，工作日午市旺、节假日周末空；价格敏感的街坊
+ *      发薪旬松、月底紧、促销来得齐。另有两处叠加：雨天撞上
+ *      周末，家庭那截再掉一点；雨天又堵车，开车那截再掉一点。
+ *   ② 防双计（关键）：本文件先算「算细之后环境差应有的样子」
+ *      （目标值，封顶 ±3.5 个百分点），再减去 v3.26 已经算进
+ *      来客的那一截（popDemandOf 的 envDelta），只留差额这一
+ *      小截增量（再封顶 ±1.2 个百分点）。同一场雨只算一遍，
+ *      本文件补的只是 v3.26 没算细的构成差异。
+ *   ③ 单一出口、共用总封顶：来客只经 popEnvCombinedFactor
+ *      一处出口 = v3.26 街坊系数 + 本文件增量，仍共用
+ *      0.94–1.06 总封顶，不另开一层。没按街坊口味调整过的
+ *      店增量恒为 0、系数恒为 1，开局与旧档零变化；调整到期
+ *      自动回落。只看反应明细（popEnvReactionOf / 卡片）不落
+ *      键、不动账、不改任何状态。
+ *   ④ 街坊构成读 v3.26 画像（popProfileOf）；画像不在场时按
+ *      门店城市/商圈/业态确定性派生一副粗构成并明说粗估。
+ *      天气/拥堵/促销同样优先读 v3.26 已读到的那份（经
+ *      popDemandOf），不在场时守卫直读城里天气账，读不到
+ *      明说暂缺、那一截不瞎编。坏数据（天文数、假占比、原型
+ *      键、关了的店）一律清洗或拒绝，系数恒回 1。
+ * 文案只写游戏世界里的事（哪片街坊、什么天气、谁多谁少、
+ * 来客约多几成），日期一律年月日。
+ * 集成（集成组）：本文件排在 pop-ops.js 之后拼入。来客接线
+ * 只改一处：把 v3.26 建议接的 popTrafficFactor(store, d)
+ * 换成 popEnvCombinedFactor(store, d)（它内部已含 v3.26 那
+ * 一截），不要两个系数相乘、不要再叠封顶。运营页可摆
+ * popEnvCardHTML() 一张卡（纯展示无按钮）；不摆也不影响
+ * 来客。无需日界调用、无需读档恢复（本文件无自有状态）。 */
+var _penvParams = {
+  targetCap: 0.035,        /* 算细后环境差目标值封顶 ±3.5 个百分点 */
+  incrementCap: 0.012,     /* 只补 v3.26 没算细的增量，封顶 ±1.2 个百分点 */
+  factorFloor: 0.94,       /* 与 v3.26 共用总封顶下限 */
+  factorCap: 1.06,         /* 与 v3.26 共用总封顶上限 */
+};
+function _penvNum(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _penvClamp01(v) { return _penvNum(v, 0, 1, 0); }
+function _penvBadId(id) {
+  return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
+}
+function _penvDay() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; } catch (e) { return 214; }
+}
+function _penvDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _penvEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _penvHash(str) {
+  var h = 2166136261, s = String(str);
+  for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function _penvJitter(key, salt) {
+  return ((_penvHash(key + '|' + salt) % 2001) - 1000) / 1000;
+}
+function _penvStores() {
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores) ? GAME.state.stores.list : null;
+    return Array.isArray(list) ? list.filter(function (s) { return s && !_penvBadId(s.id); }) : [];
+  } catch (e) { return []; }
+}
+function _penvStoreById(id) {
+  if (_penvBadId(id)) return null;
+  var found = null;
+  _penvStores().forEach(function (s) { if (String(s.id) === String(id)) found = s; });
+  return found;
+}
+function _penvOpen(s) {
+  return !!s && s.status !== '已关店' && s.status !== '停业整顿' && s.status !== '装修中' && s.status !== 'closed';
+}
+
+/* ---------- 街坊构成：优先读 v3.26 画像，缺席确定性派生 ---------- */
+/* 坏占比清洗：每项钳回 0–1，出行四项按比例归一凑满一整份。 */
+function _penvCleanMix(raw) {
+  var m = {
+    walk: _penvClamp01(raw.walk), car: _penvClamp01(raw.car),
+    metro: _penvClamp01(raw.metro), bus: _penvClamp01(raw.bus),
+    family: _penvClamp01(raw.family), youth: _penvClamp01(raw.youth),
+    office: _penvClamp01(raw.office), student: _penvClamp01(raw.student),
+    income: _penvClamp01(raw.income), priceSens: _penvClamp01(raw.priceSens),
+    takeout: _penvClamp01(raw.takeout), night: _penvClamp01(raw.night),
+  };
+  var sum = m.walk + m.car + m.metro + m.bus;
+  if (sum > 0.01) {
+    m.walk /= sum; m.car /= sum; m.metro /= sum; m.bus /= sum;
+  } else {
+    m.walk = 0.34; m.car = 0.26; m.metro = 0.24; m.bus = 0.16;
+  }
+  Object.keys(m).forEach(function (k) { m[k] = Math.round(m[k] * 1000) / 1000; });
+  return m;
+}
+/* 画像不在场时的粗构成：商圈关键词定大盘，与 v3.26 同方向，
+ * 同一片商圈每次派生都是同一副样子。 */
+function _penvDeriveMix(store) {
+  var zone = String(store.zone || ''), key = String(store.city || '') + '|' + zone;
+  var base = { youth: 0.42, income: 0.55, office: 0.30, family: 0.30, student: 0.06 };
+  if (/大学|下沙|五角场|学生/.test(zone)) base = { youth: 0.62, income: 0.38, office: 0.16, family: 0.12, student: 0.45 };
+  else if (/陆家嘴|福田中心|科技园|高新|滨江|金融|CBD|写字楼/.test(zone)) base = { youth: 0.45, income: 0.78, office: 0.62, family: 0.18, student: 0.04 };
+  else if (/社区|客村|员村|同和|嘉禾|市桥|闵行|通州|宝安|龙岗|白云/.test(zone)) base = { youth: 0.38, income: 0.52, office: 0.28, family: 0.46, student: 0.05 };
+  else if (/天河|静安寺|徐家汇|三里屯|湖滨|太古里|春熙路|海岸城|中关村|望京|西湖/.test(zone)) base = { youth: 0.52, income: 0.66, office: 0.36, family: 0.24, student: 0.08 };
+  var income = _penvClamp01(base.income + _penvJitter(key, 'inc') * 0.03);
+  var youth = _penvClamp01(base.youth + _penvJitter(key, 'youth') * 0.04);
+  var office = _penvClamp01(base.office + _penvJitter(key, 'office') * 0.03);
+  var family = _penvClamp01(base.family + _penvJitter(key, 'family') * 0.03);
+  var car = _penvClamp01(0.10 + income * 0.42 - base.student * 0.12);
+  var metro = _penvClamp01(0.22 + office * 0.30 - car * 0.15);
+  var walk = _penvClamp01(1 - car - metro - 0.08);
+  return _penvCleanMix({
+    walk: walk, car: car, metro: metro, bus: 1 - car - metro - walk,
+    family: family, youth: youth, office: office, student: base.student,
+    income: income,
+    priceSens: _penvClamp01(0.92 - income * 0.62 + base.student * 0.28),
+    takeout: _penvClamp01(0.22 + youth * 0.48 + office * 0.18 - family * 0.14),
+    night: _penvClamp01(0.12 + youth * 0.58 - family * 0.10),
+  });
+}
+function _penvMixOf(store) {
+  try {
+    if (typeof popProfileOf === 'function') {
+      var p = popProfileOf(store);
+      if (p && typeof p === 'object') {
+        return { mix: _penvCleanMix(p), profile: p, rough: false };
+      }
+    }
+  } catch (e) {}
+  return { mix: _penvDeriveMix(store), profile: null, rough: true };
+}
+
+/* ---------- 环境输入：优先用 v3.26 已读到的那份 ---------- */
+function _penvCalendar(day) {
+  var dt;
+  try { dt = (typeof gameDate === 'function') ? gameDate(day) : new Date(2026, 4, 4 + (day - 1)); }
+  catch (e) { dt = new Date(2026, 4, 4 + (day - 1)); }
+  var m = dt.getMonth() + 1, d = dt.getDate(), wd = dt.getDay();
+  return {
+    monthDay: d, weekend: wd === 0 || wd === 6,
+    holiday: (m === 10 && d <= 7) || (m === 1 && d >= 28) || (m === 2 && d <= 4) || (m === 5 && d <= 5),
+  };
+}
+function _penvEnvInputs(store, day) {
+  /* v3.26 在场：天气/节假日/促销/拥堵与已算进的那一截同源读，
+   * 保证减法减的正是已经算过的数，不各读各的对不上。 */
+  try {
+    if (typeof popDemandOf === 'function') {
+      var dm = popDemandOf(store, day);
+      if (dm && typeof dm === 'object') {
+        var cal = _penvCalendar(day);
+        return {
+          weather: String(dm.weather || ''), weatherKnown: !!dm.weatherKnown,
+          weekend: !!dm.weekend, holiday: !!dm.holiday, monthDay: cal.monthDay,
+          promo: !!dm.promo,
+          congestion: (dm.congestion == null || !isFinite(+dm.congestion)) ? null : _penvClamp01(dm.congestion),
+          countedDelta: _penvNum(dm.envDelta, -0.025, 0.025, 0),
+          countedKnown: true,
+        };
+      }
+    }
+  } catch (e) {}
+  var cal2 = _penvCalendar(day);
+  var weather = '', weatherKnown = false, congestion = null, promo = false;
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxForecast === 'function') {
+      var w = DynCity.wxForecast(day, { city: String(store.city || '广州') });
+      if (w) { weather = String(w); weatherKnown = true; }
+    }
+  } catch (e) {}
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.congestionIndex === 'function') {
+      var c = +DynCity.congestionIndex({ hour: 12, flow: 0.6, weather: weather || 'sun', holiday: cal2.holiday });
+      if (isFinite(c)) congestion = _penvClamp01(c);
+    }
+  } catch (e) {}
+  try { if (typeof groupbuyTrafficBonus === 'function' && (+groupbuyTrafficBonus(day) || 0) > 0) promo = true; } catch (e) {}
+  try { if (typeof abBrandCampaignRunning === 'function' && abBrandCampaignRunning(day)) promo = true; } catch (e) {}
+  return {
+    weather: weather, weatherKnown: weatherKnown,
+    weekend: cal2.weekend, holiday: cal2.holiday, monthDay: cal2.monthDay,
+    promo: promo, congestion: congestion,
+    countedDelta: 0, countedKnown: false,
+  };
+}
+function _penvAdjusting(store, profile, day) {
+  /* 调整期判定与 v3.26 同口径：画像说了算；画像不在场恒否，
+   * 增量不咬进来客，开局零变化不靠猜。 */
+  if (!profile) return false;
+  try {
+    if (typeof popTrafficFactor === 'function') {
+      /* 系数不为 1 必在调整期；系数恰为 1 也可能在调整期被环境
+       * 抵消，故再看画像的调整标记与到期日。 */
+      if (popTrafficFactor(store, day) !== 1) return true;
+    }
+  } catch (e) {}
+  return !!(profile.adjusting && (profile.adjustUntilDay == null || day <= profile.adjustUntilDay));
+}
+
+/* ---------- 差异化反应：算细后的目标值 ---------- */
+function _penvTargetParts(store, mix, env) {
+  var parts = [];
+  var add = function (name, delta, text) {
+    if (Math.abs(delta) < 0.0005) return;
+    parts.push({ name: name, delta: delta, text: text });
+  };
+  var rainy = env.weatherKnown && (env.weather === 'rain' || env.weather === 'storm' || env.weather === 'snow');
+  if (rainy) {
+    var rainCut = -(mix.walk * 0.05 + mix.bus * 0.02 + mix.family * 0.018)
+      - (env.weather === 'storm' ? mix.walk * 0.02 + mix.car * 0.01 : 0)
+      + mix.takeout * 0.02;
+    add(env.weather === 'storm' ? '暴雨' : env.weather === 'snow' ? '下雪' : '下雨', rainCut,
+      '步行与坐公交来的街坊出门少了，带孩子的家庭更谨慎；爱点外卖的那截改点外卖，补回一点');
+    if (env.weekend || env.holiday) {
+      add('雨天撞上休息日', -mix.family * mix.walk * 0.03,
+        '休息日本是家庭下馆子的日子，雨一淋，步行来的家庭多半改天再来');
+    }
+  } else if (env.weatherKnown && env.weather === 'heat') {
+    add('高温', mix.night * 0.03 + mix.youth * 0.012 - mix.family * 0.01 - mix.office * 0.008,
+      '天热，年轻人晚上出来吃夜宵喝冰饮的多，家庭与上班族白天出门反倒少');
+  } else if (env.weatherKnown && env.weather === 'cold') {
+    var hotpot = String(store.kind || '') === '火锅';
+    add('寒潮', hotpot ? 0.025 + mix.family * 0.008 : mix.family * 0.012 - mix.walk * 0.01,
+      hotpot ? '天冷，街坊想吃火锅暖身子，家庭客也愿意就近下馆子'
+        : '天冷，家庭客愿意就近下馆子，步行来的那截出门少一点');
+  } else if (env.weatherKnown && env.weather === 'fog') {
+    add('大雾', -(mix.car * 0.03 + mix.bus * 0.01),
+      '雾大，开车与坐公交来的街坊出门谨慎，步行地铁那截不受影响');
+  }
+  if (env.holiday) {
+    add('节假日', mix.family * 0.045 + mix.youth * 0.015 - mix.office * 0.035,
+      mix.office >= 0.45 ? '放假写字楼空了，上班族那截客人没了，家庭与年轻人补不回来'
+        : '放假街坊一家人出来吃饭的多，年轻人也出来逛吃');
+  } else if (env.weekend) {
+    add('周末', mix.family * 0.04 + mix.youth * 0.012 - mix.office * 0.045,
+      mix.office >= 0.45 ? '周末写字楼清净，午市那截上班族不在，家庭客补不回来'
+        : '周末家庭与年轻人出来逛吃的多');
+  } else {
+    add('工作日', mix.office * 0.018 - mix.family * 0.004,
+      mix.office >= 0.45 ? '上班族都在，午市是这片街坊最旺的时候'
+        : '工作日街坊各忙各的，午市上班族撑起一截');
+  }
+  if (env.monthDay >= 10 && env.monthDay <= 16) {
+    add('发薪旬', 0.004 + mix.priceSens * 0.014 + (1 - mix.income) * 0.008,
+      '月中前后街坊刚发工资，手头紧的那截也舍得下馆子');
+  } else if (env.monthDay >= 25) {
+    add('月底', -mix.priceSens * 0.01,
+      '月底街坊手头紧，对价格敏感的那截先把下馆子往后推');
+  }
+  if (env.promo) {
+    add('店里促销', mix.priceSens * 0.02 + mix.youth * 0.008 - mix.income * 0.004,
+      '这片街坊对价格敏感、年轻人又爱凑热闹，促销一喊来得比别处齐');
+  }
+  if (env.congestion != null && env.congestion >= 0.55) {
+    var congDelta = -env.congestion * (mix.car * 0.045 + mix.bus * 0.015)
+      + mix.walk * 0.01 + mix.metro * 0.008;
+    add('路上拥堵', congDelta,
+      mix.car >= 0.38 ? '路上堵，开车来的街坊改天再来，步行地铁那截改成就近吃'
+        : '路上堵，街坊改成就近步行下馆子，地铁来的不受影响');
+    if (rainy) {
+      add('雨天又堵车', -mix.car * 0.015,
+        '雨天路面更堵，开车来的街坊又少一截');
+    }
+  }
+  return parts;
+}
+
+/* 今天这家店街坊的环境反应明细（只读，不落键不动账）：
+ * targetDelta 是算细后的环境差，countedDelta 是 v3.26 已算进
+ * 来客的那一截，incrementDelta 是本文件只补的差额小截；
+ * 没在调整期的店 appliedDelta 恒 0——明细摆给老板看，
+ * 来客一分不变。关了的店与坏输入返回 null。 */
+function popEnvReactionOf(storeOrId, day) {
+  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _penvStoreById(storeOrId);
+  if (!store || _penvBadId(store.id) || !_penvOpen(store)) return null;
+  var d = (day == null) ? _penvDay() : Math.round(_penvNum(day, 0, 100000, _penvDay()));
+  var got = _penvMixOf(store);
+  var mix = got.mix, profile = got.profile;
+  var env = _penvEnvInputs(store, d);
+  var rawParts = _penvTargetParts(store, mix, env);
+  var rawTarget = rawParts.reduce(function (a, x) { return a + x.delta; }, 0);
+  var target = _penvNum(rawTarget, -_penvParams.targetCap, _penvParams.targetCap, 0);
+  var increment = _penvNum(target - env.countedDelta,
+    -_penvParams.incrementCap, _penvParams.incrementCap, 0);
+  var adjusting = _penvAdjusting(store, profile, d);
+  var round4 = function (x) { return Math.round(x * 10000) / 10000; };
+  return {
+    storeId: store.id,
+    storeName: String(store.name || '未命名门店'),
+    city: String(store.city || ''), zone: String(store.zone || ''),
+    day: d, dateTxt: _penvDate(d),
+    rough: got.rough,
+    weather: env.weather, weatherKnown: env.weatherKnown,
+    weekend: env.weekend, holiday: env.holiday, promo: env.promo,
+    congestion: env.congestion == null ? null : Math.round(env.congestion * 100) / 100,
+    mix: mix,
+    parts: rawParts.map(function (x) {
+      return { name: x.name, deltaPct: Math.round(x.delta * 1000) / 10, text: x.text };
+    }),
+    targetDelta: round4(target),
+    countedDelta: round4(env.countedDelta),
+    incrementDelta: round4(increment),
+    adjusting: adjusting,
+    appliedDelta: adjusting ? round4(increment) : 0,
+  };
+}
+/* 本文件增量单独看的系数：1 + 已生效增量。没调整/关店/坏
+ * 输入恒 1。集成处不要拿它再乘 v3.26 系数——用下面的
+ * popEnvCombinedFactor 一处出口。 */
+function popEnvIncrementFactor(storeOrId, day) {
+  var r = popEnvReactionOf(storeOrId, day);
+  if (!r) return 1;
+  return Math.round((1 + r.appliedDelta) * 10000) / 10000;
+}
+function _penvClampFactor(f) {
+  return Math.round(_penvNum(f, _penvParams.factorFloor, _penvParams.factorCap, 1) * 10000) / 10000;
+}
+/* 因果单一出口：v3.26 街坊系数 + 本文件环境增量，共用
+ * 0.94–1.06 总封顶。没调整过的店恒 1，开局零变化。 */
+function popEnvCombinedFactor(storeOrId, day) {
+  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _penvStoreById(storeOrId);
+  if (!store || _penvBadId(store.id) || !_penvOpen(store)) return 1;
+  var base = 1;
+  try {
+    if (typeof popTrafficFactor === 'function') {
+      var f = +popTrafficFactor(store, day);
+      if (isFinite(f) && f > 0) base = f;
+    }
+  } catch (e) {}
+  if (base === 1) {
+    /* v3.26 系数恒 1 时增量也不生效（没调整或已到期），
+     * 避免环境差绕过「先调研再调整」直接咬进来客。 */
+    var r0 = popEnvReactionOf(store, day);
+    if (!r0 || !r0.adjusting) return 1;
+    return _penvClampFactor(1 + r0.appliedDelta);
+  }
+  var r = popEnvReactionOf(store, day);
+  return _penvClampFactor(base + (r ? r.appliedDelta : 0));
+}
+/* 一屏读数（只读）：每家营业门店今天的环境反应与增量。 */
+function popEnvView(day) {
+  var d = (day == null) ? _penvDay() : Math.round(_penvNum(day, 0, 100000, _penvDay()));
+  var rows = _penvStores().filter(_penvOpen).map(function (s) {
+    var r = popEnvReactionOf(s, d);
+    r.factor = popEnvCombinedFactor(s, d);
+    return r;
+  }).filter(Boolean);
+  rows.sort(function (a, b) { return b.targetDelta - a.targetDelta; });
+  return { day: d, dateTxt: _penvDate(d), stores: rows,
+    adjustingCount: rows.filter(function (r) { return r.adjusting; }).length };
+}
+function popEnvKpis() {
+  var v = popEnvView();
+  var top = v.stores[0], bottom = v.stores[v.stores.length - 1];
+  var pctTxt = function (x) { return (x > 0 ? '+' : '') + (Math.round(x * 1000) / 10) + '%'; };
+  return [
+    ['今天环境最帮衬的店', top ? top.storeName + ' · ' + pctTxt(top.targetDelta) : '没有营业门店'],
+    ['今天环境最拖后腿的店', bottom && v.stores.length > 1 ? bottom.storeName + ' · ' + pctTxt(bottom.targetDelta) : '暂无'],
+    ['环境增量生效中', v.adjustingCount ? v.adjustingCount + ' 家' : '还没有'],
+  ];
+}
+
+/* 街坊环境反应卡：今天天气日子对每片街坊意味着什么、增量
+ * 生效没有。纯展示无按钮，只看不落键。 */
+function popEnvCardHTML() {
+  var v = popEnvView();
+  var pct = function (x) { return Math.round(x * 100) + '%'; };
+  var pctTxt = function (x) { return (x > 0 ? '+' : '') + (Math.round(x * 1000) / 10) + '%'; };
+  var rows = v.stores.map(function (r) {
+    var head = '<b>' + _penvEsc(r.storeName) + '</b> <span class="pill">今天环境 ' +
+      pctTxt(r.targetDelta) + '</span><br>' +
+      '<small style="color:var(--mut)">' + _penvEsc(r.city) +
+      (r.zone ? ' · ' + _penvEsc(r.zone) : ' · 商圈暂缺') +
+      ' · 步行' + pct(r.mix.walk) + ' 开车' + pct(r.mix.car) +
+      ' 地铁' + pct(r.mix.metro) + ' 公交' + pct(r.mix.bus) +
+      ' · 家庭' + pct(r.mix.family) + ' 年轻人' + pct(r.mix.youth) +
+      (r.rough ? '（构成粗估）' : '') + '</small>';
+    var parts = r.parts.length
+      ? '<div style="font-size:11.5px;font-weight:700;line-height:1.7;margin-top:2px">' +
+        r.parts.map(function (x) {
+          return _penvEsc(x.name) + '（' + (x.deltaPct > 0 ? '+' : '') + x.deltaPct + '%）' + _penvEsc(x.text);
+        }).join('；') + '。</div>'
+      : '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">今天天气日子都平稳，街坊出门吃饭的劲头没什么变化。</div>';
+    var applied = r.adjusting
+      ? '<div style="font-size:11.5px;font-weight:700;margin-top:2px">正按街坊口味调整着，今天环境这一截来客约 ' +
+        pctTxt(r.appliedDelta) + '（与街坊调整合起来至多多 6%、至多少 6%）。</div>'
+      : '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">还没按街坊口味调整，这截环境反应只摆给老板看，来客一分不变；先做居民调研、再按口味调整才咬得进来。</div>';
+    var wxNote = r.weatherKnown ? '' :
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700">今天天气暂缺，天气那截没算进去。</div>';
+    return '<div style="padding:10px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">' +
+      head + parts + applied + wxNote + '</div>';
+  }).join('');
+  return '<div class="miniCard glass" id="popEnvCard" style="margin-bottom:12px"><h4>街坊环境反应</h4>' +
+    '<div class="cpNote" style="margin:6px 0">同一场雨、同一场堵，对不同街坊不一样：步行来的多雨天掉得狠，开车来的多堵车掉得狠，家庭多节假日旺，上班族多周末空。' +
+    _penvEsc(v.dateTxt) + '每家店门口那圈街坊的反应摆在下面；按口味调整过的店，这截差异才进当天的来客。</div>' +
+    (rows || '<div style="font-size:12px;color:var(--mut);font-weight:700">眼下没有营业中的门店，街坊环境的事等门店开起来再看。</div>') +
+    '</div>';
+}
 /* ================= 创始人巡店（sandbox/patrol-ops.js）v3.26 =================
  * 老板亲手选一家门店、亲自跑一趟：把宏观的帝国账落到一家店的
  * 现场——门口排没排队、客人给几分、后厨设备转得顺不顺、排班
@@ -76975,11 +77411,16 @@ function popStreetHTML(selKey) {
       '<button type="button" class="pstBack" data-pst-slot="now">回到眼下</button>'
     : '<div class="pstNote">点上面的时段，可以先看看街坊在别的时候都在忙什么。</div>';
 
+  /* v3.27 街坊环境反应卡随街坊灯火一起摆（纯展示，只看不落键）。 */
+  var envCard = '';
+  try {
+    if (typeof popEnvCardHTML === 'function') envCard = popEnvCardHTML() || '';
+  } catch (e) { envCard = ''; }
   return '<div class="miniCard glass pstCard" id="pstCard">' + head +
     (stats.length ? '<div class="pstStats">' + stats.join('') + '</div>' : '') +
     tabs +
     '<div class="pstLine">' + _pstEsc(v.line) + '。</div>' +
-    heat + dest + note + '</div>';
+    heat + dest + note + '</div>' + envCard;
 }
 function _pstInstallStyle() {
   try {
@@ -77019,6 +77460,432 @@ function popStreetMount(el) {
     }
     return true;
   } catch (e) { return false; }
+}
+/* ================= 宏观形势（sandbox/macro-ops.js）v3.27 =================
+ * 城里的大气候：经济增速、物价、基准利率、失业率、居民收入、
+ * 市面资金、消费信心、楼市景气八个读数，每月公布一轮，跟着
+ * 生意周期慢慢走——景气时客人舍得花钱、银行放款松、房东敢
+ * 涨租；转冷时反过来。本文件只产出四个传导系数，不直接改
+ * 任何一摊账：
+ *   ① 贷款成本系数 macroLoanCostFactor()：基准利率高低决定
+ *      新贷款利息贵贱（只管新申请，已签合同不回头改）。
+ *   ② 餐饮需求系数 macroDemandFactor()：消费信心与居民收入
+ *      决定街坊下馆子的劲头（只进既有来客账一处）。
+ *   ③ 租金系数 macroRentFactor()：楼市景气决定新签/续签租金
+ *      涨跌（只管新签续签，已签租约不回头改）。
+ *   ④ 食材成本系数 macroFoodCostFactor()：物价涨幅决定食材
+ *      进价涨跌（只进食材成本一处）。
+ * 每个系数单一出口、封顶 0.92–1.08；开局八个读数都在平常
+ * 水平、四个系数恒为 1，旧档第一次接上也从 1 起步、不跳账。
+ * 月频定时结算：只认游戏日历的年月，1×/2×/4× 与快进只改变
+ * 日子走多快，不改变公布结果——逐月走与一次跳十二个月，
+ * 读数一模一样（macroOpsTick 补齐到期月份，不跳过不重复）。
+ * 演算确定性：读数由月份序号与周期位置推导，不掷骰子，
+ * 同一存档每次打开都是同一副形势；政策反应在里面——物价
+ * 过热基准利率往上走，失业走高利率往下走、资金放宽。
+ * 状态挂 GAME.state.cross.macroops327（随全量克隆进存档，
+ * 格式仍为 1），懒种子：系数读取与快照只看不落键、没接上
+ * 时系数恒 1；日界 macroOpsTick 或第一次打开宏观形势卡时
+ * 落锚（锚定当月为平常水平）。文案只写游戏世界里的事
+ * （城里景气如何、客人舍不舍得花钱、利息贵贱），日期一律
+ * 年月日。
+ * 集成（集成组）接线点，每处只乘一截、不要叠第二层封顶：
+ *   - 来客：storeops/storeops.js 的 storeOpsTrafficFactor 里、
+ *     周边居民那一行旁加
+ *       try { if (typeof macroDemandFactor === 'function') {
+ *         var _macD = macroDemandFactor();
+ *         if (typeof _macD === 'number' && isFinite(_macD) && _macD > 0) f *= _macD;
+ *       } } catch (e) {}
+ *     不要再去 sim.js 需求基数另乘，同一批客人只算一遍。
+ *   - 租金：rent-ops.js 新签/续签报价（rentOpsQuote）算出的
+ *     月租乘 macroRentFactor() 一处；已签租约的应付
+ *     （rentOpsDueFor）不要乘，合同价不回头改。
+ *   - 食材：食材进价/成本率的唯一入口乘 macroFoodCostFactor()
+ *     一处，不要在菜品毛利与配送实扣各乘一遍。
+ *   - 贷款利率：bank/bank.js 新申请报价的利率乘
+ *     macroLoanCostFactor() 一处（或等价换算成 bp 加到报价
+ *     上，二选一）；已签合同读合同自己的 rate，不乘。
+ *   - 日界调 macroOpsTick(day) 一行（每月初公布新读数、周期
+ *     转段时提醒一次；不调也不丢账，打开卡片会补齐，重复
+ *     调不重复公布）；读档后调 macroOpsRestore(存档里的
+ *     cross.macroops327，旧档传 undefined)。
+ *   - 界面：总部页或资本页挂 macroOpsMount(el) 一行，或直接
+ *     摆 macroCardHTML()（无按钮，不用绑事件）。 */
+var _macroParams = {
+  factorFloor: 0.92,       /* 四个传导系数下限，封顶只压 8% */
+  factorCap: 1.08,         /* 四个传导系数上限，封顶只抬 8% */
+  cycleMonths: 48,         /* 一轮生意周期约四年 */
+  historyCap: 36, logCap: 40,
+};
+/* 平常水平（开局锚点）：八个读数都在这里时四个系数恒为 1。 */
+var _macroBase = {
+  gdp: 5.0,          /* 经济增速 % */
+  cpi: 1.5,          /* 物价涨幅 % */
+  baseRate: 3.10,    /* 基准利率 % */
+  unemployment: 5.1, /* 失业率 % */
+  income: 5.5,       /* 居民收入增速 % */
+  money: 8.0,        /* 市面资金增速 % */
+  confidence: 100,   /* 消费信心指数 */
+  property: 100,     /* 楼市景气指数 */
+};
+/* 每个读数的合理界：演算与坏档清洗都收回界内。 */
+var _macroBounds = {
+  gdp: [2.5, 7.5], cpi: [-0.5, 4.5], baseRate: [1.8, 5.0],
+  unemployment: [4.2, 6.5], income: [2.5, 8.5], money: [4.0, 13.0],
+  confidence: [82, 118], property: [78, 128],
+};
+var _macroKeys = ['gdp', 'cpi', 'baseRate', 'unemployment', 'income', 'money', 'confidence', 'property'];
+var _macroPhaseNames = {
+  recovery: '复苏期', expansion: '扩张期', overheating: '过热期',
+  tightening: '紧缩期', steady: '平稳期',
+};
+function _macroNum(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _macroRound(v, digits) {
+  var p = Math.pow(10, digits == null ? 2 : digits);
+  return Math.round(v * p) / p;
+}
+function _macroBadId(id) {
+  return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
+}
+function _macroDay() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 1; } catch (e) { return 1; }
+}
+function _macroDateOf(day) {
+  try { if (typeof gameDate === 'function') return gameDate(day); } catch (e) {}
+  return new Date(2026, 4, 4 + (Math.floor(day) - 1));
+}
+function _macroDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = _macroDateOf(day);
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+/* 年月序号：月频公布的唯一时钟，只认游戏日历。 */
+function _macroYM(day) {
+  var dt = _macroDateOf(Math.max(1, Math.floor(_macroNum(day, 1, 1000000, 1))));
+  return dt.getFullYear() * 12 + dt.getMonth();
+}
+function _macroNextMonthDay(day) {
+  var d = Math.max(1, Math.floor(day));
+  var dt = _macroDateOf(d);
+  var next = new Date(dt.getFullYear(), dt.getMonth() + 1, 1);
+  var cur = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  return d + Math.round((next - cur) / 86400000);
+}
+function _macroEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _macroHash(str) {
+  var h = 2166136261, s = String(str);
+  for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+/* 同一月份的确定性小偏差：-1..1，同一存档恒定，不掷骰子。 */
+function _macroJitter(seed, month, salt) {
+  return ((_macroHash(seed + '|' + month + '|' + salt) % 2001) - 1000) / 1000;
+}
+
+/* ---------- 纯演算：读数、周期、系数（不读不写游戏状态） ---------- */
+function macroBaselineIndicators() {
+  var out = {};
+  _macroKeys.forEach(function (k) { out[k] = _macroBase[k]; });
+  return out;
+}
+function _macroCleanIndicators(raw) {
+  var src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  var out = {};
+  _macroKeys.forEach(function (k) {
+    var b = _macroBounds[k];
+    out[k] = _macroRound(_macroNum(src[k], b[0], b[1], _macroBase[k]), 2);
+  });
+  return out;
+}
+/* 生意周期走到哪一段：只看眼下读数，物价与增速双高是过热，
+ * 增速掉到低位或信心塌了是紧缩，信心先回来、增速还没跟上
+ * 是复苏，增速站上高位是扩张，其余平稳。 */
+function macroPhaseOf(ind) {
+  var x = _macroCleanIndicators(ind);
+  if (x.cpi >= 2.2 && x.gdp >= 5.5) return 'overheating';
+  if (x.gdp <= 4.3 || x.confidence < 93 || (x.unemployment >= 5.6 && x.confidence < 96)) return 'tightening';
+  if (x.gdp < 5.0 && x.confidence >= 98 && x.unemployment <= 5.2) return 'recovery';
+  if (x.gdp >= 5.3) return 'expansion';
+  return 'steady';
+}
+function _macroClampFactor(f) {
+  return _macroRound(_macroNum(f, _macroParams.factorFloor, _macroParams.factorCap, 1), 4);
+}
+/* 四个传导系数：读数在平常水平时恒为 1，各自封顶 0.92–1.08。
+ * 贷款只认基准利率，来客认信心与收入，租金认楼市，食材认物价，
+ * 一条链只进一个出口，不交叉重复算。 */
+function macroCoefficientsOf(ind) {
+  var x = _macroCleanIndicators(ind);
+  return {
+    loan: _macroClampFactor(1 + (x.baseRate - _macroBase.baseRate) * 0.06),
+    demand: _macroClampFactor(1 + (x.confidence - _macroBase.confidence) * 0.004 +
+      (x.income - _macroBase.income) * 0.012),
+    rent: _macroClampFactor(1 + (x.property - _macroBase.property) * 0.0035),
+    food: _macroClampFactor(1 + (x.cpi - _macroBase.cpi) * 0.025),
+  };
+}
+/* 公布下一月读数：周期位置定大方向（增速先动，物价与失业
+ * 滞后几个月，信心与收入跟上，楼市最慢），上月读数向大方向
+ * 靠拢一截；基准利率与市面资金带政策反应——物价过热加息、
+ * 收资金，失业走高降息、放资金。month 为锚定后第几个月
+ * （从 1 起），seed 为存档锚定年月，同一存档结果恒定。 */
+function macroStepMonth(prev, month, seed) {
+  var p = _macroCleanIndicators(prev);
+  var m = Math.max(1, Math.round(_macroNum(month, 1, 1200, 1)));
+  var sd = Math.round(_macroNum(seed, 0, 1000000, 0));
+  var th = 2 * Math.PI * m / _macroParams.cycleMonths;
+  var target = {
+    gdp: _macroBase.gdp + 1.1 * Math.sin(th),
+    cpi: _macroBase.cpi + 0.95 * Math.sin(th - 0.9),
+    unemployment: _macroBase.unemployment - 0.38 * Math.sin(th - 0.5),
+    income: _macroBase.income + 0.95 * Math.sin(th - 0.4),
+    confidence: _macroBase.confidence + 7.5 * Math.sin(th - 0.2),
+    property: _macroBase.property + 10 * Math.sin(th - 1.1),
+  };
+  var out = {};
+  ['gdp', 'cpi', 'unemployment', 'income', 'confidence', 'property'].forEach(function (k) {
+    var pull = k === 'property' ? 0.22 : 0.4;
+    var jitter = _macroJitter(sd, m, k) * (k === 'confidence' || k === 'property' ? 0.5 : 0.04);
+    out[k] = p[k] + (target[k] - p[k]) * pull + jitter;
+  });
+  /* 政策反应：看眼下物价与失业定利率与资金，一月最多挪一小步 */
+  var rateTarget = _macroBase.baseRate + 0.38 * (out.cpi - _macroBase.cpi) -
+    0.30 * (out.unemployment - _macroBase.unemployment);
+  out.baseRate = p.baseRate + _macroNum(rateTarget - p.baseRate, -0.12, 0.12, 0);
+  var moneyTarget = _macroBase.money + 1.7 * Math.sin(th + 0.6) -
+    0.9 * Math.max(0, out.cpi - 2.0) + 0.8 * Math.max(0, out.unemployment - 5.4);
+  out.money = p.money + (moneyTarget - p.money) * 0.4 + _macroJitter(sd, m, 'money') * 0.08;
+  return _macroCleanIndicators(out);
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _macroHasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.macroops327 && typeof GAME.state.cross.macroops327 === 'object' && !Array.isArray(GAME.state.cross.macroops327)); } catch (e) { return false; }
+}
+function _macroBlank(day) {
+  var ind = macroBaselineIndicators();
+  return { v: 1, anchorDay: day, anchorYM: _macroYM(day), settledMonths: 0,
+    indicators: ind, phase: macroPhaseOf(ind),
+    history: [{ ym: _macroYM(day), phase: macroPhaseOf(ind), indicators: ind }], log: [] };
+}
+/* 坏档清洗：原型键、天文数、假读数收回界内，周期段按读数
+ * 重算不信存档里写的。只清洗已有状态、不给旧档添新格。 */
+function _macroClean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _macroDay();
+  st.v = 1;
+  st.anchorDay = Math.min(today, Math.round(_macroNum(st.anchorDay, 1, 1000000, today)));
+  st.anchorYM = Math.round(_macroNum(st.anchorYM, 2000 * 12, 2100 * 12, _macroYM(st.anchorDay)));
+  st.settledMonths = Math.round(_macroNum(st.settledMonths, 0, 1200, 0));
+  st.indicators = _macroCleanIndicators(st.indicators);
+  st.phase = macroPhaseOf(st.indicators);
+  var hist = [];
+  (Array.isArray(st.history) ? st.history : []).slice(-_macroParams.historyCap).forEach(function (h) {
+    if (!h || typeof h !== 'object' || Array.isArray(h)) return;
+    var ind = _macroCleanIndicators(h.indicators);
+    hist.push({ ym: Math.round(_macroNum(h.ym, 2000 * 12, 2100 * 12, st.anchorYM)),
+      phase: macroPhaseOf(ind), indicators: ind });
+  });
+  if (!hist.length) hist = [{ ym: st.anchorYM + st.settledMonths, phase: st.phase, indicators: st.indicators }];
+  st.history = hist;
+  st.log = (Array.isArray(st.log) ? st.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
+    .slice(0, _macroParams.logCap).map(function (x) {
+      return { day: Math.round(_macroNum(x.day, 0, 1000000, 0)), text: String(x.text).slice(0, 320) };
+    });
+  return st;
+}
+function _macroPeek() {
+  if (!_macroHasState()) return null;
+  try { return _macroClean(GAME.state.cross.macroops327); } catch (e) { return null; }
+}
+function _macroEnsure(day) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_macroHasState()) GAME.state.cross.macroops327 = _macroBlank(day);
+  return _macroClean(GAME.state.cross.macroops327);
+}
+/* 读档后以存档为准：传存档里的 macroops327，旧档传 undefined 删掉残留。 */
+function macroOpsRestore(saved) {
+  if (arguments.length === 0) return _macroPeek();
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.macroops327 = _macroClean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.macroops327;
+  }
+  return _macroPeek();
+}
+function _macroLog(st, day, text) {
+  st.log.unshift({ day: day, text: text });
+  if (st.log.length > _macroParams.logCap) st.log.length = _macroParams.logCap;
+  try { if (typeof feedAdd === 'function') feedAdd('行无疆总部', '宏观形势', text, '经营'); } catch (e) {}
+}
+var _macroPhaseLines = {
+  recovery: '城里生意缓过来了：街坊信心先回来，舍得下馆子的人一天比一天多，银行放款也松了些。',
+  expansion: '城里生意正旺：街坊收入涨、信心足，下馆子舍得花钱；房东与银行也都敢开价。',
+  overheating: '城里生意热过头了：物价涨得快，基准利率往上走，新贷款利息贵、食材进价也跟着涨。',
+  tightening: '城里生意转冷了：街坊捂紧钱包、下馆子挑便宜的，银行放款谨慎，房东涨租也涨不动。',
+  steady: '城里生意不冷不热：客人、利息、租金、食材价都跟平常差不多。',
+};
+/* 月频公布：补齐从锚定月到眼下月份之间到期的每一轮，逐月
+ * 走与一次跳很多月结果一致；重复调不重复公布。第一次调用
+ * 落锚（当月为平常水平、系数恒 1），之后每月初公布新读数，
+ * 周期转段时提醒一次。 */
+function macroOpsTick(day) {
+  var out = { settled: 0, phaseChanged: false, phase: 'steady' };
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return out;
+  var today = (day == null) ? _macroDay() : Math.max(1, Math.round(_macroNum(day, 1, 1000000, _macroDay())));
+  var st = _macroEnsure(today);
+  if (!st) return out;
+  var target = Math.max(0, _macroYM(today) - st.anchorYM);
+  while (st.settledMonths < target) {
+    var prevPhase = st.phase;
+    st.settledMonths++;
+    st.indicators = macroStepMonth(st.indicators, st.settledMonths, st.anchorYM);
+    st.phase = macroPhaseOf(st.indicators);
+    st.history.push({ ym: st.anchorYM + st.settledMonths, phase: st.phase, indicators: st.indicators });
+    if (st.history.length > _macroParams.historyCap) st.history.splice(0, st.history.length - _macroParams.historyCap);
+    out.settled++;
+    if (st.phase !== prevPhase) {
+      out.phaseChanged = true;
+      _macroLog(st, today, '宏观形势进入' + _macroPhaseNames[st.phase] + '。' + _macroPhaseLines[st.phase]);
+    }
+  }
+  out.phase = st.phase;
+  return out;
+}
+
+/* ---------- 系数出口与快照（只看不落键） ---------- */
+function macroCoefficients() {
+  var st = _macroPeek();
+  return st ? macroCoefficientsOf(st.indicators) : { loan: 1, demand: 1, rent: 1, food: 1 };
+}
+function macroLoanCostFactor() { return macroCoefficients().loan; }
+function macroDemandFactor() { return macroCoefficients().demand; }
+function macroRentFactor() { return macroCoefficients().rent; }
+function macroFoodCostFactor() { return macroCoefficients().food; }
+/* 状态快照：没接上时报平常水平（engaged 为假、系数恒 1），
+ * 不落键；接上后报眼下读数、较上月变化与四个系数。 */
+function macroSnapshot() {
+  var today = _macroDay();
+  var st = _macroPeek();
+  var ind = st ? st.indicators : macroBaselineIndicators();
+  var prev = (st && st.history.length >= 2) ? st.history[st.history.length - 2].indicators : null;
+  var deltas = {};
+  _macroKeys.forEach(function (k) { deltas[k] = prev ? _macroRound(ind[k] - prev[k], 2) : 0; });
+  var phase = st ? st.phase : macroPhaseOf(ind);
+  return {
+    engaged: !!st, today: today, dateTxt: _macroDate(today),
+    anchorDay: st ? st.anchorDay : null,
+    settledMonths: st ? st.settledMonths : 0,
+    phase: phase, phaseName: _macroPhaseNames[phase], phaseLine: _macroPhaseLines[phase],
+    indicators: ind, deltas: deltas,
+    coefficients: st ? macroCoefficientsOf(ind) : { loan: 1, demand: 1, rent: 1, food: 1 },
+    nextPublishTxt: _macroDate(_macroNextMonthDay(today)),
+    history: st ? st.history.slice(-12) : [],
+    log: st ? st.log.slice(0, 6) : [],
+  };
+}
+function macroOpsView() { return macroSnapshot(); }
+function macroOpsKpis() {
+  var v = macroSnapshot();
+  var x = v.indicators;
+  return [
+    ['城里生意', v.phaseName, v.phaseLine],
+    ['经济增速', x.gdp.toFixed(1) + '%', '物价涨幅 ' + x.cpi.toFixed(1) + '% · 失业率 ' + x.unemployment.toFixed(1) + '%'],
+    ['基准利率', x.baseRate.toFixed(2) + '%', '新贷款利息' + _macroFactorWords(v.coefficients.loan, '贵', '便宜')],
+    ['消费信心', String(Math.round(x.confidence)), '街坊下馆子' + _macroFactorWords(v.coefficients.demand, '更舍得花钱', '更挑便宜的')],
+  ];
+}
+function macroOpsEffect() {
+  var v = macroSnapshot();
+  return { engaged: v.engaged, phase: v.phase, phaseName: v.phaseName,
+    indicators: v.indicators, coefficients: v.coefficients };
+}
+/* 系数翻成人话：约多/少几个百分点，贴着 1 就说跟平常差不多。 */
+function _macroFactorWords(f, upWord, downWord) {
+  var pct = Math.round((f - 1) * 1000) / 10;
+  if (Math.abs(pct) < 0.5) return '跟平常差不多';
+  return '约' + (pct > 0 ? upWord : downWord) + ' ' + Math.abs(pct) + '%';
+}
+
+/* 宏观形势卡：八个读数、城里走到哪一段、对餐饮四摊事的
+ * 影响摆在眼前。打开时先补齐到期公布（第一次打开落锚，
+ * 当月系数恒 1）。无按钮，不用绑事件。 */
+function macroCardHTML() {
+  macroOpsTick();
+  var v = macroSnapshot();
+  var x = v.indicators, c = v.coefficients;
+  var kpi = function (label, val, sub) {
+    return '<div style="flex:1;min-width:120px"><div style="font-size:11.5px;color:var(--mut);font-weight:700">' + label + '</div>' +
+      '<div style="font-size:17px;font-weight:800">' + val + '</div>' +
+      '<div style="font-size:11px;color:var(--mut);font-weight:700">' + sub + '</div></div>';
+  };
+  var deltaTxt = function (k, unit) {
+    var d = v.deltas[k];
+    if (!v.settledMonths || Math.abs(d) < 0.05) return '与上月持平';
+    return '较上月' + (d > 0 ? '升' : '降') + ' ' + Math.abs(d).toFixed(1) + unit;
+  };
+  var rows = [
+    ['经济增速', x.gdp.toFixed(1) + '%', deltaTxt('gdp', ' 个百分点')],
+    ['物价涨幅', x.cpi.toFixed(1) + '%', deltaTxt('cpi', ' 个百分点')],
+    ['基准利率', x.baseRate.toFixed(2) + '%', deltaTxt('baseRate', ' 个百分点')],
+    ['失业率', x.unemployment.toFixed(1) + '%', deltaTxt('unemployment', ' 个百分点')],
+    ['居民收入增速', x.income.toFixed(1) + '%', deltaTxt('income', ' 个百分点')],
+    ['市面资金增速', x.money.toFixed(1) + '%', deltaTxt('money', ' 个百分点')],
+    ['消费信心指数', String(Math.round(x.confidence)), deltaTxt('confidence', ' 点')],
+    ['楼市景气指数', String(Math.round(x.property)), deltaTxt('property', ' 点')],
+  ].map(function (r) {
+    return '<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">' +
+      '<span style="font-size:12px;font-weight:700">' + r[0] + '</span>' +
+      '<span style="font-size:12px;font-weight:800">' + r[1] +
+      ' <small style="color:var(--mut);font-weight:700">' + r[2] + '</small></span></div>';
+  }).join('');
+  var impact = [
+    '来客：街坊下馆子' + (Math.abs(c.demand - 1) < 0.005 ? '跟平常差不多' :
+      (c.demand > 1 ? '更舍得花钱' : '更挑便宜的') + '，来客' +
+      _macroFactorWords(c.demand, '多', '少')) + '。',
+    '新贷款：利息' + _macroFactorWords(c.loan, '贵', '便宜') + '，已签的合同不回头改。',
+    '新签续签租金：' + _macroFactorWords(c.rent, '涨', '跌') + '，已签的租约不回头改。',
+    '食材进价：' + _macroFactorWords(c.food, '涨', '跌') + '，菜单价改不改老板自己定。',
+  ].map(function (t) {
+    return '<div style="font-size:11.5px;font-weight:700;line-height:1.7">· ' + _macroEsc(t) + '</div>';
+  }).join('');
+  return '<div class="miniCard glass" id="macroCard" style="margin-bottom:12px"><h4>宏观形势</h4>' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:6px 0">' +
+    kpi('城里生意', v.phaseName, v.phaseLine) +
+    kpi('经济增速', x.gdp.toFixed(1) + '%', '物价涨幅 ' + x.cpi.toFixed(1) + '% · 失业率 ' + x.unemployment.toFixed(1) + '%') +
+    kpi('基准利率', x.baseRate.toFixed(2) + '%', '新贷款利息' + _macroFactorWords(c.loan, '贵', '便宜')) +
+    kpi('消费信心', String(Math.round(x.confidence)), '下次公布 ' + v.nextPublishTxt) +
+    '</div>' +
+    '<div class="cpNote" style="margin:6px 0">城里的大气候每月公布一轮：景气时街坊舍得下馆子、银行放款松、房东敢涨租；转冷时反过来。读数只慢慢挪，不会一夜变天，老板提前看一眼，心里有数再定开店与借钱的节奏。</div>' +
+    rows +
+    '<div style="margin-top:8px"><div style="font-size:12px;font-weight:800">对咱们餐饮的影响</div>' + impact + '</div>' +
+    (v.log.length ? '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.7">' +
+      v.log.slice(0, 3).map(function (l) { return _macroEsc(_macroDate(l.day) + ' · ' + l.text); }).join('<br>') + '</div>' : '') +
+    '</div>';
+}
+/* 总部页/资本页挂载：把宏观形势卡摆到眼前（无按钮）。 */
+function macroOpsMount(el) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div id="macroBox"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#macroBox');
+  if (box) box.innerHTML = macroCardHTML();
 }
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
@@ -88059,7 +88926,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.26';
+var TWIN_GAME_VERSION = 'v3.27';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -89677,6 +90544,9 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof banquetOpsRestore === 'function') banquetOpsRestore(g && g.cross ? _saveClone(g.cross.banquetops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'banquetops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof popOpsRestore === 'function') popOpsRestore(g && g.cross ? _saveClone(g.cross.popops326) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'popops326'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof patrolRestore === 'function') patrolRestore(g && g.cross ? _saveClone(g.cross.patrol326) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'patrol326'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.27 宏观形势台账以存档为准强制覆盖，旧档无键清残留防串档
+   * （旧档第一次接上从平常水平起步、系数恒 1，不跳账）。 */
+  try { if (typeof macroOpsRestore === 'function') macroOpsRestore(g && g.cross ? _saveClone(g.cross.macroops327) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'macroops327'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* ④b 补跑基线跨度封顶：各域 _day/_tickDay 与今天差超 370 天
    * 对齐今天，不让下一次日推进逐日重放远古跨度挂死。 */
@@ -92921,10 +93791,21 @@ function bankRefreshQuotes(day, force) {
   var govBp = bankGovernanceBp();
   /* 同日缓存也要看收紧与老板名声有没有变：捐款、审查落定当天报价就得跟上 */
   var esgBpNow = (typeof _bankEsgQuoteBp === 'function') ? _bankEsgQuoteBp(st.mainBankId) : 0;
+  /* v3.27 宏观形势：基准利率高低决定新贷款利息贵贱，系数进
+   * 每日报价合成这一处（显示与申请同价）；形势变了同日缓存
+   * 也要重算。开局形势平稳恒 1。 */
+  var macroLoanF = 1;
+  try {
+    if (typeof macroLoanCostFactor === 'function') {
+      var _mlf = macroLoanCostFactor();
+      if (typeof _mlf === 'number' && isFinite(_mlf) && _mlf > 0) macroLoanF = _mlf;
+    }
+  } catch (e) {}
   if (!force && st.market.day === day && st.market.quotes && st.market.quotes[st.mainBankId]
     && (st.market.tightenBp || 0) === tighten.rateAddBp
     && (st.market.founderRepBp || 0) === founderRep.rateBp
     && (st.market.govBp || 0) === govBp.rateBp
+    && (st.market.macroLoanF || 1) === macroLoanF
     && (st.market.esgBp || 0) === esgBpNow) return st.market.quotes;
   _bankEvolveState(st, day);
   var credit = bankRecalcCredit(false);
@@ -93010,6 +93891,19 @@ function bankRefreshQuotes(day, force) {
     }
     raw.govBp = govBp.rateBp;
     raw.govScore = govBp.started ? govBp.score : null;
+    /* v3.27 宏观形势：新贷款报价利率乘宏观系数一处（四类贷款
+     * 同口径，下限照旧不压穿贷款市场报价利率；存款报价不动，
+     * 已签合同读合同自己的 rate，不回头改）。 */
+    if (macroLoanF !== 1) {
+      ['loanCredit', 'loanOp', 'loanMortgage', 'loanAcq'].forEach(function (f) {
+        raw[f] = Math.round(raw[f] * macroLoanF * 10000) / 10000;
+        if (f === 'loanCredit' || f === 'loanMortgage') raw[f] = Math.max(raw[f], st.lpr.y1);
+        if (f === 'loanOp') raw[f] = Math.max(raw[f], st.lpr.y1 + 0.001);
+        if (f === 'loanAcq') raw[f] = Math.max(raw[f], st.lpr.y5);
+        if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((raw[f] - pq[f]) * 10000);
+      });
+    }
+    raw.macroLoanF = macroLoanF;
     quotes[prof.id] = raw;
   });
   if (st.market.day !== day) st.market.prevQuotes = st.market.quotes || {};
@@ -93017,6 +93911,7 @@ function bankRefreshQuotes(day, force) {
   st.market.tightenBp = tighten.rateAddBp;
   st.market.founderRepBp = founderRep.rateBp;
   st.market.govBp = govBp.rateBp;
+  st.market.macroLoanF = macroLoanF;
   st.market.esgBp = esgBpNow;
   st.market.day = day;
   st.market.seed = BANK_PARAMS.marketSeedBase + day;
@@ -131316,6 +132211,17 @@ function capCapitalHome(el, B, d) {
       '<h4 style="margin-top:12px">市场消息</h4>' + (st.marketNews.length ? st.marketNews.slice(0, 8).map(function (n) { return '<div style="font-size:12px;padding:3px 0">' + capDateTxt(n.day) + ' · ' + capEsc(n.text) + '</div>'; }).join('') : '<div style="font-size:12px;color:var(--mut)">今天还没有新消息。</div>') +
       (st.watch.length ? '<h4 style="margin-top:12px">自选股</h4>' + st.watch.map(function (sym) { return '<div style="font-size:12px">' + capEsc(st.inst[sym] ? st.inst[sym].name : sym) + ' ' + capPriceC(capNowPriceC(st, sym)) + ' 元 ' + capFmtPct(capChangeOf(st, sym)) + '</div>'; }).join('') : '');
     capRenderPositions(body.querySelector('#capPos'), st);
+    /* v3.27 宏观形势与七行业指数摆在资本总览眼前：宏观卡看城里
+     * 大气候对来客、利息、租金、食材的影响，行业卡看七个行业
+     * 景不景气与同业公司底子。两张卡都只看不落账。 */
+    try {
+      if (typeof sectorCardHTML === 'function' && body.insertAdjacentHTML) {
+        body.insertAdjacentHTML('afterbegin', sectorCardHTML());
+      }
+    } catch (e) {}
+    try {
+      if (typeof macroOpsMount === 'function') macroOpsMount(body);
+    } catch (e) {}
     if (capUiAcct === 'founder') {
       /* 银证转账入口（稿 §3.2 末）：只调 GAME.mut.capital.bankSecTransfer（唯一写入口），
        * 金额按元输、分算；成功重绘刷新余额并留确认，失败原样显示函数返回的 reason。 */
@@ -131346,7 +132252,29 @@ function capCapitalHome(el, B, d) {
   } else if (capUiTab === 'primary') {
     capRenderIpo(body, st, el, B, d); // v2.31：上市筹备区块
   } else if (capUiTab === 'listed') {
-    if (typeof capRenderListedMarket === 'function') capRenderListedMarket(body, st, el, B, d);
+    /* v3.27 上市后先摆专业行情终端（周期切换、悬停读数，数值读
+     * 真实行情账），终端上方摆七行业指数条，下方保留估值、股东、
+     * 送转、回购、定增、可转债等旧区块；未上市走旧筹备屏，
+     * 上市按钮照旧，不画假行情。终端只看不写，不反向改经营账。 */
+    var _lstSt327 = null;
+    try { if (typeof capListedStatus === 'function') _lstSt327 = capListedStatus(); } catch (e) {}
+    if (_lstSt327 && _lstSt327.listed &&
+        typeof capRenderKlineTerminal === 'function' &&
+        typeof KLINE_TERMINAL_READY !== 'undefined' && KLINE_TERMINAL_READY) {
+      body.innerHTML = '<div id="capSectorBar327"></div>' +
+        '<div id="capKlineBox327"></div><div id="capListedOld327"></div>';
+      try {
+        var _secBar = body.querySelector('#capSectorBar327');
+        if (_secBar && typeof sectorIndexBarHTML === 'function') {
+          _secBar.innerHTML = sectorIndexBarHTML();
+        }
+      } catch (e) {}
+      capRenderKlineTerminal(body.querySelector('#capKlineBox327'));
+      var _oldBox = body.querySelector('#capListedOld327');
+      if (_oldBox && typeof capRenderListedMarket === 'function') {
+        capRenderListedMarket(_oldBox, st, el, B, d, { withTerminal: true });
+      }
+    } else if (typeof capRenderListedMarket === 'function') capRenderListedMarket(body, st, el, B, d, { withTerminal: false });
     else body.innerHTML = '<div style="font-size:12px;color:var(--mut)">上市公司行情正在准备。</div>';
   } else if (capUiTab === 'founderbank') {
     if (typeof capRenderFounderBank === 'function') capRenderFounderBank(body, st, el, B, d);
@@ -138681,6 +139609,10 @@ var _lstPeriods = [
 ];
 /* 当前图的状态（悬停重绘用）：{canvas, readout, legend, bars, period, mas, macd, hover, geom} */
 var _lstChart = null;
+/* v3.27 行情终端在上方时，本屏只摆终端下方的旧区块（估值、股东、
+ * 送转、回购、定增、可转债、披露等），不再重复画旧股价图；
+ * 送转等按钮办完重绘本屏时仍守这个样子，终端不被冲掉。 */
+var _lstWithTerminal = false;
 
 var _LST_RED = '#e05252', _LST_GREEN = '#3fa66a', _LST_GOLD = '#e8c15a',
   _LST_MUT = '#8fa3bf', _LST_GRID = 'rgba(143,163,191,.16)';
@@ -140408,8 +141340,9 @@ function _lstBindCb(body, st, el, B, d) {
     });
   }
 }
-function capRenderListedMarket(body, st, el, B, d) {
+function capRenderListedMarket(body, st, el, B, d, opts) {
   if (!body) return false;
+  if (opts && typeof opts.withTerminal === 'boolean') _lstWithTerminal = opts.withTerminal;
   var status = _lstStatus();
   if (!status || !status.listed) {
     _lstChart = null;
@@ -140435,13 +141368,19 @@ function capRenderListedMarket(body, st, el, B, d) {
     return true;
   }
   var q = _lstQuote();
-  var h = _lstQuoteStripHtml(status, q);
-  h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
-    '<div class="miniCard glass" style="flex:2.2 1 560px;min-width:320px">' +
-    '<h4>' + _lstEsc(status.name || '行无疆餐饮') + '股价走势</h4>' +
-    _lstChartHtml() + '</div>' +
-    '<div style="flex:1 1 320px;min-width:290px">' +
-    _lstValuationHtml(q) + _lstHoldersHtml() + '</div></div>';
+  var h = _lstWithTerminal ? '' : _lstQuoteStripHtml(status, q);
+  if (_lstWithTerminal) {
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
+      '<div style="flex:1 1 320px;min-width:290px">' + _lstValuationHtml(q) + '</div>' +
+      '<div style="flex:1 1 420px;min-width:300px">' + _lstHoldersHtml() + '</div></div>';
+  } else {
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
+      '<div class="miniCard glass" style="flex:2.2 1 560px;min-width:320px">' +
+      '<h4>' + _lstEsc(status.name || '行无疆餐饮') + '股价走势</h4>' +
+      _lstChartHtml() + '</div>' +
+      '<div style="flex:1 1 320px;min-width:290px">' +
+      _lstValuationHtml(q) + _lstHoldersHtml() + '</div></div>';
+  }
   h += _lstBonusHtml(_lstBonusInfo());
   h += _lstBuybackHtml(_lstBuybackInfo());
   h += _lstPlacementHtml(_lstPlacementInfo());
@@ -141422,6 +142361,1063 @@ function capRenderFounderBank(body, st, el, B, d) {
 }
 
 LISTEDUI_READY = true;
+/* ================= 七行业指数与同业公司（sandbox/sector-index-ops.js）v3.27 B组 =================
+ * 市场里不只有行无疆一家。本文件把七个行业摆到台面上：
+ * 餐饮 / 食品制造 / 零售 / 物流 / 房地产 / 科技 / 金融，
+ * 每行业四家同业公司（餐饮四家与资本市场标的池同名同源，
+ * 其余行业里已在标的池的公司也同名、规模同口径），每家有
+ * 自己的市值、营收、营收增速与利润率，逐日演算；行业指数
+ * 按成分公司市值加权汇总，点位与涨跌供行情页顶部指数条与
+ * 资本页同业榜读取。
+ *   ① 纯只读演算：不落键、不动账、不产生一分现金。市值是
+ *      市场给一家公司标的价，不是公司账上的钱；指数涨跌只
+ *      说明这个行业眼下景不景气，不直接改任何公司的现金、
+ *      也不反过来改个股价格。玩家公司不在成分里（上市后
+ *      另行接入），本文件不读玩家账，历史点位不因玩家开店
+ *      关店而回改。
+ *   ② 确定性：同一天每次打开点位一模一样，不掷骰子。开局
+ *      锚点日（第 214 天）七行业指数同为 1000 点，公司市值
+ *      为各自底子；之后逐日按营收增速底子、全市场共同涨落、
+ *      行业共同涨落与各家自己的消息面演算，单日涨跌钳在
+ *      涨跌停一带。餐饮与零售的景气底子读城市真实基数
+ *      （广州餐饮营业额与经济增速，citystats.js），读不到
+ *      用同一口径的缺省数并在卡上明说。
+ *   ③ 坏数据清洗：日子钳回界内（演算最多从锚点走十年），
+ *      行业名认不出返回 null，原型键拒绝；所有读数封顶，
+ *      天文数进不来。
+ * 文案只写游戏世界里的事（哪个行业景气、哪家公司市值多少、
+ * 营收涨得快不快），日期一律年月日。
+ * 集成（集成组）：本文件无硬依赖，可排在 capital 区块前后
+ * 任意位置拼入。行情页顶部指数条摆 sectorIndexBarHTML()
+ * 一行；资本页摆 sectorCardHTML() 一张卡（七行业指数 +
+ * 同业榜）；只要数不要卡时读 sectorIndexList() /
+ * sectorIndexOf('餐饮') / sectorCompaniesOf('餐饮')。
+ * 无需日界调用、无需读档恢复（本文件无自有状态）。 */
+var _secParams = {
+  anchorDay: 214,          /* 开局锚点日：七行业指数同为 1000 点 */
+  basePoints: 1000,
+  maxWalkDays: 3650,       /* 从锚点最多逐日演算十年，防天文日子拖慢 */
+  dailyLimit: 0.098,       /* 单家公司单日涨跌钳在涨跌停一带 */
+  marketVol: 0.006,        /* 全市场共同涨落的日幅度 */
+};
+/* 七行业与同业公司底子：市值/营收单位亿元（锚点日数），
+ * growth 营收年增速，margin 利润率，vol 自家消息面日幅度，
+ * beta 对全市场涨落的跟随程度。已在资本市场标的池的公司
+ * 市值按其股价锚×总股本同口径取数，两处对得上。 */
+var _secSectors = [
+  { id: 'catering', name: '餐饮', vol: 0.007, note: '直营连锁、加盟品牌与区域龙头',
+    companies: [
+      { sym: '603901.SH', name: '粤陈记', kind: '直营连锁', capYi: 120, revYi: 46, growth: 0.10, margin: 0.11, vol: 0.013, beta: 0.9 },
+      { sym: '603902.SH', name: '老广记', kind: '区域龙头', capYi: 111, revYi: 52, growth: 0.12, margin: 0.08, vol: 0.014, beta: 1.0 },
+      { sym: '002902.SZ', name: '味先生', kind: '加盟品牌', capYi: 84, revYi: 38, growth: 0.14, margin: 0.06, vol: 0.017, beta: 1.1 },
+      { sym: '002903.SZ', name: '点都德式茶楼', kind: '茶楼连锁', capYi: 64, revYi: 29, growth: 0.08, margin: 0.12, vol: 0.012, beta: 0.8 },
+    ] },
+  { id: 'food', name: '食品制造', vol: 0.005, note: '食品加工、调味品与预制菜',
+    companies: [
+      { sym: '603401.SH', name: '清源食品', kind: '食品加工', capYi: 119, revYi: 58, growth: 0.08, margin: 0.13, vol: 0.011, beta: 0.8 },
+      { sym: '002411.SZ', name: '岭南调味', kind: '调味品', capYi: 96, revYi: 34, growth: 0.07, margin: 0.16, vol: 0.010, beta: 0.7 },
+      { sym: '603412.SH', name: '鲜达预制菜', kind: '预制菜', capYi: 57, revYi: 41, growth: 0.18, margin: 0.05, vol: 0.018, beta: 1.1 },
+      { sym: '002412.SZ', name: '江南米面', kind: '米面粮油', capYi: 73, revYi: 66, growth: 0.04, margin: 0.08, vol: 0.009, beta: 0.6 },
+    ] },
+  { id: 'retail', name: '零售', vol: 0.006, note: '商超、便利店与百货',
+    companies: [
+      { sym: '002401.SZ', name: '乐活零售', kind: '连锁商超', capYi: 101, revYi: 132, growth: 0.07, margin: 0.03, vol: 0.012, beta: 0.9 },
+      { sym: '603421.SH', name: '万家便利', kind: '便利店', capYi: 88, revYi: 74, growth: 0.11, margin: 0.04, vol: 0.013, beta: 1.0 },
+      { sym: '002421.SZ', name: '邻里优选', kind: '社区超市', capYi: 46, revYi: 58, growth: 0.13, margin: 0.02, vol: 0.016, beta: 1.1 },
+      { sym: '603422.SH', name: '潮品百货', kind: '百货商场', capYi: 65, revYi: 49, growth: 0.03, margin: 0.05, vol: 0.012, beta: 0.9 },
+    ] },
+  { id: 'logistics', name: '物流', vol: 0.006, note: '配送、冷链与仓储供应链',
+    companies: [
+      { sym: '603501.SH', name: '顺岭物流', kind: '综合物流', capYi: 142, revYi: 96, growth: 0.09, margin: 0.07, vol: 0.012, beta: 1.0 },
+      { sym: '603502.SH', name: '粤通供应链', kind: '供应链', capYi: 90, revYi: 71, growth: 0.10, margin: 0.06, vol: 0.013, beta: 1.0 },
+      { sym: '002511.SZ', name: '冷链达', kind: '冷链配送', capYi: 52, revYi: 33, growth: 0.15, margin: 0.05, vol: 0.016, beta: 1.1 },
+      { sym: '002512.SZ', name: '城配快运', kind: '同城配送', capYi: 44, revYi: 47, growth: 0.12, margin: 0.04, vol: 0.015, beta: 1.1 },
+    ] },
+  { id: 'property', name: '房地产', vol: 0.008, note: '商业地产开发与物业',
+    companies: [
+      { sym: '600301.SH', name: '江湾置业', kind: '地产开发', capYi: 181, revYi: 118, growth: 0.01, margin: 0.09, vol: 0.014, beta: 1.1 },
+      { sym: '000901.SZ', name: '南城地产', kind: '地产开发', capYi: 116, revYi: 84, growth: 0.00, margin: 0.07, vol: 0.015, beta: 1.1 },
+      { sym: '002521.SZ', name: '汇商物业', kind: '物业管理', capYi: 58, revYi: 26, growth: 0.06, margin: 0.14, vol: 0.010, beta: 0.7 },
+      { sym: '603521.SH', name: '汇邻商业', kind: '商业地产', capYi: 79, revYi: 39, growth: 0.03, margin: 0.11, vol: 0.012, beta: 0.9 },
+    ] },
+  { id: 'tech', name: '科技', vol: 0.009, note: '软件、芯片与门店智能设备',
+    companies: [
+      { sym: '002301.SZ', name: '星图半导体', kind: '半导体', capYi: 373, revYi: 88, growth: 0.18, margin: 0.20, vol: 0.020, beta: 1.3 },
+      { sym: '300201.SZ', name: '澜芯科技', kind: '芯片设计', capYi: 212, revYi: 54, growth: 0.17, margin: 0.16, vol: 0.019, beta: 1.3 },
+      { sym: '002302.SZ', name: '明衡软件', kind: '企业软件', capYi: 189, revYi: 47, growth: 0.14, margin: 0.22, vol: 0.017, beta: 1.2 },
+      { sym: '300211.SZ', name: '餐云科技', kind: '餐饮软件', capYi: 61, revYi: 12, growth: 0.24, margin: 0.10, vol: 0.022, beta: 1.2 },
+    ] },
+  { id: 'finance', name: '金融', vol: 0.005, note: '银行、证券与保险',
+    companies: [
+      { sym: '601101.SH', name: '江南银行', kind: '商业银行', capYi: 671, revYi: 210, growth: 0.04, margin: 0.34, vol: 0.007, beta: 1.0 },
+      { sym: '601102.SH', name: '南粤银行', kind: '商业银行', capYi: 390, revYi: 128, growth: 0.05, margin: 0.32, vol: 0.008, beta: 1.0 },
+      { sym: '600311.SH', name: '岭南证券', kind: '证券公司', capYi: 168, revYi: 44, growth: 0.09, margin: 0.28, vol: 0.016, beta: 1.4 },
+      { sym: '601311.SH', name: '安康保险', kind: '保险公司', capYi: 246, revYi: 156, growth: 0.06, margin: 0.12, vol: 0.010, beta: 0.9 },
+    ] },
+];
+function _secNum(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _secBadId(id) {
+  return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
+}
+function _secDay(day) {
+  var today = 214;
+  try { today = Math.floor(GAME.state.time.day); } catch (e) {
+    try { if (typeof gDay !== 'undefined' && isFinite(+gDay)) today = Math.floor(+gDay); } catch (e2) {}
+  }
+  var d = (day == null) ? today : Math.round(_secNum(day, 1, 100000, today));
+  /* 演算步数封顶：离锚点太远的日子按界内最近一天算 */
+  return Math.max(_secParams.anchorDay - _secParams.maxWalkDays,
+    Math.min(_secParams.anchorDay + _secParams.maxWalkDays, Math.max(1, d)));
+}
+function _secDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _secEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _secHash(str) {
+  var h = 2166136261, s = String(str);
+  for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+/* 确定性日噪声 -1..1：同一家公司同一天恒定，近似正态（三个
+ * 均匀量叠加），不掷骰子。 */
+function _secNoise(key, day) {
+  var h = _secHash(key + '|' + day);
+  var next = function () {
+    h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+    return h / 4294967296;
+  };
+  return (next() + next() + next() - 1.5) / 1.5;
+}
+/* 城市真实基数（只读）：餐饮盘子与经济增速给餐饮/零售景气
+ * 底子定调；读不到用广州同一口径的缺省数，明说。 */
+function _secCityBase() {
+  var base = { cateringYi: 1000, gdpGrowth: 0.021, known: false };
+  try {
+    if (typeof cityReal === 'function') {
+      var r = cityReal('广州');
+      if (r && typeof r === 'object') {
+        if (isFinite(+r.cateringTurnover) && +r.cateringTurnover > 0) {
+          base.cateringYi = Math.round(_secNum(+r.cateringTurnover / 100000000, 10, 100000, 1000));
+          base.known = true;
+        }
+        if (isFinite(+r.gdpGrowth)) base.gdpGrowth = _secNum(+r.gdpGrowth, -0.05, 0.15, 0.021);
+      }
+    }
+  } catch (e) {}
+  return base;
+}
+/* 行业景气底子（年化）：经济增速高，餐饮零售物流跟着松一截；
+ * 地产与金融另有自己的周期底子。封顶 ±1.5 个百分点。 */
+function _secSectorDrift(sector, cityBase) {
+  var g = cityBase.gdpGrowth - 0.02;
+  var adj = {
+    catering: g * 0.5, food: g * 0.3, retail: g * 0.5, logistics: g * 0.4,
+    property: -0.012 + g * 0.6, tech: 0.008, finance: g * 0.4,
+  }[sector.id] || 0;
+  return _secNum(adj, -0.015, 0.015, 0);
+}
+function _secDailyReturn(sector, comp, day, cityBase) {
+  var drift = (comp.growth * 0.65 + _secSectorDrift(sector, cityBase)) / 250;
+  var market = _secNoise('market', day) * _secParams.marketVol * comp.beta;
+  var sectorShock = _secNoise('sector:' + sector.id, day) * sector.vol;
+  var own = _secNoise('comp:' + comp.sym, day) * comp.vol;
+  return _secNum(drift + market + sectorShock + own,
+    -_secParams.dailyLimit, _secParams.dailyLimit, 0);
+}
+/* 从锚点逐日累到目标日的对数涨幅（备忘最近一天，向前续算；
+ * 纯演算缓存，不进存档）。 */
+var _secMemo = {};
+function _secCumAt(day) {
+  var anchor = _secParams.anchorDay;
+  var cityBase = _secCityBase();
+  var blank = function () {
+    var o = {};
+    _secSectors.forEach(function (s) {
+      s.companies.forEach(function (c) { o[c.sym] = 0; });
+    });
+    return o;
+  };
+  if (_secMemo[day]) return _secMemo[day];
+  /* 从备忘里离目标最近的一天续算（锚点恒为零涨幅起点） */
+  var cum = blank(), from = anchor, bestDist = Math.abs(day - anchor);
+  Object.keys(_secMemo).forEach(function (k) {
+    var kd = +k, dist = Math.abs(day - kd);
+    if (dist < bestDist) {
+      bestDist = dist;
+      from = kd;
+      cum = {};
+      Object.keys(_secMemo[k]).forEach(function (sym) { cum[sym] = _secMemo[k][sym]; });
+    }
+  });
+  if (day > from) {
+    for (var d = from + 1; d <= day; d++) {
+      _secSectors.forEach(function (s) {
+        s.companies.forEach(function (c) {
+          cum[c.sym] += Math.log(1 + _secDailyReturn(s, c, d, cityBase));
+        });
+      });
+    }
+  } else if (day < from) {
+    for (var d2 = from; d2 > day; d2--) {
+      _secSectors.forEach(function (s) {
+        s.companies.forEach(function (c) {
+          cum[c.sym] -= Math.log(1 + _secDailyReturn(s, c, d2, cityBase));
+        });
+      });
+    }
+  }
+  if (Object.keys(_secMemo).length > 8) _secMemo = {};
+  _secMemo[day] = cum;
+  return cum;
+}
+function _secCompanyAt(sector, comp, day, cum, prevCum) {
+  var years = (day - _secParams.anchorDay) / 365;
+  var capYi = comp.capYi * Math.exp(_secNum(cum[comp.sym], -3, 3, 0));
+  var prevCapYi = comp.capYi * Math.exp(_secNum(prevCum[comp.sym], -3, 3, 0));
+  var revFactor = _secNum(Math.pow(1 + comp.growth, years), 0.2, 8, 1);
+  var revYi = comp.revYi * revFactor;
+  /* 利润率随季度景气小幅摆动、随规模扩张微升，钳回界内 */
+  var quarter = Math.floor((day - _secParams.anchorDay) / 91);
+  var margin = _secNum(comp.margin
+    + _secNoise('margin:' + comp.sym, quarter) * 0.008
+    + _secNum(years, -2, 10, 0) * (comp.growth - 0.08) * 0.01,
+    -0.05, 0.45, comp.margin);
+  var r2 = function (x) { return Math.round(x * 100) / 100; };
+  return {
+    sym: comp.sym, name: comp.name, kind: comp.kind,
+    sectorId: sector.id, sectorName: sector.name,
+    capYi: r2(capYi),
+    changePct: prevCapYi > 0 ? r2((capYi / prevCapYi - 1) * 100) : 0,
+    revYi: r2(revYi),
+    growthPct: r2(comp.growth * 100),
+    marginPct: r2(margin * 100),
+    profitYi: r2(revYi * margin),
+  };
+}
+function _secSectorAt(sector, day) {
+  var cum = _secCumAt(day);
+  var prevCum = _secCumAt(day - 1);
+  var companies = sector.companies.map(function (c) {
+    return _secCompanyAt(sector, c, day, cum, prevCum);
+  }).sort(function (a, b) { return b.capYi - a.capYi; });
+  var baseCap = sector.companies.reduce(function (a, c) { return a + c.capYi; }, 0);
+  var totalCap = companies.reduce(function (a, c) { return a + c.capYi; }, 0);
+  var prevTotal = sector.companies.reduce(function (a, c) {
+    return a + c.capYi * Math.exp(_secNum(prevCum[c.sym], -3, 3, 0));
+  }, 0);
+  var points = _secParams.basePoints * totalCap / baseCap;
+  var prevPoints = _secParams.basePoints * prevTotal / baseCap;
+  var r2 = function (x) { return Math.round(x * 100) / 100; };
+  return {
+    id: sector.id, name: sector.name, note: sector.note,
+    day: day, dateTxt: _secDate(day),
+    points: r2(points),
+    changePct: prevPoints > 0 ? r2((points / prevPoints - 1) * 100) : 0,
+    sinceAnchorPct: r2((points / _secParams.basePoints - 1) * 100),
+    totalCapYi: r2(totalCap),
+    leader: companies[0] ? companies[0].name : '',
+    companies: companies,
+  };
+}
+function _secFindSector(idOrName) {
+  if (_secBadId(idOrName)) return null;
+  var key = String(idOrName), found = null;
+  _secSectors.forEach(function (s) {
+    if (s.id === key || s.name === key) found = s;
+  });
+  return found;
+}
+/* 七行业指数一览（只读）：点位、今日涨跌、开局以来涨跌、
+ * 行业总市值与成分公司。供行情页顶部指数条与资本页读取。 */
+function sectorIndexList(day) {
+  var d = _secDay(day);
+  return _secSectors.map(function (s) { return _secSectorAt(s, d); });
+}
+function sectorIndexOf(idOrName, day) {
+  var s = _secFindSector(idOrName);
+  if (!s) return null;
+  return _secSectorAt(s, _secDay(day));
+}
+/* 某行业同业公司榜（按市值排）：市值、营收、增速、利润率。 */
+function sectorCompaniesOf(idOrName, day) {
+  var s = sectorIndexOf(idOrName, day);
+  return s ? s.companies : null;
+}
+/* 全市场同业总榜（七行业二十八家按市值排，前 limit 家）。 */
+function sectorPeerTable(day, limit) {
+  var n = Math.round(_secNum(limit == null ? 12 : limit, 1, 28, 12));
+  var all = [];
+  sectorIndexList(day).forEach(function (s) {
+    s.companies.forEach(function (c) { all.push(c); });
+  });
+  all.sort(function (a, b) { return b.capYi - a.capYi; });
+  return all.slice(0, n);
+}
+function sectorIndexKpis(day) {
+  var list = sectorIndexList(day);
+  var sorted = list.slice().sort(function (a, b) { return b.changePct - a.changePct; });
+  var fmt = function (s) {
+    return s.name + ' ' + s.points.toFixed(1) + '（' +
+      (s.changePct > 0 ? '+' : '') + s.changePct.toFixed(2) + '%）';
+  };
+  return [
+    ['今天最景气的行业', fmt(sorted[0])],
+    ['今天最冷清的行业', fmt(sorted[sorted.length - 1])],
+    ['餐饮行业指数', fmt(list[0])],
+  ];
+}
+
+/* 行情页顶部指数条：七行业点位与涨跌，红涨绿跌。 */
+function sectorIndexBarHTML(day) {
+  var list = sectorIndexList(day);
+  var cells = list.map(function (s) {
+    var color = s.changePct > 0 ? '#d33' : s.changePct < 0 ? '#1a9e54' : 'var(--mut)';
+    var arrow = s.changePct > 0 ? '▲' : s.changePct < 0 ? '▼' : '—';
+    return '<span style="white-space:nowrap;margin-right:14px"><span style="color:var(--mut);font-weight:700">' +
+      _secEsc(s.name) + '</span> <b>' + s.points.toFixed(1) + '</b> ' +
+      '<span style="color:' + color + ';font-weight:800">' + arrow + ' ' +
+      (s.changePct > 0 ? '+' : '') + s.changePct.toFixed(2) + '%</span></span>';
+  }).join('');
+  return '<div class="sectorIndexBar" style="overflow-x:auto;padding:6px 2px;font-size:12.5px" ' +
+    'aria-label="七行业指数">' + cells + '</div>';
+}
+/* 同业榜：某行业四家（或全市场前十二家）市值与经营底子。 */
+function sectorPeerTableHTML(day, idOrName) {
+  var rowsData = idOrName ? sectorCompaniesOf(idOrName, day) : sectorPeerTable(day, 12);
+  if (!rowsData) {
+    return '<div style="font-size:12px;color:var(--mut);font-weight:700">这个行业眼下没有同业榜，先看七个行业里有的。</div>';
+  }
+  var rows = rowsData.map(function (c, i) {
+    var color = c.changePct > 0 ? '#d33' : c.changePct < 0 ? '#1a9e54' : 'var(--mut)';
+    return '<div style="display:flex;gap:10px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25));font-size:12px;font-weight:700">' +
+      '<span style="min-width:150px">' + (i + 1) + '. ' + _secEsc(c.name) +
+      ' <small style="color:var(--mut)">' + _secEsc(c.sectorName) + ' · ' + _secEsc(c.kind) + '</small></span>' +
+      '<span>市值 ' + c.capYi.toLocaleString('zh-CN') + ' 亿</span>' +
+      '<span style="color:' + color + '">' + (c.changePct > 0 ? '+' : '') + c.changePct.toFixed(2) + '%</span>' +
+      '<span>营收 ' + c.revYi.toLocaleString('zh-CN') + ' 亿</span>' +
+      '<span>营收增速 ' + (c.growthPct > 0 ? '+' : '') + c.growthPct.toFixed(1) + '%</span>' +
+      '<span>利润率 ' + c.marginPct.toFixed(1) + '%</span></div>';
+  }).join('');
+  return '<div class="sectorPeerTable">' + rows + '</div>';
+}
+/* 七行业指数卡：指数条 + 每行业景气与龙头 + 全市场同业榜。
+ * 纯展示无按钮，只看不落键。 */
+function sectorCardHTML(day) {
+  var d = _secDay(day);
+  var list = sectorIndexList(d);
+  var cityBase = _secCityBase();
+  var blocks = list.map(function (s) {
+    var color = s.changePct > 0 ? '#d33' : s.changePct < 0 ? '#1a9e54' : 'var(--mut)';
+    var mood = s.changePct >= 0.5 ? '景气' : s.changePct > 0.1 ? '偏暖'
+      : s.changePct <= -0.5 ? '冷清' : s.changePct < -0.1 ? '偏冷' : '平稳';
+    return '<div style="flex:1;min-width:150px;padding:8px 0">' +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700">' + _secEsc(s.name) +
+      ' · ' + _secEsc(s.note) + '</div>' +
+      '<div style="font-size:17px;font-weight:800">' + s.points.toFixed(1) +
+      ' <span style="font-size:12px;color:' + color + '">' +
+      (s.changePct > 0 ? '+' : '') + s.changePct.toFixed(2) + '%</span></div>' +
+      '<div style="font-size:11px;color:var(--mut);font-weight:700">今天' + mood +
+      ' · 行业总市值 ' + s.totalCapYi.toLocaleString('zh-CN') + ' 亿 · 龙头 ' +
+      _secEsc(s.leader) + '</div></div>';
+  }).join('');
+  return '<div class="miniCard glass" id="sectorCard" style="margin-bottom:12px"><h4>七行业指数与同业公司</h4>' +
+    sectorIndexBarHTML(d) +
+    '<div class="cpNote" style="margin:6px 0">' + _secEsc(_secDate(d)) +
+    '，餐饮、食品制造、零售、物流、房地产、科技、金融七个行业各四家同业公司摆在台面上：' +
+    '指数看行业景不景气，同业榜看谁家市值大、营收涨得快、利润率厚。' +
+    '市值是市场给一家公司标的价，不是公司账上的钱，指数涨跌不会让任何一家公司账上多一分现金。' +
+    (cityBase.known
+      ? '餐饮景气的底子对照广州一城约 ' + cityBase.cateringYi.toLocaleString('zh-CN') + ' 亿元的餐饮盘子。'
+      : '城市餐饮盘子的数眼下暂缺，餐饮景气先按往年情形估。') + '</div>' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap">' + blocks + '</div>' +
+    '<div style="font-size:12.5px;font-weight:800;margin-top:8px">同业榜 · 市值靠前的公司</div>' +
+    sectorPeerTableHTML(d) +
+    '</div>';
+}
+/* ================= 上市公司行情终端（sandbox/kline-terminal-ui.js，v3.27 C组） =================
+ * 按专业行情终端的样子重画上市公司屏：深色底、顶部指数条、左导航、
+ * 周期切换（分时/5日/日K/周K/月K）、MA5/10/20/60、红涨绿跌蜡烛、
+ * 成交量柱+量均线、右侧五档盘口、最新价与今开昨收最高最低量额换手市盈率、
+ * 底部市场概况/公司概况/资讯三栏。
+ * 数值全部读游戏真实行情账，不照抄任何参考图上的数字：
+ *   capListedStatus / capListedQuote / capListedBars / capListedDisclosures
+ *   （capital/listed.js）。指数条读 quote.indices（上证/深证/创业板/沪深300，
+ *   来自现有标的池真实行情；游戏里没有单独的餐饮板块指数，不编一个）。
+ * 周K/月K 由真实日行情逐根聚合；分时/5日读现有分时点（终点合收盘、
+ * 量能合计合日成交量）。五档盘口没有真实挂单账，按最新价与今日成交量
+ * 推算并在界面上明说。缺数一律写「暂缺」，不填假数。
+ * 未上市只显示筹备状态，不画假 K 线、不假装有行情。
+ * 只读不写：不落存档、不动任何账。界面文案只写游戏世界里的事。
+ * 集成组接线：上市公司页签选中时调 capRenderKlineTerminal(body) 即可
+ * 整屏替换现有 K 线区（body 为页签内容区）；周期切换与悬停读数本文件自理。
+ * 就绪旗：函数声明会提升、var 初始化不会——守卫只认 KLINE_TERMINAL_READY。
+ */
+var KLINE_TERMINAL_READY = false;
+
+/* 周期（界面状态，不落存档） */
+var _kltPeriod = 'day';
+var KLINE_PERIODS = [
+  ['fenshi', '分时'], ['5day', '5日'], ['day', '日K'], ['week', '周K'], ['month', '月K']
+];
+var _KLT_RED = '#f0433a', _KLT_GREEN = '#2ebd85', _KLT_MUT = '#8fa3bf',
+  _KLT_INK = '#e8eef7', _KLT_GRID = 'rgba(143,163,191,.14)',
+  _KLT_MA_COLORS = { 5: '#e8eef7', 10: '#f5c542', 20: '#e05fd0', 60: '#2ebd85' };
+
+/* ================= 小工具 ================= */
+function _kltNum(v) {
+  if (v == null || v === '') return null; /* 缺数是暂缺，不能读成 0 */
+  var n = +v; return isFinite(n) ? n : null;
+}
+function _kltEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _kltPriceC(c) { var n = _kltNum(c); return n == null ? '暂缺' : (n / 100).toFixed(2); }
+function _kltSignedPriceC(c) {
+  var n = _kltNum(c); if (n == null) return '暂缺';
+  return (n >= 0 ? '+' : '−') + (Math.abs(n) / 100).toFixed(2);
+}
+function _kltPct(v, signed) {
+  var n = _kltNum(v); if (n == null) return '暂缺';
+  return (signed && n > 0 ? '+' : (n < 0 ? '−' : '')) + Math.abs(n).toFixed(2) + '%';
+}
+function _kltRatio(v) { var n = _kltNum(v); return n == null ? '暂缺' : n.toFixed(2); }
+function _kltChgColor(v) {
+  var n = _kltNum(v);
+  return n == null || n === 0 ? _KLT_MUT : (n > 0 ? _KLT_RED : _KLT_GREEN);
+}
+function _kltMoneyC(c) { /* 分 → 亿/万 */
+  var n = _kltNum(c); if (n == null) return '暂缺';
+  var y = n / 100, a = Math.abs(y);
+  if (a >= 100000000) return (y < 0 ? '−' : '') + (a / 100000000).toFixed(2) + '亿';
+  if (a >= 10000) return (y < 0 ? '−' : '') + (a / 10000).toFixed(2) + '万';
+  return y.toFixed(2);
+}
+function _kltShares(v) {
+  var n = _kltNum(v); if (n == null) return '暂缺';
+  var a = Math.abs(n);
+  if (a >= 100000000) return (n / 100000000).toFixed(2) + '亿股';
+  if (a >= 10000) return (n / 10000).toFixed(2) + '万股';
+  return Math.round(n).toLocaleString('zh-CN') + '股';
+}
+function _kltVol(v) { /* 股 → 手（一手 100 股） */
+  var n = _kltNum(v); if (n == null) return '暂缺';
+  var hands = n / 100;
+  return hands >= 10000 ? (hands / 10000).toFixed(2) + '万手'
+    : Math.round(hands).toLocaleString('zh-CN') + '手';
+}
+/* 游戏日 → 日期：第 1 天 = 2026-05-04（store.js 唯一锚点）；
+   有 capDate 时优先用它，保证与全游戏同一口径。 */
+function _kltDateOf(day) {
+  var d = _kltNum(day); if (d == null) return null;
+  if (typeof capDate === 'function') { try { return capDate(d); } catch (e) {} }
+  return new Date(2026, 4, 4 + (Math.floor(d) - 1));
+}
+function _kltDateLabel(day) {
+  var dt = _kltDateOf(day); if (!dt) return '暂缺';
+  var m = dt.getMonth() + 1, dd = dt.getDate();
+  return dt.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd;
+}
+
+/* ================= 纯函数：均线 / 聚合 / 盘口 ================= */
+/* 移动平均：与输入等长，不足周期为 null（不拿半截平均冒充） */
+function klineMA(values, period) {
+  var p = Math.max(1, Math.floor(_kltNum(period) || 5));
+  var out = [], sum = 0, vals = Array.isArray(values) ? values : [];
+  vals.forEach(function (v, i) {
+    var n = _kltNum(v) || 0;
+    sum += n; if (i >= p) sum -= (_kltNum(vals[i - p]) || 0);
+    out.push(i >= p - 1 ? Math.round(sum / p * 100) / 100 : null);
+  });
+  return out;
+}
+/* 日行情 → 周K/月K 真聚合：开取首根开、高低取极值、收取末根收、
+   量与成交额逐根相加。dateOf 可注入（测试用），缺省走游戏日历。 */
+function klineAggregateBars(dayBars, period, dateOf) {
+  var bars = (Array.isArray(dayBars) ? dayBars : []).filter(function (b) {
+    return b && _kltNum(b.d) != null && _kltNum(b.c) != null;
+  }).slice().sort(function (a, b) { return a.d - b.d; });
+  if (period !== 'week' && period !== 'month') return bars;
+  var toDate = typeof dateOf === 'function' ? dateOf : _kltDateOf;
+  var out = [], cur = null, curKey = null;
+  bars.forEach(function (b) {
+    var dt = toDate(b.d);
+    var key;
+    if (!dt) key = 'd' + b.d;
+    else if (period === 'month') key = dt.getFullYear() + '-' + dt.getMonth();
+    else { /* 周一为一周之首 */
+      var monday = new Date(dt.getFullYear(), dt.getMonth(),
+        dt.getDate() - ((dt.getDay() + 6) % 7));
+      key = monday.getFullYear() + '-' + monday.getMonth() + '-' + monday.getDate();
+    }
+    if (key !== curKey) {
+      cur = { d: b.d, firstDay: b.d, o: b.o, h: b.h, l: b.l, c: b.c,
+        v: b.v || 0, amtC: b.amtC || 0, prevCloseC: b.prevCloseC, days: 1 };
+      out.push(cur); curKey = key;
+    } else {
+      cur.d = b.d; cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l);
+      cur.c = b.c; cur.v += b.v || 0; cur.amtC += b.amtC || 0; cur.days += 1;
+    }
+  });
+  return out;
+}
+/* 五档盘口推算：游戏里没有真实挂单账。
+   价：买一贴最新价、卖一高一档（最小价位 0.01 元），逐档外扩，
+   不越涨跌停价；封板时被封一侧无挂单。
+   量：按今日成交量分摊，越靠中间档位量越大，同一天同一价结果不变；
+   停牌或今日无成交时不推算，明说暂缺。 */
+function klineOrderBook(q) {
+  q = q || {};
+  var priceC = _kltNum(q.priceC), volume = _kltNum(q.volume) || 0;
+  var empty = { asks: [], bids: [], note: '' };
+  if (priceC == null || priceC <= 0) { empty.note = '最新价暂缺，盘口暂缺'; return empty; }
+  if (q.halted) { empty.note = '停牌中，没有挂单'; return empty; }
+  if (volume <= 0) { empty.note = '今日还没有成交，盘口暂缺'; return empty; }
+  var tick = 1; /* 0.01 元 = 1 分 */
+  var limitUp = _kltNum(q.limitUpC), limitDown = _kltNum(q.limitDownC);
+  var seed = Math.abs(Math.floor((_kltNum(q.day) || 0) * 2654435761 + priceC * 97)) % 100000;
+  function lots(side, level) { /* 手 */
+    var h = Math.sin(seed + level * 131 + (side === 'ask' ? 17 : 41)) * 10000;
+    var frac = 0.5 + (h - Math.floor(h)); /* 0.5–1.5 确定性起伏 */
+    var share = [0.012, 0.010, 0.008, 0.0065, 0.005][level] * frac;
+    return Math.max(1, Math.round(volume * share / 100));
+  }
+  var asks = [], bids = [], i, px;
+  for (i = 0; i < 5; i++) {
+    px = priceC + tick * (i + 1);
+    if (limitUp != null && px > limitUp) break;
+    asks.push({ level: i + 1, priceC: px, lots: lots('ask', i) });
+  }
+  for (i = 0; i < 5; i++) {
+    px = priceC - tick * i;
+    if (limitDown != null && px < limitDown) break;
+    if (px <= 0) break;
+    bids.push({ level: i + 1, priceC: px, lots: lots('bid', i) });
+  }
+  var note = '挂单按最新价与今日成交量推算';
+  if (!asks.length && limitUp != null && priceC >= limitUp) note = '涨停封板，卖盘没有挂单；买盘按今日成交量推算';
+  if (!bids.length && limitDown != null && priceC <= limitDown) note = '跌停封板，买盘没有挂单；卖盘按今日成交量推算';
+  return { asks: asks, bids: bids, note: note };
+}
+
+/* ================= 读真账，组装一屏 ================= */
+function _kltCall(fn, arg) {
+  if (typeof fn !== 'function') return null;
+  try { return arg === undefined ? fn() : fn(arg); } catch (e) { return null; }
+}
+/* input 可注入（测试/集成组预读）：{status, quote, dayBars, fenshi, fiveDay,
+   disclosures, period}；不给则现读 capListed* 真账。 */
+function klineTerminalModel(input) {
+  input = input || {};
+  var period = input.period || _kltPeriod || 'day';
+  if (!KLINE_PERIODS.some(function (p) { return p[0] === period; })) period = 'day';
+  var status = input.status !== undefined ? input.status
+    : _kltCall(typeof capListedStatus === 'function' ? capListedStatus : null);
+  if (!status || !status.listed) {
+    return { listed: false, period: period,
+      stage: (status && status.stage) || '',
+      gaps: (status && Array.isArray(status.gaps)) ? status.gaps : [],
+      note: (status && status.note) || '上市筹备还没走完，公司股份眼下不在市场上交易。' };
+  }
+  var quote = input.quote !== undefined ? input.quote
+    : _kltCall(typeof capListedQuote === 'function' ? capListedQuote : null);
+  var dayBars = input.dayBars !== undefined ? input.dayBars
+    : _kltCall(typeof capListedBars === 'function' ? capListedBars : null, 'day');
+  dayBars = Array.isArray(dayBars) ? dayBars : [];
+  var disclosures = input.disclosures !== undefined ? input.disclosures
+    : _kltCall(typeof capListedDisclosures === 'function' ? capListedDisclosures : null, 8);
+  disclosures = Array.isArray(disclosures) ? disclosures : [];
+
+  var series = [], seriesKind = 'candle', seriesNote = '';
+  if (period === 'fenshi' || period === '5day') {
+    seriesKind = 'line';
+    var pts = period === 'fenshi'
+      ? (input.fenshi !== undefined ? input.fenshi
+        : _kltCall(typeof capListedBars === 'function' ? capListedBars : null, 'fenshi'))
+      : (input.fiveDay !== undefined ? input.fiveDay
+        : _kltCall(typeof capListedBars === 'function' ? capListedBars : null, '5day'));
+    series = Array.isArray(pts) ? pts : [];
+    if (!series.length) seriesNote = '分时行情暂缺，切换到日K看走势。';
+  } else if (period === 'week' || period === 'month') {
+    series = klineAggregateBars(dayBars, period, input.dateOf);
+    if (!series.length) seriesNote = '日行情暂缺，周K与月K也画不出来。';
+  } else {
+    series = dayBars.slice();
+    if (!series.length) seriesNote = '日行情暂缺。';
+  }
+  var closes = seriesKind === 'candle'
+    ? series.map(function (b) { return b.c; }) : [];
+  var vols = series.map(function (b) { return b.v || 0; });
+  var indices = quote && Array.isArray(quote.indices) ? quote.indices : [];
+  /* 近 20 个交易日涨跌天数（市场概况栏，读真实日行情） */
+  var recent = dayBars.slice(-20), upDays = 0, downDays = 0, flatDays = 0;
+  recent.forEach(function (b) {
+    var base = _kltNum(b.prevCloseC) != null ? b.prevCloseC : b.o;
+    if (b.c > base) upDays++; else if (b.c < base) downDays++; else flatDays++;
+  });
+  return {
+    listed: true, period: period, status: status, quote: quote || null,
+    dayBars: dayBars, series: series, seriesKind: seriesKind, seriesNote: seriesNote,
+    ma: { 5: klineMA(closes, 5), 10: klineMA(closes, 10),
+      20: klineMA(closes, 20), 60: klineMA(closes, 60) },
+    volMa: { 5: klineMA(vols, 5), 10: klineMA(vols, 10) },
+    indices: indices,
+    indicesNote: indices.length ? '' : '指数行情暂缺',
+    book: quote ? klineOrderBook({
+      priceC: quote.priceC, volume: quote.volume != null ? quote.volume : quote.volShares,
+      day: quote.day, halted: quote.halted,
+      limitUpC: quote.limitUpC, limitDownC: quote.limitDownC }) : { asks: [], bids: [], note: '行情暂缺，盘口暂缺' },
+    disclosures: disclosures,
+    breadth: { days: recent.length, up: upDays, down: downDays, flat: flatDays },
+    missing: quote && Array.isArray(quote.missing) ? quote.missing : []
+  };
+}
+
+/* ================= 界面拼装（深色终端） ================= */
+var _KLT_PANEL = 'background:#0b1626;border:1px solid rgba(143,163,191,.16);border-radius:10px';
+function _kltIndexStripHtml(m) {
+  var q = m.quote;
+  var cells = m.indices.slice(0, 4).map(function (x) {
+    var c = _kltChgColor(x && x.chgPct);
+    var val = _kltNum(x && x.val);
+    return '<div style="min-width:150px;flex:1"><div style="font-size:12px;color:' + _KLT_MUT + '">' +
+      _kltEsc((x && x.name) || '指数') + '</div>' +
+      '<div style="font-size:20px;font-weight:900;color:' + c +
+      ';font-variant-numeric:tabular-nums">' +
+      (val == null ? '暂缺' : val.toLocaleString('zh-CN',
+        { minimumFractionDigits: 2, maximumFractionDigits: 2 })) +
+      ' <span style="font-size:12.5px">' + _kltPct(x && x.chgPct, true) + '</span></div></div>';
+  }).join('');
+  if (!cells) cells = '<div style="font-size:12.5px;color:' + _KLT_MUT + '">指数行情暂缺</div>';
+  var right = q
+    ? '<div style="font-size:12px;color:' + _KLT_MUT + ';line-height:1.8;text-align:right">' +
+      '行无疆成交额 <b style="color:' + _KLT_INK + '">' + _kltMoneyC(q.amountC != null ? q.amountC : q.amtC) + '</b><br>' +
+      '换手率 <b style="color:' + _KLT_INK + '">' + _kltPct(q.turnoverPct) + '</b> · ' +
+      _kltEsc(q.tradingState || '') + '</div>'
+    : '';
+  return '<div style="' + _KLT_PANEL + ';display:flex;gap:18px;flex-wrap:wrap;align-items:center;padding:10px 14px">' +
+    cells + '<span style="flex:1"></span>' + right + '</div>';
+}
+function _kltNavHtml() {
+  var items = ['自选', '行情', '交易', '资金', '资讯', '研究', '设置'];
+  return '<div style="' + _KLT_PANEL + ';flex:0 0 64px;padding:8px 0;text-align:center">' +
+    items.map(function (t) {
+      var on = t === '行情';
+      return '<div style="padding:9px 0;font-size:12.5px;' +
+        (on ? 'color:#fff;background:linear-gradient(180deg,#1d4e89,#123a6b);font-weight:800'
+          : 'color:' + _KLT_MUT) + '">' + t + '</div>';
+    }).join('') + '</div>';
+}
+function _kltPeriodBarHtml(m) {
+  var q = m.quote, st = m.status || {};
+  var btns = KLINE_PERIODS.map(function (p) {
+    var on = p[0] === m.period;
+    return '<button type="button" data-kltperiod="' + p[0] + '" aria-pressed="' + on +
+      '" style="min-height:34px;padding:4px 14px;border-radius:6px;cursor:pointer;font-size:13px;' +
+      (on ? 'background:#1d4e89;color:#fff;border:1px solid #2f6db3;font-weight:800'
+        : 'background:transparent;color:' + _KLT_MUT + ';border:1px solid transparent') +
+      '">' + p[1] + '</button>';
+  }).join('');
+  var lastMa = function (p) {
+    var arr = m.ma[p], v = arr && arr.length ? arr[arr.length - 1] : null;
+    return '<span style="color:' + _KLT_MA_COLORS[p] + '">MA' + p + ': ' +
+      (v == null ? '暂缺' : (v / 100).toFixed(2)) + '</span>';
+  };
+  var head = q
+    ? '<div style="font-size:13px;margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;' +
+      'font-variant-numeric:tabular-nums"><b>' + _kltEsc(st.name || '行无疆') + ' ' +
+      _kltEsc(st.code || (q && q.code) || '') + '</b>' +
+      '<span>最新 <b style="color:' + _kltChgColor(q.changePct != null ? q.changePct : q.chgPct) + '">' +
+      _kltPriceC(q.priceC) + '</b></span>' +
+      '<span style="color:' + _kltChgColor(q.changePct != null ? q.changePct : q.chgPct) + '">' +
+      _kltSignedPriceC(q.changeC != null ? q.changeC : q.chgC) + ' ' +
+      _kltPct(q.changePct != null ? q.changePct : q.chgPct, true) + '</span>' +
+      '<span style="color:' + _KLT_MUT + '">均价 ' + _kltPriceC(q.avgC) + '</span>' +
+      '<span style="color:' + _KLT_MUT + '">成交量 ' +
+      _kltVol(q.volume != null ? q.volume : q.volShares) + '</span></div>' +
+      (m.seriesKind === 'candle'
+        ? '<div style="font-size:12px;margin-top:4px;display:flex;gap:14px;flex-wrap:wrap;' +
+          'font-variant-numeric:tabular-nums">' + [5, 10, 20, 60].map(lastMa).join('') + '</div>'
+        : '<div style="font-size:12px;margin-top:4px;color:' + _KLT_MUT +
+          '">白线为最新价，黄线为当日均价</div>')
+    : '<div style="font-size:13px;margin-top:8px;color:' + _KLT_MUT + '">今天的行情还没送到，稍后再打开这一页看看。</div>';
+  return '<div style="display:flex;gap:2px;flex-wrap:wrap;align-items:center">' + btns +
+    '<span style="flex:1"></span><span style="font-size:12px;color:' + _KLT_MUT + '">前复权</span></div>' + head;
+}
+function _kltQuoteBookHtml(m) {
+  var q = m.quote, st = m.status || {};
+  var h = '<div style="' + _KLT_PANEL + ';flex:0 0 252px;min-width:232px;padding:12px 14px">';
+  h += '<div style="font-size:15px;font-weight:800">' + _kltEsc(st.name || '行无疆') +
+    ' <span style="color:' + _KLT_MUT + ';font-size:12.5px">' +
+    _kltEsc(st.code || (q && q.code) || '') + '</span></div>';
+  if (!q) return h + '<div style="font-size:12.5px;color:' + _KLT_MUT +
+    ';margin-top:8px;line-height:1.8">行情暂缺，最新价与盘口都还没有。</div></div>';
+  var chgPct = q.changePct != null ? q.changePct : q.chgPct;
+  var col = _kltChgColor(chgPct);
+  h += '<div style="font-size:34px;font-weight:900;line-height:1.15;color:' + col +
+    ';font-variant-numeric:tabular-nums">' + _kltPriceC(q.priceC) +
+    ' <span style="font-size:14px">' + (chgPct > 0 ? '▲' : chgPct < 0 ? '▼' : '') + ' ' +
+    _kltSignedPriceC(q.changeC != null ? q.changeC : q.chgC) + ' ' + _kltPct(chgPct, true) +
+    '</span></div>';
+  if (q.halted) h += '<div style="font-size:12.5px;color:' + _KLT_RED + ';font-weight:800">停牌中' +
+    (q.haltReason ? '：' + _kltEsc(q.haltReason) : '') + '</div>';
+  var kv = function (a, va, b, vb) {
+    return '<div style="display:flex;gap:8px;font-size:12.5px;line-height:2;' +
+      'font-variant-numeric:tabular-nums"><span style="color:' + _KLT_MUT + ';flex:0 0 44px">' + a +
+      '</span><b style="flex:1;text-align:right">' + va + '</b>' +
+      '<span style="color:' + _KLT_MUT + ';flex:0 0 44px">' + b +
+      '</span><b style="flex:1;text-align:right">' + vb + '</b></div>';
+  };
+  h += kv('今开', _kltPriceC(q.openC), '最高', _kltPriceC(q.highC)) +
+    kv('昨收', _kltPriceC(q.prevCloseC), '最低', _kltPriceC(q.lowC)) +
+    kv('成交量', _kltVol(q.volume != null ? q.volume : q.volShares),
+      '成交额', _kltMoneyC(q.amountC != null ? q.amountC : q.amtC)) +
+    kv('换手率', _kltPct(q.turnoverPct), '市盈率',
+      _kltNum(q.peTTM != null ? q.peTTM : q.pe) == null ? '暂缺' : _kltRatio(q.peTTM != null ? q.peTTM : q.pe));
+  /* 五档盘口：卖五→卖一、买一→买五 */
+  var book = m.book || { asks: [], bids: [], note: '' };
+  var cn = ['一', '二', '三', '四', '五'];
+  var row = function (label, r, color) {
+    return '<div style="display:flex;font-size:12.5px;line-height:1.9;' +
+      'font-variant-numeric:tabular-nums"><span style="color:' + _KLT_MUT + ';flex:0 0 44px">' +
+      label + '</span><b style="flex:1;text-align:right;color:' + color + '">' +
+      _kltPriceC(r.priceC) + '</b><span style="flex:0 0 64px;text-align:right">' +
+      r.lots.toLocaleString('zh-CN') + '</span></div>';
+  };
+  h += '<div style="border-top:1px solid rgba(143,163,191,.18);margin-top:8px;padding-top:6px">';
+  book.asks.slice().reverse().forEach(function (r) {
+    h += row('卖' + cn[r.level - 1], r, _KLT_RED);
+  });
+  h += '<div style="border-top:1px solid rgba(143,163,191,.35);margin:3px 0"></div>';
+  book.bids.forEach(function (r) { h += row('买' + cn[r.level - 1], r, _KLT_GREEN); });
+  if (!book.asks.length && !book.bids.length)
+    h += '<div style="font-size:12.5px;color:' + _KLT_MUT + ';line-height:1.8">盘口暂缺</div>';
+  h += '<div style="font-size:11px;color:' + _KLT_MUT + ';margin-top:6px;line-height:1.7">' +
+    _kltEsc(book.note || '') + '（量为手）</div></div></div>';
+  return h;
+}
+function _kltBottomHtml(m) {
+  var q = m.quote || {}, b = m.breadth || { days: 0, up: 0, down: 0, flat: 0 };
+  var card = function (title, inner) {
+    return '<div style="' + _KLT_PANEL + ';flex:1 1 300px;min-width:280px;padding:12px 14px">' +
+      '<div style="font-size:14px;font-weight:800;margin-bottom:8px">' + title + '</div>' + inner + '</div>';
+  };
+  var kv = function (label, val) {
+    return '<div style="display:flex;font-size:12.5px;line-height:2;' +
+      'font-variant-numeric:tabular-nums"><span style="color:' + _KLT_MUT + ';flex:1">' + label +
+      '</span><b>' + val + '</b></div>';
+  };
+  /* 市场概况：指数涨跌 + 行无疆近 20 个交易日涨跌天数；全市场涨跌家数无账，明说暂缺 */
+  var idxRows = m.indices.map(function (x) {
+    return kv(_kltEsc((x && x.name) || '指数'),
+      '<span style="color:' + _kltChgColor(x && x.chgPct) + '">' +
+      (_kltNum(x && x.val) == null ? '暂缺' : _kltNum(x.val).toLocaleString('zh-CN',
+        { minimumFractionDigits: 2, maximumFractionDigits: 2 })) + ' ' +
+      _kltPct(x && x.chgPct, true) + '</span>');
+  }).join('') || '<div style="font-size:12.5px;color:' + _KLT_MUT + '">指数行情暂缺</div>';
+  var market = card('市场概况', idxRows +
+    kv('行无疆近' + b.days + '个交易日',
+      '<span style="color:' + _KLT_RED + '">涨 ' + b.up + ' 天</span> · ' +
+      '<span style="color:' + _KLT_GREEN + '">跌 ' + b.down + ' 天</span>' +
+      (b.flat ? ' · 平 ' + b.flat + ' 天' : '')) +
+    '<div style="font-size:11px;color:' + _KLT_MUT + ';line-height:1.7;margin-top:4px">' +
+    '全市场涨跌家数暂缺，这里只列指数与行无疆自己的涨跌天数。</div>');
+  var company = card('公司概况',
+    kv('总市值', _kltMoneyC(q.marketCapC != null ? q.marketCapC : q.mktCapC)) +
+    kv('流通市值', _kltMoneyC(q.floatMarketCapC != null ? q.floatMarketCapC : q.floatCapC)) +
+    kv('总股本', _kltShares(q.sharesTotal)) +
+    kv('流通股', _kltShares(q.sharesFloat)) +
+    kv('市盈率（TTM）', _kltNum(q.peTTM != null ? q.peTTM : q.pe) == null
+      ? '暂缺' : _kltRatio(q.peTTM != null ? q.peTTM : q.pe)) +
+    kv('市净率', _kltNum(q.pb) == null ? '暂缺' : _kltRatio(q.pb)) +
+    kv('每股收益', _kltNum(q.epsC) == null ? '暂缺' : _kltPriceC(q.epsC) + ' 元') +
+    kv('净资产收益率', _kltPct(q.roePct)) +
+    (m.missing.length
+      ? '<div style="font-size:11px;color:' + _KLT_MUT + ';line-height:1.7;margin-top:4px">暂缺：' +
+        _kltEsc(m.missing.join('；')) + '</div>' : ''));
+  var news = m.disclosures.length
+    ? m.disclosures.slice(0, 6).map(function (r) {
+        return '<div style="font-size:12.5px;line-height:1.75;padding:4px 0;' +
+          'border-bottom:1px solid rgba(143,163,191,.1)">' +
+          '<span style="color:' + _KLT_MUT + '">' + _kltDateLabel(r && r.day) + '</span> ' +
+          ((r && r.kind) ? '<span style="color:#f5c542">[' + _kltEsc(r.kind) + ']</span> ' : '') +
+          _kltEsc((r && r.title) || '暂缺') + '</div>';
+      }).join('')
+    : '<div style="font-size:12.5px;color:' + _KLT_MUT + ';line-height:1.8">' +
+      '上市以来还没有发过公告，有了会在这里列出来。</div>';
+  return '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:stretch">' +
+    market + company + card('最新资讯', news) + '</div>';
+}
+function klineTerminalHtml(m) {
+  m = m || klineTerminalModel();
+  if (!m.listed) {
+    return '<div style="background:#07111f;color:' + _KLT_INK +
+      ';border-radius:12px;padding:16px;font-family:inherit">' +
+      '<div style="' + _KLT_PANEL + ';padding:18px">' +
+      '<div style="font-size:17px;font-weight:900">行无疆还没有上市</div>' +
+      '<div style="font-size:13px;color:' + _KLT_MUT + ';line-height:1.9;margin-top:8px">' +
+      '公司股份眼下不在市场上交易，也没有行情可看。' +
+      (m.stage ? '筹备走到「' + _kltEsc(m.stage) + '」这一步。' : '') + '</div>' +
+      (m.gaps.length
+        ? '<div style="font-size:13px;font-weight:800;margin-top:12px">离上市还差这些</div>' +
+          m.gaps.map(function (g) {
+            return '<div style="font-size:12.5px;line-height:1.9">' +
+              '<span style="color:#f5c542;font-weight:800">·</span> ' + _kltEsc(g) + '</div>';
+          }).join('')
+        : '') +
+      '<div style="font-size:12px;color:' + _KLT_MUT + ';line-height:1.8;margin-top:10px">' +
+      '挂牌上市之后，这里会打开行情：股价走势、五档盘口、公司概况与公告都在这一屏。</div>' +
+      '</div></div>';
+  }
+  return '<div style="background:#07111f;color:' + _KLT_INK +
+    ';border-radius:12px;padding:12px;font-family:inherit">' +
+    _kltIndexStripHtml(m) +
+    '<div style="display:flex;gap:10px;margin-top:10px;align-items:stretch;flex-wrap:wrap">' +
+    _kltNavHtml() +
+    '<div style="' + _KLT_PANEL + ';flex:1 1 560px;min-width:320px;padding:10px 14px">' +
+    _kltPeriodBarHtml(m) +
+    '<div id="kltReadout" style="font-size:12px;color:' + _KLT_MUT +
+    ';min-height:18px;margin-top:6px;font-variant-numeric:tabular-nums">' +
+    (m.seriesNote ? _kltEsc(m.seriesNote) : '把鼠标移到图上，看每一根的开高低收与成交量。') + '</div>' +
+    '<canvas id="kltCanvas" style="display:block;width:100%;height:460px;touch-action:pan-y;cursor:crosshair"></canvas>' +
+    '<div style="font-size:11.5px;color:' + _KLT_MUT + ';margin-top:4px">' +
+    '红涨绿跌；下方为成交量（手），白线与黄线为 5 日、10 日量均线。</div>' +
+    '</div>' + _kltQuoteBookHtml(m) + '</div>' +
+    _kltBottomHtml(m) + '</div>';
+}
+
+/* ================= Canvas 画图 ================= */
+function klineDrawTerminal(canvas, m, hoverIdx) {
+  if (!canvas || !m || !m.listed) return false;
+  var series = m.series || [];
+  var cssW = canvas.clientWidth || (canvas.parentNode && canvas.parentNode.clientWidth) || 760;
+  var cssH = canvas.clientHeight || 460;
+  var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+  canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr);
+  var ctx = canvas.getContext ? canvas.getContext('2d') : null;
+  if (!ctx) return false;
+  if (ctx.setTransform) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0a1524'; ctx.fillRect(0, 0, cssW, cssH);
+  ctx.font = '11px sans-serif';
+  if (!series.length) {
+    ctx.fillStyle = _KLT_MUT; ctx.textAlign = 'center';
+    ctx.fillText(m.seriesNote || '行情暂缺', cssW / 2, cssH / 2);
+    return true;
+  }
+  var padL = 8, padR = 56, padT = 14, axisH = 20;
+  var plotW = cssW - padL - padR;
+  var volH = Math.round((cssH - padT - axisH) * 0.2);
+  var priceH = cssH - padT - axisH - volH - 14;
+  var volTop = padT + priceH + 14;
+  var n = series.length;
+  var step = plotW / Math.max(1, n);
+  var xAt = function (i) { return padL + step * (i + 0.5); };
+
+  var lo = Infinity, hi = -Infinity, vMax = 0;
+  series.forEach(function (b) {
+    if (m.seriesKind === 'candle') { lo = Math.min(lo, b.l); hi = Math.max(hi, b.h); }
+    else { lo = Math.min(lo, b.priceC); hi = Math.max(hi, b.priceC); }
+    vMax = Math.max(vMax, b.v || 0);
+  });
+  [5, 10, 20, 60].forEach(function (p) {
+    (m.ma[p] || []).forEach(function (v) {
+      if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    });
+  });
+  if (!(hi > lo)) { hi = lo + 100; }
+  var pad = (hi - lo) * 0.06; hi += pad; lo -= pad;
+  var yAt = function (c) { return padT + (hi - c) / (hi - lo) * priceH; };
+
+  /* 网格 + 右侧价标 */
+  ctx.strokeStyle = _KLT_GRID; ctx.fillStyle = _KLT_MUT; ctx.textAlign = 'left';
+  for (var g = 0; g <= 4; g++) {
+    var val = lo + (hi - lo) * g / 4, y = yAt(val);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+    ctx.fillText((val / 100).toFixed(2), padL + plotW + 6, y + 4);
+  }
+  /* 成交量柱（红涨绿跌）+ 量均线 */
+  var upAt = function (i) {
+    var b = series[i];
+    if (m.seriesKind === 'candle') return b.c >= b.o;
+    var prev = i > 0 ? series[i - 1].priceC
+      : (m.quote ? m.quote.prevCloseC : b.priceC);
+    return b.priceC >= prev;
+  };
+  series.forEach(function (b, i) {
+    if (!vMax) return;
+    var h = (b.v || 0) / vMax * volH;
+    ctx.fillStyle = upAt(i) ? _KLT_RED : _KLT_GREEN;
+    var bw = Math.max(1, Math.min(10, step * 0.62));
+    ctx.fillRect(xAt(i) - bw / 2, volTop + volH - h, bw, Math.max(1, h));
+  });
+  [[5, '#e8eef7'], [10, '#f5c542']].forEach(function (pair) {
+    var arr = m.volMa[pair[0]] || [];
+    ctx.strokeStyle = pair[1]; ctx.lineWidth = 1; ctx.beginPath();
+    var started = false;
+    arr.forEach(function (v, i) {
+      if (v == null || !vMax) return;
+      var x = xAt(i), y = volTop + volH - v / vMax * volH;
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+  ctx.fillStyle = _KLT_MUT; ctx.textAlign = 'left';
+  ctx.fillText('VOL ' + _kltVol(series[n - 1].v), padL + 2, volTop - 3);
+  if (vMax) ctx.fillText(_kltVol(vMax), padL + plotW + 6, volTop + 10);
+
+  if (m.seriesKind === 'candle') {
+    var bodyW = Math.max(1, Math.min(11, step * 0.62));
+    var hiIdx = 0, loIdx = 0;
+    series.forEach(function (b, i) {
+      var up = b.c >= b.o, color = up ? _KLT_RED : _KLT_GREEN, x = xAt(i);
+      ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, yAt(b.h)); ctx.lineTo(x, yAt(b.l)); ctx.stroke();
+      var yO = yAt(b.o), yC = yAt(b.c);
+      ctx.fillRect(x - bodyW / 2, Math.min(yO, yC), bodyW, Math.max(1, Math.abs(yC - yO)));
+      if (b.h >= series[hiIdx].h) hiIdx = i;
+      if (b.l <= series[loIdx].l) loIdx = i;
+    });
+    /* MA5/10/20/60 */
+    [5, 10, 20, 60].forEach(function (p) {
+      ctx.strokeStyle = _KLT_MA_COLORS[p]; ctx.lineWidth = 1.2; ctx.beginPath();
+      var started = false;
+      (m.ma[p] || []).forEach(function (v, i) {
+        if (v == null) return;
+        if (!started) { ctx.moveTo(xAt(i), yAt(v)); started = true; }
+        else ctx.lineTo(xAt(i), yAt(v));
+      });
+      ctx.stroke();
+    });
+    /* 区间最高/最低标注 */
+    ctx.fillStyle = _KLT_INK;
+    ctx.textAlign = hiIdx > n * 0.7 ? 'right' : 'left';
+    ctx.fillText((series[hiIdx].h / 100).toFixed(2),
+      xAt(hiIdx) + (hiIdx > n * 0.7 ? -6 : 6), yAt(series[hiIdx].h) - 5);
+    ctx.textAlign = loIdx > n * 0.7 ? 'right' : 'left';
+    ctx.fillText((series[loIdx].l / 100).toFixed(2),
+      xAt(loIdx) + (loIdx > n * 0.7 ? -6 : 6), yAt(series[loIdx].l) + 14);
+  } else {
+    /* 分时/5日：最新价白线 + 均价黄线，昨收虚线 */
+    var prevClose = m.quote ? _kltNum(m.quote.prevCloseC) : null;
+    if (prevClose != null && prevClose >= lo && prevClose <= hi) {
+      ctx.strokeStyle = 'rgba(143,163,191,.55)'; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(padL, yAt(prevClose));
+      ctx.lineTo(padL + plotW, yAt(prevClose)); ctx.stroke(); ctx.setLineDash([]);
+    }
+    [['priceC', '#e8eef7', 1.4], ['avgC', '#f5c542', 1]].forEach(function (pair) {
+      ctx.strokeStyle = pair[1]; ctx.lineWidth = pair[2]; ctx.beginPath();
+      var started = false;
+      series.forEach(function (b, i) {
+        var v = _kltNum(b[pair[0]]); if (v == null) return;
+        if (!started) { ctx.moveTo(xAt(i), yAt(v)); started = true; }
+        else ctx.lineTo(xAt(i), yAt(v));
+      });
+      ctx.stroke();
+    });
+  }
+  /* 日期轴：首/中/尾 */
+  ctx.fillStyle = _KLT_MUT;
+  [0, Math.floor((n - 1) / 2), n - 1].forEach(function (i, k) {
+    var b = series[i];
+    ctx.textAlign = k === 0 ? 'left' : k === 2 ? 'right' : 'center';
+    ctx.fillText(_kltDateLabel(b.d), xAt(i), cssH - 6);
+  });
+  /* 悬停十字线 */
+  if (hoverIdx != null && hoverIdx >= 0 && hoverIdx < n) {
+    var hx = xAt(hoverIdx);
+    ctx.strokeStyle = 'rgba(232,238,247,.45)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, volTop + volH); ctx.stroke();
+  }
+  canvas._kltGeom = { padL: padL, step: step, n: n };
+  return true;
+}
+function _kltReadoutText(m, i) {
+  var b = (m.series || [])[i]; if (!b) return '';
+  if (m.seriesKind === 'candle') {
+    var chg = b.prevCloseC ? (b.c / b.prevCloseC - 1) * 100 : null;
+    var maTxt = [5, 10, 20, 60].map(function (p) {
+      var v = m.ma[p] && m.ma[p][i];
+      return 'MA' + p + ' ' + (v == null ? '暂缺' : (v / 100).toFixed(2));
+    }).join(' · ');
+    return _kltDateLabel(b.d) + ' 开 ' + _kltPriceC(b.o) + ' 高 ' + _kltPriceC(b.h) +
+      ' 低 ' + _kltPriceC(b.l) + ' 收 ' + _kltPriceC(b.c) +
+      (chg == null ? '' : ' ' + _kltPct(chg, true)) +
+      ' · 量 ' + _kltVol(b.v) + ' · ' + maTxt;
+  }
+  var hh = Math.floor((b.min || 0) / 60), mm = (b.min || 0) % 60;
+  return _kltDateLabel(b.d) + ' ' + (hh < 10 ? '0' : '') + hh + ':' +
+    (mm < 10 ? '0' : '') + mm + ' 最新 ' + _kltPriceC(b.priceC) +
+    ' · 均价 ' + _kltPriceC(b.avgC) + ' · 量 ' + _kltVol(b.v);
+}
+
+/* ================= 集成入口 ================= */
+/* capRenderKlineTerminal(body, opts)：整屏替换上市公司 K 线区。
+   opts 可带注入数据（同 klineTerminalModel 的 input）与 period；
+   不带则现读真账。周期按钮与悬停读数在此绑定，只改画面不落账。 */
+function capRenderKlineTerminal(body, opts) {
+  if (!body) return false;
+  opts = opts || {};
+  if (opts.period) _kltPeriod = opts.period;
+  var input = {};
+  ['status', 'quote', 'dayBars', 'fenshi', 'fiveDay', 'disclosures', 'dateOf']
+    .forEach(function (k) { if (opts[k] !== undefined) input[k] = opts[k]; });
+  input.period = _kltPeriod;
+  var m = klineTerminalModel(input);
+  body.innerHTML = klineTerminalHtml(m);
+  if (!m.listed) return true;
+  var q = function (sel) {
+    return body.querySelector ? body.querySelector(sel) : null;
+  };
+  var qa = function (sel) {
+    return body.querySelectorAll ? Array.prototype.slice.call(body.querySelectorAll(sel)) : [];
+  };
+  qa('[data-kltperiod]').forEach(function (btn) {
+    if (!btn.addEventListener) return;
+    btn.addEventListener('click', function () {
+      var p = btn.dataset && btn.dataset.kltperiod;
+      if (!p || p === _kltPeriod) return;
+      _kltPeriod = p;
+      var next = {};
+      Object.keys(opts).forEach(function (k) { next[k] = opts[k]; });
+      next.period = p; /* 别让首屏的 opts.period 把切换打回去 */
+      capRenderKlineTerminal(body, next);
+    });
+  });
+  var canvas = q('#kltCanvas'), readout = q('#kltReadout');
+  if (canvas) {
+    klineDrawTerminal(canvas, m);
+    if (canvas.addEventListener) {
+      var onMove = function (ev) {
+        var geom = canvas._kltGeom; if (!geom || !geom.n) return;
+        var rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { left: 0 };
+        var x = (ev.clientX != null ? ev.clientX : 0) - rect.left;
+        var idx = Math.floor((x - geom.padL) / geom.step);
+        idx = Math.max(0, Math.min(geom.n - 1, idx));
+        klineDrawTerminal(canvas, m, idx);
+        if (readout) readout.textContent = _kltReadoutText(m, idx);
+      };
+      canvas.addEventListener('pointermove', onMove);
+      canvas.addEventListener('pointerdown', onMove);
+      canvas.addEventListener('pointerleave', function () {
+        klineDrawTerminal(canvas, m);
+        if (readout) readout.textContent = m.seriesNote ||
+          '把鼠标移到图上，看每一根的开高低收与成交量。';
+      });
+    }
+  }
+  return true;
+}
+
+KLINE_TERMINAL_READY = true;
 /* ================= 创始人财富 · 逻辑层（sandbox/founder/founder.js 拼入，务必与源文件同步改） ================= */
 /* ================= 创始人财富与私人生活 · 上半场（sandbox/founder/founder.js，v2.36） =================
  * 个人财务 + 资产管理 + 消费商城。状态挂 GAME.state.founderLife，懒种子：
@@ -177466,12 +179462,23 @@ function storeOpsTrafficFactor(storeOrId, day) {
       if (typeof _qcF === 'number' && isFinite(_qcF) && _qcF > 0) f *= _qcF;
     }
   } catch (e) {}
-  /* v3.26 周边居民：按街坊口味调整过的店，来客随街坊需求走，
-   * 只乘这一次（封顶 0.94–1.06 已在居民模块内算好）；没调整恒 1。 */
+  /* v3.27 周边居民与街坊环境：按街坊口味调整过的店，来客随街坊
+   * 需求走，天气/拥堵/节假日对不同街坊的差别也算细一截。只经
+   * popEnvCombinedFactor 一处出口（已含 v3.26 那截、共用封顶
+   * 0.94–1.06，不再另乘 popTrafficFactor）；没调整恒 1。 */
   try {
-    if (typeof popTrafficFactor === 'function') {
-      var _popF = popTrafficFactor(store, d);
-      if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0) f *= _popF;
+    var _popF = null;
+    if (typeof popEnvCombinedFactor === 'function') _popF = popEnvCombinedFactor(store, d);
+    else if (typeof popTrafficFactor === 'function') _popF = popTrafficFactor(store, d);
+    if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0) f *= _popF;
+  } catch (e) {}
+  /* v3.27 宏观形势：消费信心与居民收入决定街坊下馆子的劲头，
+   * 只乘来客这一处（封顶 0.92–1.08 已在宏观模块内算好）；
+   * 开局形势平稳恒 1，旧档接上也从 1 起步。 */
+  try {
+    if (typeof macroDemandFactor === 'function') {
+      var _macD = macroDemandFactor();
+      if (typeof _macD === 'number' && isFinite(_macD) && _macD > 0) f *= _macD;
     }
   } catch (e) {}
   /* v3.26 创始人巡店：整改/表彰的好处与只看不办的拖延，只乘

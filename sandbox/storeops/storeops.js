@@ -1445,12 +1445,23 @@ function storeOpsTrafficFactor(storeOrId, day) {
       if (typeof _qcF === 'number' && isFinite(_qcF) && _qcF > 0) f *= _qcF;
     }
   } catch (e) {}
-  /* v3.26 周边居民：按街坊口味调整过的店，来客随街坊需求走，
-   * 只乘这一次（封顶 0.94–1.06 已在居民模块内算好）；没调整恒 1。 */
+  /* v3.27 周边居民与街坊环境：按街坊口味调整过的店，来客随街坊
+   * 需求走，天气/拥堵/节假日对不同街坊的差别也算细一截。只经
+   * popEnvCombinedFactor 一处出口（已含 v3.26 那截、共用封顶
+   * 0.94–1.06，不再另乘 popTrafficFactor）；没调整恒 1。 */
   try {
-    if (typeof popTrafficFactor === 'function') {
-      var _popF = popTrafficFactor(store, d);
-      if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0) f *= _popF;
+    var _popF = null;
+    if (typeof popEnvCombinedFactor === 'function') _popF = popEnvCombinedFactor(store, d);
+    else if (typeof popTrafficFactor === 'function') _popF = popTrafficFactor(store, d);
+    if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0) f *= _popF;
+  } catch (e) {}
+  /* v3.27 宏观形势：消费信心与居民收入决定街坊下馆子的劲头，
+   * 只乘来客这一处（封顶 0.92–1.08 已在宏观模块内算好）；
+   * 开局形势平稳恒 1，旧档接上也从 1 起步。 */
+  try {
+    if (typeof macroDemandFactor === 'function') {
+      var _macD = macroDemandFactor();
+      if (typeof _macD === 'number' && isFinite(_macD) && _macD > 0) f *= _macD;
     }
   } catch (e) {}
   /* v3.26 创始人巡店：整改/表彰的好处与只看不办的拖延，只乘

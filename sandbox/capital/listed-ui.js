@@ -34,6 +34,10 @@ var _lstPeriods = [
 ];
 /* 当前图的状态（悬停重绘用）：{canvas, readout, legend, bars, period, mas, macd, hover, geom} */
 var _lstChart = null;
+/* v3.27 行情终端在上方时，本屏只摆终端下方的旧区块（估值、股东、
+ * 送转、回购、定增、可转债、披露等），不再重复画旧股价图；
+ * 送转等按钮办完重绘本屏时仍守这个样子，终端不被冲掉。 */
+var _lstWithTerminal = false;
 
 var _LST_RED = '#e05252', _LST_GREEN = '#3fa66a', _LST_GOLD = '#e8c15a',
   _LST_MUT = '#8fa3bf', _LST_GRID = 'rgba(143,163,191,.16)';
@@ -1761,8 +1765,9 @@ function _lstBindCb(body, st, el, B, d) {
     });
   }
 }
-function capRenderListedMarket(body, st, el, B, d) {
+function capRenderListedMarket(body, st, el, B, d, opts) {
   if (!body) return false;
+  if (opts && typeof opts.withTerminal === 'boolean') _lstWithTerminal = opts.withTerminal;
   var status = _lstStatus();
   if (!status || !status.listed) {
     _lstChart = null;
@@ -1788,13 +1793,19 @@ function capRenderListedMarket(body, st, el, B, d) {
     return true;
   }
   var q = _lstQuote();
-  var h = _lstQuoteStripHtml(status, q);
-  h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
-    '<div class="miniCard glass" style="flex:2.2 1 560px;min-width:320px">' +
-    '<h4>' + _lstEsc(status.name || '行无疆餐饮') + '股价走势</h4>' +
-    _lstChartHtml() + '</div>' +
-    '<div style="flex:1 1 320px;min-width:290px">' +
-    _lstValuationHtml(q) + _lstHoldersHtml() + '</div></div>';
+  var h = _lstWithTerminal ? '' : _lstQuoteStripHtml(status, q);
+  if (_lstWithTerminal) {
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
+      '<div style="flex:1 1 320px;min-width:290px">' + _lstValuationHtml(q) + '</div>' +
+      '<div style="flex:1 1 420px;min-width:300px">' + _lstHoldersHtml() + '</div></div>';
+  } else {
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
+      '<div class="miniCard glass" style="flex:2.2 1 560px;min-width:320px">' +
+      '<h4>' + _lstEsc(status.name || '行无疆餐饮') + '股价走势</h4>' +
+      _lstChartHtml() + '</div>' +
+      '<div style="flex:1 1 320px;min-width:290px">' +
+      _lstValuationHtml(q) + _lstHoldersHtml() + '</div></div>';
+  }
   h += _lstBonusHtml(_lstBonusInfo());
   h += _lstBuybackHtml(_lstBuybackInfo());
   h += _lstPlacementHtml(_lstPlacementInfo());

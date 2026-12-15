@@ -1425,6 +1425,9 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof equipOpsTick === 'function') equipOpsTick(day); } catch (e) {}
   try { if (typeof banquetOpsTick === 'function') banquetOpsTick(day); } catch (e) {}
   try { if (typeof popOpsTick === 'function') popOpsTick(day); } catch (e) {}
+  /* v3.27 宏观形势：每月初公布新读数（补齐到期月份、重复调不
+   * 重复公布）；第一次到日界落锚，当月系数恒 1。 */
+  try { if (typeof macroOpsTick === 'function') macroOpsTick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案
@@ -1700,7 +1703,19 @@ SIM.settleDay = function (store, day) {
   try { if (typeof digitalStoreEffect === 'function') _dgLaborSave = Math.min(50, Math.max(0, digitalStoreEffect(store.id).laborSavePct || 0)); } catch (e) {}
   const laborC = Math.round(staff * SIM.LABOR_PER_DAY * 100 * (100 - _dgLaborSave) / 100); // 只累计进发薪单据，不进利润、不在结算扣现金
   SIM.payroll.storeAccruedC[store.id] = (SIM.payroll.storeAccruedC[store.id] || 0) + laborC;
-  const foodC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100) + ((typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishTakeFoodDeltaC === 'function') ? dishTakeFoodDeltaC(store.id) : 0); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；菜品配方差额与配送食材并列并账（契约逐字保留）
+  const _foodBaseC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100) + ((typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishTakeFoodDeltaC === 'function') ? dishTakeFoodDeltaC(store.id) : 0); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；菜品配方差额与配送食材并列并账（契约逐字保留）
+  /* v3.27 宏观形势：物价涨幅决定食材进价，只在门店日结算食材
+   * 这一处乘（堂食计提、配送食材、菜品配方差额合起来乘一次，
+   * 菜单成本率与配送实扣不再各乘一遍，防双计）；封顶
+   * 0.92–1.08 已在宏观模块内算好，开局形势平稳恒 1。 */
+  let _macFoodF = 1;
+  try {
+    if (typeof macroFoodCostFactor === 'function') {
+      const _mf = macroFoodCostFactor();
+      if (typeof _mf === 'number' && isFinite(_mf) && _mf > 0) _macFoodF = _mf;
+    }
+  } catch (e) {}
+  const foodC = _macFoodF === 1 ? _foodBaseC : Math.round(_foodBaseC * _macFoodF);
   const profitC = revC - rentC - foodC;
   const rev = revC / 100, rent = rentC / 100, labor = laborC / 100;
   const food = Math.round(foodC / 100);

@@ -334,11 +334,16 @@ function popStreetHTML(selKey) {
       '<button type="button" class="pstBack" data-pst-slot="now">回到眼下</button>'
     : '<div class="pstNote">点上面的时段，可以先看看街坊在别的时候都在忙什么。</div>';
 
+  /* v3.27 街坊环境反应卡随街坊灯火一起摆（纯展示，只看不落键）。 */
+  var envCard = '';
+  try {
+    if (typeof popEnvCardHTML === 'function') envCard = popEnvCardHTML() || '';
+  } catch (e) { envCard = ''; }
   return '<div class="miniCard glass pstCard" id="pstCard">' + head +
     (stats.length ? '<div class="pstStats">' + stats.join('') + '</div>' : '') +
     tabs +
     '<div class="pstLine">' + _pstEsc(v.line) + '。</div>' +
-    heat + dest + note + '</div>';
+    heat + dest + note + '</div>' + envCard;
 }
 function _pstInstallStyle() {
   try {

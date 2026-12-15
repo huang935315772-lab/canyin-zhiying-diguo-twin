@@ -260,9 +260,9 @@ test('文案无禁用词，按钮 onclick 调本文件全局函数，sel/mut 已
     '算法', '权重', '系数', '模拟', '口径', '指标', '看板', '驾驶舱', '中台',
     '数字化', '数据治理', '归因', '对标', '系统', 'Agent', 'AI', 'ESG'];
   for (const w of banned) expect(html, '禁词：' + w).not.toContain(w);
-  expect(html).toContain('onclick="guideConfirmStep(');
-  expect(html).toContain('onclick="guideSkip()"');
-  expect(html).toContain('onclick="guideCheckNow()"');
+  expect(html).toContain('onclick="guideBtnClick(\'confirmStep\',');
+  expect(html).toContain('onclick="guideBtnClick(\'skip\')"');
+  expect(html).toContain('onclick="guideBtnClick(\'checkNow\')"');
   expect(ev(g, 'typeof GAME.sel.guideOverview')).toBe('function');
   expect(ev(g, 'typeof GAME.mut.guide.start')).toBe('function');
   expect(ev(g, 'typeof GAME.mut.guide.confirmStep')).toBe('function');

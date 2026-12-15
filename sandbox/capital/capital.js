@@ -2599,6 +2599,17 @@ function capCapitalHome(el, B, d) {
       '<h4 style="margin-top:12px">市场消息</h4>' + (st.marketNews.length ? st.marketNews.slice(0, 8).map(function (n) { return '<div style="font-size:12px;padding:3px 0">' + capDateTxt(n.day) + ' · ' + capEsc(n.text) + '</div>'; }).join('') : '<div style="font-size:12px;color:var(--mut)">今天还没有新消息。</div>') +
       (st.watch.length ? '<h4 style="margin-top:12px">自选股</h4>' + st.watch.map(function (sym) { return '<div style="font-size:12px">' + capEsc(st.inst[sym] ? st.inst[sym].name : sym) + ' ' + capPriceC(capNowPriceC(st, sym)) + ' 元 ' + capFmtPct(capChangeOf(st, sym)) + '</div>'; }).join('') : '');
     capRenderPositions(body.querySelector('#capPos'), st);
+    /* v3.27 宏观形势与七行业指数摆在资本总览眼前：宏观卡看城里
+     * 大气候对来客、利息、租金、食材的影响，行业卡看七个行业
+     * 景不景气与同业公司底子。两张卡都只看不落账。 */
+    try {
+      if (typeof sectorCardHTML === 'function' && body.insertAdjacentHTML) {
+        body.insertAdjacentHTML('afterbegin', sectorCardHTML());
+      }
+    } catch (e) {}
+    try {
+      if (typeof macroOpsMount === 'function') macroOpsMount(body);
+    } catch (e) {}
     if (capUiAcct === 'founder') {
       /* 银证转账入口（稿 §3.2 末）：只调 GAME.mut.capital.bankSecTransfer（唯一写入口），
        * 金额按元输、分算；成功重绘刷新余额并留确认，失败原样显示函数返回的 reason。 */
@@ -2629,7 +2640,29 @@ function capCapitalHome(el, B, d) {
   } else if (capUiTab === 'primary') {
     capRenderIpo(body, st, el, B, d); // v2.31：上市筹备区块
   } else if (capUiTab === 'listed') {
-    if (typeof capRenderListedMarket === 'function') capRenderListedMarket(body, st, el, B, d);
+    /* v3.27 上市后先摆专业行情终端（周期切换、悬停读数，数值读
+     * 真实行情账），终端上方摆七行业指数条，下方保留估值、股东、
+     * 送转、回购、定增、可转债等旧区块；未上市走旧筹备屏，
+     * 上市按钮照旧，不画假行情。终端只看不写，不反向改经营账。 */
+    var _lstSt327 = null;
+    try { if (typeof capListedStatus === 'function') _lstSt327 = capListedStatus(); } catch (e) {}
+    if (_lstSt327 && _lstSt327.listed &&
+        typeof capRenderKlineTerminal === 'function' &&
+        typeof KLINE_TERMINAL_READY !== 'undefined' && KLINE_TERMINAL_READY) {
+      body.innerHTML = '<div id="capSectorBar327"></div>' +
+        '<div id="capKlineBox327"></div><div id="capListedOld327"></div>';
+      try {
+        var _secBar = body.querySelector('#capSectorBar327');
+        if (_secBar && typeof sectorIndexBarHTML === 'function') {
+          _secBar.innerHTML = sectorIndexBarHTML();
+        }
+      } catch (e) {}
+      capRenderKlineTerminal(body.querySelector('#capKlineBox327'));
+      var _oldBox = body.querySelector('#capListedOld327');
+      if (_oldBox && typeof capRenderListedMarket === 'function') {
+        capRenderListedMarket(_oldBox, st, el, B, d, { withTerminal: true });
+      }
+    } else if (typeof capRenderListedMarket === 'function') capRenderListedMarket(body, st, el, B, d, { withTerminal: false });
     else body.innerHTML = '<div style="font-size:12px;color:var(--mut)">上市公司行情正在准备。</div>';
   } else if (capUiTab === 'founderbank') {
     if (typeof capRenderFounderBank === 'function') capRenderFounderBank(body, st, el, B, d);

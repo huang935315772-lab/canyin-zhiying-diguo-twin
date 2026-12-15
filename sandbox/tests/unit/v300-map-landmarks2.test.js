@@ -154,7 +154,7 @@ test('既有城市零回退：广州四处照旧、切新城只换地标其余�
   expect(sun.landmarks.city).toBe('广州');
   expect(sun.atmosphere.skyTone).toBe('#5FA8E6');
   expect(sun.river.sparklePoints).toBe(738);
-  const strip = (p) => { const c = { ...p }; delete c.landmarks; delete c.daylight; return c; }; /* v3.15 daylight 随城市经纬度变，切城只换地标与光影 */
+  const strip = (p) => { const c = { ...p }; delete c.landmarks; delete c.daylight; delete c.aerial; return c; }; /* v3.15 daylight 随城市经纬度变、v3.20 aerial 雾色随 daylight 走，切城只换地标与光影 */
   for (const city of Object.keys(CENTER)) {
     const p = D.mapRenderPlan({ ...DAY, weather: 'sun', city });
     expect(p.landmarks.sites.map((s) => s.name)).toEqual(EXPECTED[city].map((r) => r[0]));

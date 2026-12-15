@@ -193,7 +193,7 @@ test('玩家亲手补一份上月报告，重复点不重复留档', () => {
   const g = newGame();
   seedMonths(g);
   let html = ev(g, 'monthreportHTML()');
-  expect(html).toContain('onclick="monthreportGeneratePrev()"');
+  expect(html).toContain('onclick="monthreportBtnClick()"');
   expect(html).toContain('补一份上月报告');
   const first = J(g, 'monthreportGeneratePrev()');
   expect(first.ok).toBe(true);
