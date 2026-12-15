@@ -332,13 +332,14 @@ function renderPlanList() {
 function renderPipelineTab(B) {
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>新建门店计划 · 跨部门协作流程</h4><div class="formGrid"><div><label>城市</label><select id="npCity"><option>广州</option><option>深圳</option><option>上海</option><option>北京</option><option>杭州</option><option>成都</option></select></div><div><label>新建门店数</label><input id="npCount" type="number" value="10" min="1" max="20"></div><div><label>单店投资</label><input value="¥116,000（装修 8.6 万 + 设备 3 万）" disabled></div><div><label>总投资 / 预计周期</label><input id="npSum" value="" disabled></div></div>' +
     '<div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="npGo">立项启动</button><span style="font-size:12px;color:var(--mut);font-weight:700">从立项到开业要走好几站：先过你这一关，再看市场、挑铺子、审预算、备供应、招人培训，验收合格、安全检查过关，才能正式开门。部门效率、在岗率、现金都会影响进度。</span></div><div id="npMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
-    '<div id="planList"></div>' + renderCityEntryCard() +
+    '<div id="planList"></div><div id="expPrepHost"></div>' + renderCityEntryCard() +
     (typeof renderPropertyPortfolioCard === 'function' ? renderPropertyPortfolioCard() : '') +
     '<div class="miniCard glass"><h4>在建项目（既有）</h4><div class="kanban" style="grid-template-columns:repeat(5,1fr)">' + Object.entries(BIZ.pipe).map(([stage, list]) => '<div class="kbCol glass"><h5>' + stage + '<span>' + list.length + '</span></h5>' + list.map(c => '<div class="kbCard">' + c[0] + '<br><small>' + c[1] + '</small></div>').join('') + '</div>').join('') + '</div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">全周期平均 74 天：选址 12 天 → 签约 15 天 → 装修 32 天 → 招聘培训 10 天 → 筹备 5 天。</div></div>';
   const upd = () => { const n = Math.max(1, Math.min(20, +$('#npCount').value || 1)); const pace = cityPace($('#npCity').value); const per = pace === 'fast' ? Math.round(PER_STORE * CITY_ENTRY_PARAMS.fastCostMul) : PER_STORE; const cost = n * per; let days = 0; EXP_STAGES.forEach(s => { const base = s.dyn ? s.dyn(n) : s.days; days += Math.max(0.5, base * stageFactor(s.dept).f * ((pace === 'fast' && s.dyn) ? CITY_ENTRY_PARAMS.fastDaysMul : 1)); }); $('#npSum').value = pace === 'paused' ? '这座城暂停扩张中' : fmt(cost) + ' · 约 ' + days.toFixed(1) + ' 天' + (pace === 'fast' ? '（加速赶工）' : ''); };
   ['npCity', 'npCount'].forEach(id => $('#' + id).addEventListener('input', upd)); upd();
   $('#npGo').addEventListener('click', () => { const p = createPlan($('#npCity').value, $('#npCount').value); $('#npMsg').textContent = p ? '✔ 计划已立项：' + p.city + ' ' + p.count + ' 家 · 总投资 ' + fmt(p.cost) + '，首站 CEO 办公室审批。' : '这座城现在是暂停扩张，先在下面把节奏改回来。'; renderPlanList(); });
   renderPlanList();
+  expPrepMount(document.getElementById('expPrepHost'));
 }
 /* 扩张贷款按钮走公司经营贷 op385：缺口向上取整到万，借多少到手多少（不扣手续费），
  * 唯一记账入口是 GAME.mut.money.borrowOp385（只在那里产生台账记录）。 */
@@ -896,4 +897,902 @@ document.addEventListener('change', e => {
 /* 对外入口（与 brands 等域同款挂法，方便其他页面调用） */
 try {
   if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.cityEntry = { research: startCityResearch, report: cityResearchReport, evaluateSite: evaluateCitySite, preferArea: setCityPreferredArea, setPace: setCityPace, exitPreview: cityExitPreview, exit: exitCity };
+} catch (e) {}
+
+/* ================= 新店筹开全流程（v3.12 拓展中心校准） =================
+ * 真实连锁餐饮开一家直营店的规矩：一家店一个筹开项目，先评
+ * 估选址（商圈客流、同行多少、租金压不压得住、外卖能不能
+ * 覆盖、离自家店远不远，读的都是现成真数，查不到的项不算
+ * 分、明说暂无），再跟房东谈租约（免租期、押金、租期、每
+ * 年递增，位置越好谈得越松），签约付押金和首月租金（押二
+ * 付一的规矩）；装修按工程进度付首付、中期款、尾款，中期
+ * 款没付施工队就停在半程，尾款没付不交付；证照与装修并行
+ * 办：营业执照签约后就能办，食品经营许可要等后厨成形、消
+ * 防要等装修接近完工才受理，各有办理天数和费用；免租期和
+ * 预付的首月租金用完还没开业，铺子空转的租金按天真扣，拖
+ * 得越久扣得越多；证照齐、尾款清、空转租金结清、设备进场，
+ * 才能开门，开出的店真进门店名册营业。开业后满 30/60/90
+ * 天各复盘一次，拿这家店当下的日营业额对开业时定的预期，
+ * 站没站稳写进项目账。所有花钱都真扣公司现金、进大事聚合
+ * 口径（同其它部门：近 30 天同类满线先上会、退居二线须老
+ * 板亲手拍板，被拦整笔不动，付款失败撤凭据）；没立过筹开
+ * 项目之前只看页面不落账、不扣钱；项目账随存档走，写坏的
+ * 读时清洗。批量扩张计划（上面八站）照旧走它自己的账，这
+ * 里是一家店一家店细算的筹开账，两边不重复扣同一笔钱。 */
+var EXP_PREP_PARAMS = {
+  rentPerSqm: 120,        /* 月租口径与城市进退同一数 ¥/㎡ */
+  buildPerSqm: 720,       /* 装修预算 ¥/㎡（120㎡ 约 ¥86,000，与单店投资装修那份对齐） */
+  equipCost: 30000,       /* 设备首批，与单店投资设备那份同数 */
+  buildPay: [0.3, 0.4, 0.3], /* 工程款：首付 / 中期 / 尾款 */
+  penaltyMonths: 2,       /* 签约后放弃：违约金 = 月租 × 2，押金不退（同整城撤出口径） */
+  reviewDays: [30, 60, 90],  /* 开业后爬坡复盘的三个日子 */
+};
+var EXP_PREP_CERTS = [
+  { key: 'license', name: '营业执照', days: 3, fee: 800, needProgress: 0, hint: '签约后就能办，刻章开户一起走' },
+  { key: 'food', name: '食品经营许可', days: 10, fee: 1500, needProgress: 60, hint: '后厨成形了才受理，现场要核查' },
+  { key: 'fire', name: '消防验收', days: 7, fee: 1200, needProgress: 80, hint: '装修接近完工才受理' },
+];
+var EXP_PREP_STAGES = ['选址评估', '装修工程', '开业筹备', '爬坡跟踪', '已复盘', '已放弃'];
+function _expPrepNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _expPrepClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _expPrepDay() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time
+        && _expPrepNum(GAME.state.time.day) != null) return Math.floor(GAME.state.time.day);
+  } catch (e) {}
+  return (typeof gDay === 'number' && isFinite(gDay)) ? Math.floor(gDay) : 214;
+}
+function _expPrepDate(day) {
+  if (typeof fmtDate === 'function') return fmtDate(day);
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _expPrepMoney(n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); }
+function _expPrepEsc(t) {
+  return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _expPrepFeed(text) {
+  try { if (typeof feedAdd === 'function') feedAdd('拓展建设中心', '郑强', text, '经营'); } catch (e) {}
+}
+/* ---- 台账：只在老板动手立项时落键，只看页面不落账 ---- */
+function _expPrepDefault() { return { v: 1, seq: 0, projects: [] }; }
+function _expPrepNormProject(p) {
+  if (!p || typeof p !== 'object' || typeof p.id !== 'string' || !p.id) return null;
+  if (!PLAN_CITIES[p.city] || PLAN_CITIES[p.city].indexOf(p.area) < 0) return null;
+  if (STORE_KINDS.indexOf(p.kind) < 0) return null;
+  if (EXP_PREP_STAGES.indexOf(p.stage) < 0) return null;
+  var areaSqm = Math.round(_expPrepClamp(_expPrepNum(p.areaSqm) || 120, 20, 600));
+  var rentMonthly = Math.round(_expPrepClamp(_expPrepNum(p.rentMonthly) || areaSqm * EXP_PREP_PARAMS.rentPerSqm, 0, 1000000));
+  var lease = null;
+  if (p.lease && typeof p.lease === 'object' && _expPrepNum(p.lease.signedDay) != null) {
+    var signedDay = Math.max(0, Math.floor(p.lease.signedDay));
+    var freeDays = Math.round(_expPrepClamp(_expPrepNum(p.lease.freeDays) || 45, 0, 180));
+    lease = { signedDay: signedDay, freeDays: freeDays,
+      termYears: [3, 5].indexOf(p.lease.termYears) >= 0 ? p.lease.termYears : 5,
+      escalatePct: Math.round(_expPrepClamp(_expPrepNum(p.lease.escalatePct) || 4, 0, 15) * 10) / 10,
+      depositMonths: Math.round(_expPrepClamp(_expPrepNum(p.lease.depositMonths) || 2, 0, 6)),
+      rentStartDay: signedDay + freeDays,
+      prepaidThroughDay: signedDay + freeDays + 30,
+      endDay: signedDay + ([3, 5].indexOf(p.lease.termYears) >= 0 ? p.lease.termYears : 5) * 365 };
+  }
+  var build = { budget: Math.round(areaSqm * EXP_PREP_PARAMS.buildPerSqm / 100) * 100,
+    days: Math.round(_expPrepClamp(18 + areaSqm / 8, 25, 45)),
+    startDay: null, paid: [false, false, false] };
+  if (p.build && typeof p.build === 'object') {
+    if (_expPrepNum(p.build.budget) != null) build.budget = Math.round(_expPrepClamp(p.build.budget, 0, 5000000));
+    if (_expPrepNum(p.build.days) != null) build.days = Math.round(_expPrepClamp(p.build.days, 5, 120));
+    if (_expPrepNum(p.build.startDay) != null) build.startDay = Math.max(0, Math.floor(p.build.startDay));
+    if (Array.isArray(p.build.paid)) build.paid = [p.build.paid[0] === true, p.build.paid[1] === true, p.build.paid[2] === true];
+  }
+  var certs = {};
+  EXP_PREP_CERTS.forEach(function (c) {
+    var got = (p.certs && typeof p.certs === 'object') ? p.certs[c.key] : null;
+    if (got && typeof got === 'object' && _expPrepNum(got.appliedDay) != null) {
+      var appliedDay = Math.max(0, Math.floor(got.appliedDay));
+      certs[c.key] = { appliedDay: appliedDay, readyDay: appliedDay + c.days, fee: c.fee };
+    }
+  });
+  var parts = (Array.isArray(p.parts) ? p.parts : []).filter(function (x) {
+    return x && typeof x === 'object' && typeof x.label === 'string';
+  }).slice(0, 8).map(function (x) {
+    return { label: x.label.slice(0, 20),
+      score: Math.round(_expPrepClamp(_expPrepNum(x.score) || 0, 0, 100)),
+      basis: typeof x.basis === 'string' ? x.basis.slice(0, 120) : '' };
+  });
+  var reviews = (Array.isArray(p.reviews) ? p.reviews : []).filter(function (r) {
+    return r && typeof r === 'object' && EXP_PREP_PARAMS.reviewDays.indexOf(r.milestone) >= 0;
+  }).slice(0, 3).map(function (r) {
+    return { milestone: r.milestone,
+      day: Math.max(0, Math.floor(_expPrepNum(r.day) || 0)),
+      revenue: Math.max(0, Math.round(_expPrepNum(r.revenue) || 0)),
+      attainment: Math.round(_expPrepClamp(_expPrepNum(r.attainment) || 0, 0, 300)),
+      verdict: String(r.verdict || '').slice(0, 60) };
+  });
+  return { id: p.id.slice(0, 40), city: p.city, area: p.area, kind: p.kind,
+    areaSqm: areaSqm, rentMonthly: rentMonthly,
+    score: Math.round(_expPrepClamp(_expPrepNum(p.score) || 0, 0, 100)),
+    grade: String(p.grade || '').slice(0, 20), partial: p.partial === true,
+    parts: parts,
+    risks: (Array.isArray(p.risks) ? p.risks : []).filter(function (x) { return typeof x === 'string'; }).slice(0, 6).map(function (x) { return x.slice(0, 120); }),
+    stage: p.stage,
+    createdDay: Math.max(0, Math.floor(_expPrepNum(p.createdDay) || 0)),
+    lease: lease, build: build, certs: certs,
+    equipPaid: p.equipPaid === true,
+    plannedOpenDay: _expPrepNum(p.plannedOpenDay) != null ? Math.max(0, Math.floor(p.plannedOpenDay)) : null,
+    paidIdleDays: Math.max(0, Math.floor(_expPrepNum(p.paidIdleDays) || 0)),
+    idleBlockedDay: _expPrepNum(p.idleBlockedDay) != null ? Math.floor(p.idleBlockedDay) : null,
+    spent: Math.max(0, Math.round(_expPrepNum(p.spent) || 0)),
+    depositPaid: Math.max(0, Math.round(_expPrepNum(p.depositPaid) || 0)),
+    storeId: p.storeId != null ? p.storeId : null,
+    storeName: String(p.storeName || '').slice(0, 60),
+    openDay: _expPrepNum(p.openDay) != null ? Math.max(0, Math.floor(p.openDay)) : null,
+    targetRevenue: Math.max(0, Math.round(_expPrepNum(p.targetRevenue) || 0)),
+    reviews: reviews,
+    closedDay: _expPrepNum(p.closedDay) != null ? Math.max(0, Math.floor(p.closedDay)) : null };
+}
+function _expPrepNorm(st) {
+  var out = _expPrepDefault();
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return out;
+  out.seq = Math.max(0, Math.floor(_expPrepNum(st.seq) || 0));
+  out.projects = (Array.isArray(st.projects) ? st.projects : [])
+    .map(_expPrepNormProject).filter(Boolean).slice(0, 60);
+  return out;
+}
+function _expPrepHasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross
+      && GAME.state.cross.expPrep && typeof GAME.state.cross.expPrep === 'object'
+      && !Array.isArray(GAME.state.cross.expPrep));
+  } catch (e) { return false; }
+}
+function expPrepState(create) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _expPrepDefault();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') {
+    if (!create) return _expPrepDefault();
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  var cur = GAME.state.cross.expPrep;
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) {
+    var norm = _expPrepNorm(cur);
+    if (!create) return norm;
+    /* 原地清洗、保住项目对象身份：动作里先拿到的项目引用，
+     * 中途懒结算再清洗也不会变陈旧、改了不落账。 */
+    var byId = {};
+    (Array.isArray(cur.projects) ? cur.projects : []).forEach(function (p) {
+      if (p && typeof p.id === 'string' && !byId[p.id]) byId[p.id] = p;
+    });
+    cur.v = 1;
+    cur.seq = norm.seq;
+    cur.projects = norm.projects.map(function (np) {
+      var orig = byId[np.id];
+      if (orig) { Object.assign(orig, np); return orig; }
+      return np;
+    });
+    return cur;
+  }
+  var fresh = _expPrepDefault();
+  if (create) GAME.state.cross.expPrep = fresh;
+  return fresh;
+}
+/* 读档后以存档为准：传存档里的筹开台账（或 undefined 表示旧
+ * 档没有），坏数据清洗、原型键不进账；不传参只自愈现有台账。 */
+function expPrepRestore(saved) {
+  if (arguments.length === 0) {
+    if (_expPrepHasState()) expPrepState(true);
+    return expPrepState(false);
+  }
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _expPrepDefault();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.expPrep = _expPrepNorm(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.expPrep;
+  }
+  return expPrepState(false);
+}
+/* 筹开的钱真扣公司现金，进大事聚合口径（同扩张预算那道门：
+ * 满线先上会、退居二线须老板亲手拍板；被拦整笔不动，付款
+ * 失败撤凭据，成功销账）。现金不够先说清，不进门。 */
+function _expPrepPay(cost, why, opts) {
+  opts = opts || {};
+  cost = Math.round(cost || 0);
+  var cash = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) cash = _expPrepNum(GAME.state.money.cash);
+  } catch (e) {}
+  if (cash == null || cash < cost) {
+    return { ok: false, reason: 'cash', cost: cost,
+      text: '账上现金不够' + why + '（要 ' + _expPrepMoney(cost) + '），先缓一缓，什么都没动。' };
+  }
+  var gate = _expandFounderGate(cost, opts);
+  if (gate && gate.ok === false) {
+    if (!gate.text) gate.text = gate.reason;
+    gate.cost = cost;
+    return gate;
+  }
+  var spent = false;
+  try {
+    spent = !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money
+      && typeof GAME.mut.money.spend === 'function' && GAME.mut.money.spend(cost, why));
+  } catch (e) { spent = false; }
+  if (!spent) {
+    try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+    return { ok: false, reason: 'cash', cost: cost,
+      text: '账上现金不够' + why + '（要 ' + _expPrepMoney(cost) + '），什么都没动。' };
+  }
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
+  return { ok: true, cost: cost };
+}
+/* ---- 选址评估：读商圈与自家真数打分，查不到的项不算分 ---- */
+function _expPrepDeliveryCover(city) {
+  /* 外卖覆盖读平台店面账：这座城里自家店上了外卖的有几家、
+   * 占自家在城门店多少；平台账还没起来就说暂无，不编。 */
+  try {
+    var plats = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.platforms : null;
+    if (!plats || !Array.isArray(plats.storefronts) || !plats.storefronts.length) return null;
+    var list = (GAME.state.stores && GAME.state.stores.list) || [];
+    var cityOf = {};
+    list.forEach(function (s) { if (s) cityOf[String(s.id)] = s.city; });
+    var inCity = plats.storefronts.filter(function (f) {
+      return f && f.status !== '已关店' && cityOf[String(f.storeId)] === city;
+    }).length;
+    var own = list.filter(function (s) { return s && s.city === city && s.status !== '已关店'; }).length;
+    if (!own) return { storefronts: inCity, own: 0, ratio: null };
+    return { storefronts: inCity, own: own, ratio: inCity / own };
+  } catch (e) { return null; }
+}
+function expPrepScore(city, area, kind) {
+  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (PLAN_CITIES[city].indexOf(area) < 0) return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
+  kind = STORE_KINDS.indexOf(kind) >= 0 ? kind : '快餐';
+  var idx = PLAN_CITIES[city].indexOf(area);
+  var areaSqm = kindArea(kind, idx);
+  var rentMonthly = areaSqm * EXP_PREP_PARAMS.rentPerSqm;
+  var af = cityAreaFacts(city, area);
+  var coord = cityCoord(city, idx * 7 + 3);
+  var ownInCity = ((typeof GAME !== 'undefined' && GAME.state.stores && GAME.state.stores.list) || [])
+    .filter(function (s) { return s && s.city === city && isFinite(+s.lat) && isFinite(+s.lng); });
+  var nearestOwnKm = null, nearestOwnName = null;
+  ownInCity.forEach(function (s) {
+    var d = cityDistKm(coord, [+s.lat, +s.lng]);
+    if (nearestOwnKm == null || d < nearestOwnKm) { nearestOwnKm = d; nearestOwnName = s.name; }
+  });
+  var parts = [];
+  if (af.flow != null) parts.push({ key: 'flow', label: '商圈客流', weight: 35,
+    score: Math.round(_expPrepClamp(af.flow / 128000 * 100, 5, 100)),
+    basis: '商圈日客流约 ' + (af.flow / 10000).toFixed(1) + ' 万人' + (af.spend != null ? '，客均消费约 ' + _expPrepMoney(af.spend) : '') });
+  if (af.comp != null) parts.push({ key: 'comp', label: '同行多少', weight: 25,
+    score: Math.round(_expPrepClamp(100 - af.comp * 0.35, 5, 100)),
+    basis: '商圈里同行 ' + af.comp + ' 家' });
+  var rentBurden = rentMonthly / (6500 * 30);
+  parts.push({ key: 'rent', label: '租金压力', weight: 20,
+    score: Math.round(_expPrepClamp(110 - rentBurden * 400, 5, 100)),
+    basis: areaSqm + '㎡ 月租 ' + _expPrepMoney(rentMonthly) + '，约占预期月营收 ' + Math.round(rentBurden * 100) + '%' });
+  var cover = _expPrepDeliveryCover(city);
+  if (cover && cover.ratio != null) parts.push({ key: 'delivery', label: '外卖覆盖', weight: 10,
+    score: Math.round(_expPrepClamp(45 + cover.ratio * 55, 5, 100)),
+    basis: city + '自家 ' + cover.own + ' 家店里 ' + cover.storefronts + ' 家上了外卖' });
+  else if (cover) parts.push({ key: 'delivery', label: '外卖覆盖', weight: 10, score: 60,
+    basis: city + '还没有自家店，外卖要从零上架' });
+  var distScore = nearestOwnKm == null ? 85 : nearestOwnKm >= 3 ? 90 : nearestOwnKm >= 1.5 ? 75 : nearestOwnKm >= 0.8 ? 55 : 35;
+  parts.push({ key: 'dist', label: '与自家店距离', weight: 10, score: distScore,
+    basis: nearestOwnKm == null ? '同城还没有自家店，不抢自家客人' : '离自家' + nearestOwnName + '约 ' + nearestOwnKm + ' 公里' });
+  var wSum = parts.reduce(function (n, p) { return n + p.weight; }, 0);
+  var score = Math.round(parts.reduce(function (n, p) { return n + p.score * p.weight; }, 0) / wSum);
+  var partial = af.flow == null || af.comp == null || !cover;
+  var grade = score >= 80 ? '值得先看' : score >= 65 ? '可以谈' : score >= 50 ? '谨慎' : '先放一放';
+  var risks = [];
+  if (af.comp != null && af.comp >= 150) risks.push('这个商圈里同行有 ' + af.comp + ' 家，客人选择太多，新店容易被淹没');
+  if (af.flow != null && af.flow < 50000) risks.push('商圈日客流约 ' + (af.flow / 10000).toFixed(1) + ' 万，不算热闹，靠回头客撑');
+  if (nearestOwnKm != null && nearestOwnKm < 1.5) risks.push('离自家' + nearestOwnName + '只有约 ' + nearestOwnKm + ' 公里，两家店会互相分客人');
+  if (rentBurden > 0.12) risks.push('月租 ' + _expPrepMoney(rentMonthly) + ' 不低，营收跟不上时租金先把利润吃掉');
+  if (partial) risks.push('有几项数暂无（客流、同行或外卖覆盖），分数只算了手里有的，签约前要实地蹲点数人头');
+  if (typeof cityPace === 'function' && cityPace(city) === 'paused') risks.push(city + '现在是暂停扩张，位置看好了也先别签约');
+  return { ok: true, city: city, area: area, kind: kind, areaSqm: areaSqm,
+    rentMonthly: rentMonthly, flow: af.flow, comp: af.comp, spend: af.spend,
+    nearestOwnKm: nearestOwnKm, nearestOwnName: nearestOwnName,
+    score: score, grade: grade, partial: partial, risks: risks, parts: parts };
+}
+/* 租约谈判结果按位置好坏定：越抢手的位置房东越松口 */
+function _expPrepLeaseTerms(score, termYears) {
+  var t = score >= 80 ? { freeDays: 60, escalatePct: 3, depositMonths: 2 }
+    : score >= 65 ? { freeDays: 45, escalatePct: 4, depositMonths: 2 }
+    : { freeDays: 30, escalatePct: 5, depositMonths: 3 };
+  t.termYears = [3, 5].indexOf(termYears) >= 0 ? termYears : 5;
+  if (t.termYears === 5) t.escalatePct = Math.max(2, t.escalatePct - 1);
+  return t;
+}
+function expPrepStart(city, area, kind) {
+  var ev = expPrepScore(city, area, kind);
+  if (!ev.ok) return ev;
+  var st = expPrepState(true);
+  var dup = st.projects.find(function (p) {
+    return p.city === city && p.area === area && ['已复盘', '已放弃'].indexOf(p.stage) < 0;
+  });
+  if (dup) return { ok: false, reason: city + '·' + area + '已经有一家在筹开了，先把那家开出来再说。', project: dup };
+  var today = _expPrepDay();
+  var p = { id: 'prep-' + (++st.seq), city: city, area: area, kind: ev.kind,
+    areaSqm: ev.areaSqm, rentMonthly: ev.rentMonthly, score: ev.score,
+    grade: ev.grade, partial: ev.partial,
+    parts: ev.parts.map(function (x) { return { label: x.label, score: x.score, basis: x.basis }; }),
+    risks: ev.risks, stage: '选址评估', createdDay: today, lease: null,
+    build: { budget: Math.round(ev.areaSqm * EXP_PREP_PARAMS.buildPerSqm / 100) * 100,
+      days: Math.round(_expPrepClamp(18 + ev.areaSqm / 8, 25, 45)),
+      startDay: null, paid: [false, false, false] },
+    certs: {}, equipPaid: false, plannedOpenDay: null, paidIdleDays: 0,
+    idleBlockedDay: null, spent: 0, depositPaid: 0, storeId: null,
+    storeName: '', openDay: null, targetRevenue: 0, reviews: [], closedDay: null };
+  st.projects.unshift(p);
+  if (st.projects.length > 60) st.projects.length = 60;
+  _expPrepFeed(city + '·' + area + '的铺位评估完了：' + ev.score + ' 分（' + ev.grade + '），'
+    + ev.areaSqm + '㎡ 做' + ev.kind + '，月租约 ' + _expPrepMoney(ev.rentMonthly) + '。谈得拢就签约。');
+  return { ok: true, project: p, eval: ev };
+}
+function _expPrepFind(id) {
+  return expPrepState(false).projects.find(function (p) { return p.id === id; }) || null;
+}
+function _expPrepFindLive(id) {
+  var st = expPrepState(true);
+  return st.projects.find(function (p) { return p.id === id; }) || null;
+}
+/* 工程进度按日子走，但工程款卡着：首付没付不开工，中期款没
+ * 付施工队停在半程，日子照样烧免租期。 */
+function _expPrepProgress(p, today) {
+  if (!p.build.startDay && p.build.startDay !== 0) return 0;
+  if (p.build.startDay == null) return 0;
+  var raw = Math.floor(_expPrepClamp((today - p.build.startDay) / p.build.days * 100, 0, 100));
+  if (!p.build.paid[1]) raw = Math.min(raw, 50);
+  if (p.build.paid[2]) return 100;
+  return raw;
+}
+function _expPrepCertView(p, today) {
+  var prog = _expPrepProgress(p, today);
+  return EXP_PREP_CERTS.map(function (c) {
+    var got = p.certs[c.key] || null;
+    var status = !got ? '还没办' : today >= got.readyDay ? '已办妥' : '办理中';
+    return { key: c.key, name: c.name, days: c.days, fee: c.fee,
+      needProgress: c.needProgress, hint: c.hint, status: status,
+      appliedDay: got ? got.appliedDay : null,
+      readyDay: got ? got.readyDay : null,
+      readyText: got ? _expPrepDate(got.readyDay) : '',
+      canApply: !got && !!p.lease && prog >= c.needProgress
+        && ['装修工程', '开业筹备'].indexOf(p.stage) >= 0,
+      waitText: !got && p.lease && prog < c.needProgress
+        ? '装修进度到 ' + c.needProgress + '% 才受理（现在 ' + prog + '%）' : '' };
+  });
+}
+/* 空转租金：免租期加预付首月用完还没开业，按天欠租 */
+function _expPrepIdle(p, today) {
+  var daily = Math.round(p.rentMonthly / 30);
+  if (!p.lease || ['装修工程', '开业筹备'].indexOf(p.stage) < 0) {
+    return { daily: daily, dueDays: 0, due: 0 };
+  }
+  var elapsed = Math.max(0, today - p.lease.prepaidThroughDay);
+  var dueDays = Math.max(0, elapsed - p.paidIdleDays);
+  return { daily: daily, dueDays: dueDays, due: dueDays * daily };
+}
+/* 懒结算：打开这页或办下一件事时，欠着的空转租金按天真扣
+ * （现金够几天的先扣几天）；大事聚合满线被拦就先欠着，账
+ * 摆在卡上，老板确认后一笔结清。同一天被拦不反复敲门。 */
+function expPrepTick(day) {
+  var out = { charged: [] };
+  if (!_expPrepHasState()) return out;
+  var today = day == null ? _expPrepDay() : Math.floor(+day);
+  var st = expPrepState(true);
+  st.projects.forEach(function (p) {
+    var idle = _expPrepIdle(p, today);
+    if (!idle.due || p.idleBlockedDay === today) return;
+    var cash = 0;
+    try { cash = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
+    var payDays = Math.min(idle.dueDays, Math.floor(cash / idle.daily));
+    if (payDays <= 0) return;
+    var pay = _expPrepPay(payDays * idle.daily,
+      p.city + '·' + p.area + '新店空转租金', {});
+    if (!pay.ok) { p.idleBlockedDay = today; return; }
+    p.paidIdleDays += payDays;
+    p.spent += pay.cost;
+    out.charged.push({ id: p.id, days: payDays, cost: pay.cost });
+    _expPrepFeed(p.city + '·' + p.area + '的铺子还没开业，免租期和预付租金已经用完，'
+      + '空转 ' + payDays + ' 天的租金 ' + _expPrepMoney(pay.cost) + ' 已经扣了。拖一天，多扣 '
+      + _expPrepMoney(idle.daily) + '。');
+  });
+  return out;
+}
+function _expPrepNextStep(p, today) {
+  if (p.stage === '选址评估') return { act: 'sign', label: '跟房东签约', text: '租约谈妥就签，签约付押金和首月租金' };
+  if (p.stage === '装修工程') {
+    if (!p.build.paid[0]) return { act: 'build0', label: '付工程首付开工', text: '首付到了施工队才进场' };
+    var prog = _expPrepProgress(p, today);
+    if (!p.build.paid[1] && prog >= 50) return { act: 'build1', label: '付工程中期款', text: '中期款没付，施工队停在半程，免租期照样在烧' };
+    if (!p.build.paid[2] && prog >= 100) return { act: 'build2', label: '付工程尾款验收', text: '装修做完了，付尾款验收交付' };
+    var certs = _expPrepCertView(p, today);
+    var can = certs.find(function (c) { return c.canApply; });
+    if (can) return { act: 'cert', arg: can.key, label: '办' + can.name, text: can.hint + '，约 ' + can.days + ' 天办妥' };
+    return { act: '', label: '', text: '装修进度 ' + prog + '%，证照跟着进度办' };
+  }
+  if (p.stage === '开业筹备') {
+    var certs2 = _expPrepCertView(p, today);
+    var can2 = certs2.find(function (c) { return c.canApply; });
+    if (can2) return { act: 'cert', arg: can2.key, label: '办' + can2.name, text: can2.hint + '，约 ' + can2.days + ' 天办妥' };
+    var waiting = certs2.find(function (c) { return c.status === '办理中'; });
+    if (waiting) return { act: '', label: '', text: waiting.name + '办理中，预计 ' + waiting.readyText + ' 办妥' };
+    if (!p.equipPaid) return { act: 'equip', label: '设备进场', text: '后厨设备和首批家当进场，付 ' + _expPrepMoney(EXP_PREP_PARAMS.equipCost) };
+    var idle = _expPrepIdle(p, today);
+    if (idle.due > 0) return { act: 'idle', label: '结清空转租金', text: '还欠 ' + idle.dueDays + ' 天空转租金 ' + _expPrepMoney(idle.due) + '，结清才能开门' };
+    return { act: 'open', label: '正式开业', text: '证照齐、设备齐，可以开门迎客了' };
+  }
+  if (p.stage === '爬坡跟踪') {
+    var due = EXP_PREP_PARAMS.reviewDays.find(function (m) {
+      return today >= p.openDay + m && !p.reviews.some(function (r) { return r.milestone === m; });
+    });
+    if (due) return { act: 'review', label: '做开业满 ' + due + ' 天复盘', text: '拿这家店当下的日营业额对开业预期' };
+    var next = EXP_PREP_PARAMS.reviewDays.find(function (m) {
+      return !p.reviews.some(function (r) { return r.milestone === m; });
+    });
+    return { act: '', label: '', text: next ? '下一次复盘在 ' + _expPrepDate(p.openDay + next) : '' };
+  }
+  return { act: '', label: '', text: p.stage === '已复盘' ? '爬坡复盘做完了，这家店交给运营盯日常' : '这个铺位已经放下了' };
+}
+function _expPrepView(p, today) {
+  var prog = _expPrepProgress(p, today);
+  var idle = _expPrepIdle(p, today);
+  var terms = p.lease || _expPrepLeaseTerms(p.score, 5);
+  var countdown = p.plannedOpenDay != null ? p.plannedOpenDay - today : null;
+  return { id: p.id, city: p.city, area: p.area, kind: p.kind,
+    name: p.storeName || ('行无疆·' + p.area + '店'),
+    areaSqm: p.areaSqm, rentMonthly: p.rentMonthly, score: p.score,
+    grade: p.grade, partial: p.partial, parts: p.parts, risks: p.risks,
+    stage: p.stage, createdText: _expPrepDate(p.createdDay),
+    lease: p.lease ? { signedText: _expPrepDate(p.lease.signedDay),
+      freeDays: p.lease.freeDays, termYears: p.lease.termYears,
+      escalatePct: p.lease.escalatePct, depositMonths: p.lease.depositMonths,
+      rentStartText: _expPrepDate(p.lease.rentStartDay),
+      prepaidThroughText: _expPrepDate(p.lease.prepaidThroughDay),
+      endText: _expPrepDate(p.lease.endDay), depositPaid: p.depositPaid } : null,
+    leasePreview: p.lease ? null : { freeDays: terms.freeDays,
+      termYears: terms.termYears, escalatePct: terms.escalatePct,
+      depositMonths: terms.depositMonths,
+      signPay: p.rentMonthly * (terms.depositMonths + 1) },
+    build: { budget: p.build.budget, days: p.build.days, progress: prog,
+      paid: p.build.paid.slice(),
+      pays: EXP_PREP_PARAMS.buildPay.map(function (r) { return Math.round(p.build.budget * r); }),
+      startText: p.build.startDay != null ? _expPrepDate(p.build.startDay) : '' },
+    certs: _expPrepCertView(p, today),
+    equipPaid: p.equipPaid, equipCost: EXP_PREP_PARAMS.equipCost,
+    plannedOpenDay: p.plannedOpenDay,
+    plannedOpenText: p.plannedOpenDay != null ? _expPrepDate(p.plannedOpenDay) : '',
+    countdownDays: countdown,
+    countdownText: countdown == null ? ''
+      : countdown > 0 ? '离计划开业还有 ' + countdown + ' 天'
+      : countdown === 0 ? '计划今天开业'
+      : '已经比计划晚了 ' + (-countdown) + ' 天',
+    idle: idle, spent: p.spent, storeId: p.storeId,
+    openText: p.openDay != null ? _expPrepDate(p.openDay) : '',
+    targetRevenue: p.targetRevenue, reviews: p.reviews,
+    nextStep: _expPrepNextStep(p, today) };
+}
+function expPrepInfo() {
+  var today = _expPrepDay();
+  expPrepTick(today);
+  var st = expPrepState(false);
+  return { ok: true, day: today, dateText: _expPrepDate(today),
+    projects: st.projects.map(function (p) { return _expPrepView(p, today); }),
+    activeCount: st.projects.filter(function (p) {
+      return ['已复盘', '已放弃'].indexOf(p.stage) < 0;
+    }).length };
+}
+function expPrepSign(id, opts) {
+  opts = opts || {};
+  var p = _expPrepFindLive(id);
+  if (!p) return { ok: false, reason: '没找到这个筹开项目，先刷新再看。' };
+  if (p.stage !== '选址评估') return { ok: false, reason: '这个铺位已经签过约了。' };
+  if (typeof cityPace === 'function' && cityPace(p.city) === 'paused') {
+    return { ok: false, reason: p.city + '现在是暂停扩张，先把节奏改回来再签约。' };
+  }
+  var today = _expPrepDay();
+  var terms = _expPrepLeaseTerms(p.score, opts.termYears);
+  var deposit = p.rentMonthly * terms.depositMonths;
+  var pay = _expPrepPay(deposit + p.rentMonthly,
+    p.city + '·' + p.area + '新店押金与首月租金', opts);
+  if (!pay.ok) return pay;
+  p.lease = { signedDay: today, freeDays: terms.freeDays,
+    termYears: terms.termYears, escalatePct: terms.escalatePct,
+    depositMonths: terms.depositMonths,
+    rentStartDay: today + terms.freeDays,
+    prepaidThroughDay: today + terms.freeDays + 30,
+    endDay: today + terms.termYears * 365 };
+  p.depositPaid = deposit;
+  p.spent += pay.cost;
+  p.stage = '装修工程';
+  p.plannedOpenDay = today + p.build.days + 3;
+  _expPrepFeed(p.city + '·' + p.area + '的铺子签下来了：租期 ' + terms.termYears
+    + ' 年、免租 ' + terms.freeDays + ' 天、租金每年递增 ' + terms.escalatePct
+    + '%，押金和首月租金一共付了 ' + _expPrepMoney(pay.cost)
+    + '。计划 ' + _expPrepDate(p.plannedOpenDay) + ' 开业，免租期别浪费。');
+  return { ok: true, cost: pay.cost, deposit: deposit, terms: terms,
+    project: _expPrepView(p, today) };
+}
+function expPrepBuildPay(id, phase, opts) {
+  opts = opts || {};
+  phase = Math.floor(+phase);
+  var p = _expPrepFindLive(id);
+  if (!p) return { ok: false, reason: '没找到这个筹开项目，先刷新再看。' };
+  if (p.stage !== '装修工程' || [0, 1, 2].indexOf(phase) < 0) {
+    return { ok: false, reason: '眼下不在付工程款的时候。' };
+  }
+  if (p.build.paid[phase]) return { ok: false, reason: '这一笔工程款已经付过了。' };
+  if (phase > 0 && !p.build.paid[phase - 1]) return { ok: false, reason: '工程款按首付、中期、尾款的顺序付。' };
+  var today = _expPrepDay();
+  var prog = _expPrepProgress(p, today);
+  if (phase === 1 && prog < 50) return { ok: false, reason: '装修还没到半程（现在 ' + prog + '%），中期款等进度到了再付。' };
+  if (phase === 2 && prog < 100) return { ok: false, reason: '装修还没做完（现在 ' + prog + '%），尾款验收时再付。' };
+  var amount = Math.round(p.build.budget * EXP_PREP_PARAMS.buildPay[phase]);
+  var label = ['工程首付', '工程中期款', '工程尾款'][phase];
+  var pay = _expPrepPay(amount, p.city + '·' + p.area + '新店' + label, opts);
+  if (!pay.ok) return pay;
+  p.build.paid[phase] = true;
+  p.spent += pay.cost;
+  if (phase === 0) p.build.startDay = today;
+  if (phase === 2) p.stage = '开业筹备';
+  _expPrepFeed(p.city + '·' + p.area + '新店' + label + ' ' + _expPrepMoney(amount) + ' 付了。'
+    + (phase === 0 ? '施工队进场，工期约 ' + p.build.days + ' 天。'
+      : phase === 1 ? '施工队继续赶工。' : '装修验收交付，转入开业筹备。'));
+  return { ok: true, cost: pay.cost, phase: phase, project: _expPrepView(p, today) };
+}
+function expPrepCertApply(id, key, opts) {
+  opts = opts || {};
+  var p = _expPrepFindLive(id);
+  if (!p) return { ok: false, reason: '没找到这个筹开项目，先刷新再看。' };
+  var cert = EXP_PREP_CERTS.find(function (c) { return c.key === key; });
+  if (!cert) return { ok: false, reason: '没这张证要办。' };
+  var today = _expPrepDay();
+  var view = _expPrepCertView(p, today).find(function (c) { return c.key === key; });
+  if (view.status !== '还没办') return { ok: false, reason: cert.name + '已经' + (view.status === '已办妥' ? '办妥了' : '在办了') + '。' };
+  if (!view.canApply) {
+    return { ok: false, reason: !p.lease ? '先签约，再办证照。'
+      : view.waitText || '眼下还办不了这张证。' };
+  }
+  var pay = _expPrepPay(cert.fee, p.city + '·' + p.area + '新店' + cert.name + '办理费', opts);
+  if (!pay.ok) return pay;
+  p.certs[key] = { appliedDay: today, readyDay: today + cert.days, fee: cert.fee };
+  p.spent += pay.cost;
+  _expPrepFeed(p.city + '·' + p.area + '新店的' + cert.name + '送去办了，花了 '
+    + _expPrepMoney(cert.fee) + '，预计 ' + _expPrepDate(today + cert.days) + ' 办妥。');
+  return { ok: true, cost: pay.cost, readyDay: today + cert.days,
+    readyText: _expPrepDate(today + cert.days), project: _expPrepView(p, today) };
+}
+function expPrepEquip(id, opts) {
+  opts = opts || {};
+  var p = _expPrepFindLive(id);
+  if (!p) return { ok: false, reason: '没找到这个筹开项目，先刷新再看。' };
+  if (p.stage !== '开业筹备') return { ok: false, reason: '装修验收交付后，设备才进场。' };
+  if (p.equipPaid) return { ok: false, reason: '设备已经进场了。' };
+  var pay = _expPrepPay(EXP_PREP_PARAMS.equipCost,
+    p.city + '·' + p.area + '新店设备进场', opts);
+  if (!pay.ok) return pay;
+  p.equipPaid = true;
+  p.spent += pay.cost;
+  _expPrepFeed(p.city + '·' + p.area + '新店的后厨设备进场了，花了 '
+    + _expPrepMoney(pay.cost) + '，店里就差证照齐了开门。');
+  return { ok: true, cost: pay.cost, project: _expPrepView(p, _expPrepDay()) };
+}
+function expPrepPayIdle(id, opts) {
+  opts = opts || {};
+  var p = _expPrepFindLive(id);
+  if (!p) return { ok: false, reason: '没找到这个筹开项目，先刷新再看。' };
+  var today = _expPrepDay();
+  if (!opts.founderConfirmed) expPrepTick(today);
+  var idle = _expPrepIdle(p, today);
+  if (!idle.due) return { ok: false, reason: '眼下没有欠着的空转租金。' };
+  var cash = 0;
+  try { cash = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
+  var payDays = Math.min(idle.dueDays, Math.floor(cash / idle.daily));
+  if (payDays <= 0) {
+    return { ok: false, reason: 'cash', cost: idle.due,
+      text: '账上现金不够结清空转租金（欠 ' + _expPrepMoney(idle.due) + '），什么都没动。' };
+  }
+  var pay = _expPrepPay(payDays * idle.daily,
+    p.city + '·' + p.area + '新店空转租金', opts);
+  if (!pay.ok) return pay;
+  p.paidIdleDays += payDays;
+  p.spent += pay.cost;
+  p.idleBlockedDay = null;
+  var left = _expPrepIdle(p, today);
+  return { ok: true, cost: pay.cost, days: payDays, leftDue: left.due,
+    project: _expPrepView(p, today) };
+}
+function expPrepOpen(id, opts) {
+  opts = opts || {};
+  var p = _expPrepFindLive(id);
+  if (!p) return { ok: false, reason: '没找到这个筹开项目，先刷新再看。' };
+  if (p.stage !== '开业筹备') return { ok: false, reason: '还没到开业筹备这一步，开不了门。' };
+  var today = _expPrepDay();
+  expPrepTick(today);
+  var certs = _expPrepCertView(p, today);
+  var notReady = certs.filter(function (c) { return c.status !== '已办妥'; });
+  if (notReady.length) {
+    return { ok: false, reason: notReady.map(function (c) {
+      return c.name + (c.status === '办理中' ? '预计 ' + c.readyText + ' 办妥' : '还没办');
+    }).join('，') + '，证照不齐不能开门。' };
+  }
+  if (!p.equipPaid) return { ok: false, reason: '设备还没进场，开门也做不了生意。' };
+  var idle = _expPrepIdle(p, today);
+  if (idle.due > 0) {
+    return { ok: false, reason: '还欠 ' + idle.dueDays + ' 天空转租金 '
+      + _expPrepMoney(idle.due) + '，结清了再开门。' };
+  }
+  var st = expPrepState(true);
+  var mgrPool = ['赵明轩', '何丽娜', '马俊杰', '朱晓燕', '胡文斌', '郭雪梅', '林志鹏', '罗美玲'];
+  var coord = cityCoord(p.city, st.seq * 11 + 5);
+  var target = Math.round(4500 + p.score * 30);
+  var store = { id: 900000 + st.seq,
+    name: (typeof BRAND !== 'undefined' ? BRAND : '行无疆') + '·' + p.area + '店',
+    city: p.city, zone: p.area, kind: p.kind, brandId: 'main',
+    revenue: target, profit: Math.round(target * 0.09), rating: 4.3,
+    staff: 12, status: '营业中', lat: coord[0], lng: coord[1],
+    mgr: mgrPool[st.seq % mgrPool.length], area: p.areaSqm,
+    seats: Math.max(16, Math.round(p.areaSqm / 3)),
+    open: gameDateStr(), openDay: today,
+    lease: _expPrepDate(p.lease.endDay) + '到期',
+    rentMonthly: p.rentMonthly, health: 88, cert: '齐全' };
+  GAME.mut.stores.addMany([store]);
+  try { if (typeof custSeedNewStores === 'function') custSeedNewStores(); } catch (e) {}
+  p.stage = '爬坡跟踪';
+  p.storeId = store.id;
+  p.storeName = store.name;
+  p.openDay = today;
+  p.targetRevenue = target;
+  var late = p.plannedOpenDay != null ? today - p.plannedOpenDay : 0;
+  _expPrepFeed(store.name + '正式开业了。选址 ' + p.score + ' 分，筹开一共花了 '
+    + _expPrepMoney(p.spent) + (late > 0 ? '，比计划晚了 ' + late + ' 天' : '，赶在计划日子前开的门')
+    + '。开业预期日营业额 ' + _expPrepMoney(target) + '，满 30 天回来复盘。');
+  try { firePlanToast('🏪', store.name + '正式营业！', '筹开花了 ' + _expPrepMoney(p.spent) + ' · 全国门店 ' + GAME_STORES + ' 家'); } catch (e) {}
+  return { ok: true, store: store, targetRevenue: target,
+    project: _expPrepView(p, today) };
+}
+function expPrepReview(id) {
+  var p = _expPrepFindLive(id);
+  if (!p) return { ok: false, reason: '没找到这个筹开项目，先刷新再看。' };
+  if (p.stage !== '爬坡跟踪') return { ok: false, reason: '这家店不在爬坡跟踪的时候。' };
+  var today = _expPrepDay();
+  var milestone = EXP_PREP_PARAMS.reviewDays.find(function (m) {
+    return today >= p.openDay + m && !p.reviews.some(function (r) { return r.milestone === m; });
+  });
+  if (!milestone) return { ok: false, reason: '还没到复盘的日子，下一次在'
+    + _expPrepDate(p.openDay + (EXP_PREP_PARAMS.reviewDays.find(function (m) {
+      return !p.reviews.some(function (r) { return r.milestone === m; });
+    }) || 90)) + '。' };
+  var store = null;
+  try {
+    store = ((GAME.state.stores && GAME.state.stores.list) || [])
+      .find(function (s) { return s && String(s.id) === String(p.storeId); }) || null;
+  } catch (e) {}
+  var revenue = store ? Math.max(0, Math.round(_expPrepNum(store.revenue) || 0)) : 0;
+  var attainment = p.targetRevenue > 0 ? Math.round(revenue / p.targetRevenue * 100) : 0;
+  var verdict = attainment >= 90 ? '站稳了，营收对得上开业预期'
+    : attainment >= 70 ? '还在爬坡，离预期差一截，盯紧回头客和外卖'
+    : '没站稳，营收离预期差得远，要复盘选址和品类对不对路';
+  var rec = { milestone: milestone, day: today, revenue: revenue,
+    attainment: attainment, verdict: verdict };
+  p.reviews.push(rec);
+  if (milestone === 90) p.stage = '已复盘';
+  _expPrepFeed(p.storeName + '开业满 ' + milestone + ' 天复盘：日营业额 '
+    + _expPrepMoney(revenue) + '，是开业预期的 ' + attainment + '%。' + verdict + '。');
+  return { ok: true, review: rec, project: _expPrepView(p, today) };
+}
+function expPrepAbandon(id, opts) {
+  opts = opts || {};
+  var p = _expPrepFindLive(id);
+  if (!p) return { ok: false, reason: '没找到这个筹开项目，先刷新再看。' };
+  if (['选址评估', '装修工程', '开业筹备'].indexOf(p.stage) < 0) {
+    return { ok: false, reason: '这家店已经开门了，放下铺位谈不上，关店走关店的规矩。' };
+  }
+  var today = _expPrepDay();
+  var cost = 0;
+  if (p.lease) {
+    expPrepTick(today);
+    var idle = _expPrepIdle(p, today);
+    cost = p.rentMonthly * EXP_PREP_PARAMS.penaltyMonths + idle.due;
+    var pay = _expPrepPay(cost, p.city + '·' + p.area + '新店退租违约金与空转租金', opts);
+    if (!pay.ok) return pay;
+    p.spent += pay.cost;
+    if (idle.dueDays) p.paidIdleDays += idle.dueDays;
+  }
+  p.stage = '已放弃';
+  p.closedDay = today;
+  _expPrepFeed(p.city + '·' + p.area + '的铺位放下了。'
+    + (p.lease ? '退租违约金和空转租金一共付了 ' + _expPrepMoney(cost)
+      + '，押金 ' + _expPrepMoney(p.depositPaid) + ' 按合同不退。'
+      : '还没签约，没花钱。'));
+  return { ok: true, cost: cost, project: _expPrepView(p, today) };
+}
+/* ---- 界面：拓展建设中心工作台的「新店筹开」卡 ---- */
+var _expPrepViewState = { city: '广州', area: null, kind: '快餐', msg: '' };
+function expPrepHTML(info) {
+  info = info && info.ok ? info : expPrepInfo();
+  var v = _expPrepViewState;
+  if (!PLAN_CITIES[v.city]) v.city = '广州';
+  if (!v.area || PLAN_CITIES[v.city].indexOf(v.area) < 0) v.area = PLAN_CITIES[v.city][0];
+  if (STORE_KINDS.indexOf(v.kind) < 0) v.kind = '快餐';
+  var row = function (k, val) { return '<div class="kvR"><span>' + k + '</span><b>' + val + '</b></div>'; };
+  var cityOpts = Object.keys(PLAN_CITIES).map(function (c) {
+    return '<option' + (c === v.city ? ' selected' : '') + '>' + c + '</option>';
+  }).join('');
+  var areaOpts = PLAN_CITIES[v.city].map(function (a) {
+    return '<option' + (a === v.area ? ' selected' : '') + '>' + a + '</option>';
+  }).join('');
+  var kindOpts = STORE_KINDS.map(function (k) {
+    return '<option' + (k === v.kind ? ' selected' : '') + '>' + k + '</option>';
+  }).join('');
+  var h = '<h4>新店筹开</h4>'
+    + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:10px">一家店一家店地开：先评估铺位，谈下租约，装修按进度付款，证照跟着办，免租期用完还没开门，空转租金按天扣。开业后满 30、60、90 天各复盘一次，看这家店站没站稳。今天是 ' + info.dateText + '。</div>'
+    + '<div class="formGrid"><div><label>城市</label><select id="expPrepCity">' + cityOpts + '</select></div>'
+    + '<div><label>商圈</label><select id="expPrepArea">' + areaOpts + '</select></div>'
+    + '<div><label>业态</label><select id="expPrepKind">' + kindOpts + '</select></div></div>'
+    + '<button class="actBtn" data-exp-prep-act="start">评估这个铺位并立项</button>'
+    + '<div id="expPrepMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px">' + _expPrepEsc(v.msg) + '</div>';
+  if (!info.projects.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:10px">还没有在筹开的店。挑个商圈评估一下，分数和租金摆在眼前，再决定签不签。</div>';
+  }
+  h += info.projects.map(function (p) {
+    var s = '<div style="border-top:1px solid rgba(255,255,255,.08);margin-top:12px;padding-top:12px">'
+      + '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="font-size:14px;font-weight:900;color:#FFF3D6">'
+      + _expPrepEsc(p.city) + '·' + _expPrepEsc(p.area) + '（' + _expPrepEsc(p.kind) + ' ' + p.areaSqm + '㎡）</div>'
+      + '<span class="pill mid">' + p.stage + '</span>'
+      + '<span style="font-size:12px;color:var(--mut);font-weight:700">选址 ' + p.score + ' 分 · ' + _expPrepEsc(p.grade)
+      + (p.partial ? '（有几项数暂无）' : '') + ' · 月租 ' + _expPrepMoney(p.rentMonthly) + '</span></div>';
+    s += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">'
+      + p.parts.map(function (x) { return x.label + ' ' + x.score + ' 分（' + _expPrepEsc(x.basis) + '）'; }).join(' · ') + '</div>';
+    if (p.risks.length) s += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">要当心：' + _expPrepEsc(p.risks.join('；')) + '。</div>';
+    if (p.leasePreview) {
+      s += row('房东开出的条件', '租期 ' + p.leasePreview.termYears + ' 年 · 免租 ' + p.leasePreview.freeDays
+        + ' 天 · 租金每年递增 ' + p.leasePreview.escalatePct + '% · 押 ' + p.leasePreview.depositMonths + ' 付 1');
+      s += row('签约要付', _expPrepMoney(p.leasePreview.signPay) + '（押金加首月租金）');
+      s += row('装修预算', _expPrepMoney(p.build.budget) + '，工期约 ' + p.build.days + ' 天，设备另备 ' + _expPrepMoney(p.equipCost));
+    }
+    if (p.lease) {
+      s += row('租约', p.lease.signedText + ' 签 · 租期 ' + p.lease.termYears + ' 年（' + p.lease.endText
+        + ' 到期）· 免租 ' + p.lease.freeDays + ' 天 · 每年递增 ' + p.lease.escalatePct + '% · 押金 ' + _expPrepMoney(p.lease.depositPaid));
+      s += row('租金从哪天算', p.lease.rentStartText + ' 起租，预付的首月租金用到 ' + p.lease.prepaidThroughText);
+    }
+    if (p.plannedOpenText && ['装修工程', '开业筹备'].indexOf(p.stage) >= 0) {
+      s += row('计划开业', p.plannedOpenText + ' · ' + p.countdownText);
+    }
+    if (['装修工程', '开业筹备', '爬坡跟踪', '已复盘'].indexOf(p.stage) >= 0) {
+      s += '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">装修进度 ' + p.build.progress + '%'
+        + '（首付 ' + _expPrepMoney(p.build.pays[0]) + (p.build.paid[0] ? ' 已付' : ' 未付')
+        + ' · 中期 ' + _expPrepMoney(p.build.pays[1]) + (p.build.paid[1] ? ' 已付' : ' 未付')
+        + ' · 尾款 ' + _expPrepMoney(p.build.pays[2]) + (p.build.paid[2] ? ' 已付' : ' 未付') + '）</div>'
+        + '<div class="bar2 blue"><i style="width:' + p.build.progress + '%"></i></div>';
+      s += p.certs.map(function (c) {
+        return row(c.name, c.status + (c.status === '办理中' ? ' · 预计 ' + c.readyText + ' 办妥' : '')
+          + (c.waitText ? ' · ' + c.waitText : '') + ' · 办理费 ' + _expPrepMoney(c.fee));
+      }).join('');
+      s += row('设备', p.equipPaid ? '已进场' : '还没进场（' + _expPrepMoney(p.equipCost) + '）');
+    }
+    if (p.idle.due > 0) {
+      s += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">铺子空转欠租 '
+        + p.idle.dueDays + ' 天、' + _expPrepMoney(p.idle.due) + '，再拖一天多扣 ' + _expPrepMoney(p.idle.daily) + '。</div>';
+    }
+    if (p.openText) {
+      s += row('开业', p.openText + ' · 开业预期日营业额 ' + _expPrepMoney(p.targetRevenue));
+      s += p.reviews.map(function (r) {
+        return row('开业满 ' + r.milestone + ' 天复盘', '日营业额 ' + _expPrepMoney(r.revenue)
+          + '，是预期的 ' + r.attainment + '% · ' + _expPrepEsc(r.verdict));
+      }).join('');
+    }
+    s += row('这个项目已花', _expPrepMoney(p.spent));
+    var ns = p.nextStep;
+    s += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">';
+    if (ns.act) {
+      s += '<button class="actBtn" data-exp-prep-act="' + ns.act + '" data-id="' + p.id + '"'
+        + (ns.arg ? ' data-arg="' + ns.arg + '"' : '') + '>' + _expPrepEsc(ns.label) + '</button>';
+    }
+    p.certs.forEach(function (c) {
+      if (c.canApply && !(ns.act === 'cert' && ns.arg === c.key)) {
+        s += '<button class="actBtn blue" data-exp-prep-act="cert" data-id="' + p.id + '" data-arg="' + c.key + '">办' + c.name + ' ' + _expPrepMoney(c.fee) + '</button>';
+      }
+    });
+    if (p.idle.due > 0 && ns.act !== 'idle') {
+      s += '<button class="actBtn blue" data-exp-prep-act="idle" data-id="' + p.id + '">结清空转租金 ' + _expPrepMoney(p.idle.due) + '</button>';
+    }
+    if (['选址评估', '装修工程', '开业筹备'].indexOf(p.stage) >= 0) {
+      s += '<button class="actBtn red" data-exp-prep-act="abandon" data-id="' + p.id + '">放下这个铺位</button>';
+    }
+    if (ns.text) s += '<span style="font-size:12px;color:var(--mut);font-weight:700">' + _expPrepEsc(ns.text) + '</span>';
+    s += '</div></div>';
+    return s;
+  }).join('');
+  return h;
+}
+function expPrepBind(el, redraw) {
+  if (!el || !el.querySelectorAll) return;
+  var citySel = el.querySelector('#expPrepCity');
+  var areaSel = el.querySelector('#expPrepArea');
+  var kindSel = el.querySelector('#expPrepKind');
+  if (citySel) citySel.addEventListener('change', function () {
+    _expPrepViewState.city = citySel.value;
+    _expPrepViewState.area = PLAN_CITIES[citySel.value][0];
+    redraw();
+  });
+  if (areaSel) areaSel.addEventListener('change', function () { _expPrepViewState.area = areaSel.value; });
+  if (kindSel) kindSel.addEventListener('change', function () { _expPrepViewState.kind = kindSel.value; });
+  el.querySelectorAll('[data-exp-prep-act]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var act = b.dataset.expPrepAct, id = b.dataset.id, arg = b.dataset.arg;
+      var run = function (opts) {
+        if (act === 'start') return expPrepStart(_expPrepViewState.city, _expPrepViewState.area, _expPrepViewState.kind);
+        if (act === 'sign') return expPrepSign(id, opts);
+        if (act === 'build0') return expPrepBuildPay(id, 0, opts);
+        if (act === 'build1') return expPrepBuildPay(id, 1, opts);
+        if (act === 'build2') return expPrepBuildPay(id, 2, opts);
+        if (act === 'cert') return expPrepCertApply(id, arg, opts);
+        if (act === 'equip') return expPrepEquip(id, opts);
+        if (act === 'idle') return expPrepPayIdle(id, opts);
+        if (act === 'open') return expPrepOpen(id, opts);
+        if (act === 'review') return expPrepReview(id);
+        if (act === 'abandon') {
+          if (b.dataset.armed !== '1') {
+            b.dataset.armed = '1';
+            b.textContent = '确认放下这个铺位';
+            _expPrepViewState.msg = '签过约的铺位放下要付退租违约金，押金不退。想好了再点一次。';
+            redraw();
+            return null;
+          }
+          return expPrepAbandon(id, opts);
+        }
+        return null;
+      };
+      var r = run({});
+      if (r && !r.ok && r.needFounderConfirm) {
+        var yes = false;
+        try {
+          yes = typeof window !== 'undefined' && window && typeof window.confirm === 'function'
+            ? !!window.confirm(r.reason + '\n\n你确认亲手拍板办这件事吗？') : false;
+        } catch (e) {}
+        if (yes) r = run({ founderConfirmed: true });
+      }
+      if (r) {
+        _expPrepViewState.msg = r.ok
+          ? (act === 'start' ? '✔ 评估完了：' + r.project.city + '·' + r.project.area + ' ' + r.project.score + ' 分，租约条件摆在下面。'
+            : act === 'open' ? '✔ ' + r.store.name + '开业了，满 30 天回来复盘。'
+            : act === 'review' ? '✔ 复盘做完了：' + r.review.verdict + '。'
+            : '✔ 办好了。')
+          : (r.text || r.reason || '没办成，再看看。');
+      }
+      redraw();
+    });
+  });
+}
+function expPrepMount(host) {
+  if (!host) return;
+  var draw = function () {
+    host.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px" id="expPrepCard">' + expPrepHTML() + '</div>';
+    expPrepBind(host, draw);
+  };
+  draw();
+}
+/* 拓展建设中心工作台挂卡（wb.js wbHome 里一行调用，同运营督导卡挂法） */
+function wbExpPrepCard(el, d) {
+  if (!d || d.id !== 'exp') return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px" id="expPrepCard"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#expPrepCard');
+  var draw = function () {
+    box.innerHTML = expPrepHTML();
+    expPrepBind(box, draw);
+  };
+  draw();
+}
+try {
+  if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.expPrep = {
+    score: expPrepScore, start: expPrepStart, info: expPrepInfo,
+    sign: expPrepSign, buildPay: expPrepBuildPay, certApply: expPrepCertApply,
+    equip: expPrepEquip, payIdle: expPrepPayIdle, open: expPrepOpen,
+    review: expPrepReview, abandon: expPrepAbandon, tick: expPrepTick,
+  };
 } catch (e) {}
