@@ -606,7 +606,7 @@ function dlvCenterHome(el, B, d) {
   if (dlvMod >= mods.length) dlvMod = 0;
   var myAppr = [];
   try { if (typeof seedAppr === 'function') seedAppr(); myAppr = APPR.filter(function (a) { return a.dept === d.name && a.status === '待审批'; }); } catch (e) {}
-  el.innerHTML = dlvDeskHTML() +
+  el.innerHTML = dlvDeskHTML() + dlvStoreDispatchHTML() +
     '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + mods.map(function (m, i) { return '<button class="actBtn' + (i === dlvMod ? '' : ' blue') + '" data-dlvmod="' + i + '">' + m.t + '</button>'; }).join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="dlvModBody"></div>' +
     '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + myAppr.length + '）</h4><div id="dAppr">' + (myAppr.length ? myAppr.map(function (a) { return '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + dlvMoney(a.amount) : '') + ' · 当前：' + ((typeof curLevel === 'function' && curLevel(a)) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><button class="actBtn" data-dap="' + a.id + '">批准</button></div>'; }).join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批 · 可到审批中心发起</div>') + '</div></div>' +
@@ -615,6 +615,8 @@ function dlvCenterHome(el, B, d) {
   el.querySelectorAll('[data-dap]').forEach(function (b) { b.addEventListener('click', function () { if (typeof apprAct === 'function') apprAct(+b.dataset.dap, 'approve', '同意'); deptWorkbench(B, d, 0); }); });
   var desk = el.querySelector('#dlvDesk');
   if (desk) dlvDeskBind(desk, function () { dlvCenterHome(el, B, d); });
+  var sdCard = el.querySelector('#dlvSdCard');
+  if (sdCard) dlvStoreDispatchBind(sdCard, function () { dlvCenterHome(el, B, d); });
   var body = el.querySelector('#dlvModBody');
   if (body) dlvModRender(body, el, B, d, mods[dlvMod]);
 }
@@ -988,5 +990,600 @@ function delivStoreBench(host, s) {
     var dist = host.querySelector('#sdZoneDist').value.split(/[、，,]/).map(function (x) { return x.trim(); }).filter(Boolean);
     var a = delivZoneRequest(s.id, radius, dist);
     msg(a ? '✔ 范围调整申请 ' + a.no + ' 已交总部审批，批准并执行后才生效。' : '提交不了：半径要在 1–8 公里之间，且范围要有变化。');
+  });
+}
+
+/* ================= 中央厨房到门店 · 今日车次调度签收（v3.14） =================
+ * 真实餐饮公司的晨间配送闭环：中央厨房按各店订货量、距离与 9:00
+ * 前到店的时窗排车次（直接读中央厨房既有排班 kitchenDeliveryPlan，
+ * 不另排一套）；调度确认发车后，门店逐站签收——量温度、点短少与
+ * 破损，超温降级、严重超温整批拒收，短少破损登记索赔冲账；迟到
+ * 或缺货的店可增派一辆冷链车补送，补送费当场真扣。
+ * 钱只走一处：日常运费与迟到损耗已在中央厨房日结里扣过，这里
+ * 确认发车与签收一分不另扣；只有增派补送费（新发生的钱）走现金
+ * 并过大事聚合门，索赔冲账是承运方赔回、冲掉已付的损耗，封顶
+ * 不超过短少破损的货值，同一笔只冲一次，补送到货的索赔自动取消
+ * 防双得。状态挂已持久化的配送域 storeDispatch，懒种子：只看不
+ * 落键、开局零变化；旧档没有这一格照常打开。
+ * 因果单一出口：签收结果只经门店健康一处传导（迟到/拒收/缺货
+ * 扣 1 分、准时足量到货补 1 分），每店每天净变化封顶 ±2 分；
+ * 门店评分与口碑仍归中央厨房日结那一处，这里不重复动。 */
+var DLV_SD = {
+  tempLimitC: 8,        // 冷藏上限：超过算超温，货降级
+  tempRejectC: 12,      // 严重超温：整批拒收，不上桌
+  downgradePerC: 0.05,  // 超温每高 1℃ 降级 5%（封顶三成）
+  downgradeCap: 0.3,
+  extraBase: 260,       // 增派冷链车起步价（元/趟）
+  extraPerKm: 9,        // 增派按距离加（元/公里）
+  extraPerPortion: 0.05,// 增派按补送份数加（元/份）
+  extraCap: 2400,       // 一趟增派封顶
+  claimCapPerStop: 6000,// 一站索赔封顶
+  healthCapPerDay: 2,   // 每店每天健康净变化封顶（分）
+  tripCap: 120, claimCap: 120,
+};
+var dlvSdMsg = '';
+function _dlvSdNum(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _dlvSdBadId(id) {
+  return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
+}
+function _dlvSdDay() {
+  try { if (typeof delivNow === 'function') return delivNow().day; } catch (e) {}
+  try { return GAME.state.time.day; } catch (e) { return 214; }
+}
+function _dlvSdCleanStop(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s) || _dlvSdBadId(s.storeId)) return null;
+  var demand = Math.round(_dlvSdNum(s.demand, 0, 100000, 0));
+  var out = {
+    storeId: s.storeId, storeName: String(s.storeName || '门店').slice(0, 40),
+    demand: demand,
+    distKm: Math.round(_dlvSdNum(s.distKm, 0, 2000, 0) * 10) / 10,
+    arriveMin: Math.round(_dlvSdNum(s.arriveMin, 0, 1439, 540)),
+    lateMin: Math.round(_dlvSdNum(s.lateMin, 0, 720, 0)),
+    stockoutPortions: Math.round(_dlvSdNum(s.stockoutPortions, 0, demand, 0)),
+    wastePortions: Math.round(_dlvSdNum(s.wastePortions, 0, demand, 0)),
+    status: ['待签收', '已签收', '已拒收'].indexOf(s.status) >= 0 ? s.status : '待签收',
+  };
+  if (out.status !== '待签收') {
+    out.accepted = Math.round(_dlvSdNum(s.accepted, 0, demand, 0));
+    out.shortQty = Math.round(_dlvSdNum(s.shortQty, 0, demand, 0));
+    out.damagedQty = Math.round(_dlvSdNum(s.damagedQty, 0, demand, 0));
+    out.downgradedQty = Math.round(_dlvSdNum(s.downgradedQty, 0, demand, 0));
+    out.tempC = Math.round(_dlvSdNum(s.tempC, -20, 40, 4) * 10) / 10;
+    out.onTime = !!s.onTime;
+    if (!_dlvSdBadId(s.claimId)) out.claimId = String(s.claimId);
+  }
+  if (s.extraTrip && typeof s.extraTrip === 'object' && !Array.isArray(s.extraTrip)) {
+    out.extraTrip = {
+      fee: Math.round(_dlvSdNum(s.extraTrip.fee, 0, DLV_SD.extraCap, 0)),
+      day: Math.round(_dlvSdNum(s.extraTrip.day, 0, 100000, 0)),
+    };
+  }
+  return out;
+}
+/* 坏档清洗：原型键、天文数、串档字段一律收回界内；只在这一格
+ * 已经存在时才动它，没有就不建（只看不落键）。 */
+function _dlvSdClean(sd) {
+  if (!sd || typeof sd !== 'object' || Array.isArray(sd)) return null;
+  var trips = [], seen = {};
+  (Array.isArray(sd.trips) ? sd.trips : []).forEach(function (t) {
+    if (!t || typeof t !== 'object' || Array.isArray(t) || _dlvSdBadId(t.id) || seen[t.id]) return;
+    seen[t.id] = 1;
+    var stops = [];
+    (Array.isArray(t.stops) ? t.stops : []).forEach(function (s) {
+      var cs = _dlvSdCleanStop(s);
+      if (cs) stops.push(cs);
+    });
+    if (!stops.length) return;
+    trips.push({
+      id: String(t.id), day: Math.round(_dlvSdNum(t.day, 0, 100000, 0)),
+      kitchenId: _dlvSdBadId(t.kitchenId) ? '' : String(t.kitchenId),
+      kitchenName: String(t.kitchenName || '中央厨房').slice(0, 40),
+      routeNo: Math.round(_dlvSdNum(t.routeNo, 1, 99, 1)),
+      departMin: Math.round(_dlvSdNum(t.departMin, 0, 1439, 360)),
+      dueMin: Math.round(_dlvSdNum(t.dueMin, 0, 1439, 540)),
+      mode: ['自营', '第三方', '混合'].indexOf(t.mode) >= 0 ? t.mode : '第三方',
+      vehicle: String(t.vehicle || '冷链车').slice(0, 40),
+      driver: String(t.driver || '').slice(0, 20),
+      dispatcher: String(t.dispatcher || '').slice(0, 20),
+      tempC: Math.round(_dlvSdNum(t.tempC, -20, 40, 4) * 10) / 10,
+      demand: stops.reduce(function (n, s) { return n + s.demand; }, 0),
+      routeKm: Math.round(_dlvSdNum(t.routeKm, 0, 5000, 0) * 10) / 10,
+      freight: Math.round(_dlvSdNum(t.freight, 0, 1000000, 0)),
+      stops: stops,
+    });
+  });
+  var claims = [], cseen = {};
+  (Array.isArray(sd.claims) ? sd.claims : []).forEach(function (c) {
+    if (!c || typeof c !== 'object' || Array.isArray(c) || _dlvSdBadId(c.id) || cseen[c.id]) return;
+    cseen[c.id] = 1;
+    claims.push({
+      id: String(c.id), tripId: _dlvSdBadId(c.tripId) ? '' : String(c.tripId),
+      storeId: _dlvSdBadId(c.storeId) ? '' : c.storeId,
+      storeName: String(c.storeName || '门店').slice(0, 40),
+      day: Math.round(_dlvSdNum(c.day, 0, 100000, 0)),
+      qty: Math.round(_dlvSdNum(c.qty, 0, 100000, 0)),
+      amount: Math.round(_dlvSdNum(c.amount, 0, DLV_SD.claimCapPerStop, 0)),
+      mode: ['自营', '第三方', '混合'].indexOf(c.mode) >= 0 ? c.mode : '第三方',
+      status: ['待索赔', '已冲账', '已补送取消'].indexOf(c.status) >= 0 ? c.status : '待索赔',
+      note: String(c.note || '').slice(0, 80),
+    });
+  });
+  var causal = { day: 0, byStore: {} };
+  if (sd.causal && typeof sd.causal === 'object' && !Array.isArray(sd.causal)) {
+    causal.day = Math.round(_dlvSdNum(sd.causal.day, 0, 100000, 0));
+    var bs = (sd.causal.byStore && typeof sd.causal.byStore === 'object' && !Array.isArray(sd.causal.byStore)) ? sd.causal.byStore : {};
+    Object.keys(bs).forEach(function (k) {
+      if (_dlvSdBadId(k) || !/^-?\d+$/.test(String(k))) return;
+      causal.byStore[k] = Math.round(_dlvSdNum(bs[k], -DLV_SD.healthCapPerDay, DLV_SD.healthCapPerDay, 0));
+    });
+  }
+  sd.trips = trips.slice(-DLV_SD.tripCap);
+  sd.claims = claims.slice(-DLV_SD.claimCap);
+  sd.causal = causal;
+  sd.seq = Math.round(_dlvSdNum(sd.seq, 0, 1000000, 0));
+  return sd;
+}
+function _dlvSdPeek() {
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.delivery : null; } catch (e) {}
+  if (!st || typeof st !== 'object' || !st.storeDispatch) return null;
+  return _dlvSdClean(st.storeDispatch);
+}
+function _dlvSdEnsure() {
+  var st = dlvCenterState();
+  if (!st) return null;
+  if (!st.storeDispatch || typeof st.storeDispatch !== 'object' || Array.isArray(st.storeDispatch)) {
+    st.storeDispatch = { seq: 0, trips: [], claims: [], causal: { day: 0, byStore: {} } };
+  }
+  return _dlvSdClean(st.storeDispatch);
+}
+/* 车辆与司机读真实编制：车读中央厨房车队，司机读供应链中心冷链
+ * 主管 / 物流调度在册名单，调度读配送管理中心调度主管 / 调度员；
+ * 名单不在场时退回岗位编制人数，不编人名。 */
+function _dlvSdCrew() {
+  var drivers = [], dispatchers = [];
+  try {
+    var list = (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : [];
+    list.forEach(function (e) {
+      if (!e || !e.name) return;
+      if (e.dept === 'scm' && (e.slot === '冷链主管' || e.slot === '物流调度')) drivers.push(e.name);
+      if (e.dept === 'dlv' && (e.slot === '调度主管' || e.slot === '调度员')) dispatchers.push(e.name);
+    });
+  } catch (e) {}
+  var driverSeats = 0, dispatcherSeats = 0;
+  try {
+    (DEPT_POS.scm || []).forEach(function (p) { if (p[0] === '冷链主管' || p[0] === '物流调度') driverSeats += p[2] || 0; });
+    (DEPT_POS.dlv || []).forEach(function (p) { if (p[0] === '调度主管' || p[0] === '调度员') dispatcherSeats += p[2] || 0; });
+  } catch (e) {}
+  return {
+    drivers: drivers, dispatchers: dispatchers,
+    driverSeats: drivers.length || driverSeats,
+    dispatcherSeats: dispatchers.length || dispatcherSeats,
+  };
+}
+function _dlvSdFmtMin(min) {
+  min = Math.round(_dlvSdNum(min, 0, 1439, 0));
+  var h = Math.floor(min / 60), m = min % 60;
+  return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+}
+/* 今日车次预览（只读现算，不落键）：逐座投产中央厨房读既有排班，
+ * 每条线路一趟车，站序、订货量、距离、到店时窗都照排班走。 */
+function dlvStoreDispatchPlan() {
+  var day = _dlvSdDay();
+  var trips = [], kitchens = [], vehicles = [], coolC = 0;
+  try {
+    if (typeof kitchenState === 'function') {
+      var ks = kitchenState();
+      kitchens = (ks.kitchens || []).filter(function (k) { return k && k.state === '投产'; });
+      vehicles = (ks.fleet && Array.isArray(ks.fleet.vehicles)) ? ks.fleet.vehicles : [];
+    }
+  } catch (e) {}
+  try {
+    if (typeof kitchenColdEquip === 'function') {
+      var eq = kitchenColdEquip();
+      coolC = (eq && eq.current && eq.current.coolC) || 0;
+    }
+  } catch (e) {}
+  var crew = _dlvSdCrew();
+  kitchens.forEach(function (k) {
+    var plan = null;
+    try { plan = (typeof kitchenDeliveryPlan === 'function') ? kitchenDeliveryPlan(k.id) : null; } catch (e) {}
+    if (!plan || !Array.isArray(plan.routes)) return;
+    plan.routes.forEach(function (r, ri) {
+      var stops = (r.stops || []).map(function (s) {
+        return {
+          storeId: s.storeId, storeName: s.storeName, demand: Math.round(s.demand || 0),
+          distKm: Math.round((s.distKm || 0) * 10) / 10,
+          arriveMin: Math.round(s.arriveMin || 0), lateMin: Math.round(s.lateMin || 0),
+          stockoutPortions: Math.round(s.stockoutPortions || 0),
+          wastePortions: Math.round(s.wastePortions || 0), status: '待签收',
+        };
+      });
+      if (!stops.length) return;
+      var worstTransit = 0;
+      stops.forEach(function (s) { worstTransit = Math.max(worstTransit, s.arriveMin - (r.departMin || 0)); });
+      var tempC = Math.round(Math.max(-2, Math.min(20,
+        4 - coolC + Math.max(0, worstTransit - 90) / 60 * 1.2)) * 10) / 10;
+      var veh = vehicles[trips.length % Math.max(1, vehicles.length)];
+      trips.push({
+        id: 'SD-' + day + '-' + k.id + '-' + r.routeNo, day: day,
+        kitchenId: k.id, kitchenName: k.name || '中央厨房', routeNo: r.routeNo,
+        departMin: Math.round(r.departMin || 360), dueMin: 540,
+        mode: plan.mode || '第三方',
+        vehicle: plan.mode === '第三方' ? '第三方冷链车'
+          : (veh ? '自有冷藏车 ' + veh.id : '自有冷藏车'),
+        driver: crew.drivers.length ? crew.drivers[trips.length % crew.drivers.length] : '',
+        dispatcher: crew.dispatchers.length ? crew.dispatchers[trips.length % crew.dispatchers.length] : '',
+        tempC: tempC,
+        demand: stops.reduce(function (n, s) { return n + s.demand; }, 0),
+        routeKm: Math.round((r.routeKm || 0) * 10) / 10,
+        freight: Math.round(r.cost || 0), stops: stops,
+      });
+    });
+  });
+  return {
+    day: day, dateTxt: _dlvDateTxt(day), hasKitchen: kitchens.length > 0,
+    kitchenCount: kitchens.length, vehicleCount: vehicles.length,
+    driverSeats: crew.driverSeats, dispatcherSeats: crew.dispatcherSeats,
+    trips: trips,
+    freight: trips.reduce(function (n, t) { return n + t.freight; }, 0),
+  };
+}
+function _dlvSdExtraFee(stop) {
+  return Math.min(DLV_SD.extraCap, Math.round(
+    DLV_SD.extraBase + (stop.distKm || 0) * DLV_SD.extraPerKm +
+    (stop.demand || 0) * DLV_SD.extraPerPortion));
+}
+/* 调度台一屏读数（只读）：今日车次、准时率、待签收、异常清单、
+ * 待索赔与眼下能办的动作。没确认发车时看的是排班预览。 */
+function dlvStoreDispatchView() {
+  var day = _dlvSdDay();
+  var sd = _dlvSdPeek();
+  var plan = dlvStoreDispatchPlan();
+  var stored = sd ? sd.trips.filter(function (t) { return t.day === day; }) : [];
+  var confirmed = stored.length > 0;
+  var trips = confirmed ? stored : plan.trips;
+  var signedStops = 0, onTimeStops = 0, pending = 0, anomalies = [];
+  (sd ? sd.trips : []).forEach(function (t) {
+    t.stops.forEach(function (s) {
+      if (s.status === '待签收') return;
+      signedStops++;
+      if (s.onTime && s.status === '已签收') onTimeStops++;
+    });
+  });
+  trips.forEach(function (t) {
+    if (t.tempC > DLV_SD.tempLimitC) anomalies.push(t.kitchenName + '第 ' + t.routeNo + ' 线车厢预计 ' + t.tempC + '℃，超过 ' + DLV_SD.tempLimitC + '℃ 上限，签收时逐站量温度');
+    t.stops.forEach(function (s) {
+      if (s.status === '待签收') pending++;
+      if (s.status === '待签收' && s.lateMin > 0) anomalies.push(s.storeName + '预计 ' + _dlvSdFmtMin(s.arriveMin) + ' 到，迟到 ' + s.lateMin + ' 分钟' + (s.stockoutPortions ? '，午市缺货约 ' + s.stockoutPortions + ' 份' : ''));
+      if (s.status === '已拒收') anomalies.push(s.storeName + '整批拒收（车厢 ' + s.tempC + '℃），等补送或索赔冲账');
+      if (s.status === '已签收' && ((s.shortQty || 0) + (s.damagedQty || 0) + (s.downgradedQty || 0)) > 0) {
+        anomalies.push(s.storeName + '签收短少 ' + (s.shortQty || 0) + ' 份、破损 ' + (s.damagedQty || 0) + ' 份、超温降级 ' + (s.downgradedQty || 0) + ' 份');
+      }
+    });
+  });
+  var claims = sd ? sd.claims.filter(function (c) { return c.status === '待索赔'; }) : [];
+  var lateStores = [];
+  trips.forEach(function (t) {
+    t.stops.forEach(function (s) {
+      var need = (s.status === '待签收' && (s.lateMin > 0 || s.stockoutPortions > 0)) ||
+        s.status === '已拒收' ||
+        (s.status === '已签收' && ((s.shortQty || 0) + (s.damagedQty || 0)) > 0);
+      if (need && !s.extraTrip) lateStores.push({ tripId: t.id, storeId: s.storeId, storeName: s.storeName, fee: _dlvSdExtraFee(s) });
+    });
+  });
+  return {
+    day: day, dateTxt: _dlvDateTxt(day), hasKitchen: plan.hasKitchen,
+    kitchenCount: plan.kitchenCount, vehicleCount: plan.vehicleCount,
+    driverSeats: plan.driverSeats, dispatcherSeats: plan.dispatcherSeats,
+    confirmed: confirmed, trips: trips, tripCount: trips.length,
+    freight: trips.reduce(function (n, t) { return n + t.freight; }, 0),
+    onTimeRate: signedStops ? Math.round(onTimeStops / signedStops * 100) : null,
+    signedStops: signedStops, pendingSign: pending,
+    anomalies: anomalies, claims: claims,
+    claimTotal: claims.reduce(function (n, c) { return n + c.amount; }, 0),
+    lateStores: lateStores,
+  };
+}
+/* 确认今日发车：把排班落成车次单，门店照单签收。运费已在中央
+ * 厨房日结里，不在这里另扣；同一天重复确认不重复建单。 */
+function dlvStoreDispatchConfirm() {
+  var plan = dlvStoreDispatchPlan();
+  if (!plan.trips.length) {
+    return { ok: false, reason: 'nokitchen', msg: plan.hasKitchen
+      ? '今天没有要往门店送的货，车次先不排。'
+      : '还没有投产的中央厨房，各店自己洗自己切，没有晨间车次可排。' };
+  }
+  var sd = _dlvSdEnsure();
+  if (!sd) return { ok: false, reason: 'state', msg: '配送数据还没就绪，稍后再排车次。' };
+  var existing = sd.trips.filter(function (t) { return t.day === plan.day; });
+  if (existing.length) {
+    return { ok: true, already: true, trips: existing.length,
+      msg: plan.dateTxt + '的车次已经确认过了，共 ' + existing.length + ' 趟，门店照单签收就行。' };
+  }
+  plan.trips.forEach(function (t) { sd.trips.push(JSON.parse(JSON.stringify(t))); });
+  sd.trips = sd.trips.slice(-DLV_SD.tripCap);
+  return { ok: true, trips: plan.trips.length, freight: plan.freight,
+    msg: '✔ ' + plan.dateTxt + '共排 ' + plan.trips.length + ' 趟车，'
+      + _dlvSdFmtMin(plan.trips[0].departMin) + ' 起陆续发车，9:00 前送到各店备午市；运费 ' + dlvMoney(plan.freight) + ' 随中央厨房日结，不另扣。' };
+}
+function _dlvSdFindStop(sd, tripId, storeId) {
+  if (!sd || _dlvSdBadId(tripId) || _dlvSdBadId(storeId)) return null;
+  var found = null;
+  sd.trips.forEach(function (t) {
+    if (t.id !== String(tripId)) return;
+    t.stops.forEach(function (s) { if (String(s.storeId) === String(storeId)) found = { trip: t, stop: s }; });
+  });
+  return found;
+}
+/* 因果单一出口：签收结果只动门店健康，每店每天净变化封顶 ±2。 */
+function _dlvSdHealth(sd, storeId, delta, day) {
+  if (!delta) return 0;
+  if (sd.causal.day !== day) sd.causal = { day: day, byStore: {} };
+  var key = String(storeId);
+  var done = sd.causal.byStore[key] || 0;
+  var room = delta > 0 ? DLV_SD.healthCapPerDay - done : -DLV_SD.healthCapPerDay - done;
+  var applied = delta > 0 ? Math.min(delta, Math.max(0, room)) : Math.max(delta, Math.min(0, room));
+  if (!applied) return 0;
+  var store = null;
+  try {
+    var list = (GAME.state.stores && GAME.state.stores.list) || [];
+    list.forEach(function (s) { if (String(s.id) === key) store = s; });
+  } catch (e) {}
+  if (!store || typeof store.health !== 'number') return 0;
+  var next = Math.max(40, Math.min(100, store.health + applied));
+  var real = next - store.health;
+  if (!real) return 0;
+  try {
+    if (GAME.mut && GAME.mut.stores && typeof GAME.mut.stores.setHealth === 'function') GAME.mut.stores.setHealth(store.id, next);
+    else store.health = next;
+  } catch (e) { store.health = next; }
+  sd.causal.byStore[key] = done + real;
+  return real;
+}
+function _dlvSdPortionValue() {
+  try {
+    if (typeof kitchenPortionValue === 'function') {
+      var v = kitchenPortionValue();
+      if (v > 0) return v;
+    }
+  } catch (e) {}
+  return 1.7;
+}
+/* 门店签收：量温度、点短少与破损。超温降级、严重超温整批拒收；
+ * 短少破损降级登记索赔（先记账不进钱，冲账另点）；签收本身不扣
+ * 钱——货款与运费都在中央厨房那本账里。 */
+function dlvStoreDispatchSign(tripId, storeId, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var sd = _dlvSdPeek();
+  var found = _dlvSdFindStop(sd, tripId, storeId);
+  if (!found) return { ok: false, reason: 'notfound', msg: '没找到这趟车这一站，先确认今日车次再签收。' };
+  var trip = found.trip, stop = found.stop;
+  if (stop.status !== '待签收') return { ok: false, reason: 'signed', msg: stop.storeName + '这一站已经' + stop.status + '了，不重复签。' };
+  var shortQty = Math.round(_dlvSdNum(opts.shortQty, 0, stop.demand, 0));
+  var damagedQty = Math.round(_dlvSdNum(opts.damagedQty, 0, stop.demand, 0));
+  if (shortQty + damagedQty > stop.demand) {
+    return { ok: false, reason: 'qty', msg: '短少加破损超过了这站的订货量 ' + stop.demand + ' 份，点清了再签。' };
+  }
+  var tempC = (typeof opts.tempC === 'number' && isFinite(opts.tempC))
+    ? Math.round(_dlvSdNum(opts.tempC, -20, 40, trip.tempC) * 10) / 10 : trip.tempC;
+  var arriveMin = (typeof opts.arriveMin === 'number' && isFinite(opts.arriveMin))
+    ? Math.round(_dlvSdNum(opts.arriveMin, 0, 1439, stop.arriveMin)) : stop.arriveMin;
+  var rejected = tempC > DLV_SD.tempRejectC;
+  var downgradedQty = 0;
+  if (!rejected && tempC > DLV_SD.tempLimitC) {
+    downgradedQty = Math.round(stop.demand * Math.min(DLV_SD.downgradeCap, (tempC - DLV_SD.tempLimitC) * DLV_SD.downgradePerC));
+  }
+  var accepted = rejected ? 0 : Math.max(0, stop.demand - shortQty - damagedQty - downgradedQty);
+  var claimQty = rejected ? stop.demand : shortQty + damagedQty + downgradedQty;
+  var claimAmount = Math.min(DLV_SD.claimCapPerStop, Math.round(claimQty * _dlvSdPortionValue()));
+  var onTime = arriveMin <= trip.dueMin;
+  /* 全部校验完才落账 */
+  stop.status = rejected ? '已拒收' : '已签收';
+  stop.accepted = accepted;
+  stop.shortQty = rejected ? 0 : shortQty;
+  stop.damagedQty = rejected ? 0 : damagedQty;
+  stop.downgradedQty = downgradedQty;
+  stop.tempC = tempC;
+  stop.arriveMin = arriveMin;
+  stop.onTime = onTime;
+  var claim = null;
+  if (claimQty > 0 && claimAmount > 0) {
+    sd.seq++;
+    claim = {
+      id: 'SDC-' + trip.day + '-' + sd.seq, tripId: trip.id, storeId: stop.storeId,
+      storeName: stop.storeName, day: trip.day, qty: claimQty, amount: claimAmount,
+      mode: trip.mode, status: '待索赔',
+      note: rejected ? '车厢 ' + tempC + '℃ 整批拒收' : '短少 ' + shortQty + ' 份、破损 ' + damagedQty + ' 份、超温降级 ' + downgradedQty + ' 份',
+    };
+    stop.claimId = claim.id;
+    sd.claims.push(claim);
+    sd.claims = sd.claims.slice(-DLV_SD.claimCap);
+  }
+  var healthDelta = _dlvSdHealth(sd, stop.storeId,
+    (rejected || !onTime && arriveMin - trip.dueMin >= 60 || stop.stockoutPortions > 0) ? -1
+      : (onTime && claimQty === 0 ? 1 : 0), trip.day);
+  var msg = rejected
+    ? '✘ ' + stop.storeName + '整批拒收：车厢 ' + tempC + '℃ 超过 ' + DLV_SD.tempRejectC + '℃，这批货不上桌，已登记索赔 ' + dlvMoney(claimAmount) + '，增派补送或冲账二选一。'
+    : '✔ ' + stop.storeName + '已签收 ' + accepted + ' / ' + stop.demand + ' 份，' + _dlvSdFmtMin(arriveMin) + ' 到店' + (onTime ? '，赶在 9:00 前' : '，迟到 ' + (arriveMin - trip.dueMin) + ' 分钟')
+      + (tempC > DLV_SD.tempLimitC ? '；车厢 ' + tempC + '℃ 超温，降级 ' + downgradedQty + ' 份' : '；车厢 ' + tempC + '℃')
+      + (claim ? '；短少破损已登记索赔 ' + dlvMoney(claimAmount) + '，等冲账' : '') + '。';
+  return { ok: true, rejected: rejected, accepted: accepted, claimQty: claimQty,
+    claimAmount: claimAmount, claimId: claim ? claim.id : '', onTime: onTime,
+    tempC: tempC, healthDelta: healthDelta, msg: msg };
+}
+/* 索赔冲账：第三方承运的赔回现金、冲掉已付损耗；自营车队内部
+ * 冲账不进现金。同一笔只冲一次，金额封顶在登记货值内。 */
+function dlvStoreDispatchClaim(claimId) {
+  var sd = _dlvSdPeek();
+  if (!sd || _dlvSdBadId(claimId)) return { ok: false, reason: 'notfound', msg: '没找到这笔索赔。' };
+  var claim = null;
+  sd.claims.forEach(function (c) { if (c.id === String(claimId)) claim = c; });
+  if (!claim) return { ok: false, reason: 'notfound', msg: '没找到这笔索赔。' };
+  if (claim.status !== '待索赔') return { ok: false, reason: 'done', msg: '这笔索赔已经' + claim.status + '了，不重复冲。' };
+  if (claim.mode !== '自营' && claim.amount > 0) {
+    var earned = false;
+    try {
+      earned = !!(GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function' &&
+        GAME.mut.money.earn(claim.amount, '冷链索赔冲账·' + claim.storeName + ' ' + claim.note));
+    } catch (e) { earned = false; }
+    if (!earned) return { ok: false, reason: 'money', msg: '索赔款眼下入不了账，稍后再冲，登记还在。' };
+  }
+  claim.status = '已冲账';
+  return { ok: true, amount: claim.amount, cashIn: claim.mode !== '自营' ? claim.amount : 0,
+    msg: claim.mode === '自营'
+      ? '✔ ' + claim.storeName + '这笔 ' + dlvMoney(claim.amount) + ' 已在自家车队账上冲掉，不进现金，司机与调度记一笔。'
+      : '✔ ' + claim.storeName + '索赔 ' + dlvMoney(claim.amount) + ' 已冲账到账，冲掉先前付的损耗。' };
+}
+/* 增派一辆冷链车补送：迟到、缺货、拒收或短少的店才增派；补送费
+ * 当场真扣并过大事聚合门，被拦或现金不够一分不动。补送到货后
+ * 对应索赔自动取消——货补上了就不再赔钱，防双得。 */
+function dlvStoreDispatchExtra(storeId, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var day = _dlvSdDay();
+  var sd = _dlvSdPeek();
+  if (!sd || _dlvSdBadId(storeId)) return { ok: false, reason: 'notfound', msg: '先确认今日车次，再看哪家店要增派补送。' };
+  var found = null;
+  sd.trips.forEach(function (t) {
+    if (t.day !== day) return;
+    t.stops.forEach(function (s) { if (String(s.storeId) === String(storeId)) found = { trip: t, stop: s }; });
+  });
+  if (!found) return { ok: false, reason: 'notfound', msg: '今天的车次里没有这家店。' };
+  var trip = found.trip, stop = found.stop;
+  if (stop.extraTrip) return { ok: false, reason: 'already', msg: stop.storeName + '今天已经增派过一辆车了，先等它到。' };
+  var need = (stop.status === '待签收' && (stop.lateMin > 0 || stop.stockoutPortions > 0)) ||
+    stop.status === '已拒收' ||
+    (stop.status === '已签收' && ((stop.shortQty || 0) + (stop.damagedQty || 0)) > 0);
+  if (!need) return { ok: false, reason: 'noneed', msg: stop.storeName + '今天的货按时足量，不用增派，钱省下来。' };
+  var fee = _dlvSdExtraFee(stop);
+  var cash = dlvCash();
+  if (cash != null && cash < fee) {
+    return { ok: false, reason: 'cash', cost: fee, cash: cash,
+      msg: '账上现金只有 ' + dlvMoney(cash) + '，增派一辆冷链车要 ' + dlvMoney(fee) + '，先看看现金再增派，一分没动。' };
+  }
+  if (typeof governanceMajorExecuteGate === 'function') {
+    var gate = null;
+    try { gate = governanceMajorExecuteGate('invest', fee, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, reason: 'gate', cost: fee,
+        msg: '老板那边还没核对清楚，增派补送先放一放，核对完再办，钱一分没动。' };
+    }
+    if (gate) {
+      return { ok: false, reason: 'gate', cost: fee, needFounderConfirm: !!gate.needFounderConfirm,
+        founderMustDecide: !!gate.founderMustDecide, blockedBy: gate.blockedBy || [],
+        msg: (gate.reason || '这件大事须你亲手拍板') + '。增派补送要花 ' + dlvMoney(fee) + '，没确认之前一分钱不动。' };
+    }
+  }
+  var paid = false;
+  try {
+    paid = !!(GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function' &&
+      GAME.mut.money.spend(fee, '增派冷链车补送·' + stop.storeName));
+  } catch (e) { paid = false; }
+  if (!paid) {
+    try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+    return { ok: false, reason: 'cash', cost: fee, msg: '现金不够付增派补送费 ' + dlvMoney(fee) + '，车没派，钱一分没动。' };
+  }
+  stop.extraTrip = { fee: fee, day: day };
+  var restored = 0;
+  if (stop.status === '待签收') {
+    stop.arriveMin = Math.min(stop.arriveMin, trip.dueMin - 15);
+    stop.lateMin = 0;
+    stop.stockoutPortions = 0;
+  } else {
+    restored = stop.status === '已拒收' ? stop.demand : (stop.shortQty || 0) + (stop.damagedQty || 0);
+    stop.accepted = Math.min(stop.demand, (stop.accepted || 0) + restored);
+    if (stop.status === '已拒收') stop.status = '已签收';
+    stop.shortQty = 0; stop.damagedQty = 0;
+    sd.claims.forEach(function (c) {
+      if (c.id === stop.claimId && c.status === '待索赔') c.status = '已补送取消';
+    });
+  }
+  var healthDelta = _dlvSdHealth(sd, stop.storeId, 1, day);
+  return { ok: true, fee: fee, restored: restored, healthDelta: healthDelta,
+    msg: '✔ 已增派一辆冷链车给' + stop.storeName + '补送，补送费 ' + dlvMoney(fee) + ' 已扣'
+      + (restored ? '，补回 ' + restored + ' 份，对应索赔自动取消' : '，赶在 9:00 前到店备午市') + '。' };
+}
+/* 配送调度卡：今日车次 / 准时率 / 待签收 / 异常清单 / 可办动作。 */
+function dlvStoreDispatchHTML() {
+  var v = dlvStoreDispatchView();
+  var msg = dlvSdMsg;
+  dlvSdMsg = '';
+  if (!v.hasKitchen && !v.tripCount) {
+    return '<div class="miniCard glass" id="dlvSdCard" style="margin-bottom:12px"><h4>中央厨房到门店 · 今日车次</h4>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700">' + v.dateTxt + '还没有投产的中央厨房，各店自己洗自己切，没有晨间车次。厂投产后，这里按各店订货量与距离排车、逐站签收。</div>' +
+      '<span class="cnt dlvSdMsg">' + msg + '</span></div>';
+  }
+  var rows = v.trips.map(function (t) {
+    var stopTxt = t.stops.map(function (s) {
+      var st = s.status === '待签收'
+        ? (s.lateMin > 0 ? '<b style="color:#FF9D9D">预计 ' + _dlvSdFmtMin(s.arriveMin) + ' 到 · 迟到 ' + s.lateMin + ' 分钟</b>' : '预计 ' + _dlvSdFmtMin(s.arriveMin) + ' 到')
+        : s.status + ' ' + (s.accepted || 0) + '/' + s.demand + ' 份 · 车厢 ' + s.tempC + '℃';
+      var signBtn = (v.confirmed && s.status === '待签收')
+        ? ' <button class="actBtn" data-sd-sign="' + t.id + '|' + s.storeId + '">签收</button>' : '';
+      return '<div class="kvR"><span>' + s.storeName + ' · 订 ' + s.demand + ' 份 · ' + s.distKm + ' 公里<br><small style="color:var(--mut)">' + st + (s.extraTrip ? ' · 已增派补送 ¥' + s.extraTrip.fee : '') + '</small></span><span>' + signBtn + '</span></div>';
+    }).join('');
+    return '<div style="margin-top:8px"><b>' + t.kitchenName + ' · 第 ' + t.routeNo + ' 线</b>' +
+      '<span style="font-size:12px;color:var(--mut);font-weight:700"> ' + _dlvSdFmtMin(t.departMin) + ' 发车 · ' + t.vehicle
+      + (t.driver ? ' · 司机 ' + t.driver : '') + (t.dispatcher ? ' · 调度 ' + t.dispatcher : '')
+      + ' · 车厢预计 ' + t.tempC + '℃ · 全程 ' + t.routeKm + ' 公里 · 运费 ' + dlvMoney(t.freight) + ' 随中央厨房日结</span>' + stopTxt + '</div>';
+  }).join('');
+  var anomalyHtml = v.anomalies.length
+    ? '<h4 style="margin-top:10px">异常清单 · ' + v.anomalies.length + ' 件</h4>' + v.anomalies.slice(0, 8).map(function (a) {
+        return '<div style="font-size:12px;font-weight:700;color:#F5C86B;margin-top:4px">' + a + '</div>';
+      }).join('')
+    : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">今天车次没有异常，各店按时足量。</div>';
+  var claimBtns = v.claims.map(function (c) {
+    return '<div class="kvR"><span>' + c.storeName + ' · ' + c.note + '<br><small style="color:var(--mut)">索赔 ' + dlvMoney(c.amount) + ' · ' + _dlvDateTxt(c.day) + '</small></span>' +
+      '<button class="actBtn" data-sd-claim="' + c.id + '">索赔冲账</button></div>';
+  }).join('');
+  var extraBtns = (v.confirmed ? v.lateStores : []).map(function (x) {
+    return '<button class="actBtn" data-sd-extra="' + x.storeId + '">增派冷链车给' + x.storeName + '补送 · ' + dlvMoney(x.fee) + '</button>';
+  }).join(' ');
+  return '<div class="miniCard glass" id="dlvSdCard" style="margin-bottom:12px"><h4>中央厨房到门店 · 今日车次</h4>' +
+    dlvKpiRow([
+      ['今日车次', v.tripCount + ' 趟', v.dateTxt + (v.confirmed ? '已确认发车' : '排班预览，确认后发车')],
+      ['到店准时率', v.onTimeRate == null ? '—' : v.onTimeRate + '%', v.signedStops ? '已签收 ' + v.signedStops + ' 站里 9:00 前到的占比' : '还没有签收记录'],
+      ['待签收', v.pendingSign + ' 站', '门店量温度、点短少破损后签'],
+      ['待索赔', v.claims.length + ' 笔 · ' + dlvMoney(v.claimTotal), '短少破损超温登记，冲账才进钱'],
+    ]) +
+    '<div class="cpNote" style="margin:6px 0">车次按各店订货量、距离与 9:00 前到店备午市的时窗排：' + v.kitchenCount + ' 座中央厨房出货，自有冷藏车 ' + v.vehicleCount + ' 辆，冷链与调度在册 ' + (v.driverSeats + v.dispatcherSeats) + ' 人。签收量温度、点短少与破损：车厢超过 ' + DLV_SD.tempLimitC + '℃ 降级、超过 ' + DLV_SD.tempRejectC + '℃ 整批拒收不上桌。日常运费随中央厨房日结，这里不另扣；只有增派补送当场花钱。</div>' +
+    '<div class="toolRow">' + (v.confirmed ? '' : '<button class="actBtn" data-sd-confirm="1">确认今日车次发车</button>') + extraBtns +
+    '<span class="cnt dlvSdMsg">' + msg + '</span></div>' +
+    rows + anomalyHtml +
+    (claimBtns ? '<h4 style="margin-top:10px">待索赔冲账</h4>' + claimBtns : '') +
+    '</div>';
+}
+function dlvStoreDispatchBind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    dlvSdMsg = m || '';
+    if (typeof rerender === 'function') rerender();
+  };
+  root.querySelectorAll('[data-sd-confirm]').forEach(function (b) {
+    b.addEventListener('click', function () { var r = dlvStoreDispatchConfirm(); done(r.msg); });
+  });
+  root.querySelectorAll('[data-sd-sign]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var parts = String(b.dataset.sdSign || '').split('|');
+      var r = dlvStoreDispatchSign(parts[0], isNaN(+parts[1]) ? parts[1] : +parts[1], {});
+      done(r.msg);
+    });
+  });
+  root.querySelectorAll('[data-sd-claim]').forEach(function (b) {
+    b.addEventListener('click', function () { var r = dlvStoreDispatchClaim(b.dataset.sdClaim); done(r.msg); });
+  });
+  root.querySelectorAll('[data-sd-extra]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var sid = isNaN(+b.dataset.sdExtra) ? b.dataset.sdExtra : +b.dataset.sdExtra;
+      var r = dlvStoreDispatchExtra(sid, {});
+      if (r && r.needFounderConfirm && dlvConfirm(r.msg + '\n确认要增派吗？')) {
+        r = dlvStoreDispatchExtra(sid, { founderConfirmed: true });
+      }
+      done(r.msg);
+    });
   });
 }

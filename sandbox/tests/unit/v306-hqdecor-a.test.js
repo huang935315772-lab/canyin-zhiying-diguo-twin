@@ -53,7 +53,7 @@ test('总部大小与工位需求随在册员工走，分区齐全', () => {
   expect(plan.staffNeed).toBeGreaterThan(100);
   expect(plan.area).toBeGreaterThan(500);
   expect(plan.zones.map(z => z.id)).toEqual(
-    ['boss', 'meeting', 'training', 'open', 'tea', 'archive', 'reception']);
+    ['boss', 'command', 'meeting', 'training', 'open', 'tea', 'archive', 'reception']);
   /* 花名册人数变化后工位需求跟着变 */
   ev(g, `GAME.state.employees.list = Array.from({length:60},(_,i)=>({id:i+1,dept:'ops',status:'在职'}))`);
   const small = ev(g, 'hqDecorPlanOf()');

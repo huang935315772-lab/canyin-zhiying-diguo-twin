@@ -247,6 +247,218 @@ function hqRefSummary() {
     }),
   };
 }
+/* 部门卡小图：照这个中心当下的样子画它工区的一角——窗外
+ * 楼群、工位排数随编制走、坐着的人随在岗走、墙上小屏的
+ * 柱子随办事效率走，都是程序画的，不贴照片。画好的小图
+ * 暂存起来复用，存满了先丢最久没看的；关掉总部整层时
+ * 一并放掉，不进存档、不花钱。画布用不了就回空，卡片
+ * 照样看字。 */
+var HQ_DEPT_THUMB_CAP = 28;
+var _hqDeptThumbCache = Object.create(null);
+var _hqDeptThumbOrder = [];
+function _hqDeptThumbHash(t) {
+  var h = 2166136261, s = String(t || '');
+  for (var i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0);
+}
+function hqDeptThumbCacheSize() { return _hqDeptThumbOrder.length; }
+function hqDeptThumbClear() {
+  _hqDeptThumbCache = Object.create(null);
+  _hqDeptThumbOrder = [];
+}
+function hqDeptThumb(dept) {
+  if (!dept || typeof dept !== 'object') return '';
+  var onDuty = Math.max(0, Math.floor(_hqRefNum(dept.onDuty, 0)));
+  var cap = Math.max(0, Math.floor(_hqRefNum(dept.cap, 0)));
+  var eff = Math.round(Math.max(0, Math.min(100, _hqRefNum(dept.eff, 0))));
+  var key = String(dept.id || dept.name || '') + '|' + onDuty + '|' + cap +
+    '|' + Math.floor(eff / 5) + '|' + Math.floor(_hqRefNum(dept.level, 1));
+  var hit = _hqDeptThumbCache[key];
+  if (hit) {
+    var at = _hqDeptThumbOrder.indexOf(key);
+    if (at >= 0) { _hqDeptThumbOrder.splice(at, 1); _hqDeptThumbOrder.push(key); }
+    return hit;
+  }
+  try {
+    if (typeof document === 'undefined' || !document.createElement) return '';
+    var c = document.createElement('canvas');
+    if (!c || typeof c.getContext !== 'function' ||
+        typeof c.toDataURL !== 'function') return '';
+    c.width = 240; c.height = 150;
+    var ctx = c.getContext('2d');
+    if (!ctx) return '';
+    var seed = _hqDeptThumbHash(String(dept.id || '') + String(dept.name || ''));
+    var hues = ['#2e8b6e', '#2e6d8c', '#b07a3f', '#7a5aa0',
+      '#c05a4a', '#3a9a8c', '#c99a2e', '#4a86a8'];
+    var hue = hues[seed % hues.length];
+    var i, x, y;
+    /* 窗外：晴空与楼群，整面玻璃幕墙的竖框压在最前面 */
+    var sky = ctx.createLinearGradient(0, 0, 0, 86);
+    sky.addColorStop(0, '#a8d4f2'); sky.addColorStop(1, '#eaf6ff');
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, 240, 86);
+    for (i = 0; i < 9; i++) {
+      var tw = 20 + ((seed >> (i % 8)) + i * 13) % 22;
+      var th = 34 + ((seed >> ((i + 3) % 8)) + i * 19) % 46;
+      var tx = i * 27 - 4;
+      ctx.fillStyle = i % 2 ? 'rgba(125,148,168,.85)' : 'rgba(95,122,148,.9)';
+      ctx.fillRect(tx, 86 - th, tw, th);
+      ctx.fillStyle = 'rgba(230,244,252,.9)';
+      for (y = 86 - th + 5; y < 80; y += 9) {
+        for (x = tx + 3; x < tx + tw - 4; x += 7) {
+          if (((x * 31 + y * 17 + seed) % 4) !== 0) ctx.fillRect(x, y, 4, 5);
+        }
+      }
+    }
+    ctx.strokeStyle = 'rgba(90,110,128,.65)'; ctx.lineWidth = 2;
+    for (x = 0; x <= 240; x += 40) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 86); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.moveTo(0, 43); ctx.lineTo(240, 43); ctx.stroke();
+    /* 地面：原木地板向里收，地毯染这个中心自己的颜色 */
+    ctx.fillStyle = '#e6c294';
+    ctx.beginPath();
+    ctx.moveTo(0, 150); ctx.lineTo(240, 150); ctx.lineTo(216, 84);
+    ctx.lineTo(24, 84); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(178,138,88,.55)'; ctx.lineWidth = 1;
+    for (i = 0; i <= 6; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * 40, 150); ctx.lineTo(24 + i * 32, 84); ctx.stroke();
+    }
+    ctx.globalAlpha = 0.22; ctx.fillStyle = hue;
+    ctx.beginPath();
+    ctx.moveTo(38, 146); ctx.lineTo(204, 146); ctx.lineTo(192, 96);
+    ctx.lineTo(50, 96); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1;
+    /* 墙上小屏：柱子高低就是这个中心办事的利索程度 */
+    ctx.fillStyle = '#10263f'; ctx.fillRect(172, 12, 58, 40);
+    ctx.strokeStyle = '#d4ab52'; ctx.lineWidth = 2;
+    ctx.strokeRect(172, 12, 58, 40);
+    for (i = 0; i < 5; i++) {
+      var bh = 6 + Math.round((eff / 100) * 22 * (0.55 + ((seed + i * 7) % 5) / 8));
+      ctx.fillStyle = i % 2 ? '#53b7f5' : '#35e0a1';
+      ctx.fillRect(178 + i * 10, 48 - bh, 6, bh);
+    }
+    /* 吊灯与绿植 */
+    for (i = 0; i < 3; i++) {
+      var lx = 52 + i * 58;
+      ctx.strokeStyle = 'rgba(60,50,40,.7)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(lx, 0); ctx.lineTo(lx, 14); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,214,140,.35)';
+      ctx.beginPath(); ctx.arc(lx, 20, 13, 0, 6.3); ctx.fill();
+      ctx.fillStyle = '#d4ab52';
+      ctx.beginPath(); ctx.arc(lx, 18, 5, 0, 6.3); ctx.fill();
+    }
+    ctx.fillStyle = '#c06a4a'; ctx.fillRect(10, 122, 16, 14);
+    ctx.fillStyle = '#4da35e';
+    [[18, 112, 11], [10, 118, 8], [27, 118, 8]].forEach(function (p) {
+      ctx.beginPath(); ctx.arc(p[0], p[1], p[2], 0, 6.3); ctx.fill();
+    });
+    /* 工位三排：排数随编制、坐着的人随在岗，空位只剩椅子 */
+    var rows = cap >= 30 ? 3 : cap >= 14 ? 3 : 2;
+    var colsN = 3, seats = rows * colsN;
+    var fill = cap > 0 ? Math.max(0, Math.min(1, onDuty / cap)) : 0;
+    var seated = Math.round(fill * seats);
+    var order = [];
+    for (i = 0; i < seats; i++) order.push((i * 5 + seed) % seats);
+    var clothes = ['#3a5a7d', '#8a4b3a', '#2e8b6e', '#5a4a7d', '#b07a3f', '#7d94a8'];
+    var seatIdx = 0;
+    for (var r = 0; r < rows; r++) {
+      var sc = 0.72 + r * 0.24;
+      var dy = 92 + r * 19;
+      for (var cc = 0; cc < colsN; cc++) {
+        var dx = 58 + cc * 56 - r * 8;
+        var dw = 44 * sc, dh = 9 * sc;
+        /* 椅子与坐着的人（在桌子后面先画） */
+        var isSeated = order.indexOf(seatIdx) < seated;
+        ctx.fillStyle = '#b8b0a4';
+        ctx.fillRect(dx + dw * 0.32, dy - 13 * sc, dw * 0.36, 12 * sc);
+        if (isSeated) {
+          ctx.fillStyle = clothes[(seed + seatIdx * 3) % clothes.length];
+          ctx.fillRect(dx + dw * 0.34, dy - 15 * sc, dw * 0.32, 13 * sc);
+          ctx.fillStyle = '#f2c9a4';
+          ctx.beginPath();
+          ctx.arc(dx + dw * 0.5, dy - 19 * sc, 5.2 * sc, 0, 6.3); ctx.fill();
+          ctx.fillStyle = '#3a2e26';
+          ctx.beginPath();
+          ctx.arc(dx + dw * 0.5, dy - 21 * sc, 5.2 * sc, 3.4, 6.0); ctx.fill();
+        }
+        /* 桌面、桌腿、亮着的屏幕 */
+        ctx.fillStyle = '#f0c48c';
+        ctx.beginPath();
+        ctx.moveTo(dx, dy); ctx.lineTo(dx + dw, dy);
+        ctx.lineTo(dx + dw - 5 * sc, dy + dh); ctx.lineTo(dx + 5 * sc, dy + dh);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#9a683c';
+        ctx.fillRect(dx + 4 * sc, dy + dh, 3 * sc, 8 * sc);
+        ctx.fillRect(dx + dw - 7 * sc, dy + dh, 3 * sc, 8 * sc);
+        ctx.fillStyle = '#14202c';
+        ctx.fillRect(dx + dw * 0.36, dy - 11 * sc, dw * 0.3, 9 * sc);
+        ctx.fillStyle = isSeated ? '#7fd4f2' : 'rgba(127,180,210,.45)';
+        ctx.fillRect(dx + dw * 0.39, dy - 9.5 * sc, dw * 0.24, 6 * sc);
+        seatIdx += 1;
+      }
+    }
+    /* 品牌色带压底边，一眼认出是行无疆的工区 */
+    ctx.fillStyle = hue; ctx.fillRect(0, 146, 240, 4);
+    var url = c.toDataURL('image/png');
+    if (typeof url !== 'string' || url.indexOf('data:image/') !== 0 ||
+        url.length > 160000) return '';
+    _hqDeptThumbCache[key] = url;
+    _hqDeptThumbOrder.push(key);
+    while (_hqDeptThumbOrder.length > HQ_DEPT_THUMB_CAP) {
+      delete _hqDeptThumbCache[_hqDeptThumbOrder.shift()];
+    }
+    return url;
+  } catch (e) { return ''; }
+}
+/* 部门卡左边的工区小图；画不出来就用这个中心自己的颜色
+ * 顶上，卡片不塌。 */
+function hqDeptThumbHTML(dept, w, h) {
+  w = Math.max(24, Math.floor(_hqRefNum(w, 76)));
+  h = Math.max(18, Math.floor(_hqRefNum(h, 52)));
+  var url = hqDeptThumb(dept);
+  var name = _hqRefEsc(dept && dept.name ? dept.name : '总部');
+  if (url) {
+    return '<img src="' + url + '" alt="' + name + '的工区" style="width:' +
+      w + 'px;height:' + h + 'px;flex:none;object-fit:cover;border-radius:6px;' +
+      'border:1px solid #2b5a7d;display:block">';
+  }
+  var hues = ['#2e8b6e', '#2e6d8c', '#b07a3f', '#7a5aa0', '#c05a4a', '#3a9a8c'];
+  var hue = hues[_hqDeptThumbHash(String((dept && dept.id) || '')) % hues.length];
+  return '<div aria-hidden="true" style="width:' + w + 'px;height:' + h +
+    'px;flex:none;border-radius:6px;border:1px solid #2b5a7d;display:flex;' +
+    'align-items:center;justify-content:center;color:#fff;font-weight:700;' +
+    'font-size:18px;background:linear-gradient(145deg,' + hue + ',#122c47)">' +
+    _hqRefEsc(String((dept && dept.name) || '总').charAt(0)) + '</div>';
+}
+/* 指挥大屏区当下盯着什么：覆盖门店、办事效率、待审批、
+ * 账上现金都读真账，再把最需要盯紧的三个中心挑出来。
+ * 只读，不写任何状态。 */
+function hqCommandZoneSummary(sum) {
+  sum = sum || hqRefSummary();
+  var watch = (sum.depts || []).slice().sort(function (a, b) {
+    return (a.eff - b.eff) || (b.cap - a.cap);
+  }).slice(0, 3).map(function (d) {
+    return { id: d.id, name: d.name, eff: d.eff, onDuty: d.onDuty, cap: d.cap };
+  });
+  return {
+    stores: sum.stores, storesGz: sum.storesGz, effAvg: sum.effAvg,
+    pending: sum.pending, cash: sum.cash, staff: sum.staff,
+    staffCap: sum.staffCap, bonusPct: sum.bonusPct,
+    budgetMonthlyWan: sum.budgetMonthlyWan, seats: 3,
+    watch: watch,
+    bars: (sum.depts || []).map(function (d) {
+      return {
+        name: String(d.name || '').replace('管理中心', '').replace('中心', ''),
+        eff: d.eff,
+      };
+    }),
+  };
+}
+
 /* 右侧部门与人员一列：每个中心在岗几人、办事多利索，
  * 预算用掉多少，一眼看完，点不点都不花钱。 */
 function hqRefPanelHTML(sum) {
@@ -256,12 +468,15 @@ function hqRefPanelHTML(sum) {
     var barColor = d.usedPct > 75 ? '#FF9D5C' : '#53B7F5';
     return '<div style="background:rgba(20,48,76,.72);border:1px solid #234a6b;' +
       'border-left:3px solid #d4ab52;border-radius:8px;padding:7px 9px">' +
+      '<div style="display:flex;gap:9px;align-items:flex-start">' +
+      hqDeptThumbHTML(d, 76, 52) +
+      '<div style="flex:1;min-width:0">' +
       '<div style="font-size:13px;font-weight:700;color:#fff">' + _hqRefEsc(d.name) +
       '<span style="color:#f2c14e;margin-left:6px">Lv.' + d.level + '</span></div>' +
       '<div style="font-size:12px;color:#9fc6dd;line-height:1.55;margin-top:2px">' +
       _hqRefEsc(d.lead) + '<br>在岗 ' + d.onDuty + ' / ' + d.cap + ' 人 · 效率 ' +
       '<b style="color:' + effColor + '">' + d.eff + '%</b> · 月预算 ¥' +
-      d.budgetWan + ' 万</div>' +
+      d.budgetWan + ' 万</div></div></div>' +
       '<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.12);' +
       'overflow:hidden;margin-top:5px"><i style="display:block;height:100%;width:' +
       d.usedPct + '%;background:' + barColor + '"></i></div>' +
@@ -317,14 +532,29 @@ function hqRefMountOverlay() {
     var card = document.createElement('div');
     card.id = 'hqRefScreen';
     card.style.cssText = 'position:absolute;left:12px;top:52px;z-index:6;' +
-      'width:230px;background:rgba(8,24,42,.92);border:1px solid #8a6d2f;' +
+      'width:262px;background:rgba(8,24,42,.92);border:1px solid #8a6d2f;' +
       'border-radius:10px;padding:9px 11px;color:#cfe6f5;' +
       'font-family:"PingFang SC","Microsoft YaHei",sans-serif';
     var open = true;
     function paint() {
-      var s = hqRefSummary();
+      var s = hqCommandZoneSummary();
       var cashTxt = s.cash == null ? '—'
         : '¥' + (Math.round(s.cash / 100) / 100).toLocaleString() + ' 万';
+      /* 数据墙上各中心的效率柱，矮的那几根就是要盯紧的 */
+      var bars = s.bars.map(function (b) {
+        var bh = Math.max(3, Math.round(b.eff * 0.34));
+        var bc = b.eff >= 92 ? '#35e0a1' : b.eff >= 88 ? '#53b7f5' : '#f5c86b';
+        return '<span title="' + _hqRefEsc(b.name) + ' ' + b.eff +
+          '%" style="flex:1;display:flex;align-items:flex-end;height:36px">' +
+          '<i style="display:block;width:100%;height:' + bh +
+          'px;background:' + bc + ';border-radius:2px 2px 0 0"></i></span>';
+      }).join('');
+      var watch = s.watch.map(function (d) {
+        return '<div style="display:flex;justify-content:space-between;' +
+          'font-size:11.5px;color:#cfe6f5;line-height:1.7"><span>' +
+          _hqRefEsc(d.name) + '</span><span>在岗 ' + d.onDuty + '/' + d.cap +
+          ' · <b style="color:#f5c86b">' + d.eff + '%</b></span></div>';
+      }).join('');
       card.innerHTML =
         '<div style="display:flex;align-items:center;gap:8px">' +
         '<b style="color:#f2d492;font-size:13.5px">指挥大屏</b>' +
@@ -348,7 +578,13 @@ function hqRefMountOverlay() {
             ' 人</b></span>' +
             '<span>办公加成<br><b style="color:#7BC98F;font-size:16px">' +
             (s.bonusPct > 0 ? '+' : '') + s.bonusPct.toFixed(1) + '%</b></span>' +
-            '</div>'
+            '</div>' +
+            '<div style="margin-top:9px;border-top:1px solid #234a6b;' +
+            'padding-top:7px"><div style="font-size:11.5px;color:#7d9db8">' +
+            '各中心办事效率 · 屏前 ' + s.seats + ' 个调度席位盯着</div>' +
+            '<div style="display:flex;gap:3px;margin-top:4px">' + bars + '</div>' +
+            '<div style="font-size:11.5px;color:#7d9db8;margin-top:7px">' +
+            '这会儿盯紧的中心</div>' + watch + '</div>'
           : '');
       var btn = (typeof card.querySelector === 'function')
         ? card.querySelector('[data-hqref-toggle]') : null;

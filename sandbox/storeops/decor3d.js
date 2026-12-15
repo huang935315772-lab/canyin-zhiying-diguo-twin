@@ -4140,8 +4140,10 @@ function hqDecorPlanOf() {
   plan.zones = [
     { id: 'boss', name: '老板办公室', x: 0, z: 0, w: 7, d: 4,
       desc: '靠里最安静，签文件、见重要客人' },
-    { id: 'meeting', name: '会议室', x: cols - 9, z: 0, w: 9, d: 4,
-      desc: '大会议桌配投影屏，例会与汇报都在这里' },
+    { id: 'command', name: '指挥大屏区', x: cols - 9, z: 0, w: 9, d: 2,
+      desc: '数据墙盯着各家门店，调度同事坐在屏前' },
+    { id: 'meeting', name: '会议室', x: cols - 9, z: 2, w: 9, d: 2,
+      desc: '大会议桌配白板，例会与汇报都在这里' },
     { id: 'training', name: '培训室', x: cols - 9, z: 4, w: 9, d: 4,
       desc: '新人培训、店长轮训一排排坐' },
     { id: 'open', name: '开放办公区', x: 0, z: 4, w: cols - 9, d: rows - 7,
@@ -4211,10 +4213,11 @@ function hqDecorDefaultLayout(plan) {
   /* 老板办公室（左后） */
   put('hqBossDesk', 1, 0); put('hqSofa', 1, 2); put('hqFileCabinet', 5, 0);
   put('hqPlant', 6, 2); put('hqBookshelf', 4, 3);
-  /* 会议室（右后）：指挥大屏正对会议桌，例会先看各店情况 */
-  put('hqCommandScreen', cols - 8, 0); put('hqMeetTable', cols - 8, 1);
+  /* 指挥大屏区（右后单独成区）：数据墙贴后墙，屏前一排
+   * 调度席位；会议桌退到区后，例会先看各店情况再开。 */
+  put('hqCommandScreen', cols - 8, 0); put('hqMeetTable', cols - 8, 2);
   put('hqWhiteboard', cols - 3, 1, 90); put('hqPlant', cols - 1, 0);
-  put('hqPendant', cols - 6, 3);
+  put('hqPendant', cols - 7, 1); /* 吊灯正悬在调度席位上方 */
   /* 培训室（右中） */
   put('hqTrainTable', cols - 8, 4); put('hqTrainTable', cols - 4, 4);
   put('hqScreen', cols - 8, 6); put('hqWhiteboard', cols - 2, 6, 90);
@@ -4710,6 +4713,7 @@ var HQDECOR_SHIFTS = [
       hqRoundTable: 2, hqLoungeChair: 0, hqDesk4: 16, hqDesk2: 4 },
     trips: [['open', 'meeting', '去会议室开会', 3],
       ['open', 'training', '去培训室上课', 2],
+      ['open', 'command', '去大屏前盯调度', 1],
       ['meeting', 'open', '开完会回工位', 1],
       ['open', 'tea', '去茶水区倒水', 1]] },
   { id: 'lunch', name: '午间茶水', min: 750, from: 690, to: 810,
@@ -4849,7 +4853,8 @@ function hqDecorPeoplePlan(items, plan, shiftInput) {
    * 旁边没有空地，这个区就不进不出，不硬挤。 */
   var zoneItemIds = {
     open: ['hqDesk4', 'hqDesk2', 'hqDeskExec'],
-    meeting: ['hqMeetTable', 'hqMeetSmall', 'hqCommandScreen', 'hqScreen'],
+    command: ['hqCommandScreen'],
+    meeting: ['hqMeetTable', 'hqMeetSmall', 'hqScreen'],
     training: ['hqTrainTable'],
     tea: ['hqTeaBar', 'hqRoundTable'],
     reception: ['hqFrontDesk'],
@@ -4956,7 +4961,10 @@ function hqDecorPeoplePlan(items, plan, shiftInput) {
     } else if (it.id === 'hqPrinter') {
       add(it, 0, 0.9, Math.PI, 'stand', 'printing', '打印报表', 'archive');
     } else if (it.id === 'hqCommandScreen') {
-      add(it, -0.9, 0.95, Math.PI, 'stand', 'command', '盯着大屏调度', 'meeting');
+      /* 指挥大屏区屏前三席：调度同事坐着盯数据墙，各看一摊 */
+      [-1.2, 0, 1.2].forEach(function (lx) {
+        add(it, lx, 1.5, Math.PI, 'sit', 'command', '盯着大屏调度', 'command');
+      });
     }
   });
   /* 先上关键岗位（老板、会议、培训、会客），人数随这个
@@ -5100,8 +5108,10 @@ function _hqTextPlane(THREE, text, w, h, bg, ink, fontPx) {
     return mesh;
   } catch (e) { return null; }
 }
-/* 指挥大屏画面：深蓝底、门店点位、营收柱与走势线，都是
- * 程序画的示意图形，不写具体数字（真数在界面数据条上）。 */
+/* 指挥大屏画面：深蓝底、门店点位、各中心效率柱与走势线。
+ * 点位多少、柱子高低、屏上那行字都读当下真账——覆盖多
+ * 少家门店、各中心办事多利索、多少单等着批，屏上就是
+ * 多少；账接不上才退回示意图形。 */
 function _hqCommandTexture(THREE) {
   try {
     if (typeof document === 'undefined' || !document.createElement) return null;
@@ -5121,17 +5131,32 @@ function _hqCommandTexture(THREE) {
     ctx.font = '700 44px "PingFang SC","Microsoft YaHei",sans-serif';
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText('门店经营大屏', 36, 48);
-    /* 左：各店点位 */
-    for (var i = 0; i < 42; i++) {
+    var zone = null;
+    try {
+      if (typeof hqCommandZoneSummary === 'function') zone = hqCommandZoneSummary();
+    } catch (e2) { zone = null; }
+    if (zone) {
+      ctx.fillStyle = '#cfe6f5';
+      ctx.font = '700 34px "PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.fillText('覆盖 ' + zone.stores + ' 家门店 · 总部效率 ' +
+        zone.effAvg + '% · 待审批 ' + zone.pending + ' 件', 330, 48);
+    }
+    /* 左：各店点位，一家店一个点（太多就封顶，屏就这么大） */
+    var dots = zone ? Math.max(0, Math.min(72, zone.stores)) : 42;
+    for (var i = 0; i < dots; i++) {
       var px = 50 + ((i * 137) % 380), py = 110 + ((i * 89) % 230);
       ctx.fillStyle = i % 7 === 0 ? '#f2c14e' : '#53b7f5';
       ctx.beginPath(); ctx.arc(px, py, i % 7 === 0 ? 7 : 5, 0, 6.3); ctx.fill();
     }
-    /* 中：营收柱 */
-    for (var b = 0; b < 8; b++) {
-      var bh = 60 + ((b * 53) % 130);
-      ctx.fillStyle = b % 3 === 0 ? '#35c4e8' : '#1d6d9e';
-      ctx.fillRect(500 + b * 34, 340 - bh, 22, bh);
+    /* 中：各中心办事效率柱，矮的那根调度同事多看两眼 */
+    var effs = (zone && zone.bars && zone.bars.length)
+      ? zone.bars.map(function (d) { return d.eff; })
+      : [88, 92, 85, 90, 94, 87, 91, 89];
+    for (var b = 0; b < Math.min(14, effs.length); b++) {
+      var bh = 30 + Math.round(Math.max(0, Math.min(100, effs[b])) * 1.7);
+      ctx.fillStyle = effs[b] >= 92 ? '#35e0a1'
+        : effs[b] >= 88 ? '#35c4e8' : '#f5c86b';
+      ctx.fillRect(492 + b * 20, 340 - bh, 13, bh);
     }
     /* 右：走势线 */
     ctx.strokeStyle = '#53e0a1'; ctx.lineWidth = 5; ctx.beginPath();
@@ -5231,6 +5256,32 @@ function _hqBuildPiece(THREE, catItem) {
       });
       _hqBox(g, THREE, P.woodDark, 3.6, 0.42, 0.5, 0, 0.21, 0.05);
       _hqBox(g, THREE, P.brass, 3.6, 0.04, 0.04, 0, 0.44, 0.31);
+      /* 两侧斜翼小屏把数据墙围成一面，屏前一排调度台：
+       * 三个席位各一台亮着的屏幕，坐着的人正对大屏。 */
+      [-1, 1].forEach(function (side) {
+        var wing = new THREE.Group();
+        wing.position.set(side * 2.12, 0, 0.18);
+        wing.rotation.y = -side * 0.42;
+        _hqBox(wing, THREE, P.black, 0.92, 1.5, 0.08, 0, 1.56, -0.04);
+        var wingFace = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 1.34),
+          cmdTex ? new THREE.MeshStandardMaterial({ map: cmdTex,
+            roughness: 0.25, emissive: 0xffffff, emissiveMap: cmdTex,
+            emissiveIntensity: 0.6 }) : P.screen);
+        wingFace.position.set(0, 1.56, 0.01);
+        wing.add(wingFace);
+        _hqBox(wing, THREE, P.brass, 0.96, 0.05, 0.1, 0, 2.34, -0.04);
+        g.add(wing);
+      });
+      _hqBox(g, THREE, P.woodDark, 3.5, 0.07, 0.52, 0, 0.74, 0.98);
+      _hqBox(g, THREE, P.black, 3.5, 0.62, 0.08, 0, 0.38, 0.78);
+      _hqBox(g, THREE, P.mat(0x35c4e8, 0.4, 0,
+        { emissive: 0x1d8cb5, emissiveIntensity: 1.1 }),
+        3.5, 0.035, 0.03, 0, 0.68, 0.83);
+      [-1.2, 0, 1.2].forEach(function (mx) {
+        _hqMonitor(g, THREE, P, mx, 0.84, 0.92, 0);
+        _hqBox(g, THREE, P.black, 0.42, 0.02, 0.16, mx, 0.79, 1.14);
+        _hqChair(g, THREE, P, mx, 1.52, Math.PI, P.greenDeep);
+      });
       break;
     }
     case 'hqWhiteboard': {
@@ -5436,6 +5487,103 @@ function _hqCityTexture(THREE, seed) {
     return tex;
   } catch (e) { return null; }
 }
+/* 窗外天空：上蓝下暖的渐变加一团太阳光晕，程序画的。 */
+function _hqSkyTexture(THREE) {
+  try {
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    var c = document.createElement('canvas');
+    c.width = 512; c.height = 256;
+    var ctx = c.getContext && c.getContext('2d');
+    if (!ctx) return null;
+    var grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#6fb3e8');
+    grad.addColorStop(0.55, '#a8d4f2');
+    grad.addColorStop(1, '#f6e3c2');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, 512, 256);
+    var sun = ctx.createRadialGradient(128, 62, 4, 128, 62, 120);
+    sun.addColorStop(0, 'rgba(255,246,214,.95)');
+    sun.addColorStop(0.25, 'rgba(255,232,178,.55)');
+    sun.addColorStop(1, 'rgba(255,232,178,0)');
+    ctx.fillStyle = sun; ctx.fillRect(0, 0, 512, 256);
+    ctx.fillStyle = 'rgba(255,255,255,.5)';
+    [[330, 48, 70, 13], [400, 74, 92, 16], [90, 118, 80, 12],
+      [250, 132, 60, 10]].forEach(function (cl) {
+        ctx.beginPath();
+        ctx.ellipse(cl[0], cl[1], cl[2], cl[3], 0, 0, 6.3);
+        ctx.fill();
+      });
+    var tex = new THREE.CanvasTexture(c);
+    if (THREE.SRGBColorSpace && 'colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  } catch (e) { return null; }
+}
+/* 原木地板贴图：木板拼缝与淡淡木纹，不再是一块纯色板。 */
+function _hqFloorTexture(THREE) {
+  try {
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    var c = document.createElement('canvas');
+    c.width = 256; c.height = 256;
+    var ctx = c.getContext && c.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#e6c294'; ctx.fillRect(0, 0, 256, 256);
+    for (var row = 0; row < 4; row++) {
+      var y = row * 64;
+      ctx.fillStyle = row % 2 ? 'rgba(214,172,116,.55)' : 'rgba(240,205,156,.55)';
+      ctx.fillRect(0, y, 256, 64);
+      ctx.strokeStyle = 'rgba(160,118,72,.8)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y); ctx.stroke();
+      var joint = (row * 97) % 256;
+      ctx.beginPath(); ctx.moveTo(joint, y); ctx.lineTo(joint, y + 64); ctx.stroke();
+      ctx.strokeStyle = 'rgba(190,146,92,.4)'; ctx.lineWidth = 1;
+      for (var i = 0; i < 7; i++) {
+        var gy = y + 8 + i * 8;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.bezierCurveTo(70, gy + 3, 180, gy - 3, 256, gy + 2);
+        ctx.stroke();
+      }
+    }
+    var tex = new THREE.CanvasTexture(c);
+    if (THREE.SRGBColorSpace && 'colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  } catch (e) { return null; }
+}
+/* 楼下街道：俯瞰下去的路网与街区，整层楼悬在城市上空
+ * 才有高层的感觉。 */
+function _hqStreetTexture(THREE) {
+  try {
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    var c = document.createElement('canvas');
+    c.width = 512; c.height = 512;
+    var ctx = c.getContext && c.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#8fa3ae'; ctx.fillRect(0, 0, 512, 512);
+    for (var by = 0; by < 4; by++) {
+      for (var bx = 0; bx < 4; bx++) {
+        ctx.fillStyle = ['#a8b4ac', '#b4ac9c', '#9db0ba', '#aeb8a4'][(bx + by) % 4];
+        ctx.fillRect(bx * 128 + 14, by * 128 + 14, 100, 100);
+        ctx.fillStyle = 'rgba(90,110,124,.55)';
+        ctx.fillRect(bx * 128 + 30, by * 128 + 30, 68, 68);
+      }
+    }
+    ctx.strokeStyle = '#5d6d78'; ctx.lineWidth = 22;
+    for (var i = 0; i <= 4; i++) {
+      ctx.beginPath(); ctx.moveTo(i * 128, 0); ctx.lineTo(i * 128, 512); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i * 128); ctx.lineTo(512, i * 128); ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(246,227,170,.9)'; ctx.lineWidth = 2;
+    ctx.setLineDash([14, 12]);
+    for (var j = 0; j <= 4; j++) {
+      ctx.beginPath(); ctx.moveTo(j * 128, 0); ctx.lineTo(j * 128, 512); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, j * 128); ctx.lineTo(512, j * 128); ctx.stroke();
+    }
+    var tex = new THREE.CanvasTexture(c);
+    if (THREE.SRGBColorSpace && 'colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  } catch (e) { return null; }
+}
 /* 总部房间（v3.07 向参考图靠）：高层写字楼整层——左墙与
  * 后墙上段整面玻璃幕墙，窗外是程序化楼群；前排与右排是
  * 楼板立面，像整层楼被切开看。原木地板、暖白墙、后墙墨
@@ -5445,22 +5593,25 @@ function _hqBuildRoom(THREE, plan) {
   var P = _hqPalette(THREE);
   var g = new THREE.Group();
   var cols = plan.cols, rows = plan.rows;
-  var floor = _hqBox(g, THREE, P.mat(0xe6c294, 0.72), cols, 0.3, rows, 0, -0.15, 0);
+  var floorTex = _hqFloorTexture(THREE);
+  var floorMat = floorTex
+    ? new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.55,
+        envMapIntensity: 0.5 })
+    : P.mat(0xe6c294, 0.72);
+  if (floorTex) floorTex.repeat.set(cols / 4, rows / 4);
+  var floor = _hqBox(g, THREE, floorMat, cols, 0.3, rows, 0, -0.15, 0);
   floor.castShadow = false;
-  /* 地板拼缝 */
-  for (var fx = -cols / 2 + 2; fx < cols / 2; fx += 2) {
-    var seam = _hqBox(g, THREE, P.mat(0xd2ab78, 0.8), 0.03, 0.012, rows, fx, 0.006, 0);
-    seam.castShadow = false;
-  }
   /* 分区地面只淡淡透一点色：工区走暖黄铜色，不再整片绿 */
   var zoneColors = {
-    boss: 0x9a7a56, meeting: 0x4a86a8, training: 0x9484c2, open: 0xd4ab52,
+    boss: 0x9a7a56, command: 0x1d5a8c, meeting: 0x4a86a8,
+    training: 0x9484c2, open: 0xd4ab52,
     tea: 0xe8a83e, archive: 0x9aa5ad, reception: 0x22785a,
   };
   plan.zones.forEach(function (zn) {
     var inlay = new THREE.Mesh(new THREE.PlaneGeometry(zn.w - 0.12, zn.d - 0.12),
       new THREE.MeshStandardMaterial({ color: zoneColors[zn.id] || 0x999999,
-        roughness: 0.9, transparent: true, opacity: zn.id === 'open' ? 0.05 : 0.1 }));
+        roughness: 0.9, transparent: true,
+        opacity: zn.id === 'open' ? 0.05 : zn.id === 'command' ? 0.18 : 0.1 }));
     inlay.rotation.x = -Math.PI / 2;
     inlay.position.set(zn.x + zn.w / 2 - cols / 2, 0.012, zn.z + zn.d / 2 - rows / 2);
     inlay.receiveShadow = true;
@@ -5469,12 +5620,26 @@ function _hqBuildRoom(THREE, plan) {
   /* 玻璃幕墙：左墙整面落地玻璃、后墙上段玻璃带，窗外
    * 看得见城市楼群；后墙下段暖白墙压墨绿品牌带。 */
   var curtainM = new THREE.MeshStandardMaterial({ color: 0xcfe9f7,
-    roughness: 0.06, metalness: 0.15, transparent: true, opacity: 0.16,
-    depthWrite: false, emissive: 0x9fd3ee, emissiveIntensity: 0.12 });
-  var mullionM = P.mat(0x6b7d8a, 0.35, 0.7);
+    roughness: 0.05, metalness: 0.35, transparent: true, opacity: 0.15,
+    depthWrite: false, emissive: 0x9fd3ee, emissiveIntensity: 0.14,
+    envMapIntensity: 1.6 });
+  var sheenM = new THREE.MeshBasicMaterial({ color: 0xffffff,
+    transparent: true, opacity: 0.13, depthWrite: false,
+    side: THREE.DoubleSide });
+  var mullionM = P.mat(0x5d6d78, 0.3, 0.8, { envMapIntensity: 1.0 });
   function curtain(x, z, w, h, y, ry) {
     var pane = _hqBox(g, THREE, curtainM, w, h, 0.05, x, y, z, ry);
     pane.castShadow = false; pane.receiveShadow = false;
+    /* 斜射在玻璃上的天光反光带，幕墙才有玻璃的样子 */
+    [-0.28, 0.05, 0.34].forEach(function (f, si) {
+      var streak = new THREE.Mesh(
+        new THREE.PlaneGeometry(w * (si === 1 ? 0.2 : 0.1), h * 1.25), sheenM);
+      var off = w * f;
+      streak.position.set(x + (ry ? 0.04 : off), y, z + (ry ? off : 0.04));
+      streak.rotation.y = ry || 0;
+      streak.rotateZ(0.48);
+      g.add(streak);
+    });
     var n = Math.max(2, Math.round(w / 2));
     for (var i = 0; i <= n; i++) {
       var off = -w / 2 + (w / n) * i;
@@ -5503,19 +5668,66 @@ function _hqBuildRoom(THREE, plan) {
       : P.mat(0x7d94a8, 0.85);
   });
   var cityTones = [0x8fa8bc, 0xa8b8c4, 0x7d94a8, 0xb8ac9c, 0x94a8b4];
-  function tower(x, z, w, d, h, seed) {
-    var t = _hqBox(g, THREE, cityMats[seed % 3], w, h, d, x, h / 2 - 6, z);
+  var farMat = P.mat(0xb9cdd9, 0.95);
+  function tower(x, z, w, d, h, seed, far) {
+    var t = _hqBox(g, THREE, far ? farMat : cityMats[seed % 3],
+      w, h, d, x, h / 2 - 6, z);
     t.castShadow = false; t.receiveShadow = false;
+    if (far) return;
     var cap = _hqBox(g, THREE, P.mat(cityTones[seed % cityTones.length], 0.9),
       w + 0.15, 0.25, d + 0.15, x, h - 5.9, z);
     cap.castShadow = false; cap.receiveShadow = false;
+    /* 屋顶水箱与天线，近处楼群有真楼的样子 */
+    var tank = _hqBox(g, THREE, P.mat(0x9aa5ad, 0.85),
+      w * 0.34, 0.55, d * 0.34, x + w * 0.18, h - 5.5, z - d * 0.15);
+    tank.castShadow = false;
+    if (seed % 3 === 0) {
+      var mast = _hqCyl(g, THREE, P.steelDark, 0.03, 0.05, 1.7,
+        x - w * 0.28, h - 4.95, z + d * 0.2, 6);
+      mast.castShadow = false;
+    }
   }
   var ti;
+  /* 三层楼群：远层淡而高、中层错落、近层带屋顶细节，
+   * 窗外才有城市纵深，不是一排纸片楼。 */
+  for (ti = 0; ti < 11; ti++) {
+    tower(-cols / 2 - 30 - (ti % 3) * 7, -rows / 2 - 6 + ti * (rows / 7.5),
+      5 + (ti % 3) * 1.6, 5, 17 + ((ti * 41) % 13), ti, true);
+    tower(-cols / 2 - 8 + ti * (cols / 7.5), -rows / 2 - 30 - (ti % 2) * 8,
+      5.4, 5 + (ti % 3) * 1.4, 18 + ((ti * 59) % 12), ti + 5, true);
+  }
   for (ti = 0; ti < 9; ti++) {
-    tower(-cols / 2 - 9 - (ti % 3) * 5.5, -rows / 2 + ti * (rows / 8),
-      3 + (ti % 3), 3.2, 8 + ((ti * 37) % 9), ti);
-    tower(-cols / 2 + ti * (cols / 8), -rows / 2 - 9 - (ti % 2) * 6,
-      3.4, 3 + (ti % 3), 9 + ((ti * 53) % 10), ti + 3);
+    tower(-cols / 2 - 16 - (ti % 3) * 5, -rows / 2 + ti * (rows / 8),
+      3.6 + (ti % 3), 3.6, 11 + ((ti * 43) % 10), ti + 2, false);
+    tower(-cols / 2 + ti * (cols / 8), -rows / 2 - 17 - (ti % 2) * 5,
+      3.8, 3.4 + (ti % 3), 12 + ((ti * 61) % 10), ti + 6, false);
+  }
+  for (ti = 0; ti < 7; ti++) {
+    tower(-cols / 2 - 8.5 - (ti % 2) * 3.5, -rows / 2 + 1 + ti * (rows / 6),
+      2.8 + (ti % 3) * 0.7, 3, 7 + ((ti * 37) % 8), ti, false);
+    tower(-cols / 2 + 1 + ti * (cols / 6), -rows / 2 - 8.5 - (ti % 2) * 3.5,
+      3.2, 2.8 + (ti % 3) * 0.6, 8 + ((ti * 53) % 8), ti + 3, false);
+  }
+  /* 天空背景与楼下街道：左、后两面天幕，脚下是路网 */
+  var skyTex = _hqSkyTexture(THREE);
+  if (skyTex) {
+    var skyM = new THREE.MeshBasicMaterial({ map: skyTex, fog: false });
+    var skyL = new THREE.Mesh(new THREE.PlaneGeometry(190, 62), skyM);
+    skyL.position.set(-cols / 2 - 58, 16, 0);
+    skyL.rotation.y = Math.PI / 2;
+    g.add(skyL);
+    var skyB = new THREE.Mesh(new THREE.PlaneGeometry(190, 62), skyM);
+    skyB.position.set(0, 16, -rows / 2 - 58);
+    g.add(skyB);
+  }
+  var streetTex = _hqStreetTexture(THREE);
+  if (streetTex) {
+    streetTex.repeat.set(5, 5);
+    var streets = new THREE.Mesh(new THREE.PlaneGeometry(210, 210),
+      new THREE.MeshStandardMaterial({ map: streetTex, roughness: 0.95 }));
+    streets.rotation.x = -Math.PI / 2;
+    streets.position.y = -6.4;
+    g.add(streets);
   }
   /* 楼板立面：前排与右排往下是幕墙立面，整层楼悬在高处 */
   var slabM = P.mat(0xd8d2c6, 0.8);
@@ -5536,6 +5748,22 @@ function _hqBuildRoom(THREE, plan) {
   glassWall(3.5 - cols / 2, 4 - rows / 2, 7, 0);
   glassWall(cols / 2 - 4.5, 4 - rows / 2, 9, 0);
   glassWall(cols / 2 - 9, 6 - rows / 2, 8, Math.PI / 2);
+  /* 指挥大屏区单独成区：西侧玻璃隔断、黄铜地界线、悬挂
+   * 牌子，调度席位与会议桌之间一眼分得开。 */
+  glassWall(cols / 2 - 9, 1 - rows / 2, 2, Math.PI / 2);
+  var cmdBorder = _hqBox(g, THREE, P.brass, 9, 0.035, 0.09,
+    cols / 2 - 4.5, 0.02, 2 - rows / 2);
+  cmdBorder.castShadow = false;
+  var cmdSign = _hqTextPlane(THREE, '指挥大屏区', 2.3, 0.46,
+    '#0a1e38', '#f2d492', 118);
+  if (cmdSign) {
+    cmdSign.position.set(cols / 2 - 4.5, 2.62, 2 - rows / 2);
+    g.add(cmdSign);
+    [-1, 1].forEach(function (side) {
+      _hqCyl(g, THREE, P.steelDark, 0.015, 0.015, 0.55,
+        cols / 2 - 4.5 + side * 0.95, 3.1, 2 - rows / 2, 6);
+    });
+  }
   /* 木格栅隔断：茶水区与接待之间、培训室临工区一角，
    * 透光不透人影，把休息区从工区里轻轻分出来。 */
   function woodSlats(x, z, w, ry) {
@@ -5560,22 +5788,25 @@ function _hqBuildScene(THREE, stage, S, hooks) {
   hooks = hooks || {};
   var plan = S.plan;
   var renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  /* 清晰度封顶，画不动时只往下调、不再往回升，不抢机器 */
+  var pixelCap = Math.min(window.devicePixelRatio || 1, 1.75);
+  var pixelNow = pixelCap;
+  renderer.setPixelRatio(pixelNow);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   if (THREE.SRGBColorSpace && 'outputColorSpace' in renderer) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
   }
   if (THREE.ACESFilmicToneMapping != null) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.16;
+    renderer.toneMappingExposure = 1.22;
   }
   stage.appendChild(renderer.domElement);
   var el = renderer.domElement;
   el.style.position = 'absolute'; el.style.inset = '0';
   var scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x9fc6e4);
-  scene.fog = new THREE.Fog(0x9fc6e4, 60, 140);
+  scene.background = new THREE.Color(0xa8d4f2);
+  scene.fog = new THREE.Fog(0xc4e0f2, 70, 170);
   var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 160);
   var camRadius = Math.max(plan.cols, plan.rows) * 0.92;
   var cam = { theta: 0.55, phi: 0.9, radius: camRadius, tx: 0, tz: 0.5 };
@@ -5587,8 +5818,8 @@ function _hqBuildScene(THREE, stage, S, hooks) {
       cam.tz + cam.radius * sp * Math.cos(cam.theta));
     camera.lookAt(cam.tx, 0, cam.tz);
   }
-  scene.add(new THREE.HemisphereLight(0xeaf6ff, 0xa8845c, 1.08));
-  var sun = new THREE.DirectionalLight(0xfff1d6, 2.25);
+  scene.add(new THREE.HemisphereLight(0xeaf6ff, 0xb08a5e, 1.18));
+  var sun = new THREE.DirectionalLight(0xfff1d6, 2.35);
   sun.position.set(-14, 20, 10);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -5597,8 +5828,9 @@ function _hqBuildScene(THREE, stage, S, hooks) {
   sun.shadow.camera.top = half; sun.shadow.camera.bottom = -half;
   sun.shadow.camera.near = 4; sun.shadow.camera.far = 60;
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.025;
+  if ('radius' in sun.shadow) sun.shadow.radius = 4;
   scene.add(sun);
-  var fill = new THREE.DirectionalLight(0xcfe9ff, 0.65);
+  var fill = new THREE.DirectionalLight(0xcfe9ff, 0.7);
   fill.position.set(12, 12, -8);
   scene.add(fill);
   [[-plan.cols / 4, 0], [plan.cols / 4, -plan.rows / 5]].forEach(function (p) {
@@ -5606,6 +5838,10 @@ function _hqBuildScene(THREE, stage, S, hooks) {
     warm.position.set(p[0], 2.9, p[1]);
     scene.add(warm);
   });
+  /* 数据墙的冷光洒在调度席位上，指挥区夜里也认得出来 */
+  var cmdGlow = new THREE.PointLight(0x53b7f5, 12, 11, 2);
+  cmdGlow.position.set(plan.cols / 2 - 4.5, 2.2, 1.2 - plan.rows / 2);
+  scene.add(cmdGlow);
   var room = _hqBuildRoom(THREE, plan);
   scene.add(room);
   var furniture = new THREE.Group(); scene.add(furniture);
@@ -5982,8 +6218,15 @@ function _hqBuildScene(THREE, stage, S, hooks) {
     if (!reduceMotion) updateHqPeople(t0 / 1000);
     renderer.render(scene, camera);
     var costMs = performance.now() - t0;
-    if (costMs > 34) idleMs = Math.min(250, idleMs + 31);
-    else if (costMs < 16 && idleMs > 62) idleMs = Math.max(62, idleMs - 16);
+    if (costMs > 34) {
+      idleMs = Math.min(250, idleMs + 31);
+      /* 实在画不动就降一档清晰度，只降不升，保住流畅 */
+      if (pixelNow > 1) {
+        pixelNow = Math.max(1, pixelNow - 0.25);
+        renderer.setPixelRatio(pixelNow);
+        renderer.setSize(stage.clientWidth || 800, stage.clientHeight || 600);
+      }
+    } else if (costMs < 16 && idleMs > 62) idleMs = Math.max(62, idleMs - 16);
     if (hooks.onSelMoved) hooks.onSelMoved();
     if (S.roam) {
       cam.theta += 0.0032;
@@ -6121,6 +6364,8 @@ function openHqDecor3D() {
     '.hq3-dept .nm{font-weight:700;color:#fff;font-size:13px}' +
     '.hq3-dept .lv{color:#f2c14e;font-weight:700;margin-left:6px}' +
     '.hq3-dept .sub{color:#9fc6dd;margin-top:2px;line-height:1.5}' +
+    '.hq3-deptrow{display:flex;gap:9px;align-items:flex-start}' +
+    '.hq3-deptmain{flex:1;min-width:0}' +
     '.hq3-dept .eff{color:#7BC98F;font-weight:700}' +
     '.hq3-ops{display:flex;align-items:center;gap:26px;padding:8px 16px;background:linear-gradient(180deg,#0e2a47,#0a1c30);border-top:1px solid #8a6d2f;flex-wrap:wrap;font-size:12.5px;color:#9fc6dd}' +
     '.hq3-ops b{color:#f2d492;font-size:16px}' +
@@ -6186,7 +6431,8 @@ function openHqDecor3D() {
           plan.staffSource + '数），楼面 <b>' + plan.area + '㎡</b>，工位要够' +
           '大家坐。' + (deptLine ? '各中心人数：' + _d3Esc(deptLine) + '。' : '') +
           '访客进门先在接待前台登记、品牌墙正对大门；各中心在开放办公区' +
-          '挨着排，会议与培训在里侧，老板办公室最安静，茶水休息与档案机房' +
+          '挨着排，指挥大屏区单独一角、数据墙盯着各家门店，会议与培训在里侧，' +
+          '老板办公室最安静，茶水休息与档案机房' +
           '分在两角。墨绿、原木、暖白与黄铜，和门店一副样子。' +
           '现有办公室本就是装好的，照现在的样子应用不花钱，摆得更气派' +
           '只补多花的差额。大家会在工位、会议室、茶水区与前台之间' +
@@ -6313,12 +6559,15 @@ function openHqDecor3D() {
     var deptEl = $('hq3Depts');
     if (deptEl) {
       deptEl.innerHTML = ops.depts.length ? ops.depts.map(function (d) {
-        return '<div class="hq3-dept"><span class="nm">' + _d3Esc(d.name) +
+        var thumb = (typeof hqDeptThumbHTML === 'function')
+          ? hqDeptThumbHTML(d, 74, 52) : '';
+        return '<div class="hq3-dept"><div class="hq3-deptrow">' + thumb +
+          '<div class="hq3-deptmain"><span class="nm">' + _d3Esc(d.name) +
           '</span><span class="lv">Lv.' + d.level + '</span>' +
           '<div class="sub">' + _d3Esc(d.lead) + '<br>在岗 ' + d.onDuty +
           ' / ' + d.cap + ' 人 · 效率 <span class="eff">' + d.eff +
           '%</span> · 月预算 ¥' + d.budgetWan + ' 万（已用 ' + d.usedPct +
-          '%）</div></div>';
+          '%）</div></div></div></div>';
       }).join('') : '<div class="hq3-dept">各中心的人还没到齐。</div>';
     }
     var opsEl = $('hq3Ops');
@@ -6508,6 +6757,11 @@ function openHqDecor3D() {
     document.removeEventListener('keydown', onKey);
     if (toastTimer) clearTimeout(toastTimer);
     if (sceneApi) sceneApi.dispose();
+    /* 整层关掉，小图一张不留，下次进来重新画当下的样子 */
+    _hqThumbCache = Object.create(null);
+    try {
+      if (typeof hqDeptThumbClear === 'function') hqDeptThumbClear();
+    } catch (e) {}
     if (root.parentNode) root.parentNode.removeChild(root);
   }
   root._hqClose = closeDecor;
