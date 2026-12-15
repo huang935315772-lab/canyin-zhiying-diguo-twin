@@ -207,6 +207,10 @@ function _lstFounderBank() {
   try { if (typeof capFounderBank === 'function') return capFounderBank() || null; } catch (e) {}
   return null;
 }
+function _lstBonusInfo() {
+  try { if (typeof capListedBonusInfo === 'function') return capListedBonusInfo() || null; } catch (e) {}
+  return null;
+}
 /* 均线：优先读数入口；入口缺席时按收盘价现算（只是画法，不造数）。
  * 入口返回值若是元（量级远小于分价）则换算成分，与 K 线同轴。 */
 function _lstMA(bars, n) {
@@ -769,6 +773,126 @@ function _lstPrepHtml(status) {
   h += '<div id="lstPrepMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
 }
+/* 送转股：资本公积转增与送红股的账、方案填写与实时预览。
+ * 预览只改画面不落账；披露预案先确认把摊薄与除权说清。 */
+function _lstBonusPreviewHtml(p) {
+  if (!p || !p.ok)
+    return _lstEsc((p && p.reason) || '填每10股转增、送几股，这里当场算新总股本、你的持股与除权价。');
+  return '<b style="color:#F5C86B">方案预览</b><br>' +
+    '总股本 ' + _lstShares(p.sharesTotalBefore) + ' → <b>' + _lstShares(p.sharesTotalAfter) + '</b>' +
+    '（新增 ' + _lstShares(p.addedShares) + '）<br>' +
+    '你的持股 ' + _lstShares(p.founderSharesBefore) + ' → <b>' + _lstShares(p.founderSharesAfter) +
+    '</b>，占比 ' + _lstPct(p.founderPct) + ' 不变<br>' +
+    '除权参考价 <b>' + _lstPriceC(p.exPriceC) + ' 元</b>（现价 ' + _lstPriceC(p.priceC) +
+    ' 元按送转比例下调），总市值不虚增<br>' +
+    '你的平均成本 ' + _lstPriceC(p.avgCostBeforeC) + ' 元/股 → <b>' +
+    _lstPriceC(p.avgCostAfterC) + ' 元/股</b>（成本合计不变）<br>' +
+    '每股收益 ' + _lstPriceC(p.epsBeforeC) + ' 元 → ' + _lstPriceC(p.epsAfterC) + ' 元' +
+    (_lstNum(p.bvpsBeforeC) != null
+      ? ' · 每股净资产 ' + _lstPriceC(p.bvpsBeforeC) + ' 元 → ' + _lstPriceC(p.bvpsAfterC) + ' 元'
+      : ' · 每股净资产暂缺') + '，股数变多同比例摊薄' +
+    (p.blockers && p.blockers.length
+      ? '<br><span style="color:#FF9D9D">办不了：' + _lstEsc(p.blockers.join('；')) + '</span>' : '') +
+    (p.blockReason
+      ? '<br><span style="color:#FF9D9D">眼下也不能披露：' + _lstEsc(p.blockReason) + '</span>' : '');
+}
+function _lstBonusHtml(info) {
+  var h = '<div class="miniCard glass" style="margin-top:10px"><h4>送转股</h4>';
+  if (!info || !info.listed)
+    return h + _lstEmpty('上市之后才能用资本公积转增股本、用未分配利润送红股。') + '</div>';
+  h += _lstKv('总股本', _lstShares(info.sharesTotal)) +
+    _lstKv('资本公积', _lstMoneyC(info.capitalReserveC) +
+      '（每10股最多转增 ' + (_lstNum(info.maxConvPer10) || 0) + ' 股）') +
+    _lstKv('未分配利润', _lstNum(info.retainedC) == null
+      ? '暂缺（账读不到，送红股先办不了）'
+      : _lstMoneyC(info.retainedC) + '（每10股最多送 ' +
+        (_lstNum(info.maxBonusPer10) || 0) + ' 股）');
+  if (info.plan) {
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:6px">' +
+      '已披露的方案：每10股转增 ' + info.plan.convPer10 + ' 股、送红股 ' +
+      info.plan.bonusPer10 + ' 股；股权登记日 ' + _lstEsc(info.plan.recordDateLabel) +
+      '，除权日 ' + _lstEsc(info.plan.exDateLabel) +
+      '。这一套走完之前不能再发新方案。</div>';
+  }
+  if (info.hist && info.hist.length) {
+    var last = info.hist[0];
+    h += _lstKv('最近一次除权', _lstEsc(last.exDateLabel) + ' · 每10股转增 ' +
+      last.convPer10 + ' 股、送 ' + last.bonusPer10 + ' 股，总股本增至 ' +
+      _lstShares(last.sharesAfter));
+  }
+  h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+    '<label style="font-size:12.5px;font-weight:700">每10股转增 ' +
+    '<input id="lstConvPer10" type="number" min="0" max="10" step="0.5" value="0" ' +
+    'style="width:80px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 股</label>' +
+    '<label style="font-size:12.5px;font-weight:700">送红股 ' +
+    '<input id="lstBonusPer10" type="number" min="0" max="10" step="0.5" value="0" ' +
+    'style="width:80px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 股</label>' +
+    '<button class="actBtn" id="lstBonusBtn" style="min-height:44px">披露送转股预案</button></div>' +
+    '<div id="lstBonusPreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+    'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+    '填每10股转增、送几股，这里当场算新总股本、你的持股与除权价。</div>' +
+    '<div style="font-size:11.5px;color:var(--mut);line-height:1.7;margin-top:8px">' +
+    '转增的钱从资本公积出、送红股的钱从未分配利润出，新增股份按面值转入股本，' +
+    '公司净资产不增，股数变多后每股收益与每股净资产摊薄、除权价下调；' +
+    '全体股东同比例得股，持股比例不变，限售股送转所得仍在限售期内，' +
+    '押出去的股份同比例增加、融资本金不变。预案披露后经股东大会审议，约十个交易日后除权；' +
+    '停牌或定期报告披露前窗口期不能披露方案。送红股的个人所得税递延到卖股时按持股期限算，' +
+    '转增股本不征个人所得税。</div>' +
+    '<div id="lstBonusMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function _lstBindBonus(body, st, el, B, d) {
+  var box = _lstQ(body, '#lstBonusPreview');
+  var convInp = _lstQ(body, '#lstConvPer10');
+  var bonusInp = _lstQ(body, '#lstBonusPer10');
+  var update = function () {
+    if (!box) return;
+    var conv = convInp ? parseFloat(convInp.value) : 0;
+    var bonus = bonusInp ? parseFloat(bonusInp.value) : 0;
+    var p = null;
+    if (typeof capListedBonusPreview === 'function'
+        && ((isFinite(conv) && conv > 0) || (isFinite(bonus) && bonus > 0))) {
+      try { p = capListedBonusPreview(isFinite(conv) ? conv : 0, isFinite(bonus) ? bonus : 0); }
+      catch (e) { p = null; }
+    }
+    box.innerHTML = _lstBonusPreviewHtml(p);
+  };
+  [convInp, bonusInp].forEach(function (inp) {
+    if (inp && inp.addEventListener) {
+      inp.addEventListener('input', update);
+      inp.addEventListener('change', update);
+    }
+  });
+  update();
+  var btn = _lstQ(body, '#lstBonusBtn');
+  if (btn && btn.addEventListener) {
+    btn.addEventListener('click', function () {
+      var conv = convInp ? parseFloat(convInp.value) : 0;
+      var bonus = bonusInp ? parseFloat(bonusInp.value) : 0;
+      if (!_lstConfirm('确认披露送转股预案？\n每10股转增 ' + (isFinite(conv) ? conv : 0) +
+        ' 股、送红股 ' + (isFinite(bonus) ? bonus : 0) +
+        ' 股。送转不增净资产，股数变多后每股收益与每股净资产摊薄，除权价下调；' +
+        '预案一披露，市场都看着。')) return;
+      var r = null;
+      try {
+        if (typeof capListedBonusPropose === 'function')
+          r = capListedBonusPropose(isFinite(conv) ? conv : 0, isFinite(bonus) ? bonus : 0);
+      } catch (e) { r = null; }
+      var msg = _lstQ(body, '#lstBonusMsg');
+      if (!r || !r.ok) {
+        var reason = (r && r.reason) || '送转股的通道还没开通，稍后再试';
+        if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
+        _lstToast(reason);
+        update();
+        return;
+      }
+      _lstToast(r.reason || '送转股预案已披露');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+}
 function capRenderListedMarket(body, st, el, B, d) {
   if (!body) return false;
   var status = _lstStatus();
@@ -803,9 +927,11 @@ function capRenderListedMarket(body, st, el, B, d) {
     _lstChartHtml() + '</div>' +
     '<div style="flex:1 1 320px;min-width:290px">' +
     _lstValuationHtml(q) + _lstHoldersHtml() + '</div></div>';
+  h += _lstBonusHtml(_lstBonusInfo());
   h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
     _lstDisclosuresHtml() + _lstFlowHtml() + _lstCalendarHtml() + '</div>';
   body.innerHTML = h;
+  _lstBindBonus(body, st, el, B, d);
   _lstQA(body, '[data-lstperiod]').forEach(function (btn) {
     if (!btn.addEventListener) return;
     btn.addEventListener('click', function () {
@@ -1003,7 +1129,8 @@ function _lstCostBasisHtml(bank) {
     '卖出时先卖最早拿到的股份，成本逐批核销，个税按卖价减成本与费用后的所得算。' +
     '创始出资那一批按注册资本与持股比例核定（每股面值 1 元）；后来注资的股份' +
     '按个人账户的注资流水逐笔入账，没有流水的出资不编造。押出去的股份不核销' +
-    '成本，分红也不改成本。</div>';
+    '成本，分红也不改成本；送转股后每批股数同比例增加、成本合计不变，' +
+    '每股成本同比例摊薄。</div>';
   return h;
 }
 /* 减持预计：股数/方式一变就重算，只改画面不落账 */

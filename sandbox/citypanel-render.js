@@ -179,8 +179,12 @@ function secCity(B, tab) {
   if (!v) { B.innerHTML = '<div class="cpNote">市场数据尚未就绪。</div>'; return; }
   if (tab === '天气与品类') {
     var w = v.weather;
-    B.innerHTML = '<div class="miniCard glass"><h4>今日天气 · ' + w.name + ' ' + (w.temp != null ? w.temp + '°C' : '') + '</h4>' +
-      '<div class="cpNote">' + w.fx + '</div></div>' +
+    var outlookTxt = (w.outlook && w.outlook.length)
+      ? '<div class="cpNote">未来三日：' + w.outlook.map(function (o) {
+          return o.name + ' 约' + o.temp + '°C' + (o.extreme ? '（要提前安排）' : '');
+        }).join('；') + '。预报大体准，偶尔会偏一档。</div>' : '';
+    B.innerHTML = '<div class="miniCard glass"><h4>今日天气 · ' + (w.city ? w.city + ' ' : '') + w.name + ' ' + (w.temp != null ? w.temp + '°C' : '') + '</h4>' +
+      '<div class="cpNote">' + w.fx + '。</div>' + outlookTxt + '</div>' +
       '<div class="miniCard glass"><h4>品类热度 · 今日单量排行</h4><table class="pl"><tr><th>品类</th><th class="r">今日单量</th><th class="r">今日营收</th><th class="r">客单价</th></tr>' +
       v.categories.map(function (c) { return '<tr><td>' + c.kind + '</td><td class="r">' + c.orders.toLocaleString('zh-CN') + ' 单</td><td class="r">' + (typeof fmt === 'function' ? fmt(c.rev) : '¥' + c.rev) + '</td><td class="r">¥' + c.ticket.toFixed(0) + '</td></tr>'; }).join('') + '</table></div>' +
       '<div class="miniCard glass"><h4>外卖 vs 堂食 · 今日</h4>' +

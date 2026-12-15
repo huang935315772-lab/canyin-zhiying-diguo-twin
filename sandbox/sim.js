@@ -582,14 +582,22 @@ SIM.expectedTraffic = function (store, day, f) {
   var _staffF = 1;
   try { if (_env) { if (_env.staffFn) _staffF = _env.staffFn.call(undefined, store); } else if (typeof staffServiceFactor === 'function') _staffF = staffServiceFactor(store); } catch (e) {}
   if (!(_staffF > 0) || !isFinite(_staffF)) _staffF = 1;
+  /* v2.96 天气进门店来客：只乘 DynCity.wxStoreFactor 这一截（本城与
+   * 广州的天气差 + 高温饮品/寒潮火锅的品类拉动，封顶 0.8–1.2）；
+   * 全国大盘天气压制已在 trafficFactor 的天气系数里，不重复压。
+   * 与 cust2 需求基数乘同一个值，两条路径互斥不叠乘；各城同天气
+   * 且非高温寒潮时恒 1，开局常态零变化。 */
+  var _wxF = 1;
+  try { if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxStoreFactor === 'function') _wxF = DynCity.wxStoreFactor(store, day); } catch (e) {}
+  if (!(_wxF > 0) || !isFinite(_wxF)) _wxF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);
   if (f._expDay === day && f._expHealth === health && f._expSeats === seats
-    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF * _staffF);
+    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF * _staffF * _wxF);
   const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health) * comp * repF * menuF));
   f._expDay = day; f._expHealth = health; f._expSeats = seats;
   f._expComp = comp; f._expRep = repKey; f._expMenuF = menuF; f._expMenuVer = menuVer; f._expTraffic = v;
-  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF * _staffF);
+  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF * _staffF * _wxF);
 };
 
 /* ================= 连续时间推进 ================= */
@@ -1887,6 +1895,9 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
    * 走旧聚合计数，不改旧行为。用小数进位累加（accDelivFrac），不直接
    * floor(m*0.3)——每步 m 只有 1–3 单时 floor 恒为 0，聚合门店永远 0 外卖 */
   var _delivF = delivF !== undefined ? delivF : (_hasDeliv ? delivDemandFactor() : 1);
+  /* v2.96 本城天气比广州更差时外卖再多一截（城市偏离，全国雨天
+   * 加成已在 _wxDelivBoost 里，不重复抬）；同天气恒 1。 */
+  try { if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxTakeoutFactor === 'function') _delivF *= DynCity.wxTakeoutFactor(store, SIM.day); } catch (e) {}
   _accDelivFrac = (_accDelivFrac || 0) + m * 0.3 * _delivF; const d = Math.floor(_accDelivFrac); _accDelivFrac -= d;
   if (_hasDeliv) {
     /* 调外部配送前先写回（served 尚未加 m-d，与原版调用时刻一致） */

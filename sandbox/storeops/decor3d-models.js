@@ -2,7 +2,8 @@
 // decor3d-models.js — 3D 门店装修程序化建模（建模组 + 美术组）
 // 普通 script，非 module。契约：
 //   Decor3DModels.build(THREE, catItem)   -> THREE.Group（原点在占地中心，地面 y=0，+z 为正面，1 格 = 1 米）
-//   Decor3DModels.buildRoom(THREE, opts)  -> THREE.Group（原点在地面中心，x 向右，z 向前，入口在 +z 边）
+//   Decor3DModels.buildRoom(THREE, opts)  -> THREE.Group（原点在地面中心，x 向右，z 向前，入口在 +z 边；
+//                                             opts.wallStyle/floorStyle 选墙面地面风格，不给是开局样子）
 // 画风：写实拟真、高饱和明快、柔和光影、现代感；木地板 / 墨绿卡座 / 原木桌 / 玻璃幕墙 / 吊灯绿植。
 // 全部程序化几何 + MeshStandardMaterial，离线无外部素材/字体：木纹、大理石、皮革、
 // 织物、墙面与地板纹理都由离屏 canvas 现画并缓存画布（上限 8 张），每件模型从缓存
@@ -79,6 +80,7 @@ var Decor3DModels = (function () {
       leather: function (color, w, h) { return texMat('leather', color, w, h); },
       fabric: function (color, w, h) { return texMat('fabric', color, w, h); },
       wallTex: function (w, h) { return texMat('wall', 0xf7efdd, w, h); },
+      wallStyleTex: function (plan, w, h) { return texMat(plan.kind, plan.color, w, h); },
       wood:      mat(0xcf9f63, 0.54, 0, { envMapIntensity: 0.55 }),   // 原木
       woodLight: mat(0xe8bc82, 0.5, 0, { envMapIntensity: 0.6 }),
       woodDark:  mat(0x8f5c33, 0.6),
@@ -204,9 +206,15 @@ var Decor3DModels = (function () {
     wall:    { size: 256, repeatPerMeter: 0.35, roughness: 0.95, bump: 0.006,
                clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.25, seed: 5531 },
     floor:   { size: 512, repeatPerMeter: 0.5,  roughness: 0.34, bump: 0.01,
-               clearcoat: 0.55, clearcoatRoughness: 0.3, envMapIntensity: 0.9, seed: 6641 }
+               clearcoat: 0.55, clearcoatRoughness: 0.3, envMapIntensity: 0.9, seed: 6641 },
+    // 墙面地面风格新添两类（v2.96）：品牌砖墙与黑白拼砖画的是真颜色，
+    // 其余风格复用上面六类肌理染色，画布总数仍压在上限内。
+    brick:   { size: 512, repeatPerMeter: 0.55, roughness: 0.88, bump: 0.02,
+               clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.3, seed: 7753 },
+    checker: { size: 256, repeatPerMeter: 0.5,  roughness: 0.3,  bump: 0.006,
+               clearcoat: 0.5, clearcoatRoughness: 0.28, envMapIntensity: 0.85, seed: 8861 }
   };
-  var TEX_KINDS = ['wood', 'marble', 'leather', 'fabric', 'wall', 'floor'];
+  var TEX_KINDS = ['wood', 'marble', 'leather', 'fabric', 'wall', 'floor', 'brick', 'checker'];
   var TEX_CACHE_MAX = 8;
 
   function materialRecipe(kind) {
@@ -229,6 +237,32 @@ var Decor3DModels = (function () {
   }
   function textureCacheKey(kind) {
     return TEX_RECIPES[kind] ? 'decor3d-tex:' + kind + ':' + TEX_RECIPES[kind].size : null;
+  }
+
+  // ---------- 墙面地面风格配方（v2.96，纯数据，可单测） ----------
+  // 每种风格落到哪类程序肌理、染什么色、光泽多强；认不出的风格
+  // 回到开局的暖白抹灰 + 原木地板，房间永远建得出来。
+  var ROOM_WALL_STYLES = {
+    warmPlaster: { kind: 'wall', color: 0xf7efdd, wainscot: 'wood' },
+    greenPanel:  { kind: 'wall', color: 0x22684a, wainscot: 'green', panelTrim: true },
+    woodSlat:    { kind: 'wood', color: 0xd9a86c, wainscot: 'wood', slats: true },
+    brandBrick:  { kind: 'brick', color: 0xf6e7d8, wainscot: 'woodDark' }
+  };
+  var ROOM_FLOOR_STYLES = {
+    oakFloor:    { kind: 'floor', color: 0xffffff, roughness: 0.34, clearcoat: 0.55, fallback: 0xc79a63 },
+    greyStone:   { kind: 'marble', color: 0xcfccc2, roughness: 0.22, clearcoat: 0.6, fallback: 0xb9b6ac },
+    checkerTile: { kind: 'checker', color: 0xffffff, roughness: 0.3, clearcoat: 0.5, fallback: 0x8a8a86 },
+    darkWood:    { kind: 'floor', color: 0x8f7156, roughness: 0.38, clearcoat: 0.45, fallback: 0x6b4226 }
+  };
+  function roomStylePlan(wallStyle, floorStyle) {
+    var wId = ROOM_WALL_STYLES[wallStyle] ? wallStyle : 'warmPlaster';
+    var fId = ROOM_FLOOR_STYLES[floorStyle] ? floorStyle : 'oakFloor';
+    function copy(src, id) {
+      var out = { id: id };
+      for (var k in src) out[k] = src[k];
+      return out;
+    }
+    return { wall: copy(ROOM_WALL_STYLES[wId], wId), floor: copy(ROOM_FLOOR_STYLES[fId], fId) };
   }
 
   // 画布缓存：每类只画一次，缩略图与正场景共用画布、各建各的贴图；
@@ -435,9 +469,52 @@ var Decor3DModels = (function () {
       ctx.fillRect((joint + size / 2) % size, r * plankH, 2, plankH);
     }
   }
+  function paintBrick(ctx, size, rnd) {
+    ctx.fillStyle = '#e6d9c2';                            // 灰缝底
+    ctx.fillRect(0, 0, size, size);
+    var rows = 8, bh = size / rows, bw = size / 4, gap = 5;
+    var tones = ['#a8503a', '#b45a40', '#9c4a34', '#ac5540', '#a04e38'];
+    for (var r = 0; r < rows; r++) {
+      var off = (r % 2) * bw / 2;                         // 错缝砌
+      for (var c = -1; c < 5; c++) {
+        var x = c * bw + off, y = r * bh;
+        ctx.fillStyle = tones[Math.floor(rnd() * tones.length)];
+        ctx.fillRect(x + gap / 2, y + gap / 2, bw - gap, bh - gap);
+        ctx.fillStyle = 'rgba(255,220,190,0.16)';         // 砖面受光
+        ctx.fillRect(x + gap / 2, y + gap / 2, bw - gap, 5);
+        ctx.fillStyle = 'rgba(60,24,14,0.20)';
+        ctx.fillRect(x + gap / 2, y + bh - gap / 2 - 5, bw - gap, 5);
+        for (var i = 0; i < 16; i++) {                    // 砖面砂点
+          texDot(ctx, size, x + gap + rnd() * (bw - gap * 2),
+            y + gap + rnd() * (bh - gap * 2), 0.8 + rnd() * 1.6,
+            i % 2 ? 'rgba(70,30,18,0.18)' : 'rgba(255,226,196,0.16)');
+        }
+      }
+    }
+  }
+  function paintChecker(ctx, size, rnd) {
+    var n = 4, cell = size / n;
+    for (var r = 0; r < n; r++) {
+      for (var c = 0; c < n; c++) {
+        var dark = (r + c) % 2 === 0;
+        ctx.fillStyle = dark ? '#2b2f33' : '#f5f1e6';
+        ctx.fillRect(c * cell, r * cell, cell, cell);
+        ctx.fillStyle = dark ? 'rgba(255,255,255,0.10)' : 'rgba(120,110,90,0.10)';
+        ctx.fillRect(c * cell, r * cell, cell, 6);        // 砖边高光
+        ctx.strokeStyle = 'rgba(90,84,70,0.55)';          // 砖缝
+        ctx.lineWidth = 3;
+        ctx.strokeRect(c * cell + 1.5, r * cell + 1.5, cell - 3, cell - 3);
+        for (var i = 0; i < 10; i++) {                    // 石面细点
+          texDot(ctx, size, c * cell + rnd() * cell, r * cell + rnd() * cell,
+            0.7 + rnd() * 1.2, dark ? 'rgba(255,255,255,0.12)' : 'rgba(110,100,80,0.14)');
+        }
+      }
+    }
+  }
   var TEX_PAINTERS = {
     wood: paintWood, marble: paintMarble, leather: paintLeather,
-    fabric: paintFabric, wall: paintWall, floor: paintFloor
+    fabric: paintFabric, wall: paintWall, floor: paintFloor,
+    brick: paintBrick, checker: paintChecker
   };
   function textureCanvas(kind) {
     var recipe = TEX_RECIPES[kind];
@@ -452,13 +529,14 @@ var Decor3DModels = (function () {
     _texCanvasCache[kind] = c;
     return c;
   }
-  function floorTexture(THREE, cols, rows) {
-    var canvas = textureCanvas('floor');
+  function floorTexture(THREE, cols, rows, kind) {
+    var k = TEX_RECIPES[kind] ? kind : 'floor';
+    var canvas = textureCanvas(k);
     if (!canvas || !THREE.CanvasTexture) return null;
     var tex = toTexture(THREE, canvas);
     if (tex) {
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      var rep = textureRepeat('floor', cols, rows);
+      var rep = textureRepeat(k, cols, rows);
       tex.repeat.set(Math.max(1, rep.x), Math.max(1, rep.y));
       tex.anisotropy = 8;
     }
@@ -1638,30 +1716,43 @@ var Decor3DModels = (function () {
     g.name = 'decor3d_room';
     var P = palette(THREE);
     var i, x, z;
+    /* 墙面地面风格：不给就是开局样子，建出来的房间与从前一模一样。 */
+    var plan = roomStylePlan(opts.wallStyle, opts.floorStyle);
+    g.userData.wallStyle = plan.wall.id;
+    g.userData.floorStyle = plan.floor.id;
+    function wallMat(w, h) { return P.wallStyleTex(plan.wall, w, h); }
+    function wainscotMat(w, h) {
+      if (plan.wall.wainscot === 'green') return P.leather(0x174a33, w, h);
+      if (plan.wall.wainscot === 'woodDark') return P.texMat('wood', 0x8f5c33, w, h);
+      return P.woodPanel(w, h);
+    }
 
     // 外部地面（深蓝灰，衬得店里暖光更亮）
     var ground = B(g, THREE, P.mat(0x2c4556, 1, 0, { envMapIntensity: 0.15 }), W + 26, 0.1, D + 26, 0, -0.27, 2);
     ground.castShadow = false;
 
-    // 木地板：清漆面带反射感，吊灯和窗光在地上拖出柔亮
-    var fTex = floorTexture(THREE, cols, rows);
-    var fBump = fTex ? floorTexture(THREE, cols, rows) : null;
+    // 地面按风格换肌理与光泽：原木/深色木纹走地板纹，石材走大理石纹，
+    // 拼砖走黑白格；清漆面带反射感，吊灯和窗光在地上拖出柔亮。
+    var fTex = floorTexture(THREE, cols, rows, plan.floor.kind);
+    var fBump = fTex ? floorTexture(THREE, cols, rows, plan.floor.kind) : null;
     if (fBump && 'colorSpace' in fBump) fBump.colorSpace = THREE.NoColorSpace || '';
     var floorMat = fTex
       ? (THREE.MeshPhysicalMaterial
         ? new THREE.MeshPhysicalMaterial({
-            map: fTex, bumpMap: fBump, bumpScale: 0.012, roughness: 0.34, clearcoat: 0.55,
+            color: plan.floor.color, map: fTex, bumpMap: fBump, bumpScale: 0.012,
+            roughness: plan.floor.roughness, clearcoat: plan.floor.clearcoat,
             clearcoatRoughness: 0.3, envMapIntensity: 0.9
           })
         : new THREE.MeshStandardMaterial({
-            map: fTex, bumpMap: fBump, bumpScale: 0.012, roughness: 0.4, envMapIntensity: 0.8
+            color: plan.floor.color, map: fTex, bumpMap: fBump, bumpScale: 0.012,
+            roughness: plan.floor.roughness + 0.06, envMapIntensity: 0.8
           }))
-      : P.wood;
+      : P.mat(plan.floor.fallback, 0.6, 0, { envMapIntensity: 0.55 });
     var floor = new THREE.Mesh(new THREE.BoxGeometry(W, 0.18, D), floorMat);
     floor.position.set(0, -0.09, 0);
     floor.receiveShadow = true;
     g.add(floor);
-    if (!fTex) { // 无 canvas 时用薄板拼条纹
+    if (!fTex && plan.floor.kind === 'floor') { // 无 canvas 时木地板用薄板拼条纹
       for (i = 0; i < rows * 2; i++) {
         var strip = B(g, THREE, i % 2 ? P.wood : P.woodLight, W, 0.012, 0.48,
           0, 0.006, -D / 2 + 0.25 + i * 0.5);
@@ -1682,10 +1773,25 @@ var Decor3DModels = (function () {
     g.add(grid);
 
     // 后墙（-z）：暖白 + 木饰面墙裙 + 菜单牌 + 层架
-    B(g, THREE, P.wallTex(W, H), W + 0.4, H, 0.2, 0, H / 2, -D / 2 - 0.1);
-    B(g, THREE, P.woodPanel(W, 1.05), W, 1.05, 0.05, 0, 0.525, -D / 2 + 0.025);
+    B(g, THREE, wallMat(W, H), W + 0.4, H, 0.2, 0, H / 2, -D / 2 - 0.1);
+    B(g, THREE, wainscotMat(W, 1.05), W, 1.05, 0.05, 0, 0.525, -D / 2 + 0.025);
     B(g, THREE, P.woodDark, W, 0.06, 0.07, 0, 1.08, -D / 2 + 0.03);
     B(g, THREE, P.woodDark, W, 0.12, 0.06, 0, 0.06, -D / 2 + 0.03);              // 踢脚线
+    if (plan.wall.panelTrim) {                                                    // 墨绿墙板黄铜线框
+      for (i = 0; i < 5; i++) {
+        x = -5.6 + i * 2.8;
+        B(g, THREE, P.brass, 0.035, 1.7, 0.03, x - 1.15, 2.25, -D / 2 + 0.02);
+        B(g, THREE, P.brass, 0.035, 1.7, 0.03, x + 1.15, 2.25, -D / 2 + 0.02);
+        B(g, THREE, P.brass, 2.34, 0.035, 0.03, x, 3.1, -D / 2 + 0.02);
+        B(g, THREE, P.brass, 2.34, 0.035, 0.03, x, 1.4, -D / 2 + 0.02);
+      }
+    }
+    if (plan.wall.slats) {                                                        // 原木格栅上后墙
+      for (i = 0; i < 36; i++) {
+        B(g, THREE, i % 2 ? P.woodLight : P.wood, 0.09, 2.25, 0.05,
+          -6.65 + i * 0.38, 2.22, -D / 2 + 0.03);
+      }
+    }
     var mTex = menuTexture(THREE);
     [-4.4, -2.2, 2.2, 4.4].forEach(function (mx) {
       B(g, THREE, P.woodDark, 1.7, 1.15, 0.05, mx, 2.35, -D / 2 + 0.05);
@@ -1710,12 +1816,12 @@ var Decor3DModels = (function () {
       0.9 + i * 0.55, 1.78, -D / 2 + 0.17, 1.15, 0.8, 0.9, i);
 
     // 左侧墙（-x）：大窗格 + 暖白墙垛
-    B(g, THREE, P.wallTex(D, 0.75), 0.2, 0.75, D + 0.4, -W / 2 - 0.1, 0.375, 0);  // 窗下墙
-    B(g, THREE, P.wallTex(D, 0.55), 0.2, 0.55, D + 0.4, -W / 2 - 0.1, H - 0.275, 0); // 窗上墙
-    B(g, THREE, P.woodPanel(D, 0.75), 0.06, 0.75, D, -W / 2 + 0.02, 0.375, 0);
+    B(g, THREE, wallMat(D, 0.75), 0.2, 0.75, D + 0.4, -W / 2 - 0.1, 0.375, 0);  // 窗下墙
+    B(g, THREE, wallMat(D, 0.55), 0.2, 0.55, D + 0.4, -W / 2 - 0.1, H - 0.275, 0); // 窗上墙
+    B(g, THREE, wainscotMat(D, 0.75), 0.06, 0.75, D, -W / 2 + 0.02, 0.375, 0);
     for (i = 0; i <= 4; i++) {
       z = -D / 2 + i * (D / 4);
-      B(g, THREE, P.wallTex(0.4, H), 0.22, H, 0.34, -W / 2 - 0.1, H / 2, z);         // 墙垛
+      B(g, THREE, wallMat(0.4, H), 0.22, H, 0.34, -W / 2 - 0.1, H / 2, z);         // 墙垛
     }
     for (i = 0; i < 4; i++) {
       z = -D / 2 + (i + 0.5) * (D / 4);
@@ -1728,8 +1834,8 @@ var Decor3DModels = (function () {
     }
 
     // 右侧墙（+x）：暖白 + 木格栅 + 装饰画 + 壁灯
-    B(g, THREE, P.wallTex(D, H), 0.2, H, D + 0.4, W / 2 + 0.1, H / 2, 0);
-    B(g, THREE, P.woodPanel(D, 1.05), 0.05, 1.05, D, W / 2 - 0.025, 0.525, 0);
+    B(g, THREE, wallMat(D, H), 0.2, H, D + 0.4, W / 2 + 0.1, H / 2, 0);
+    B(g, THREE, wainscotMat(D, 1.05), 0.05, 1.05, D, W / 2 - 0.025, 0.525, 0);
     B(g, THREE, P.woodDark, 0.07, 0.06, D, W / 2 - 0.03, 1.08, 0);
     for (i = 0; i < 16; i++) {
       B(g, THREE, P.woodLight, 0.035, 1.5, 0.07, W / 2 - 0.03, 2.35, -3.4 + i * 0.24);
@@ -1747,7 +1853,7 @@ var Decor3DModels = (function () {
 
     // 玻璃幕墙面（+z 入口）：通高玻璃 + 黑框 + 中央双开门
     var fz = D / 2;
-    B(g, THREE, P.wallTex(W, 0.5), W + 0.4, 0.5, 0.22, 0, H - 0.25, fz + 0.08);    // 门头墙
+    B(g, THREE, wallMat(W, 0.5), W + 0.4, 0.5, 0.22, 0, H - 0.25, fz + 0.08);    // 门头墙
     B(g, THREE, P.greenDeep, 3.4, 0.42, 0.06, 0, H - 0.25, fz + 0.21);           // 门头招牌板
     var hTex = signTexture(THREE, '行无疆', null, '#174f36', '#f6efe3', '#c9a24b', false);
     if (hTex) {
@@ -1859,6 +1965,7 @@ var Decor3DModels = (function () {
     materialRecipe: materialRecipe, materialKinds: TEX_KINDS.slice(),
     textureRepeat: textureRepeat, textureCacheKey: textureCacheKey,
     textureCacheInfo: textureCacheInfo, clearTextureCache: clearTextureCache,
+    roomStylePlan: roomStylePlan,
     personDetailPlan: personDetailPlan
   };
 })();

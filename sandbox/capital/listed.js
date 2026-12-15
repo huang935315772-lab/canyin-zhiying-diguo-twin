@@ -55,6 +55,9 @@ var CAP_LISTED_PARAMS = {
   creditSpreadPct: { A: 0.80, B: 1.50, C: 2.50, D: 4.00 }, // 信用等级加点（百分点）
   creditOverduePenaltyMult: 1.5, // 逾期罚息在原利率基础上上浮 50%
   creditLoansCap: 40,
+  bonusMaxPer10: 10,         // 每10股转增+送股合计上限（10转10封顶，董事会方案口径）
+  bonusLeadTradingDays: 10,  // 预案披露后经股东大会审议，约10个交易日后到除权日
+  bonusHistCap: 40,
 };
 /* 发行时机构配售名册（虚构机构名，确定性分配；权重为占新股比例，余下为公众股东） */
 var CAP_LISTED_INSTITUTIONS = [
@@ -64,7 +67,7 @@ var CAP_LISTED_INSTITUTIONS = [
   { name: '白云红利低波基金', w: 0.05 }, { name: '南粤产业升级基金', w: 0.04 },
 ];
 var CAP_LISTED_SHOCK = { // 公告对次一交易日股价的冲击（因果通道，幅度封顶 ±9%）
-  '分红': 0.015, '回购': 0.025, '质押': -0.010, '减持': -0.030, '增持': 0.025,
+  '分红': 0.015, '回购': 0.025, '质押': -0.010, '减持': -0.030, '增持': 0.025, '送转': 0.010,
   '业绩预增': 0.050, '业绩预减': -0.050, '重大合同': 0.030, '处罚': -0.060,
   '定期报告': 0, '上市公告': 0, '停牌': 0, '复牌': 0.005, '股东大会': 0, '其他': 0,
 };
@@ -89,6 +92,11 @@ function _capListedFin() { // 近12月营收/净利润（capIpoFinancials 唯一
   try { return capIpoFinancials(); } catch (e) { return { months: 0, rev12C: 0, net12C: 0, net6C: 0 }; }
 }
 function _capListedRng(tag) { return _capRng(capSeed() + _capHash('listed|' + tag)); }
+function _capListedAdjIssueC(L) { // 复权后的发行价（送转前与原价一致）
+  if (!(L && L.issuePriceC > 0)) return 0;
+  return Math.max(1, Math.round(L.issuePriceC
+    / _capClamp(_capListedNum(L.priceAdjFactor, 1), 1, 1000)));
+}
 
 /* ================= 创始人持股成本批次账（v2.95） =================
  * 批次 = {day, source, shares, costC}：取得日期、来源、剩余股数、剩余
@@ -104,8 +112,8 @@ function _capListedRng(tag) { return _capRng(capSeed() + _capHash('listed|' + ta
  * 对账：批次股数合计恒等于当前创始人持股。注资新股由流水新增
  * 批次；其他股权变动（期权池摊薄等）造成的差额从最新批次核销或
  * 以「持股变动核定」批次补齐（按当时平均成本），小额取整差并入
- * 最新批次。质押不消耗批次，分红不改成本（本公司没有送转股
- * 入口；若将来有，须按比例增股数、总成本不变地摊薄每股成本）。
+ * 最新批次。质押不消耗批次，分红不改成本；送转股除权时每批股数
+ * 同比例增加、总成本不变，每股成本同比例摊薄（见送转股一节）。
  * 未上市不建账：开局与筹备期零变化，挂牌时才建立。 */
 function _capListedCostLidNum(x) {
   var m = /^L(\d+)$/.exec(String((x && x.lid) || ''));
@@ -273,7 +281,8 @@ function _capListedCostSummary(st, L) {
         perShareC: x.shares > 0 ? Math.round(x.costC / x.shares * 100) / 100 : 0 };
     }),
     note: '卖出时先卖最早取得的股份，成本逐批核销；创始出资按注册资本与持股比例核定（每股面值 1 元），'
-      + '后续增资按个人账户注资流水逐笔入账，没有流水的出资不编造。质押不核销成本，分红不改成本。' };
+      + '后续增资按个人账户注资流水逐笔入账，没有流水的出资不编造。质押不核销成本，分红不改成本；'
+      + '送转股后每批股数同比例增加、成本合计不变，每股成本同比例摊薄。' };
 }
 
 /* ================= 1. 状态懒补齐 / 坏数据清洗 ================= */
@@ -316,9 +325,13 @@ function capListedNormalize(st) {
     return true;
   }).sort(function (a, b) { return a.d - b.d; });
   /* 逐根核对涨跌幅封顶：坏数据里的价格钳回当日涨跌停内，前收盘以真实上一根为准 */
+  /* 送转后历史K线已前复权，首日昨收须用复权后的发行价核对涨跌停，
+   * 否则会把复权价钳回除权前的区间。发行价本身仍记当年原价。 */
+  var adjIssueC = L.issuePriceC > 0
+    ? Math.max(1, Math.round(L.issuePriceC / _capClamp(_capListedNum(L.priceAdjFactor, 1), 1, 1000))) : 0;
   var prevC = (L.bars.length && L.listDay > 0 && L.bars[0].d !== L.listDay && _capListedInt(L.bars[0].prevCloseC, 0) > 0)
     ? _capListedInt(L.bars[0].prevCloseC, 0)
-    : (L.issuePriceC > 0 ? L.issuePriceC : (L.bars.length ? L.bars[0].c : 0));
+    : (adjIssueC > 0 ? adjIssueC : (L.bars.length ? L.bars[0].c : 0));
   L.bars.forEach(function (b, i) {
     var first = (L.listDay > 0 && b.d === L.listDay) || (L.listDay === 0 && i === 0);
     var up = first ? CAP_LISTED_PARAMS.firstDayUpPct : CAP_LISTED_PARAMS.limitPct;
@@ -454,6 +467,46 @@ function capListedNormalize(st) {
   if (!Array.isArray(L.reportedKeys)) L.reportedKeys = [];
   L.reportedKeys = L.reportedKeys.filter(function (x) { return typeof x === 'string'; }).slice(-120);
   L.lastAbnormalHaltDay = Math.max(0, _capListedInt(L.lastAbnormalHaltDay, 0));
+  /* 送转股权益账（v2.96）：只在已上市时懒种子，未上市不落键、零变化。
+   * 资本公积只认发行溢价这一笔可核对的账：募资净额扣新股面值入股本
+   * 的部分；上市前没有溢价记录的出资不编造。旧档没有这一键时按发行
+   * 记录补齐；已有值只清洗不重算，转增扣减后不会被种子冲回。 */
+  if (_capListedIsListed(st)) {
+    var reserveSeedC = Math.max(0, L.netRaiseC - L.newShares * CAP_LISTED_PARAMS.faceValueC);
+    if (typeof L.capitalReserveC !== 'number' || !isFinite(L.capitalReserveC))
+      L.capitalReserveC = reserveSeedC;
+    L.capitalReserveC = _capClamp(Math.round(L.capitalReserveC), 0,
+      Math.max(reserveSeedC, L.netRaiseC));
+    L.priceAdjFactor = _capClamp(_capListedNum(L.priceAdjFactor, 1), 1, 1000);
+    if (!L.bonusPlan || typeof L.bonusPlan !== 'object' || Array.isArray(L.bonusPlan)) L.bonusPlan = null;
+    if (L.bonusPlan) {
+      var bp = L.bonusPlan;
+      bp.convPer10 = Math.round(_capListedNum(bp.convPer10, 0) * 100) / 100;
+      bp.bonusPer10 = Math.round(_capListedNum(bp.bonusPer10, 0) * 100) / 100;
+      bp.day = _capListedInt(bp.day, 0);
+      bp.recordDay = _capListedInt(bp.recordDay, 0);
+      bp.exDay = _capListedInt(bp.exDay, 0);
+      bp.implAnnounced = !!bp.implAnnounced;
+      if (!(bp.convPer10 >= 0 && bp.bonusPer10 >= 0
+          && bp.convPer10 + bp.bonusPer10 > 0
+          && bp.convPer10 + bp.bonusPer10 <= CAP_LISTED_PARAMS.bonusMaxPer10
+          && bp.day >= L.listDay && bp.exDay > bp.day
+          && bp.recordDay >= bp.day && bp.recordDay < bp.exDay
+          && !(today > 0 && bp.day > today))) L.bonusPlan = null;
+    }
+    if (!Array.isArray(L.bonusHist)) L.bonusHist = [];
+    L.bonusHist = L.bonusHist.filter(function (x) {
+      if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
+      x.day = _capListedInt(x.day, 0); x.exDay = _capListedInt(x.exDay, 0);
+      x.convPer10 = Math.round(_capListedNum(x.convPer10, 0) * 100) / 100;
+      x.bonusPer10 = Math.round(_capListedNum(x.bonusPer10, 0) * 100) / 100;
+      ['sharesBefore', 'sharesAfter', 'addedShares', 'prevCloseC', 'exPriceC'].forEach(function (k) {
+        x[k] = Math.max(0, _capListedInt(x[k], 0));
+      });
+      return x.exDay > 0 && x.sharesAfter > x.sharesBefore
+        && !(today > 0 && x.exDay > today);
+    }).slice(-CAP_LISTED_PARAMS.bonusHistCap);
+  }
   _capListedCostSync(st, L); // 已上市：成本批次懒补齐/清洗/对账；未上市零变化
   return L;
 }
@@ -678,7 +731,7 @@ function _capListedSyncDividends(st, uptoDay) {
     L.divKeys.push(key);
     var founderShares = _capListedFounderShares(st);
     var dpsC = founderShares > 0 ? Math.round(grossC / founderShares) : 0;
-    var priceC = L.bars.length ? L.bars[L.bars.length - 1].c : L.issuePriceC;
+    var priceC = L.bars.length ? L.bars[L.bars.length - 1].c : _capListedAdjIssueC(L);
     var shock = dpsC > 0 && priceC > 0 ? _capClamp(0.015 - dpsC / priceC, -0.09, 0.09) : 0.015;
     capListedDisclose('分红', '行无疆现金分红公告',
       '公司实施现金分红，每股派 ' + capPriceC(dpsC) + ' 元；创始人按持股应得 ' + capMoneyC(grossC)
@@ -847,7 +900,7 @@ function _capListedAnchorC(st) { // 基本面锚：近12月净利润×合理PE/�
   var L = st.listed, fin = _capListedFin();
   if (fin.net12C > 0 && L.sharesTotal > 0)
     return Math.max(1, Math.round(fin.net12C * CAP_LISTED_PARAMS.anchorPE / L.sharesTotal));
-  return L.issuePriceC || 0;
+  return _capListedAdjIssueC(L);
 }
 function _capListedNewsShock(st, day, prevDay) { // 经营事件冲击：读 marketNews 中与本公司相关条目
   var L = st.listed, shock = 0, n = 0;
@@ -865,7 +918,7 @@ function _capListedNewsShock(st, day, prevDay) { // 经营事件冲击：读 mar
 function _capListedGenBar(st, day) {
   var L = st.listed;
   var prev = L.bars.length ? L.bars[L.bars.length - 1] : null;
-  var prevCloseC = prev ? prev.c : L.issuePriceC;
+  var prevCloseC = prev ? prev.c : _capListedAdjIssueC(L);
   var prevDay = prev ? prev.d : L.listDay - 1;
   var firstDay = !prev;
   var regime = (typeof capRegimeAt === 'function') ? capRegimeAt(st, day) : (st.regime && st.regime.state) || '震荡';
@@ -942,6 +995,14 @@ function capListedDaily(st, day) {
     }
     _capListedReportDue(st, d - 1);
     _capListedSyncDividends(st, d - 1);
+    /* 送转除权在当日行情生成前实施：昨收已复权，当日涨跌停按除权
+     * 参考价算；停牌撞上除权日则顺延到复牌日，不在停牌中除权。 */
+    if (L.bonusPlan && d >= L.bonusPlan.exDay) {
+      if (_capListedIsHalted(L, d)) {
+        L.bonusPlan.exDay = capNextTradingDay(d);
+        L.bonusPlan.recordDay = capPrevTradingDay(L.bonusPlan.exDay);
+      } else _capListedBonusImplement(st, L, d);
+    }
     if (!_capListedIsHalted(L, d)) out = _capListedGenBar(st, d);
     if (d === day) break;
     d = capNextTradingDay(d);
@@ -952,6 +1013,23 @@ function capListedTick() { // 日推进入口：补齐到今天的日线、到�
   var st = capState(), L = capListedNormalize(st);
   if (!_capListedIsListed(st)) return null;
   var day = capDay();
+  /* 送转实施公告提前发：预案后约7个交易日、除权日前披露登记日与除权日 */
+  if (L.bonusPlan && !L.bonusPlan.implAnnounced && day < L.bonusPlan.exDay
+      && day >= capAddTradingDays(L.bonusPlan.day, 7)) {
+    L.bonusPlan.implAnnounced = true;
+    capListedDisclose('送转', '行无疆利润分配及资本公积转增股本实施公告',
+      '股东大会已审议通过送转股方案：每10股转增 ' + L.bonusPlan.convPer10
+      + ' 股、送红股 ' + L.bonusPlan.bonusPer10 + ' 股，股权登记日 '
+      + _capListedDateLabel(L.bonusPlan.recordDay) + '，除权日 '
+      + _capListedDateLabel(L.bonusPlan.exDay)
+      + '，新增股份于除权日上市流通（限售股送转所得仍在限售期内）。',
+      { shock: 0, day: day });
+  }
+  /* 除权日已过但行情早已生成到除权日之后（旧档/快进漏接）：当场补实施，
+   * 历史K线整段前复权，市值与成本账仍对得上 */
+  if (L.bonusPlan && day >= L.bonusPlan.exDay && L.lastBarDay >= L.bonusPlan.exDay
+      && !_capListedIsHalted(L, L.bonusPlan.exDay))
+    _capListedBonusImplement(st, L, L.bonusPlan.exDay);
   var target = capIsTradingDay(day) ? day : capPrevTradingDay(day);
   var bar = target >= L.listDay ? capListedDaily(st, target) : null;
   _capListedReportDue(st, day);
@@ -1070,7 +1148,7 @@ function capListedMACD(input) { // EMA12/26，DEA 为 DIF 的 9 日 EMA，柱 = 
 /* ================= 4. 行情报价（全部读真实账，缺数标暂缺） ================= */
 function _capListedLastPriceC(st) {
   var L = st.listed;
-  if (!L.bars.length) return L.issuePriceC || 0;
+  if (!L.bars.length) return _capListedAdjIssueC(L);
   var bar = L.bars[L.bars.length - 1], day = capDay();
   if (bar.d === day && capIsTradingDay(day) && typeof capIsMarketOpen === 'function'
       && capIsMarketOpen(day, capMin()) && !_capListedIsHalted(L, day)) {
@@ -1095,7 +1173,7 @@ function capListedQuote() {
   if (!_capListedIsListed(st)) return { listed: false, note: capListedStatus().note };
   capListedTick();
   var bar = L.bars.length ? L.bars[L.bars.length - 1] : null;
-  var prevCloseC = bar ? bar.prevCloseC : L.issuePriceC;
+  var prevCloseC = bar ? bar.prevCloseC : _capListedAdjIssueC(L);
   var priceC = _capListedLastPriceC(st);
   var fin = _capListedFin();
   var missing = [];
@@ -1137,7 +1215,7 @@ function capListedQuote() {
     priceC: priceC, prevCloseC: prevCloseC,
     changeC: priceC - prevCloseC,
     changePct: prevCloseC > 0 ? Math.round((priceC / prevCloseC - 1) * 10000) / 100 : 0,
-    openC: bar ? bar.o : L.issuePriceC, highC: bar ? bar.h : L.issuePriceC, lowC: bar ? bar.l : L.issuePriceC,
+    openC: bar ? bar.o : _capListedAdjIssueC(L), highC: bar ? bar.h : _capListedAdjIssueC(L), lowC: bar ? bar.l : _capListedAdjIssueC(L),
     avgC: bar && bar.v > 0 ? Math.round(bar.amtC / bar.v) : priceC,
     limitUpC: bar ? bar.limitUpC : Math.round(prevCloseC * (1 + CAP_LISTED_PARAMS.firstDayUpPct)),
     limitDownC: bar ? bar.limitDownC : Math.round(prevCloseC * (1 + CAP_LISTED_PARAMS.firstDayDownPct)),
@@ -1149,7 +1227,7 @@ function capListedQuote() {
     volumeRatio: (bar && avgV5 > 0) ? Math.round(bar.v / avgV5 * 100) / 100 : null,
     sharesTotal: L.sharesTotal, sharesFloat: L.sharesFloat,
     marketCapC: priceC * L.sharesTotal, floatMarketCapC: priceC * L.sharesFloat,
-    issuePriceC: L.issuePriceC, listDay: L.listDay,
+    issuePriceC: L.issuePriceC, adjIssuePriceC: _capListedAdjIssueC(L), listDay: L.listDay,
     epsC: Math.round(epsC), peTTM: pe, pb: pb, bvpsC: bvpsC, psTTM: ps, roePct: roe,
     divYieldPct: priceC > 0 ? Math.round(dps12C / priceC * 10000) / 100 : 0,
     dps12C: dps12C, debtRatioPct: debtRatio, knownLiabC: knownLiabC,
@@ -1273,6 +1351,16 @@ function capListedCalendar() {
   push(L.listDay + CAP_LISTED_PARAMS.founderLockDays, '解禁', '创始人限售股解禁', '控股股东限售36个月，解禁后减持仍须预披露并受额度限制');
   L.divHist.forEach(function (x) {
     if (x.exDay >= day - 30) push(x.exDay, '分红除权', '现金分红除权除息日', '每股派 ' + capPriceC(x.dpsC) + ' 元');
+  });
+  if (L.bonusPlan) {
+    push(L.bonusPlan.recordDay, '送转', '送转股股权登记日',
+      '每10股转增 ' + L.bonusPlan.convPer10 + ' 股、送红股 ' + L.bonusPlan.bonusPer10 + ' 股，登记日在册股东得股');
+    push(L.bonusPlan.exDay, '送转', '送转股除权日', '新增股份上市流通，股价按送转比例除权');
+  }
+  (L.bonusHist || []).forEach(function (x) {
+    if (x.exDay >= day - 30) push(x.exDay, '送转', '送转股已除权',
+      '每10股转增 ' + x.convPer10 + ' 股、送红股 ' + x.bonusPer10 + ' 股，总股本增至 '
+      + x.sharesAfter.toLocaleString() + ' 股');
   });
   if (L.halt) push(L.halt.untilDay, '停牌', '停牌预计结束', L.halt.reason);
   return out.filter(function (x) { return x.day >= day - 30; })
@@ -1881,6 +1969,344 @@ function capFounderCreditRepay(loanId, amountC) {
       + (remainC > 0 ? '，这笔还欠 ' + capMoneyC(remainC) : '，这笔提款还清了') };
 }
 
+/* ================= 12. 送转股：资本公积转增 + 未分配利润送红股（v2.96） =================
+ * 真实规则：转增股本的钱从资本公积出、送红股的钱从未分配利润出，
+ * 每新增一股按面值 ¥1 转入股本，公司净资产一分不增；全体股东同
+ * 比例得股，持股比例不变；除权参考价 = 除权前收盘价 ÷（1＋每股
+ * 送转比例），市值不虚增。预案披露后经股东大会审议，股权登记日
+ * 次一交易日除权；限售股送转所得股份仍在限售期内，质押股份同
+ * 比例增加、融资本金不变。
+ * 账目口径（读真实账，缺数明说不编）：资本公积只认发行溢价
+ * （募资净额扣新股面值，懒种子见 capListedNormalize）；未分配利润
+ * 没有单独台账，用备考净资产倒算：净资产 − 股本（注册资本）−
+ * 资本公积，净资产账读不到时送红股不可用、明说暂缺，转增不受
+ * 影响。倒算为负就是没有可送的利润，不许透支送股。
+ * 除权同步点一处不漏：总股本/流通股/发行构成、创始人与公众持股
+ * （比例不变）、成本批次（股数同比例增、总成本不变）、质押股数、
+ * 减持计划与近90日已减股数、机构持股、历史K线与每股派息前复权、
+ * 注册资本。股价锚（净利润×PE÷总股本）与授信额度（持股市值
+ * 比例）都是派生读数，股数与价格同比例反向变化后自动不变，
+ * 身家不虚增、不双计。 */
+function _capListedNetAssetsC() { // 备考净资产（与行情页每股净资产同一本账）
+  try {
+    if (typeof valBuildBS === 'function') {
+      var bs = valBuildBS();
+      if (bs && isFinite(bs.netAssetsC)) return Math.round(bs.netAssetsC);
+    }
+  } catch (e) {}
+  try {
+    if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.finNetAssetsC === 'function') {
+      var na = GAME.sel.finNetAssetsC();
+      if (na != null && isFinite(na)) return Math.round(na);
+    }
+  } catch (e) {}
+  return null;
+}
+function _capListedEquityAcct(st, L) {
+  var shareCapitalC = Math.max(0, _capListedInt(st.equityStruct && st.equityStruct.regCapitalC, 0))
+    || L.sharesTotal * CAP_LISTED_PARAMS.faceValueC;
+  var netAssetsC = _capListedNetAssetsC();
+  var retainedC = netAssetsC == null ? null
+    : netAssetsC - shareCapitalC - (L.capitalReserveC || 0);
+  var maxPer10 = function (amtC) {
+    if (!(amtC > 0) || !(L.sharesTotal > 0)) return 0;
+    return Math.floor(amtC / CAP_LISTED_PARAMS.faceValueC / L.sharesTotal * 1000) / 100;
+  };
+  return { shareCapitalC: shareCapitalC, capitalReserveC: L.capitalReserveC || 0,
+    netAssetsC: netAssetsC, retainedC: retainedC,
+    maxConvPer10: Math.min(CAP_LISTED_PARAMS.bonusMaxPer10, maxPer10(L.capitalReserveC || 0)),
+    maxBonusPer10: retainedC == null ? null
+      : Math.min(CAP_LISTED_PARAMS.bonusMaxPer10, maxPer10(retainedC)),
+    note: '资本公积按发行溢价核定（募资净额扣新股面值入股本的部分）；'
+      + (retainedC == null
+        ? '未分配利润的账眼下读不到，送红股先办不了，转增不受影响'
+        : '未分配利润按净资产扣股本与资本公积倒算，账上没有的利润不编造') };
+}
+function _capListedBonusCalc(st, L, convPer10, bonusPer10) {
+  convPer10 = Math.round(_capListedNum(convPer10, NaN) * 100) / 100;
+  bonusPer10 = Math.round(_capListedNum(bonusPer10, NaN) * 100) / 100;
+  if (!isFinite(convPer10) || !isFinite(bonusPer10)
+      || convPer10 < 0 || bonusPer10 < 0
+      || convPer10 > CAP_LISTED_PARAMS.bonusMaxPer10
+      || bonusPer10 > CAP_LISTED_PARAMS.bonusMaxPer10)
+    return { valid: false, reason: '每10股转增、送股各填 0–' + CAP_LISTED_PARAMS.bonusMaxPer10 + ' 股' };
+  if (!(convPer10 + bonusPer10 > 0))
+    return { valid: false, reason: '先填每10股转增几股、送几股，两样都是零就没有方案' };
+  if (convPer10 + bonusPer10 > CAP_LISTED_PARAMS.bonusMaxPer10)
+    return { valid: false, reason: '每10股转增加送股合计最多 ' + CAP_LISTED_PARAMS.bonusMaxPer10 + ' 股，这套方案超了' };
+  var acct = _capListedEquityAcct(st, L);
+  var total = L.sharesTotal;
+  var addedConvShares = Math.floor(total * convPer10 / 10);
+  var addedBonusShares = Math.floor(total * bonusPer10 / 10);
+  var addedShares = addedConvShares + addedBonusShares;
+  if (!(addedShares > 0))
+    return { valid: false, reason: '按这个比例算下来新增股份还不到 1 股，比例填大一点' };
+  var newTotal = total + addedShares;
+  var needReserveC = addedConvShares * CAP_LISTED_PARAMS.faceValueC;
+  var needRetainedC = addedBonusShares * CAP_LISTED_PARAMS.faceValueC;
+  var blockers = [];
+  if (needReserveC > acct.capitalReserveC)
+    blockers.push('资本公积只有 ' + capMoneyC(acct.capitalReserveC) + '，每10股最多转增 '
+      + acct.maxConvPer10 + ' 股，这套方案要转 ' + capMoneyC(needReserveC) + '，不够');
+  if (addedBonusShares > 0 && acct.retainedC == null)
+    blockers.push('未分配利润的账眼下读不到，送红股先办不了；只做转增不受影响');
+  else if (needRetainedC > Math.max(0, acct.retainedC || 0))
+    blockers.push('未分配利润只有 ' + capMoneyC(Math.max(0, acct.retainedC || 0))
+      + '，每10股最多送 ' + acct.maxBonusPer10 + ' 股，这套方案要送 '
+      + capMoneyC(needRetainedC) + '，不够');
+  var priceC = _capListedLastPriceC(st);
+  var exPriceC = priceC > 0 ? Math.max(1, Math.round(priceC * total / newTotal)) : 0;
+  var founderPct = _capListedNum(st.equityStruct.founderPct, 0);
+  var founderBefore = _capListedFounderShares(st);
+  var founderAfter = Math.round(newTotal * founderPct / 100);
+  var cost = _capListedCostSummary(st, L);
+  var fin = _capListedFin();
+  var epsBeforeC = Math.round(fin.net12C / total * 100) / 100;
+  var epsAfterC = Math.round(fin.net12C / newTotal * 100) / 100;
+  var bvpsBeforeC = acct.netAssetsC > 0 ? Math.round(acct.netAssetsC / total * 100) / 100 : null;
+  var bvpsAfterC = acct.netAssetsC > 0 ? Math.round(acct.netAssetsC / newTotal * 100) / 100 : null;
+  return { valid: true, feasible: blockers.length === 0, blockers: blockers,
+    convPer10: convPer10, bonusPer10: bonusPer10,
+    sharesTotalBefore: total, sharesTotalAfter: newTotal,
+    addedConvShares: addedConvShares, addedBonusShares: addedBonusShares,
+    addedShares: addedShares, needReserveC: needReserveC, needRetainedC: needRetainedC,
+    capitalReserveC: acct.capitalReserveC, retainedC: acct.retainedC,
+    netAssetsC: acct.netAssetsC, shareCapitalC: acct.shareCapitalC,
+    maxConvPer10: acct.maxConvPer10, maxBonusPer10: acct.maxBonusPer10,
+    priceC: priceC, exPriceC: exPriceC,
+    marketCapBeforeC: priceC * total, marketCapAfterC: exPriceC * newTotal,
+    founderSharesBefore: founderBefore, founderSharesAfter: founderAfter,
+    founderPct: Math.round(founderPct * 100) / 100,
+    floatSharesBefore: L.sharesFloat,
+    floatSharesAfter: Math.min(newTotal, Math.round(L.sharesFloat * newTotal / total)),
+    avgCostBeforeC: cost.avgCostC,
+    avgCostAfterC: founderAfter > 0 ? Math.round(cost.totalCostC / founderAfter * 100) / 100 : 0,
+    totalCostC: cost.totalCostC,
+    epsBeforeC: epsBeforeC, epsAfterC: epsAfterC,
+    bvpsBeforeC: bvpsBeforeC, bvpsAfterC: bvpsAfterC,
+    acctNote: acct.note };
+}
+function _capListedBonusBlockReason(st, L) {
+  if (!_capListedIsListed(st)) return '公司还没挂牌上市，送转股要等上市之后';
+  if (capDay() < L.listDay) return '还没到挂牌交易日（' + _capListedDateLabel(L.listDay) + '），送转股先等挂牌';
+  if (!L.bars.length) return '挂牌后还没有成交价，除权参考价算不出来，先等第一个交易日';
+  if (_capListedIsHalted(L, capDay())) return '股票停牌中，送转股方案等复牌再披露';
+  var sens = _capListedSensitivePeriod();
+  if (sens) return '正处' + sens.label + '披露前窗口期，送转股方案等定期报告披露后再发';
+  if (L.bonusPlan) return '上一套送转股方案已在' + _capListedDateLabel(L.bonusPlan.day)
+    + '披露，' + _capListedDateLabel(L.bonusPlan.exDay) + '除权；这一套没走完，不能再发新方案';
+  return '';
+}
+function _capListedBonusPlanView(plan) {
+  if (!plan) return null;
+  return { convPer10: plan.convPer10, bonusPer10: plan.bonusPer10,
+    day: plan.day, dateLabel: _capListedDateLabel(plan.day),
+    recordDay: plan.recordDay, recordDateLabel: _capListedDateLabel(plan.recordDay),
+    exDay: plan.exDay, exDateLabel: _capListedDateLabel(plan.exDay),
+    implAnnounced: !!plan.implAnnounced };
+}
+function capListedBonusInfo() {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { listed: false, plan: null, hist: [],
+      reason: '公司还没挂牌上市，送转股要等上市之后',
+      note: '上市之后才能用资本公积转增股本、用未分配利润送红股' };
+  var acct = _capListedEquityAcct(st, L);
+  var block = _capListedBonusBlockReason(st, L);
+  return { listed: true, code: L.code, sharesTotal: L.sharesTotal,
+    shareCapitalC: acct.shareCapitalC, capitalReserveC: acct.capitalReserveC,
+    retainedC: acct.retainedC, netAssetsC: acct.netAssetsC,
+    maxConvPer10: acct.maxConvPer10, maxBonusPer10: acct.maxBonusPer10,
+    plan: _capListedBonusPlanView(L.bonusPlan),
+    hist: (L.bonusHist || []).slice().reverse().map(function (x) {
+      return { day: x.day, exDay: x.exDay, exDateLabel: _capListedDateLabel(x.exDay),
+        convPer10: x.convPer10, bonusPer10: x.bonusPer10,
+        sharesBefore: x.sharesBefore, sharesAfter: x.sharesAfter,
+        addedShares: x.addedShares, prevCloseC: x.prevCloseC, exPriceC: x.exPriceC };
+    }),
+    canPropose: !block, blockReason: block,
+    note: acct.note + '。送转只是把净资产在股本与公积、利润之间挪一挪，'
+      + '公司净资产不增，全体股东同比例得股、持股比例不变；股数变多，'
+      + '每股收益与每股净资产同比例摊薄，除权价按比例下调，总市值不虚增。' };
+}
+function _capListedBonusNote(c) {
+  return '每10股' + (c.convPer10 > 0 ? '转增 ' + c.convPer10 + ' 股' : '')
+    + (c.convPer10 > 0 && c.bonusPer10 > 0 ? '、' : '')
+    + (c.bonusPer10 > 0 ? '送红股 ' + c.bonusPer10 + ' 股' : '')
+    + '：总股本 ' + c.sharesTotalBefore.toLocaleString() + ' 股→'
+    + c.sharesTotalAfter.toLocaleString() + ' 股，你的持股 '
+    + c.founderSharesBefore.toLocaleString() + ' 股→' + c.founderSharesAfter.toLocaleString()
+    + ' 股（占比 ' + c.founderPct + '% 不变），除权参考价约 ' + capPriceC(c.exPriceC)
+    + ' 元（现价 ' + capPriceC(c.priceC) + ' 元），你的平均成本 '
+    + capPriceC(c.avgCostBeforeC) + ' 元/股→' + capPriceC(c.avgCostAfterC)
+    + ' 元/股（成本合计不变）；每股收益 ' + capPriceC(c.epsBeforeC) + ' 元→'
+    + capPriceC(c.epsAfterC) + ' 元'
+    + (c.bvpsBeforeC != null ? '，每股净资产 ' + capPriceC(c.bvpsBeforeC) + ' 元→'
+      + capPriceC(c.bvpsAfterC) + ' 元' : '，每股净资产的账暂缺')
+    + '，都是股数变多摊薄的，公司净资产与总市值不因此增加';
+}
+/* 方案实时预览：只测算不落账，填数即算新总股本/你的持股/除权价/摊薄成本 */
+function capListedBonusPreview(convPer10, bonusPer10) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，送转股要等上市之后' };
+  var c = _capListedBonusCalc(st, L, convPer10, bonusPer10);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  c.ok = true;
+  c.blockReason = _capListedBonusBlockReason(st, L);
+  c.note = _capListedBonusNote(c)
+    + (c.blockers.length ? '；办不了：' + c.blockers.join('；') : '')
+    + (c.blockReason ? '；眼下也不能披露：' + c.blockReason : '');
+  return c;
+}
+function capListedBonusPropose(convPer10, bonusPer10) {
+  var st = capState(), L = capListedNormalize(st);
+  var block = _capListedBonusBlockReason(st, L);
+  if (block) return { ok: false, reason: block };
+  var c = _capListedBonusCalc(st, L, convPer10, bonusPer10);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  if (!c.feasible) return { ok: false, reason: c.blockers.join('；') };
+  var day = capDay();
+  var exDay = capAddTradingDays(day, CAP_LISTED_PARAMS.bonusLeadTradingDays);
+  var recordDay = capPrevTradingDay(exDay);
+  L.bonusPlan = { convPer10: c.convPer10, bonusPer10: c.bonusPer10, day: day,
+    recordDay: recordDay, exDay: exDay, implAnnounced: false };
+  capListedDisclose('送转', '行无疆利润分配及资本公积转增股本预案公告',
+    '董事会审议通过利润分配预案：以总股本 ' + c.sharesTotalBefore.toLocaleString() + ' 股为基数，'
+    + '每10股' + (c.convPer10 > 0 ? '以资本公积转增 ' + c.convPer10 + ' 股' : '')
+    + (c.convPer10 > 0 && c.bonusPer10 > 0 ? '、' : '')
+    + (c.bonusPer10 > 0 ? '以未分配利润送红股 ' + c.bonusPer10 + ' 股' : '')
+    + '，合计新增 ' + c.addedShares.toLocaleString() + ' 股，实施后总股本 '
+    + c.sharesTotalAfter.toLocaleString() + ' 股。转增需资本公积 ' + capMoneyC(c.needReserveC)
+    + '（现有 ' + capMoneyC(c.capitalReserveC) + '）'
+    + (c.addedBonusShares > 0 ? '，送股需未分配利润 ' + capMoneyC(c.needRetainedC)
+      + '（现有 ' + capMoneyC(Math.max(0, c.retainedC || 0)) + '）' : '')
+    + '。送转后公司净资产不变，每股收益由 ' + capPriceC(c.epsBeforeC) + ' 元摊薄到 '
+    + capPriceC(c.epsAfterC) + ' 元'
+    + (c.bvpsBeforeC != null ? '，每股净资产由 ' + capPriceC(c.bvpsBeforeC) + ' 元摊薄到 '
+      + capPriceC(c.bvpsAfterC) + ' 元' : '')
+    + '；全体股东持股比例不变，限售股送转所得股份仍在限售期内。预案尚需股东大会审议，'
+    + '股权登记日 ' + _capListedDateLabel(recordDay) + '，除权日 ' + _capListedDateLabel(exDay) + '。');
+  capEmit('bonus-plan');
+  return { ok: true, convPer10: c.convPer10, bonusPer10: c.bonusPer10,
+    day: day, recordDay: recordDay, exDay: exDay,
+    recordDateLabel: _capListedDateLabel(recordDay),
+    exDateLabel: _capListedDateLabel(exDay), preview: c,
+    reason: '预案已披露：' + _capListedBonusNote(c) + '。股权登记日 '
+      + _capListedDateLabel(recordDay) + '，' + _capListedDateLabel(exDay)
+      + '除权；股东大会审议期间资本公积与未分配利润若不够，方案会终止并公告' };
+}
+/* 除权日实施：全套同步一次落账，落完才发公告（公告里的清洗对账
+ * 读到的已是新股本）。账不够则终止方案，不做一半。 */
+function _capListedBonusImplement(st, L, exDay) {
+  var plan = L.bonusPlan;
+  if (!plan) return null;
+  var c = _capListedBonusCalc(st, L, plan.convPer10, plan.bonusPer10);
+  if (!c.valid || !c.feasible) {
+    L.bonusPlan = null;
+    capListedDisclose('送转', '行无疆送转股方案终止公告',
+      '原定' + _capListedDateLabel(exDay) + '实施的送转股方案（每10股转增 ' + plan.convPer10
+      + ' 股、送红股 ' + plan.bonusPer10 + ' 股）因'
+      + (c.valid ? c.blockers.join('；') : c.reason)
+      + '，经董事会审议终止实施，总股本与各股东持股不变。',
+      { shock: -0.02, day: exDay });
+    capEmit('bonus-cancel');
+    return { ok: false, cancelled: true, reason: c.valid ? c.blockers.join('；') : c.reason };
+  }
+  var factor = c.sharesTotalAfter / c.sharesTotalBefore;
+  var prevCloseC = L.bars.length ? L.bars[L.bars.length - 1].c : c.priceC;
+  var exPriceC = Math.max(1, Math.round(prevCloseC * c.sharesTotalBefore / c.sharesTotalAfter));
+  var scale = function (n) { return Math.round(n * factor); };
+  var adjPx = function (n) { return n > 0 ? Math.max(1, Math.round(n / factor)) : n; };
+  /* 历史K线前复权：价同比例下调、量同比例上调，成交额与涨跌幅不变 */
+  L.bars.forEach(function (b) {
+    b.o = adjPx(b.o); b.h = adjPx(b.h); b.l = adjPx(b.l); b.c = adjPx(b.c);
+    b.prevCloseC = adjPx(b.prevCloseC);
+    b.limitUpC = adjPx(b.limitUpC); b.limitDownC = adjPx(b.limitDownC);
+    b.v = scale(b.v);
+  });
+  L.priceAdjFactor = _capClamp((L.priceAdjFactor || 1) * factor, 1, 1000);
+  (L.divHist || []).forEach(function (x) { x.dpsC = Math.round(x.dpsC / factor * 100) / 100; });
+  (L.reductions || []).forEach(function (r) {
+    r.shares = scale(r.shares); r.priceC = adjPx(r.priceC);
+  });
+  if (L.pledge) {
+    L.pledge.shares = Math.min(c.founderSharesAfter, scale(L.pledge.shares));
+    (L.pledge.hist || []).forEach(function (x) {
+      x.shares = scale(x.shares); x.priceC = adjPx(x.priceC);
+    });
+  }
+  if (L.reducePlan) {
+    L.reducePlan.shares = scale(L.reducePlan.shares);
+    L.reducePlan.soldShares = scale(L.reducePlan.soldShares || 0);
+  }
+  (L.institutions || []).forEach(function (x) { x.shares0 = scale(x.shares0); });
+  /* 成本批次摊薄：每批股数同比例增、总成本不变，取整差落最大一批，
+   * 合计恒等于除权后的创始人持股 */
+  var lots = L.costLots || [];
+  lots.forEach(function (lot) { lot.shares = scale(lot.shares); });
+  var lotSum = lots.reduce(function (s, x) { return s + x.shares; }, 0);
+  if (lots.length && lotSum !== c.founderSharesAfter) {
+    var big = lots[0];
+    lots.forEach(function (lot) { if (lot.shares > big.shares) big = lot; });
+    big.shares = Math.max(1, big.shares + (c.founderSharesAfter - lotSum));
+  }
+  L.sharesTotal = c.sharesTotalAfter;
+  L.sharesFloat = c.floatSharesAfter;
+  L.newShares = Math.min(c.sharesTotalAfter, scale(L.newShares));
+  L.sharesOld = c.sharesTotalAfter - L.newShares;
+  L.capitalReserveC = Math.max(0, (L.capitalReserveC || 0) - c.needReserveC);
+  var eq = st.equityStruct;
+  eq.regCapitalC = (eq.regCapitalC || 0) + c.addedShares * CAP_LISTED_PARAMS.faceValueC;
+  if (eq.shares && typeof eq.shares === 'object' && !Array.isArray(eq.shares))
+    Object.keys(eq.shares).forEach(function (k) {
+      if (typeof eq.shares[k] === 'number') eq.shares[k] = scale(eq.shares[k]);
+    });
+  if (typeof eq.totalShares === 'number') eq.totalShares = c.sharesTotalAfter;
+  if (!Array.isArray(eq.history)) eq.history = [];
+  eq.history.push({ day: exDay, kind: '送转股',
+    note: '每10股转增 ' + c.convPer10 + ' 股、送红股 ' + c.bonusPer10 + ' 股，总股本 '
+      + c.sharesTotalBefore.toLocaleString() + ' 股→' + c.sharesTotalAfter.toLocaleString()
+      + ' 股，各股东持股比例不变，创始人仍占 ' + c.founderPct + '%' });
+  if (eq.history.length > 200) eq.history.splice(0, eq.history.length - 200);
+  var rec = { day: plan.day, exDay: exDay, convPer10: c.convPer10, bonusPer10: c.bonusPer10,
+    sharesBefore: c.sharesTotalBefore, sharesAfter: c.sharesTotalAfter,
+    addedShares: c.addedShares, prevCloseC: prevCloseC, exPriceC: exPriceC };
+  if (!Array.isArray(L.bonusHist)) L.bonusHist = [];
+  L.bonusHist.push(rec);
+  if (L.bonusHist.length > CAP_LISTED_PARAMS.bonusHistCap)
+    L.bonusHist.splice(0, L.bonusHist.length - CAP_LISTED_PARAMS.bonusHistCap);
+  var implAnnounced = plan.implAnnounced;
+  var recordDay = plan.recordDay;
+  L.bonusPlan = null;
+  if (!implAnnounced)
+    capListedDisclose('送转', '行无疆利润分配及资本公积转增股本实施公告',
+      '股东大会已审议通过送转股方案：每10股转增 ' + c.convPer10 + ' 股、送红股 '
+      + c.bonusPer10 + ' 股，股权登记日 ' + _capListedDateLabel(recordDay)
+      + '，除权日 ' + _capListedDateLabel(exDay) + '，新增股份于除权日上市流通'
+      + '（限售股送转所得仍在限售期内）。',
+      { shock: 0, day: Math.min(capPrevTradingDay(exDay), capDay()) });
+  capListedDisclose('送转', '行无疆送转股除权公告',
+    '今日除权：每10股转增 ' + c.convPer10 + ' 股、送红股 ' + c.bonusPer10 + ' 股已到账，'
+    + '总股本由 ' + c.sharesTotalBefore.toLocaleString() + ' 股增至 '
+    + c.sharesTotalAfter.toLocaleString() + ' 股，流通股增至 '
+    + c.floatSharesAfter.toLocaleString() + ' 股；除权参考价 ' + capPriceC(exPriceC)
+    + ' 元（除权前收盘 ' + capPriceC(prevCloseC) + ' 元按送转比例下调），总市值不因送转增加。'
+    + '每股收益摊薄到 ' + capPriceC(c.epsAfterC) + ' 元'
+    + (c.bvpsAfterC != null ? '，每股净资产摊薄到 ' + capPriceC(c.bvpsAfterC) + ' 元' : '')
+    + '；全体股东持股比例不变，质押股份同比例增加、融资本金不变。'
+    + '送红股的个人所得税递延到股份转让时按持股期限差别化计征，转增股本不征个人所得税。',
+    { shock: 0, day: exDay });
+  capEmit('bonus-ex');
+  return { ok: true, exDay: exDay, exPriceC: exPriceC, prevCloseC: prevCloseC,
+    sharesTotalBefore: c.sharesTotalBefore, sharesTotalAfter: c.sharesTotalAfter,
+    addedShares: c.addedShares, founderSharesAfter: c.founderSharesAfter,
+    reason: '除权完成：总股本 ' + c.sharesTotalAfter.toLocaleString() + ' 股，除权参考价 '
+      + capPriceC(exPriceC) + ' 元，你的持股 ' + c.founderSharesAfter.toLocaleString()
+      + ' 股（占比 ' + c.founderPct + '% 不变），平均成本摊薄到 '
+      + capPriceC(c.avgCostAfterC) + ' 元/股' };
+}
+
 /* ================= 注册入口（集成组拼接后自动生效，守卫式） ================= */
 function capListedInstall() {
   try {
@@ -1916,6 +2342,13 @@ function capListedInstall() {
       GAME.mut.capital.founderReduceExecute = capFounderReduceExecute;
       GAME.mut.capital.founderCreditDraw = capFounderCreditDraw;
       GAME.mut.capital.founderCreditRepay = capFounderCreditRepay;
+    }
+    if (GAME.sel && !GAME.sel.capListedBonusInfo) {
+      GAME.sel.capListedBonusInfo = capListedBonusInfo;
+      GAME.sel.capListedBonusPreview = capListedBonusPreview;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.listedBonusPropose) {
+      GAME.mut.capital.listedBonusPropose = capListedBonusPropose;
     }
     if (typeof GAME.on === 'function' && !GAME._capListedHook) {
       GAME._capListedHook = true;

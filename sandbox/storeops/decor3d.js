@@ -7,6 +7,10 @@
  * 钱只走 GAME.mut.money.spend：应用时按「整店造价 − 上次已付造价」的差额
  * 真扣现金（摆得更便宜不退钱，差额为 0 不扣）；预检不过一分钱不动、
  * 店里什么都不改。摆法模板存在 GAME.state.decorTemplates，随档走。
+ * 墙面与地面风格随每家店自己的摆法存（store.decor3d.style）：开局的
+ * 暖白抹灰 + 原木地板是默认样子、不另收费也不另存字段，旧档进来
+ * 一模一样；换了别的风格，造价并进整店造价一起按差额扣，档次只
+ * 进环境舒适度一处，再顺着来客系数同一个出口走、封顶不变。
  * 界面文案只写店里世界的事（摆什么、花多少钱、客人走得顺不顺），
  * 不写实现口径。就绪旗 DECOR3D_READY：函数声明会提升、var 初始化不会，
  * 守卫只认它。
@@ -74,6 +78,81 @@ var DECOR3D_CATS = [
   { id: 'green', name: '软装绿植' },
   { id: 'light', name: '灯光墙面' },
 ];
+
+/* 墙面与地面风格（v2.96）：每种带整店造价与舒适加分（进环境舒适度
+ * 的软装分里一起算，边际递减照旧）。默认两种是店里开局的样子，
+ * 造价 0、舒适加分 0，选它们等于没换；swatch 是风格卡上的材质
+ * 小样配色，界面照着画色块纹理。 */
+var DECOR3D_WALL_STYLES = [
+  { id: 'warmPlaster', name: '暖白抹灰', price: 0, comfort: 0,
+    desc: '店里开局的暖白墙，干净明亮，不另收费',
+    swatch: 'linear-gradient(145deg,#f7efdd,#e8dcc4)' },
+  { id: 'greenPanel', name: '墨绿墙板', price: 12800, comfort: 0.16,
+    desc: '墨绿墙板配黄铜线条，客人坐下更放松，环境舒适度更高',
+    swatch: 'repeating-linear-gradient(90deg,#1e5c40 0 26px,#174a33 26px 28px,#c9a24b 28px 29px)' },
+  { id: 'woodSlat', name: '原木格栅', price: 16800, comfort: 0.20,
+    desc: '一排排原木格栅上墙，暖意足，环境舒适度更高',
+    swatch: 'repeating-linear-gradient(90deg,#c79a63 0 10px,#8f5c33 10px 13px,#e2b47c 13px 15px)' },
+  { id: 'brandBrick', name: '品牌砖墙', price: 14800, comfort: 0.18,
+    desc: '红砖墙配行无疆招牌，进门就认得出，环境舒适度更高',
+    swatch: 'repeating-linear-gradient(0deg,#a8503a 0 14px,#e8dcc8 14px 16px),repeating-linear-gradient(90deg,#b45a40 0 34px,#e8dcc8 34px 36px)' },
+];
+var DECOR3D_FLOOR_STYLES = [
+  { id: 'oakFloor', name: '原木地板', price: 0, comfort: 0,
+    desc: '店里开局的原木地板，脚感温润，不另收费',
+    swatch: 'repeating-linear-gradient(0deg,#c9955c 0 16px,#8a5a30 16px 18px,#c08d54 18px 34px,#8a5a30 34px 36px)' },
+  { id: 'greyStone', name: '浅灰石材', price: 18800, comfort: 0.20,
+    desc: '浅灰石材地面，灯光映在地上，环境舒适度更高',
+    swatch: 'linear-gradient(135deg,#d8d5cc 0%,#b9b6ac 45%,#e3e0d6 70%,#a9a69c 100%)' },
+  { id: 'checkerTile', name: '黑白拼砖', price: 15800, comfort: 0.16,
+    desc: '黑白拼砖一格一格，复古利落，环境舒适度更高',
+    swatch: 'conic-gradient(#2b2f33 25%,#f5f1e6 0 50%,#2b2f33 0 75%,#f5f1e6 0) 0 0/36px 36px' },
+  { id: 'darkWood', name: '深色木纹', price: 13800, comfort: 0.14,
+    desc: '深色木纹地板，沉稳压得住场，环境舒适度更高',
+    swatch: 'repeating-linear-gradient(0deg,#6b4226 0 16px,#3f2716 16px 18px,#7a4e2c 18px 34px,#3f2716 34px 36px)' },
+];
+var DECOR3D_DEFAULT_STYLE = { wall: 'warmPlaster', floor: 'oakFloor' };
+var _d3WallById = Object.create(null);
+DECOR3D_WALL_STYLES.forEach(function (s) { _d3WallById[s.id] = s; });
+var _d3FloorById = Object.create(null);
+DECOR3D_FLOOR_STYLES.forEach(function (s) { _d3FloorById[s.id] = s; });
+
+/* 认一套墙面地面风格：认不出的部分回到开局样子（坏档清洗与读
+ * 存档走这里）；没给（undefined）表示沿用这家店已应用的风格，
+ * 给了 null 表示明确用开局样子。 */
+function decor3dStyleOf(style, store) {
+  if (style === undefined) {
+    var cur = store && store.decor3d && typeof store.decor3d === 'object'
+      ? store.decor3d.style : null;
+    return decor3dStyleOf(cur == null ? null : cur);
+  }
+  var s = (style && typeof style === 'object') ? style : {};
+  return {
+    wall: _d3WallById[s.wall] ? s.wall : DECOR3D_DEFAULT_STYLE.wall,
+    floor: _d3FloorById[s.floor] ? s.floor : DECOR3D_DEFAULT_STYLE.floor,
+  };
+}
+function _d3StyleIsDefault(style) {
+  var s = decor3dStyleOf(style);
+  return s.wall === DECOR3D_DEFAULT_STYLE.wall && s.floor === DECOR3D_DEFAULT_STYLE.floor;
+}
+/* 应用时认风格：给了就得是认得出的墙面/地面，认不出整笔不办，
+ * 不悄悄换成别的样子扣钱（读存档的清洗才走回退）。 */
+function _d3StyleInputOk(style) {
+  if (style === undefined || style === null) return true;
+  if (typeof style !== 'object' || Array.isArray(style)) return false;
+  if (style.wall !== undefined && !_d3WallById[style.wall]) return false;
+  if (style.floor !== undefined && !_d3FloorById[style.floor]) return false;
+  return true;
+}
+function decor3dStyleCost(style) {
+  var s = decor3dStyleOf(style);
+  return _d3WallById[s.wall].price + _d3FloorById[s.floor].price;
+}
+function _d3StyleComfort(style) {
+  var s = decor3dStyleOf(style);
+  return _d3WallById[s.wall].comfort + _d3FloorById[s.floor].comfort;
+}
 
 var _d3ById = Object.create(null);
 DECOR3D_CATALOG.forEach(function (c) { _d3ById[c.id] = c; });
@@ -257,9 +336,15 @@ function decor3dValidate(items) {
 /* ================= 摆法测算（纯函数） =================
  * 动线通畅度：占地率 + 从店门出发能走到的地面占比（走不到的角落扣分）
  * + 窄口占比（四邻三面被堵的格子，通道宽度的近似）+ 店门/后厨被堵扣分。
- * 其余口径见参数区注释。未知家具不计价、不占地。 */
-function decor3dMetrics(items, store) {
+ * 其余口径见参数区注释。未知家具不计价、不占地。
+ * style 是墙面地面风格：不给就按这家店已应用的风格算（没应用过
+ * 就是开局样子，造价与舒适分都是 0，数字与从前一模一样）；给了
+ * 就按给的那套算，界面预览与应用都走这里。风格造价并进整店
+ * 造价，风格档次只加进环境舒适度的软装分一处。 */
+function decor3dMetrics(items, store, style) {
   var P = DECOR3D_PARAMS;
+  var styleNorm = decor3dStyleOf(style, store);
+  var styleCost = decor3dStyleCost(styleNorm);
   var list = Array.isArray(items) ? items : [];
   var cost = 0, seats = 0, comfortSum = 0;
   var occ = [], x, z, i;
@@ -352,7 +437,8 @@ function decor3dMetrics(items, store) {
       P.turnMin, P.turnMax);
   }
   var comfort = _d3Clamp(
-    P.comfortBase + P.comfortSpan * (1 - Math.exp(-comfortSum / P.comfortScale)), 0, 5);
+    P.comfortBase + P.comfortSpan *
+      (1 - Math.exp(-(comfortSum + _d3StyleComfort(styleNorm)) / P.comfortScale)), 0, 5);
   var dailyCap = seats > 0 ? Math.round(seats * P.dailyPerSeat * (1 + turnover)) : 0;
   var trafficFactor = _d3Clamp(
     1 + (flow - P.trafficFlow0) * P.trafficFlowK
@@ -361,7 +447,10 @@ function decor3dMetrics(items, store) {
     P.trafficMin, P.trafficMax);
 
   return {
-    cost: cost,
+    cost: cost + styleCost,
+    furnitureCost: cost,
+    styleCost: styleCost,
+    style: styleNorm,
     seats: seats,
     flow: flow,
     turnover: _d3R4(turnover),
@@ -373,11 +462,13 @@ function decor3dMetrics(items, store) {
 }
 
 /* ================= 应用摆法 =================
- * 预检全过才动钱：摆法合法 → 整店造价不超预算限额 → 差额不超过账上现金。
+ * 预检全过才动钱：摆法合法 → 整店造价（家具 + 墙面地面风格）不超
+ * 预算限额 → 差额不超过账上现金。
  * charged = max(0, 整店造价 − 上次已付造价)，真扣现金；摆得比上次便宜
- * 不退钱。失败零副作用：不扣钱、不改店。 */
+ * 不退钱。失败零副作用：不扣钱、不改店、风格也不换。
+ * style 不给表示沿用这家店已应用的风格，只换摆法不换墙面地面。 */
 var _d3ApplyGuard = Object.create(null);
-function decor3dApply(store, items) {
+function decor3dApply(store, items, style) {
   var real = _d3ResolveStore(store);
   if (!real) {
     return { ok: false, reason: '没找到这家店，请回门店列表重新进来。' };
@@ -393,20 +484,26 @@ function decor3dApply(store, items) {
   }
   _d3ApplyGuard[key] = true;
   try {
-    return _d3ApplyInner(real, items);
+    return _d3ApplyInner(real, items, style);
   } finally {
     delete _d3ApplyGuard[key];
   }
 }
-function _d3ApplyInner(store, items) {
+function _d3ApplyInner(store, items, style) {
   /* 先把摆法抄一份再测算扣款：扣款消息里改原数组，混不进店里。 */
   var savedItems = Array.isArray(items) ? _d3CloneItems(items) : items;
+  if (!_d3StyleInputOk(style)) {
+    return { ok: false, reason: '这套墙面地面风格认不出来，请在风格卡里重新选一种再应用。' };
+  }
+  var styleNorm = decor3dStyleOf(style, store);
   var v = decor3dValidate(savedItems);
   if (!v.ok) return { ok: false, reason: v.reason };
-  var metrics = decor3dMetrics(savedItems, store);
+  var metrics = decor3dMetrics(savedItems, store, styleNorm);
   if (metrics.cost > metrics.budgetLimit) {
-    return { ok: false, reason: '这套摆法造价 ' + _d3Money(metrics.cost) + '，超过这家店 ' +
-      _d3Money(metrics.budgetLimit) + ' 的装修预算，先撤掉几件贵的再应用。' };
+    return { ok: false, reason: '这套装修造价 ' + _d3Money(metrics.cost) + '（家具 ' +
+      _d3Money(metrics.furnitureCost) + ' + 墙面地面 ' + _d3Money(metrics.styleCost) +
+      '），超过这家店 ' + _d3Money(metrics.budgetLimit) +
+      ' 的装修预算，先撤掉几件贵的或换套便宜些的风格再应用。' };
   }
   /* 已付造价按整数认、封顶预算限额：小数/负数/天价坏数不造差额。 */
   var prevCost = (store.decor3d && typeof store.decor3d.appliedCost === 'number' &&
@@ -438,28 +535,36 @@ function _d3ApplyInner(store, items) {
     items: savedItems,
     appliedCost: metrics.cost,
     metrics: {
-      cost: metrics.cost, seats: metrics.seats, flow: metrics.flow,
+      cost: metrics.cost, furnitureCost: metrics.furnitureCost,
+      styleCost: metrics.styleCost,
+      seats: metrics.seats, flow: metrics.flow,
       turnover: metrics.turnover, comfort: metrics.comfort,
       dailyCap: metrics.dailyCap, budgetLimit: metrics.budgetLimit,
       trafficFactor: metrics.trafficFactor,
     },
     appliedDay: _d3Day(),
   };
-  _d3Feed((store.name || '门店') + '照新摆法重新布置了店堂，' + metrics.seats + ' 个座位，动线通畅度 ' +
+  /* 开局风格不另存字段，旧档与没换过风格的店存档一模一样；
+   * 换过才把这家店的墙面地面记下来，各店各记各的。 */
+  if (!_d3StyleIsDefault(styleNorm)) store.decor3d.style = styleNorm;
+  _d3Feed((store.name || '门店') + '照新摆法重新布置了店堂，墙面' +
+    _d3WallById[styleNorm.wall].name + '、地面' + _d3FloorById[styleNorm.floor].name +
+    '，' + metrics.seats + ' 个座位，动线通畅度 ' +
     metrics.flow + (charged > 0 ? '，这次补了 ' + _d3Money(charged) + '。' : '，没再花钱。'));
   _d3Emit(store);
-  return { ok: true, charged: charged, metrics: metrics };
+  return { ok: true, charged: charged, metrics: metrics, style: styleNorm };
 }
 
 /* 来客系数唯一出口：没应用过摆法的店恒 1；应用过的按店里真摆法
- * 现算并钳 0.92–1.10（v2.93 A8：不认存档里的旧快照，摆法本身
- * 不合法时回 1，等进店清洗后再算）。 */
+ * 与这家店的墙面地面风格现算并钳 0.92–1.10（v2.93 A8：不认存档
+ * 里的旧快照，摆法本身不合法时回 1，等进店清洗后再算）。风格
+ * 只顺着环境舒适度进这一个出口，不另开一条来客通道。 */
 function decor3dTrafficFactor(store) {
   var real = _d3ResolveStore(store);
   if (!real || !real.decor3d || typeof real.decor3d !== 'object') return 1;
   if (!Array.isArray(real.decor3d.items)) return 1;
   if (!decor3dValidate(real.decor3d.items).ok) return 1;
-  var tf = decor3dMetrics(real.decor3d.items, real).trafficFactor;
+  var tf = decor3dMetrics(real.decor3d.items, real, decor3dStyleOf(real.decor3d.style)).trafficFactor;
   return _d3Clamp(tf, DECOR3D_PARAMS.trafficMin, DECOR3D_PARAMS.trafficMax);
 }
 
@@ -500,12 +605,18 @@ function decor3dEnsure(store) {
     uids[String(cand.uid)] = true;
     clean.push(cand);
   }
-  var metrics = decor3dMetrics(clean, store);
+  /* 墙面地面风格清洗：认不出的墙面/地面各自回到开局样子，
+   * 杂字段不留；洗完是开局风格就不另存字段，旧档零变化。 */
+  var styleNorm = decor3dStyleOf(d.style);
+  var metrics = decor3dMetrics(clean, store, styleNorm);
   var appliedCost = _d3Num(d.appliedCost, NaN);
-  /* 只留摆法/已付造价/测算/应用日子四样，坏档塞的杂字段不进存档。 */
+  /* 只留摆法/风格/已付造价/测算/应用日子，坏档塞的杂字段不进存档。 */
   Object.keys(d).forEach(function (k) {
-    if (k !== 'items' && k !== 'appliedCost' && k !== 'metrics' && k !== 'appliedDay') delete d[k];
+    if (k !== 'items' && k !== 'style' && k !== 'appliedCost' &&
+        k !== 'metrics' && k !== 'appliedDay') delete d[k];
   });
+  if (_d3StyleIsDefault(styleNorm)) delete d.style;
+  else d.style = styleNorm;
   d.items = clean;
   /* 已付造价认原数（摆便宜了不退钱），按整数封顶到预算限额，
    * 坏档写出天价也不占便宜；负数/读不出按当前摆法造价对齐。 */
@@ -752,6 +863,7 @@ function openDecor3D(store) {
       ? _d3CloneItems(store.decor3d.items) : decor3dDefaultLayout(store),
     appliedCost: (store.decor3d && typeof store.decor3d.appliedCost === 'number')
       ? store.decor3d.appliedCost : 0,
+    style: decor3dStyleOf(store.decor3d && store.decor3d.style),
     cat: 'seats',
     placingId: null, placingRot: 0, ghostCell: null, ghostOk: false,
     selectedUid: null,
@@ -794,6 +906,9 @@ function openDecor3D(store) {
     '.d3-thumb{height:88px;border-radius:9px;margin-bottom:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;' +
     'background:radial-gradient(90% 110% at 50% 18%,#3d6486 0%,#1d3d5c 55%,#122c47 100%)}' +
     '.d3-thumb img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 6px 8px rgba(0,0,0,.35))}' +
+    '.d3-stylepic{height:88px;border-radius:9px;margin-bottom:8px;border:1px solid rgba(255,255,255,.18);' +
+    'box-shadow:inset 0 -18px 24px rgba(0,0,0,.18),inset 0 10px 18px rgba(255,255,255,.14)}' +
+    '.d3-card .pick{color:#35e0a1;font-size:12px;font-weight:700;margin-top:3px}' +
     '.d3-vignette{position:absolute;inset:0;z-index:3;pointer-events:none;' +
     'background:radial-gradient(115% 90% at 50% 42%,rgba(0,0,0,0) 58%,rgba(4,14,28,.42) 100%)}' +
     '.d3-card .nm{font-size:14px;font-weight:700;line-height:1.3}' +
@@ -839,7 +954,7 @@ function openDecor3D(store) {
         '<div class="d3-toast" id="d3Toast"></div>' +
       '</div>' +
       '<div class="d3-side">' +
-        '<h3>装修家具与设备库</h3>' +
+        '<h3>装修家具与墙面地面</h3>' +
         '<div class="d3-tabs" id="d3Tabs"></div>' +
         '<div class="d3-cards" id="d3Cards"></div>' +
         '<div class="d3-tpl"><h4>已存摆法模板（点名字套用到这家店）</h4><div id="d3Tpls"></div></div>' +
@@ -865,20 +980,33 @@ function openDecor3D(store) {
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.style.display = 'none'; }, 4200);
   }
-  function metrics() { return decor3dMetrics(S.items, S.store); }
+  function metrics() { return decor3dMetrics(S.items, S.store, S.style); }
+  /* 撤销一并记下当时的墙面地面，退回去样子和预算一起退。 */
   function pushUndo() {
-    S.undoStack.push(JSON.stringify(S.items));
+    S.undoStack.push(JSON.stringify({ items: S.items, style: S.style }));
     if (S.undoStack.length > 50) S.undoStack.shift();
     S.redoStack.length = 0;
+  }
+  function snapshot() { return JSON.stringify({ items: S.items, style: S.style }); }
+  function restoreSnapshot(json) {
+    var snap = JSON.parse(json);
+    if (Array.isArray(snap)) { S.items = snap; return; }
+    S.items = snap.items || [];
+    S.style = decor3dStyleOf(snap.style);
+    if (sceneApi) sceneApi.setStyle(S.style);
   }
   function selectedItem() {
     for (var i = 0; i < S.items.length; i++) if (String(S.items[i].uid) === String(S.selectedUid)) return S.items[i];
     return null;
   }
 
-  /* ---- 右侧家具库 ---- */
+  /* ---- 右侧家具库与墙面地面风格 ---- */
+  var D3_TABS = DECOR3D_CATS.concat([
+    { id: 'wallStyle', name: '墙面风格' },
+    { id: 'floorStyle', name: '地面风格' },
+  ]);
   function renderTabs() {
-    $('d3Tabs').innerHTML = DECOR3D_CATS.map(function (c) {
+    $('d3Tabs').innerHTML = D3_TABS.map(function (c) {
       return '<button class="d3-tab' + (S.cat === c.id ? ' on' : '') + '" data-cat="' + c.id + '">' + c.name + '</button>';
     }).join('');
     Array.prototype.forEach.call(root.querySelectorAll('.d3-tab'), function (b) {
@@ -886,6 +1014,7 @@ function openDecor3D(store) {
     });
   }
   function renderCards() {
+    if (S.cat === 'wallStyle' || S.cat === 'floorStyle') { renderStyleCards(); return; }
     var list = DECOR3D_CATALOG.filter(function (c) { return c.cat === S.cat; });
     $('d3Cards').innerHTML = list.map(function (c) {
       var attr = c.seats > 0 ? ('座位 ' + c.seats + ' 座') : c.desc;
@@ -912,6 +1041,38 @@ function openDecor3D(store) {
         S.selectedUid = null;
         renderCards(); refreshHint(); refreshSelbar();
         if (sceneApi) sceneApi.updateGhost();
+      };
+    });
+  }
+  /* 风格卡：材质小样当预览，选中高亮；点一下店堂立刻换样子，
+   * 底部预算与舒适度跟着跳，点「应用装修」才真花钱。 */
+  function renderStyleCards() {
+    var isWall = S.cat === 'wallStyle';
+    var list = isWall ? DECOR3D_WALL_STYLES : DECOR3D_FLOOR_STYLES;
+    var curId = isWall ? S.style.wall : S.style.floor;
+    $('d3Cards').innerHTML = list.map(function (s) {
+      var on = s.id === curId;
+      return '<button class="d3-card' + (on ? ' on' : '') + '" data-style="' + s.id + '">' +
+        '<div class="d3-stylepic" style="background:' + s.swatch + '"></div>' +
+        '<div class="nm">' + _d3Esc(s.name) + '</div>' +
+        '<div class="pr">' + (s.price > 0 ? '整店造价 ' + _d3Money(s.price) : '不另收费') + '</div>' +
+        '<div class="ds">' + _d3Esc(s.desc) + '</div>' +
+        (on ? '<div class="pick">店里正用这一套</div>' : '') +
+      '</button>';
+    }).join('');
+    Array.prototype.forEach.call(root.querySelectorAll('[data-style]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-style');
+        if ((isWall ? S.style.wall : S.style.floor) === id) return;
+        pushUndo();
+        if (isWall) S.style = { wall: id, floor: S.style.floor };
+        else S.style = { wall: S.style.wall, floor: id };
+        S.placingId = null;
+        renderCards(); refreshStats(); refreshHint();
+        if (sceneApi) sceneApi.setStyle(S.style);
+        var s = isWall ? _d3WallById[id] : _d3FloorById[id];
+        toast((isWall ? '墙面' : '地面') + '换成「' + s.name + '」先看看，' +
+          '环境舒适度与来客意愿在底部，顺眼再点「应用装修」。');
       };
     });
   }
@@ -951,14 +1112,20 @@ function openDecor3D(store) {
     var pct = m.budgetLimit > 0 ? Math.min(100, Math.round(m.cost / m.budgetLimit * 100)) : 0;
     var flowWord = m.flow >= 90 ? '极佳' : m.flow >= 80 ? '顺畅' : m.flow >= 65 ? '略挤' : '拥堵';
     var turnTxt = (m.turnover >= 0 ? '+' : '') + Math.round(m.turnover * 100) + '%';
+    var trafficPct = (m.trafficFactor - 1) * 100;
+    var trafficTxt = (trafficPct >= 0 ? '+' : '') + trafficPct.toFixed(1) + '%';
     $('d3Stats').innerHTML =
       '<span>装修预算消耗 <b class="' + (m.cost > m.budgetLimit ? 'bad' : 'gold') + '">' + _d3Money(m.cost) +
         '</b> / 限额 ' + _d3Money(m.budgetLimit) +
         '<span class="d3-bar"><i style="width:' + pct + '%"></i></span> ' + pct + '%</span>' +
+      '<span>墙面地面 <b>' + _d3Esc(_d3WallById[S.style.wall].name) + ' · ' +
+        _d3Esc(_d3FloorById[S.style.floor].name) + '</b> ' +
+        (m.styleCost > 0 ? _d3Money(m.styleCost) : '不另收费') + '</span>' +
       '<span>总座位数 <b>' + m.seats + '座</b></span>' +
       '<span>动线通畅度 <b>' + m.flow + '（' + flowWord + '）</b></span>' +
       '<span>预计翻台率加成 <b>' + turnTxt + '</b></span>' +
       '<span>环境舒适度 <b>' + m.comfort.toFixed(1) + ' ★</b></span>' +
+      '<span>来客意愿 <b>' + trafficTxt + '</b></span>' +
       '<span>日均客流上限 <b>' + m.dailyCap + '人/日</b></span>' +
       '<span>本次应用需补 <b class="gold">' + _d3Money(charged) + '</b></span>';
     root.querySelector('[data-act="undo"]').disabled = !S.undoStack.length;
@@ -1049,14 +1216,14 @@ function openDecor3D(store) {
         if (sceneApi) sceneApi.setRoam(S.roam);
       } else if (act === 'undo') {
         if (!S.undoStack.length) return;
-        S.redoStack.push(JSON.stringify(S.items));
-        S.items = JSON.parse(S.undoStack.pop());
+        S.redoStack.push(snapshot());
+        restoreSnapshot(S.undoStack.pop());
         S.selectedUid = null;
         afterItemsChange();
       } else if (act === 'redo') {
         if (!S.redoStack.length) return;
-        S.undoStack.push(JSON.stringify(S.items));
-        S.items = JSON.parse(S.redoStack.pop());
+        S.undoStack.push(snapshot());
+        restoreSnapshot(S.redoStack.pop());
         S.selectedUid = null;
         afterItemsChange();
       } else if (act === 'template') {
@@ -1077,13 +1244,16 @@ function openDecor3D(store) {
         renderTemplates();
         toast('模板「' + name + '」存好了，下次开新店能直接套用。');
       } else if (act === 'apply') {
-        var r = decor3dApply(S.store, S.items);
+        var r = decor3dApply(S.store, S.items, S.style);
         if (r.ok) {
           S.appliedCost = r.metrics.cost;
-          refreshStats();
-          toast('装修已应用，店里照新样子营业。' +
+          S.style = r.style;
+          refreshStats(); renderCards();
+          toast('装修已应用，店里照新样子营业。墙面' + _d3WallById[S.style.wall].name +
+            '、地面' + _d3FloorById[S.style.floor].name + '。' +
             (r.charged > 0 ? '这次补了 ' + _d3Money(r.charged) + '。' : '这次没再花钱。') +
-            '总座位 ' + r.metrics.seats + '，动线通畅度 ' + r.metrics.flow + '。');
+            '总座位 ' + r.metrics.seats + '，动线通畅度 ' + r.metrics.flow +
+            '，环境舒适度 ' + r.metrics.comfort.toFixed(1) + '。');
         } else {
           toast('还没应用上：' + r.reason);
         }
@@ -1268,7 +1438,10 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   function tryBuildRoom() {
     var M = (typeof Decor3DModels !== 'undefined') ? Decor3DModels : null;
     if (!M || typeof M.buildRoom !== 'function') return null;
-    var opt = { cols: DECOR3D_COLS, rows: DECOR3D_ROWS, THREE: THREE };
+    var opt = {
+      cols: DECOR3D_COLS, rows: DECOR3D_ROWS, THREE: THREE,
+      wallStyle: S.style.wall, floorStyle: S.style.floor,
+    };
     var tries = [
       function () { return M.buildRoom(THREE, opt); },
       function () { return M.buildRoom(opt); },
@@ -1283,15 +1456,24 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     }
     return null;
   }
+  /* 兜底房间也照选中的墙面地面换色，样子简些但风格不丢。 */
+  var _d3FallbackColors = {
+    warmPlaster: 0xf2e7d5, greenPanel: 0x1e5c40, woodSlat: 0xc79a63, brandBrick: 0xa8503a,
+    oakFloor: 0xc79a63, greyStone: 0xb9b6ac, checkerTile: 0x8a8a86, darkWood: 0x6b4226,
+  };
   function fallbackRoom() {
     var g = new THREE.Group();
     var floor = new THREE.Mesh(
       new THREE.BoxGeometry(DECOR3D_COLS, 0.3, DECOR3D_ROWS),
-      new THREE.MeshStandardMaterial({ color: 0xc79a63, roughness: 0.85 }));
+      new THREE.MeshStandardMaterial({
+        color: _d3FallbackColors[S.style.floor] || 0xc79a63, roughness: 0.85,
+      }));
     floor.position.y = -0.15;
     floor.receiveShadow = true;
     g.add(floor);
-    var wallMat = new THREE.MeshStandardMaterial({ color: 0xf2e7d5, roughness: 0.95 });
+    var wallMat = new THREE.MeshStandardMaterial({
+      color: _d3FallbackColors[S.style.wall] || 0xf2e7d5, roughness: 0.95,
+    });
     var back = new THREE.Mesh(new THREE.BoxGeometry(DECOR3D_COLS, 3.1, 0.25), wallMat);
     back.position.set(0, 1.55, -DECOR3D_ROWS / 2 - 0.12);
     back.receiveShadow = true;
@@ -1885,6 +2067,16 @@ function _d3BuildScene(THREE, stage, S, hooks) {
 
   return {
     rebuild: rebuild,
+    /* 换墙面地面：只重建房间这一层，家具与人不动；旧房间的
+     * 几何、材质与贴图当场放掉，反复切换不攒着占地方。 */
+    setStyle: function (style) {
+      S.style = decor3dStyleOf(style);
+      var oldRoom = room;
+      room = tryBuildRoom() || fallbackRoom();
+      scene.add(room);
+      if (oldRoom) { scene.remove(oldRoom); disposeObj(oldRoom); }
+      requestRender();
+    },
     makeThumbs: makeThumbs,
     refreshSelection: refreshSelection,
     updateGhost: updateGhost,

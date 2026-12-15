@@ -287,6 +287,17 @@ function delivSubsidyFor(providerId, day) {
   if (providerId === 'self') return 0;
   var badWx = false;
   try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') badWx = SIM.weatherFactor(day == null ? delivNow().day : day) < 0.92; } catch (e) {}
+  /* v2.96 任一门店城市赶上暴雨/寒潮/高温等极端天气，补贴照样发 */
+  try {
+    if (!badWx && typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxForecast === 'function' &&
+        typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && Array.isArray(GAME.state.stores.list)) {
+      var _seen = {}, _day = day == null ? delivNow().day : day;
+      GAME.state.stores.list.forEach(function (s) {
+        var c = (s && s.city) || '广州';
+        if (!_seen[c]) { _seen[c] = 1; if (['storm','fog','snow','heat','cold'].indexOf(DynCity.wxForecast(_day, { city: c })) >= 0) badWx = true; }
+      });
+    }
+  } catch (e) {}
   return (delivIsPeak() || badWx) ? 3 : 0;
 }
 
@@ -332,7 +343,7 @@ function delivFlowRate() {
   } catch (e) {}
   return 1;
 }
-function delivCongestion(day, min) {
+function delivCongestion(day, min, city) {
   try {
     if (typeof DynCity === 'undefined' || !DynCity ||
         typeof DynCity.congestionIndex !== 'function' ||
@@ -340,8 +351,7 @@ function delivCongestion(day, min) {
     var d = (day == null ? delivNow().day : day);
     var h = (min == null) ? delivHour() : Math.floor(min / 60) % 24;
     var wx = null;
-    if (typeof DynCity.wxOfDay === 'function') wx = DynCity.wxOfDay(d).weather;
-    else if (typeof DynCity.wxForecast === 'function') wx = DynCity.wxForecast(d);
+    if (typeof DynCity.wxForecast === 'function') wx = DynCity.wxForecast(d, city ? { city: city } : undefined);
     var holiday = false;
     try { holiday = (typeof SIM !== 'undefined' && SIM && typeof SIM.holidayFactor === 'function' && SIM.holidayFactor(d) > 1.1); } catch (e) {}
     var cong = DynCity.congestionIndex({ hour: h, flow: delivFlowRate(), weather: wx, holiday: holiday });
@@ -367,8 +377,8 @@ function delivSpeedKmh(day, min) {
 /* 路上要花几分钟：下单时的预计送达、骑手到店、送到顾客手里，
  * 三处都走这里，拥堵时预计与实际一起变长，准时/超时按同一把
  * 尺子结，不会预计说一套、实际跑一套。 */
-function delivTravelMin(distKm, day, min) {
-  var cg = delivCongestion(day, min);
+function delivTravelMin(distKm, day, min, city) {
+  var cg = delivCongestion(day, min, city);
   if (cg) {
     return Math.max(3, Math.round((distKm || 0) / DELIV_BASE_SPEED_KMH * 60 * cg.factor / delivEventSlowdown()));
   }
@@ -449,9 +459,9 @@ function delivPlaceOrder(opts) {
     cookEst = 8 + Math.min(10, delivCookingCount(store.id) * 2); // 制作预估：8 分钟起，排队越长越久
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenPrepFactor === 'function') { try { cookEst = Math.max(1, Math.round(cookEst * GAME.sel.kitchenPrepFactor(store.id))); } catch (e) {} }
   }
-  var travelEst = (type === 'pickup') ? 0 : delivTravelMin(distKm, now.day, now.min) + delivTravelMin(distKm * 0.6, now.day, now.min);
+  var travelEst = (type === 'pickup') ? 0 : delivTravelMin(distKm, now.day, now.min, store.city) + delivTravelMin(distKm * 0.6, now.day, now.min, store.city);
   var etaMin = (type === 'pickup') ? cookEst + 5 : cookEst + travelEst + 5;
-  var _cg = (type === 'pickup') ? null : delivCongestion(now.day, now.min);
+  var _cg = (type === 'pickup') ? null : delivCongestion(now.day, now.min, store.city);
   st.seq++;
   var o = {
     id: 'D' + (st.seq), storeId: store.id, city: store.city || opts.city || '广州',
@@ -552,7 +562,7 @@ function delivDispatchOrder(id, riderId) {
   o.state = 'dispatched';
   o.timeline.dispatched = delivNowAbs();
   var now = delivNow();
-  o._t = delivTravelMin(o.distKm * 0.6, now.day, now.min); // 骑手到店路程
+  o._t = delivTravelMin(o.distKm * 0.6, now.day, now.min, o.city); // 骑手到店路程
   /* 骑手迟到：在派单时一次判定（评分低 / 高峰更容易）：迟到 6 分钟到店，
    * 预计送达跟着延后 8 分钟；到店后不再重复判定。 */
   if (!o.anomaly && _drand() < delivAnomalyChance(o, 'rider_late')) { _delivAnomaly(o, 'rider_late'); o._t += 6; }
@@ -567,7 +577,7 @@ function delivPickupOrder(id) {
   var r = delivRiderById(o.riderId);
   if (r) r.status = 'toCustomer';
   var now = delivNow();
-  o._t = delivTravelMin(o.distKm, now.day, now.min); // 送到顾客手里
+  o._t = delivTravelMin(o.distKm, now.day, now.min, o.city); // 送到顾客手里
   /* 取餐时 roll 商品损坏：评分低的骑手 / 高峰更容易出问题 */
   if (_drand() < delivAnomalyChance(o, 'damaged')) _delivAnomaly(o, 'damaged');
   return true;
@@ -584,7 +594,7 @@ function delivReassignOrder(id) {
   var r = delivAssignRider(o, oldId);
   if (!r) { o.riderId = oldId; o.provider = old ? old.provider : null; if (old) { old.load++; old.orders.push(o.id); old.status = 'toStore'; } return null; }
   var now2 = delivNow();
-  o._t = delivTravelMin(o.distKm * 0.6, now2.day, now2.min); // 新骑手重新算到店路程
+  o._t = delivTravelMin(o.distKm * 0.6, now2.day, now2.min, o.city); // 新骑手重新算到店路程
   if (o.state === 'picked') { o.state = 'dispatched'; }
   return r;
 }
@@ -598,7 +608,16 @@ function delivAnomalyChance(order, kind) {
   var r = order && order.riderId ? delivRiderById(order.riderId) : null;
   if (r && (r.rating || 5) < 4.5) mult *= 2;               // 评分低的骑手更容易出问题
   if (delivIsPeak()) mult *= 1.5;                          // 高峰
-  if (delivWeatherFactor(delivNow().day) < 0.92) mult *= 1.5; // 天气差
+  /* v2.96 天气差按订单所在城市的实际天气算超时风险（暴雨约 +60%、
+   * 寒潮约 +35%、高温约 +10%）；读不到时回退旧的大盘天气档。 */
+  var _wxTimeout = null;
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxForecast === 'function' && typeof DynCity.wxOpsFactors === 'function') {
+      _wxTimeout = DynCity.wxOpsFactors(DynCity.wxForecast(delivNow().day, order && order.city ? { city: order.city } : undefined)).timeout;
+    }
+  } catch (e) {}
+  if (_wxTimeout != null && isFinite(_wxTimeout)) mult *= _wxTimeout;
+  else if (delivWeatherFactor(delivNow().day) < 0.92) mult *= 1.5; // 天气差
   if (order && order._cookMin >= 15) mult *= 1.5;          // 出餐慢连带
   return Math.min(0.5, base * mult);
 }

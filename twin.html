@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.95）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.96）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -34658,8 +34658,12 @@ function secCity(B, tab) {
   if (!v) { B.innerHTML = '<div class="cpNote">市场数据尚未就绪。</div>'; return; }
   if (tab === '天气与品类') {
     var w = v.weather;
-    B.innerHTML = '<div class="miniCard glass"><h4>今日天气 · ' + w.name + ' ' + (w.temp != null ? w.temp + '°C' : '') + '</h4>' +
-      '<div class="cpNote">' + w.fx + '</div></div>' +
+    var outlookTxt = (w.outlook && w.outlook.length)
+      ? '<div class="cpNote">未来三日：' + w.outlook.map(function (o) {
+          return o.name + ' 约' + o.temp + '°C' + (o.extreme ? '（要提前安排）' : '');
+        }).join('；') + '。预报大体准，偶尔会偏一档。</div>' : '';
+    B.innerHTML = '<div class="miniCard glass"><h4>今日天气 · ' + (w.city ? w.city + ' ' : '') + w.name + ' ' + (w.temp != null ? w.temp + '°C' : '') + '</h4>' +
+      '<div class="cpNote">' + w.fx + '。</div>' + outlookTxt + '</div>' +
       '<div class="miniCard glass"><h4>品类热度 · 今日单量排行</h4><table class="pl"><tr><th>品类</th><th class="r">今日单量</th><th class="r">今日营收</th><th class="r">客单价</th></tr>' +
       v.categories.map(function (c) { return '<tr><td>' + c.kind + '</td><td class="r">' + c.orders.toLocaleString('zh-CN') + ' 单</td><td class="r">' + (typeof fmt === 'function' ? fmt(c.rev) : '¥' + c.rev) + '</td><td class="r">¥' + c.ticket.toFixed(0) + '</td></tr>'; }).join('') + '</table></div>' +
       '<div class="miniCard glass"><h4>外卖 vs 堂食 · 今日</h4>' +
@@ -35090,6 +35094,8 @@ function storeDetail(B, s) {
   const storeSel = '<select id="sdPick" style="background:rgba(18,40,68,.85);border:1px solid var(--line);border-radius:7px;color:#FFF3D6;padding:4px 8px;font:inherit;font-size:12px;font-weight:800">' + BIZ.storesX.map(x => '<option value="' + x.id + '"' + (x.id === s.id ? ' selected' : '') + '>' + x.name + '</option>').join('') + '</select>';
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' + storeSel + '<span class="pill' + (isClosed ? ' warn' : '') + '">' + (s.status || '营业中') + '</span></div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:5px">店长 ' + portraitImg(s, 56) + ' ' + s.mgr + ' · ' + s.city + ' ' + s.zone + ' · ' + s.area + '㎡ / ' + (s.seats || 40) + ' 座 · 在店员工 <b>' + staffCnt + ' 人</b> · 证照 <b style="color:' + (s.cert === '齐全' ? '#7BC98F' : '#FF9D9D') + '">' + s.cert + '</b></div></div>' +
     '<div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="actBtn blue" id="sdLocate">地图定位</button><button class="actBtn blue" id="sdInspect">派巡店</button>' + (s.cert !== '齐全' ? '<button class="actBtn" id="sdCert">续期证照</button>' : '') + '<button class="actBtn" id="sdUpgrade">装修升级</button><button class="actBtn ' + (isClosed ? '' : 'red') + '" id="sdToggleOpen">' + (isClosed ? '恢复营业' : '停业整顿') + '</button></div></div>' +
+    ((typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxStoreLine === 'function')
+      ? '<div style="font-size:12.5px;color:#9FD8FF;font-weight:800;margin-top:9px">' + DynCity.wxStoreLine(s, (typeof gDay !== 'undefined' ? gDay : undefined)) + '</div>' : '') +
     '<div id="sdMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>' +
     '<div class="grid2"><div class="miniCard glass"><h4>近 14 天营收</h4><div id="chStore" style="height:200px"></div><div class="kvR"><span>今日营收 / 净利润</span><b>' + fmt(s.revenue) + ' / ' + fmt(s.profit) + '</b></div><div class="kvR"><span>健康度 / 评分</span><b>' + s.health + ' 分 · ' + s.rating + ' 分</b></div>' + (typeof storeStaffServiceHTML === 'function' ? storeStaffServiceHTML(s) : '') + '<div class="kvR"><span>实时客流（排队 / 在座 / 做菜）</span><b>' + (flow ? (flow.queue + ' / ' + flow.seated + ' / ' + flow.cooking) : '0 / 0 / 0') + ' 人</b></div><div class="kvR"><span>人手</span><span><button class="actBtn" id="sdStaffSub" style="padding:2px 9px">-1 人</button> <b style="margin:0 8px">' + staffCnt + ' 人</b> <button class="actBtn" id="sdStaffAdd" style="padding:2px 9px">+1 人</button></span></div></div>' +
     '<div class="miniCard glass"><h4>本店菜单 · 今日销量前五</h4>' + ((typeof dishStoreMenuHTML === 'function') ? dishStoreMenuHTML(s) : '<table class="pl"><tr><th>菜品</th><th class="r">日均销量</th><th class="r">售价</th></tr>' + BIZ.menuTop.map(m => '<tr><td>' + m[0] + '</td><td class="r">' + m[1] + ' 份</td><td class="r">' + m[2] + '</td></tr>').join('') + '</table>') +
@@ -48749,14 +48755,22 @@ SIM.expectedTraffic = function (store, day, f) {
   var _staffF = 1;
   try { if (_env) { if (_env.staffFn) _staffF = _env.staffFn.call(undefined, store); } else if (typeof staffServiceFactor === 'function') _staffF = staffServiceFactor(store); } catch (e) {}
   if (!(_staffF > 0) || !isFinite(_staffF)) _staffF = 1;
+  /* v2.96 天气进门店来客：只乘 DynCity.wxStoreFactor 这一截（本城与
+   * 广州的天气差 + 高温饮品/寒潮火锅的品类拉动，封顶 0.8–1.2）；
+   * 全国大盘天气压制已在 trafficFactor 的天气系数里，不重复压。
+   * 与 cust2 需求基数乘同一个值，两条路径互斥不叠乘；各城同天气
+   * 且非高温寒潮时恒 1，开局常态零变化。 */
+  var _wxF = 1;
+  try { if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxStoreFactor === 'function') _wxF = DynCity.wxStoreFactor(store, day); } catch (e) {}
+  if (!(_wxF > 0) || !isFinite(_wxF)) _wxF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);
   if (f._expDay === day && f._expHealth === health && f._expSeats === seats
-    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF * _staffF);
+    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF * _staffF * _wxF);
   const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health) * comp * repF * menuF));
   f._expDay = day; f._expHealth = health; f._expSeats = seats;
   f._expComp = comp; f._expRep = repKey; f._expMenuF = menuF; f._expMenuVer = menuVer; f._expTraffic = v;
-  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF * _staffF);
+  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF * _staffF * _wxF);
 };
 
 /* ================= 连续时间推进 ================= */
@@ -50054,6 +50068,9 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
    * 走旧聚合计数，不改旧行为。用小数进位累加（accDelivFrac），不直接
    * floor(m*0.3)——每步 m 只有 1–3 单时 floor 恒为 0，聚合门店永远 0 外卖 */
   var _delivF = delivF !== undefined ? delivF : (_hasDeliv ? delivDemandFactor() : 1);
+  /* v2.96 本城天气比广州更差时外卖再多一截（城市偏离，全国雨天
+   * 加成已在 _wxDelivBoost 里，不重复抬）；同天气恒 1。 */
+  try { if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxTakeoutFactor === 'function') _delivF *= DynCity.wxTakeoutFactor(store, SIM.day); } catch (e) {}
   _accDelivFrac = (_accDelivFrac || 0) + m * 0.3 * _delivF; const d = Math.floor(_accDelivFrac); _accDelivFrac -= d;
   if (_hasDeliv) {
     /* 调外部配送前先写回（served 尚未加 m-d，与原版调用时刻一致） */
@@ -51919,6 +51936,17 @@ function delivSubsidyFor(providerId, day) {
   if (providerId === 'self') return 0;
   var badWx = false;
   try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') badWx = SIM.weatherFactor(day == null ? delivNow().day : day) < 0.92; } catch (e) {}
+  /* v2.96 任一门店城市赶上暴雨/寒潮/高温等极端天气，补贴照样发 */
+  try {
+    if (!badWx && typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxForecast === 'function' &&
+        typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && Array.isArray(GAME.state.stores.list)) {
+      var _seen = {}, _day = day == null ? delivNow().day : day;
+      GAME.state.stores.list.forEach(function (s) {
+        var c = (s && s.city) || '广州';
+        if (!_seen[c]) { _seen[c] = 1; if (['storm','fog','snow','heat','cold'].indexOf(DynCity.wxForecast(_day, { city: c })) >= 0) badWx = true; }
+      });
+    }
+  } catch (e) {}
   return (delivIsPeak() || badWx) ? 3 : 0;
 }
 
@@ -51964,7 +51992,7 @@ function delivFlowRate() {
   } catch (e) {}
   return 1;
 }
-function delivCongestion(day, min) {
+function delivCongestion(day, min, city) {
   try {
     if (typeof DynCity === 'undefined' || !DynCity ||
         typeof DynCity.congestionIndex !== 'function' ||
@@ -51972,8 +52000,7 @@ function delivCongestion(day, min) {
     var d = (day == null ? delivNow().day : day);
     var h = (min == null) ? delivHour() : Math.floor(min / 60) % 24;
     var wx = null;
-    if (typeof DynCity.wxOfDay === 'function') wx = DynCity.wxOfDay(d).weather;
-    else if (typeof DynCity.wxForecast === 'function') wx = DynCity.wxForecast(d);
+    if (typeof DynCity.wxForecast === 'function') wx = DynCity.wxForecast(d, city ? { city: city } : undefined);
     var holiday = false;
     try { holiday = (typeof SIM !== 'undefined' && SIM && typeof SIM.holidayFactor === 'function' && SIM.holidayFactor(d) > 1.1); } catch (e) {}
     var cong = DynCity.congestionIndex({ hour: h, flow: delivFlowRate(), weather: wx, holiday: holiday });
@@ -51999,8 +52026,8 @@ function delivSpeedKmh(day, min) {
 /* 路上要花几分钟：下单时的预计送达、骑手到店、送到顾客手里，
  * 三处都走这里，拥堵时预计与实际一起变长，准时/超时按同一把
  * 尺子结，不会预计说一套、实际跑一套。 */
-function delivTravelMin(distKm, day, min) {
-  var cg = delivCongestion(day, min);
+function delivTravelMin(distKm, day, min, city) {
+  var cg = delivCongestion(day, min, city);
   if (cg) {
     return Math.max(3, Math.round((distKm || 0) / DELIV_BASE_SPEED_KMH * 60 * cg.factor / delivEventSlowdown()));
   }
@@ -52081,9 +52108,9 @@ function delivPlaceOrder(opts) {
     cookEst = 8 + Math.min(10, delivCookingCount(store.id) * 2); // 制作预估：8 分钟起，排队越长越久
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenPrepFactor === 'function') { try { cookEst = Math.max(1, Math.round(cookEst * GAME.sel.kitchenPrepFactor(store.id))); } catch (e) {} }
   }
-  var travelEst = (type === 'pickup') ? 0 : delivTravelMin(distKm, now.day, now.min) + delivTravelMin(distKm * 0.6, now.day, now.min);
+  var travelEst = (type === 'pickup') ? 0 : delivTravelMin(distKm, now.day, now.min, store.city) + delivTravelMin(distKm * 0.6, now.day, now.min, store.city);
   var etaMin = (type === 'pickup') ? cookEst + 5 : cookEst + travelEst + 5;
-  var _cg = (type === 'pickup') ? null : delivCongestion(now.day, now.min);
+  var _cg = (type === 'pickup') ? null : delivCongestion(now.day, now.min, store.city);
   st.seq++;
   var o = {
     id: 'D' + (st.seq), storeId: store.id, city: store.city || opts.city || '广州',
@@ -52184,7 +52211,7 @@ function delivDispatchOrder(id, riderId) {
   o.state = 'dispatched';
   o.timeline.dispatched = delivNowAbs();
   var now = delivNow();
-  o._t = delivTravelMin(o.distKm * 0.6, now.day, now.min); // 骑手到店路程
+  o._t = delivTravelMin(o.distKm * 0.6, now.day, now.min, o.city); // 骑手到店路程
   /* 骑手迟到：在派单时一次判定（评分低 / 高峰更容易）：迟到 6 分钟到店，
    * 预计送达跟着延后 8 分钟；到店后不再重复判定。 */
   if (!o.anomaly && _drand() < delivAnomalyChance(o, 'rider_late')) { _delivAnomaly(o, 'rider_late'); o._t += 6; }
@@ -52199,7 +52226,7 @@ function delivPickupOrder(id) {
   var r = delivRiderById(o.riderId);
   if (r) r.status = 'toCustomer';
   var now = delivNow();
-  o._t = delivTravelMin(o.distKm, now.day, now.min); // 送到顾客手里
+  o._t = delivTravelMin(o.distKm, now.day, now.min, o.city); // 送到顾客手里
   /* 取餐时 roll 商品损坏：评分低的骑手 / 高峰更容易出问题 */
   if (_drand() < delivAnomalyChance(o, 'damaged')) _delivAnomaly(o, 'damaged');
   return true;
@@ -52216,7 +52243,7 @@ function delivReassignOrder(id) {
   var r = delivAssignRider(o, oldId);
   if (!r) { o.riderId = oldId; o.provider = old ? old.provider : null; if (old) { old.load++; old.orders.push(o.id); old.status = 'toStore'; } return null; }
   var now2 = delivNow();
-  o._t = delivTravelMin(o.distKm * 0.6, now2.day, now2.min); // 新骑手重新算到店路程
+  o._t = delivTravelMin(o.distKm * 0.6, now2.day, now2.min, o.city); // 新骑手重新算到店路程
   if (o.state === 'picked') { o.state = 'dispatched'; }
   return r;
 }
@@ -52230,7 +52257,16 @@ function delivAnomalyChance(order, kind) {
   var r = order && order.riderId ? delivRiderById(order.riderId) : null;
   if (r && (r.rating || 5) < 4.5) mult *= 2;               // 评分低的骑手更容易出问题
   if (delivIsPeak()) mult *= 1.5;                          // 高峰
-  if (delivWeatherFactor(delivNow().day) < 0.92) mult *= 1.5; // 天气差
+  /* v2.96 天气差按订单所在城市的实际天气算超时风险（暴雨约 +60%、
+   * 寒潮约 +35%、高温约 +10%）；读不到时回退旧的大盘天气档。 */
+  var _wxTimeout = null;
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxForecast === 'function' && typeof DynCity.wxOpsFactors === 'function') {
+      _wxTimeout = DynCity.wxOpsFactors(DynCity.wxForecast(delivNow().day, order && order.city ? { city: order.city } : undefined)).timeout;
+    }
+  } catch (e) {}
+  if (_wxTimeout != null && isFinite(_wxTimeout)) mult *= _wxTimeout;
+  else if (delivWeatherFactor(delivNow().day) < 0.92) mult *= 1.5; // 天气差
   if (order && order._cookMin >= 15) mult *= 1.5;          // 出餐慢连带
   return Math.min(0.5, base * mult);
 }
@@ -52885,7 +52921,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.95</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.96</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -61037,10 +61073,13 @@ var CITY_HEAT_BLOBS = [
 ];
 /* 科学城商圈（黄埔）不在五区表里，热力用其 TRADES 基数：客流 3.1 万/日 · ¥95/人 · 竞品 28 家 */
 var CITY_TRADE_EXTRA = { '科学城商圈': { flow: 31000, spend: 95, comp: 28 } };
-/* 天气效果文案：与 cityreal.js 的 WXS 表同文（晴/多云/小雨/暴雨/雪/雾） */
+/* 天气效果文案（DynCity 不在场时的回退；数值与 dyncity 的天气
+ * 经营系数表同口径：小雨外卖 +24%/到店 -8%，暴雨 +45%/-22% 等） */
 var CITY_WX_FX = {
   '晴': '到店客流平稳', '多云': '客流无明显变化', '小雨': '外卖 +24% · 到店 -8%',
-  '暴雨': '外卖 +45% · 到店 -22%', '雪': '热饮火锅 +30% · 路况缓慢', '雾': '到店 -12% · 能见度低',
+  '暴雨': '外卖 +45% · 到店 -22%', '雪': '火锅汤品约 +25% · 路况缓慢', '大雾': '到店 -12% · 能见度低',
+  '雾': '到店 -12% · 能见度低',
+  '高温': '饮品冰品约 +35% · 水电费约 +22%', '寒潮': '火锅汤品约 +32% · 夜市人流约 -38%',
 };
 /* 食材价格：与供应链「价格行情」图同款生成式（基数/漂移/振幅/种子一致），
  * 30 天窗口随游戏天滚动，idx = (day-1) % 30；蔬菜/海鲜无价格序列，不编 */
@@ -61203,8 +61242,22 @@ function cityFlowCurve(day, min, city) {
   };
 }
 
-/* 2. 天气影响：当前天气（cityreal 实况）+ 文案 + 今日天气系数（SIM） */
-function cityWeather(day) {
+/* 2. 天气影响：本城今日天气（与地图画面、预警结账同一口径）+
+ * 经营影响文案 + 未来三日预报 + 今日大盘天气系数（SIM）。
+ * DynCity 不在场时回退地图实况名与文案表。 */
+function cityWeather(day, city) {
+  var wf = 1;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') wf = SIM.weatherFactor(day); } catch (e) {}
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxOfDay === 'function') {
+      var k = _cityKey(city) || _cityCurrent();
+      var w = DynCity.wxOfDay(day, { city: k });
+      return { name: w.name, weather: w.weather, city: w.city, temp: w.temp, extreme: w.extreme,
+        fx: (typeof DynCity.wxImpactText === 'function') ? DynCity.wxImpactText(w.weather) : (CITY_WX_FX[w.name] || '客流无明显变化'),
+        outlook: (typeof DynCity.wxOutlook === 'function') ? DynCity.wxOutlook(day + 1, { city: k }, 3) : [],
+        factor: wf };
+    }
+  } catch (e) {}
   var name = '晴', temp = null;
   try {
     if (typeof CITYREAL !== 'undefined' && CITYREAL && typeof CITYREAL.state === 'function') {
@@ -61213,9 +61266,7 @@ function cityWeather(day) {
       if (st && typeof st.temp === 'number') temp = st.temp;
     }
   } catch (e) {}
-  var wf = 1;
-  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') wf = SIM.weatherFactor(day); } catch (e) {}
-  return { name: name, fx: CITY_WX_FX[name] || '客流无明显变化', temp: temp, factor: wf };
+  return { name: name, fx: CITY_WX_FX[name] || '客流无明显变化', temp: temp, factor: wf, outlook: [] };
 }
 
 /* 3. 各区商圈排行：今日客流/营收（商圈基数 × 今日系数）、我们门店数、竞争店数 */
@@ -61463,7 +61514,7 @@ function cityPanelValues(day, min, city) {
   var curve = cityFlowCurve(day, min, k);
   var districts = cityDistrictStats(day, k);
   var rv = cityRivals();
-  var wx = cityWeather(day);
+  var wx = cityWeather(day, k);
   var mktDay = cityMarketDay(day, k), mktDaySoFar = cityMarketDaySoFar(day, min, k);
   var mktAnnual = cityMarketAnnual(cityGameYear(day), k);
   var share = cityOurShare(day, min, k);
@@ -61753,14 +61804,17 @@ var CITYSTATS = {
     return 0.14;
   }
 
-  var WX_PED = { sun: 1, cloud: 0.96, rain: 0.78, storm: 0.52, snow: 0.7, fog: 0.82 };
+  var WX_PED = { sun: 1, cloud: 0.96, rain: 0.78, storm: 0.52, snow: 0.7, fog: 0.82, heat: 0.92, cold: 0.8 };
 
-  /* 行人强度 0.03–1：时段 × 客流倍率 × 天气 × 节假日 */
+  /* 行人强度 0.03–1：时段 × 客流倍率 × 天气 × 节假日。
+     v2.96 夜市：寒潮夜里街上更冷清，高温夜里出来纳凉逛夜市的人更多。 */
   function pedLevel(o) {
     o = o || {};
     var flow = clamp(num(o.flow, 1), 0.2, 2.2);
     var wx = WX_PED[o.weather] != null ? WX_PED[o.weather] : 1;
-    var v = hourCurve(o.hour) * (0.55 + 0.45 * flow) * wx * (o.holiday ? 1.18 : 1);
+    var h = ((num(o.hour, 12) % 24) + 24) % 24;
+    var night = (h >= 20 || h < 2) ? (o.weather === 'cold' ? 0.78 : o.weather === 'heat' ? 1.1 : 1) : 1;
+    var v = hourCurve(o.hour) * (0.55 + 0.45 * flow) * wx * night * (o.holiday ? 1.18 : 1);
     return clamp(v, 0.03, 1);
   }
 
@@ -61768,7 +61822,7 @@ var CITYSTATS = {
   function riderDemand(o) {
     o = o || {};
     var orders = clamp(num(o.orders, 0), 0, 400);
-    var wxMul = o.weather === 'storm' ? 1.45 : o.weather === 'rain' ? 1.24 : o.weather === 'snow' ? 1.3 : o.weather === 'fog' ? 1.08 : 1;
+    var wxMul = o.weather === 'storm' ? 1.45 : o.weather === 'rain' ? 1.24 : o.weather === 'snow' ? 1.3 : o.weather === 'fog' ? 1.08 : o.weather === 'heat' ? 1.12 : o.weather === 'cold' ? 1.18 : 1;
     var base = hourCurve(o.hour) * 2.2 + orders / 28;
     return clamp(Math.round(base * wxMul), 0, 6);
   }
@@ -61776,7 +61830,7 @@ var CITYSTATS = {
   /* 骑手速度系数：雨雪雾与路面拥堵都拖慢 */
   function riderSpeedFactor(o) {
     o = o || {};
-    var wx = { sun: 1, cloud: 0.98, rain: 0.86, storm: 0.68, snow: 0.62, fog: 0.8 }[o.weather];
+    var wx = { sun: 1, cloud: 0.98, rain: 0.86, storm: 0.68, snow: 0.62, fog: 0.8, heat: 0.94, cold: 0.82 }[o.weather];
     if (wx == null) wx = 1;
     var traffic = clamp(num(o.traffic, 0), 0, 1);
     return clamp(wx * (1 - 0.28 * traffic), 0.45, 1);
@@ -61798,24 +61852,41 @@ var CITYSTATS = {
     };
   }
 
+  /* v2.96 天气经营系数唯一表：一种天气对经营的全部影响只认这一处，
+     界面明说的幅度与经营侧读的系数同源。dine=到店来客，takeout=外卖单量，
+     drink=饮品冰品销量，hotpot=火锅汤品销量，util=水电费，nightPed=夜市人流，
+     timeout=配送超时风险。晴天全 1（常态零变化），各项都有界：
+     dine 0.78–1、takeout 1–1.45、drink 0.85–1.35、hotpot 0.88–1.32、
+     util 1–1.22、nightPed 0.55–1.1、timeout 1–1.6。 */
+  var WX_OPS = {
+    sun:   { dine: 1,    takeout: 1,    ped: 1,    riderSpeed: 1,    fog: 0,    drink: 1,    hotpot: 1,    util: 1,    nightPed: 1,    timeout: 1 },
+    cloud: { dine: 0.99, takeout: 1.02, ped: 0.96, riderSpeed: 0.98, fog: 0.05, drink: 1,    hotpot: 1,    util: 1,    nightPed: 0.98, timeout: 1 },
+    rain:  { dine: 0.92, takeout: 1.24, ped: 0.78, riderSpeed: 0.86, fog: 0.18, drink: 0.98, hotpot: 1.08, util: 1.02, nightPed: 0.82, timeout: 1.25 },
+    storm: { dine: 0.78, takeout: 1.45, ped: 0.52, riderSpeed: 0.68, fog: 0.3,  drink: 0.95, hotpot: 1.12, util: 1.05, nightPed: 0.55, timeout: 1.6 },
+    snow:  { dine: 0.94, takeout: 1.3,  ped: 0.7,  riderSpeed: 0.62, fog: 0.22, drink: 0.9,  hotpot: 1.25, util: 1.08, nightPed: 0.65, timeout: 1.45 },
+    fog:   { dine: 0.88, takeout: 1.08, ped: 0.82, riderSpeed: 0.8,  fog: 0.85, drink: 0.98, hotpot: 1.05, util: 1.01, nightPed: 0.8,  timeout: 1.3 },
+    heat:  { dine: 0.96, takeout: 1.12, ped: 0.92, riderSpeed: 0.94, fog: 0.02, drink: 1.35, hotpot: 0.88, util: 1.22, nightPed: 1.1,  timeout: 1.1 },
+    cold:  { dine: 0.94, takeout: 1.18, ped: 0.8,  riderSpeed: 0.82, fog: 0.1,  drink: 0.85, hotpot: 1.32, util: 1.15, nightPed: 0.62, timeout: 1.35 }
+  };
+  function wxOpsFactors(weather) {
+    var b = WX_OPS[weather] || WX_OPS.sun;
+    return { dine: b.dine, takeout: b.takeout, ped: b.ped, riderSpeed: b.riderSpeed, fog: b.fog,
+      drink: b.drink, hotpot: b.hotpot, util: b.util, nightPed: b.nightPed, timeout: b.timeout };
+  }
+
   /* 城市环境系数：天气改到店/外卖/行人/骑手，季节微调，雾决定能见度 */
   function envFactors(o) {
     o = o || {};
-    var base = {
-      sun:   { dine: 1,    takeout: 1,    ped: 1,    riderSpeed: 1,    fog: 0 },
-      cloud: { dine: 0.99, takeout: 1.02, ped: 0.96, riderSpeed: 0.98, fog: 0.05 },
-      rain:  { dine: 0.92, takeout: 1.24, ped: 0.78, riderSpeed: 0.86, fog: 0.18 },
-      storm: { dine: 0.78, takeout: 1.45, ped: 0.52, riderSpeed: 0.68, fog: 0.3 },
-      snow:  { dine: 0.94, takeout: 1.3,  ped: 0.7,  riderSpeed: 0.62, fog: 0.22 },
-      fog:   { dine: 0.88, takeout: 1.08, ped: 0.82, riderSpeed: 0.8,  fog: 0.85 }
-    }[o.weather] || { dine: 1, takeout: 1, ped: 1, riderSpeed: 1, fog: 0 };
+    var base = WX_OPS[o.weather] || WX_OPS.sun;
     var seasonMul = { '春': 1.02, '夏': 1.05, '秋': 1.03, '冬': 0.96 }[o.season] || 1;
     return {
       dine: +(base.dine * seasonMul).toFixed(3),
       takeout: base.takeout,
       ped: base.ped,
       riderSpeed: base.riderSpeed,
-      fog: base.fog
+      fog: base.fog,
+      drink: base.drink, hotpot: base.hotpot, util: base.util,
+      nightPed: base.nightPed, timeout: base.timeout
     };
   }
 
@@ -61837,14 +61908,14 @@ var CITYSTATS = {
     else if (h < 19.5) base = 0.86; else if (h < 21.5) base = 0.5;
     else if (h < 23) base = 0.26; else base = 0.12;
     var flow = clamp(num(o.flow, 1), 0.2, 2.2);
-    var wxAdd = { sun: 0, cloud: 0.02, rain: 0.13, storm: 0.24, snow: 0.2, fog: 0.1 }[o.weather] || 0;
+    var wxAdd = { sun: 0, cloud: 0.02, rain: 0.13, storm: 0.24, snow: 0.2, fog: 0.1, heat: 0.03, cold: 0.08 }[o.weather] || 0;
     return +clamp(base + (flow - 1) * 0.16 + wxAdd + (o.holiday ? 0.07 : 0), 0, 1).toFixed(3);
   }
   /* 车速系数：越堵越慢，暴雨大雾再压一截。 */
   function carSpeedFactor(o) {
     o = o || {};
     var cong = o.congestion != null ? clamp(num(o.congestion, 0), 0, 1) : congestionIndex(o);
-    var wx = { sun: 1, cloud: 0.98, rain: 0.88, storm: 0.72, snow: 0.66, fog: 0.82 }[o.weather];
+    var wx = { sun: 1, cloud: 0.98, rain: 0.88, storm: 0.72, snow: 0.66, fog: 0.82, heat: 0.97, cold: 0.85 }[o.weather];
     if (wx == null) wx = 1;
     return +clamp(wx * (1 - 0.62 * cong), 0.3, 1).toFixed(3);
   }
@@ -61877,7 +61948,7 @@ var CITYSTATS = {
     rating = clamp(rating, 2.5, 5);
     var seats = Math.max(10, num(o.seats, 60));
     var queueRatio = clamp(num(o.queue, 0) / seats, 0, 1.5);
-    var wxAdd = { sun: 0, cloud: 0, rain: 0.03, storm: -0.05, snow: -0.02, fog: -0.03 }[o.weather] || 0;
+    var wxAdd = { sun: 0, cloud: 0, rain: 0.03, storm: -0.05, snow: -0.02, fog: -0.03, heat: -0.02, cold: -0.03 }[o.weather] || 0;
     return +clamp(0.16 + (rating - 4) * 0.09 - queueRatio * 0.11 + wxAdd, 0.03, 0.55).toFixed(3);
   }
   /* 分流对账：给了真实到店人数 arrived 时，进店数就等于它（图上的人只是
@@ -61933,6 +62004,13 @@ var CITYSTATS = {
     if (!isObj(d.v244.fest.decor)) d.v244.fest.decor = {};
     if (!Array.isArray(d.v244.fest.log)) d.v244.fest.log = [];
     if (d.v244.fest.log.length > 20) d.v244.fest.log = d.v244.fest.log.slice(0, 20);
+    /* v2.96：最近看天气的城市 + 极端天气消息去重（旧档懒补齐，坏形状清洗） */
+    if (typeof d.wxCity !== 'string' || !d.wxCity || d.wxCity.length > 12) d.wxCity = null;
+    if (!isObj(d.v296)) d.v296 = {};
+    if (!isObj(d.v296.news)) d.v296.news = {};
+    Object.keys(d.v296.news).forEach(function (k) {
+      if (!isFinite(num(d.v296.news[k], NaN))) delete d.v296.news[k];
+    });
     return d;
   }
   function nowDay() {
@@ -62103,71 +62181,211 @@ var CITYSTATS = {
   }
 
   /* ---- 5. 天气预警与应对 ---- */
-  /* 明天的天气提前一天定下来（同一天怎么查都一样），预警才有得应对；
-     季节权重与地图上平日的天气分布同口径。lat 高的城市才有雪。 */
+  /* v2.96 天气按城市与季节演算：同一天广州暴雨、北京寒潮可以并存。
+     城市气候只调各天气出现的多少（成都多雾、北京多寒潮、南方夏日
+     多暴雨与高温），季节定大盘，种子定具体哪天——同一种子、同一天、
+     同一座城，怎么查、快进还是逐日走，结果都一样。明天的天气提前
+     定下来，预警才有得应对。 */
+  var WX_CITY = {
+    '广州': { lat: 23.13, rain: 1.15, storm: 1.2, fog: 0.9, heat: 1.2, cold: 0.4 },
+    '深圳': { lat: 22.54, rain: 1.15, storm: 1.25, fog: 0.8, heat: 1.2, cold: 0.35 },
+    '上海': { lat: 31.23, rain: 1.1, storm: 0.9, fog: 1.1, heat: 1, cold: 0.8 },
+    '北京': { lat: 39.9, rain: 0.6, storm: 0.5, fog: 1.2, heat: 0.9, cold: 1.6 },
+    '杭州': { lat: 30.27, rain: 1.25, storm: 0.9, fog: 1.1, heat: 1.1, cold: 0.8 },
+    '成都': { lat: 30.66, rain: 1.1, storm: 0.7, fog: 1.8, heat: 0.9, cold: 0.7 }
+  };
+  function wxCityKey(name) {
+    if (name == null) return null;
+    var n = String(name).replace(/市$/, '');
+    return WX_CITY[n] ? n : null;
+  }
+  /* 只带纬度时认最近的已知城市（地图传当前城市纬度，与按城市名查同口径） */
+  function wxCityByLat(lat) {
+    var best = null, bd = 1.6;
+    Object.keys(WX_CITY).forEach(function (k) {
+      var d = Math.abs(WX_CITY[k].lat - lat);
+      if (d < bd) { bd = d; best = k; }
+    });
+    return best;
+  }
+  function wxSeedOf(opts) {
+    if (opts && isFinite(Number(opts.seed))) return Math.round(Number(opts.seed));
+    try { if (typeof SIM !== 'undefined' && SIM && isFinite(Number(SIM.seed))) return Math.round(Number(SIM.seed)); } catch (e) {}
+    return 0;
+  }
+  function wxHash01(s) {
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+    h = Math.imul(h ^ (h >>> 13), 3266489917) >>> 0;
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  }
+  function wxSeasonOf(day) {
+    var dt = new Date(Date.UTC(2026, 4, 4) + (day - 1) * 864e5); /* 第 1 天 = 2026-05-04 */
+    var m = dt.getUTCMonth() + 1;
+    return { month: m, season: m >= 3 && m <= 5 ? '春' : m >= 6 && m <= 8 ? '夏' : m >= 9 && m <= 11 ? '秋' : '冬' };
+  }
+  /* 解析查天气的城市：opts.city 在先，其次 opts.lat 就近认城，
+     都没有就用记住的城市（wxCity/wxLat），旧档没有记录回退广州。 */
+  function wxResolve(opts, remember) {
+    opts = opts || {};
+    var d = dynState();
+    var city = wxCityKey(opts.city);
+    var lat = (opts.lat != null && isFinite(Number(opts.lat))) ? Number(opts.lat) : null;
+    if (!city && lat != null) city = wxCityByLat(lat);
+    if (!city && opts.city == null && lat == null && d) {
+      city = wxCityKey(d.wxCity) || (typeof d.wxLat === 'number' ? wxCityByLat(d.wxLat) : null);
+      if (lat == null && typeof d.wxLat === 'number') lat = d.wxLat;
+    }
+    if (!city) city = '广州';
+    if (lat == null) lat = (city === '广州' && !(opts.city || (d && d.wxCity))) ? 23.1 : WX_CITY[city].lat;
+    if (remember && d && (opts.city != null || opts.lat != null)) { d.wxCity = city; d.wxLat = lat; }
+    return { city: city, lat: lat, profile: WX_CITY[city] };
+  }
+  var _wxCache = {}, _wxCacheN = 0;
   function wxForecast(day, opts) {
     opts = opts || {};
     day = Math.round(num(day, nowDay() + 1));
-    var dt = new Date(Date.UTC(2026, 4, 4) + (day - 1) * 864e5); /* 第 1 天 = 2026-05-04 */
-    var m = dt.getUTCMonth() + 1;
-    var season = m >= 3 && m <= 5 ? '春' : m >= 6 && m <= 8 ? '夏' : m >= 9 && m <= 11 ? '秋' : '冬';
-    var lat = num(opts.lat, 23.1);
+    var r = wxResolve(opts, false);
+    var seed = wxSeedOf(opts);
+    var key = seed + '|' + day + '|' + r.city;
+    if (_wxCache[key]) return _wxCache[key];
+    var sm = wxSeasonOf(day), m = sm.month, season = sm.season, lat = r.profile.lat, p = r.profile;
     var w;
-    if (season === '春') w = { sun: 40, cloud: 30, rain: 20, storm: 3, fog: 5, snow: lat > 36 && m === 3 ? 2 : 0 };
-    else if (season === '夏') w = { sun: 38, cloud: 27, rain: 17, storm: 13, fog: 3, snow: 0 };
-    else if (season === '秋') w = { sun: 54, cloud: 30, rain: 8, storm: 1, fog: 7, snow: 0 };
-    else w = { sun: 40, cloud: 32, rain: 8, storm: 0, fog: 12, snow: lat > 37 ? 16 : lat > 30 ? 6 : 0 };
-    var h = (day * 2654435761) >>> 0; h ^= h >> 13; h = (h * 2246822519) >>> 0; h ^= h >> 15;
+    if (season === '春') w = { sun: 38, cloud: 28, rain: 20, storm: 3, fog: 5, heat: 2, cold: 4, snow: lat > 36 && m === 3 ? 3 : 0 };
+    else if (season === '夏') w = { sun: 30, cloud: 24, rain: 17, storm: 13, fog: 3, heat: 13, cold: 0, snow: 0 };
+    else if (season === '秋') w = { sun: 50, cloud: 28, rain: 8, storm: 1, fog: 7, heat: 4, cold: 2, snow: 0 };
+    else w = { sun: 36, cloud: 28, rain: 7, storm: 0, fog: 11, heat: 0, cold: 10, snow: lat > 37 ? 16 : lat > 30 ? 6 : lat > 26 ? 2 : 0 };
+    w.rain *= p.rain; w.storm *= p.storm; w.fog *= p.fog;
+    w.heat *= p.heat * (lat > 38 ? 0.8 : 1);
+    w.cold *= p.cold * (lat < 25 ? 0.35 : lat < 29 ? 0.7 : 1);
     var tot = 0, k; for (k in w) tot += w[k];
-    var r = (h % 10000) / 10000 * tot;
-    var keys = ['sun', 'cloud', 'rain', 'storm', 'fog', 'snow'];
-    for (var i = 0; i < keys.length; i++) { r -= w[keys[i]] || 0; if (r <= 0) return keys[i]; }
-    return 'sun';
+    var roll = wxHash01(seed + '|wx1|' + day + '|' + r.city) * tot; /* 盐值定版：开局广州大雾与既有口径一致 */
+    var keys = ['sun', 'cloud', 'rain', 'storm', 'fog', 'heat', 'cold', 'snow'];
+    var out = 'sun';
+    for (var i = 0; i < keys.length; i++) { roll -= w[keys[i]] || 0; if (roll <= 0) { out = keys[i]; break; } }
+    if (_wxCacheN > 512) { _wxCache = {}; _wxCacheN = 0; }
+    _wxCache[key] = out; _wxCacheN++;
+    return out;
   }
-  var WX_NAME = { sun: '晴', cloud: '多云', rain: '小雨', storm: '暴雨', snow: '雪', fog: '大雾' };
+  var WX_NAME = { sun: '晴', cloud: '多云', rain: '小雨', storm: '暴雨', snow: '雪', fog: '大雾', heat: '高温', cold: '寒潮' };
   var WX_SEVERE = { storm: 0.06, fog: 0.035, snow: 0.045 }; /* 没应对时约占当日营收的损耗 */
-  /* ---- v2.43 天气唯一口径 ----
-     某一天是什么天气，只认 wxOfDay 这一处：提前一天的预警、当天的
-     结账、配送拥堵里读的天气、地图画面要画的天气，都从这里取，
-     同一天怎么查都一样，不再各算各的。纬度决定有没有雪：调用方
-     带了 lat 就记住（当前城市），之后没带 lat 的结账也按同一纬度
-     算，预警说下雪、结账就不会变成晴天。
+  var WX_EXTREME = { storm: 1, fog: 1, snow: 1, heat: 1, cold: 1 }; /* 要预警、要安排的天气 */
+  /* 当天气温：城市纬度与时节定大盘，天气再推一把，同日同城恒定 */
+  function wxTempOf(day, city, weather, seed) {
+    var lat = (WX_CITY[city] || WX_CITY['广州']).lat;
+    var dt = new Date(Date.UTC(2026, 4, 4) + (day - 1) * 864e5);
+    var doy = Math.round((Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()) -
+      Date.UTC(dt.getUTCFullYear(), 0, 0)) / 864e5);
+    var base = 29 - lat * 0.35 + (8 + lat * 0.12) * Math.cos((doy - 200) / 365 * 2 * Math.PI);
+    var adj = { sun: 2, cloud: 0, rain: -2, storm: -3, fog: -1, snow: -4, heat: 6, cold: -8 }[weather] || 0;
+    var jitter = Math.round((wxHash01(seed + '|temp|' + day + '|' + city) - 0.5) * 4);
+    var t = Math.round(base + adj + jitter);
+    if (weather === 'heat') t = Math.max(t, 33);
+    if (weather === 'cold') t = Math.min(t, Math.round(base) - 6);
+    return clamp(t, -18, 42);
+  }
+  /* ---- 天气唯一口径 ----
+     某一天某座城是什么天气，只认 wxOfDay 这一处：提前一天的预警、
+     当天的结账、配送拥堵里读的天气、地图画面要画的天气、门店来客
+     的城市偏离，都从这里取，同一天同一座城怎么查都一样。
      集成组接线（地图画面在 twin-repo/cityreal.js，不在本文件内）：
-     画面选天气时改读 DynCity.wxOfDay(day, { lat: curLat }).weather，
-     按 WXS 的 k 对到下标；不要再用随机重抽或点按轮换改当天的
-     天气（点按只作预览时，松手要回到 wxOfDay 的结果）。 */
+     画面选天气时读 DynCity.wxOfDay(day, { city: 当前城市 }).weather，
+     高温按晴天光照再加热浪泛白、寒潮按多云转冷色加雾（见 wxVisualPlan）；
+     不要再用随机重抽或点按轮换改当天的天气。 */
   function wxOfDay(day, opts) {
     opts = opts || {};
     day = Math.round(num(day, nowDay()));
-    var d = dynState();
-    var lat;
-    if (opts.lat != null && isFinite(Number(opts.lat))) {
-      lat = Number(opts.lat);
-      if (d) d.wxLat = lat;
-    } else {
-      lat = (d && typeof d.wxLat === 'number') ? d.wxLat : 23.1;
-    }
-    var wx = wxForecast(day, { lat: lat });
+    var r = wxResolve(opts, true);
+    var wx = wxForecast(day, { city: r.city, seed: opts.seed });
     return {
-      day: day, weather: wx, name: WX_NAME[wx], lat: lat,
-      severe: !!WX_SEVERE[wx], lossRate: WX_SEVERE[wx] || 0
+      day: day, weather: wx, name: WX_NAME[wx], city: r.city, lat: r.lat,
+      temp: wxTempOf(day, r.city, wx, wxSeedOf(opts)),
+      season: wxSeasonOf(day).season,
+      severe: !!WX_EXTREME[wx], extreme: !!WX_EXTREME[wx], lossRate: WX_SEVERE[wx] || 0
     };
   }
   function wxToday(opts) { return wxOfDay(nowDay(), opts); }
-  /* 预警：查的是 forDay（默认明天）的天气；不严重返回 null。 */
+  /* 未来几天预报：大体准、留偏差——约七成与当天实际一致，
+     其余偏到相近的天气（预报小雨、实际多云这类），气温差两度上下。
+     预报本身也定死：同一天怎么查都是同一份预报。 */
+  var WX_NEAR = { sun: 'cloud', cloud: 'sun', rain: 'cloud', storm: 'rain', fog: 'cloud', snow: 'cold', heat: 'sun', cold: 'cloud' };
+  function wxOutlook(fromDay, opts, days) {
+    opts = opts || {};
+    var start = Math.round(num(fromDay, nowDay() + 1));
+    var n = clamp(Math.round(num(days, 3)), 1, 7);
+    var r = wxResolve(opts, false), seed = wxSeedOf(opts), out = [];
+    for (var i = 0; i < n; i++) {
+      var day = start + i;
+      var actual = wxForecast(day, { city: r.city, seed: opts.seed });
+      var hit = wxHash01(seed + '|outlook|' + day + '|' + r.city) < 0.72;
+      var fc = hit ? actual : WX_NEAR[actual];
+      var temp = wxTempOf(day, r.city, actual, seed) +
+        Math.round((wxHash01(seed + '|outlookT|' + day + '|' + r.city) - 0.5) * 4);
+      out.push({ day: day, city: r.city, weather: fc, name: WX_NAME[fc], temp: clamp(temp, -18, 42),
+        extreme: !!WX_EXTREME[fc], hit: hit });
+    }
+    return out;
+  }
+  /* 经营影响一句话：方向与幅度都读 WX_OPS，与经营侧系数同源 */
+  function wxImpactText(weather) {
+    var o = wxOpsFactors(weather), parts = [];
+    function pct(v, label) {
+      var d = Math.round((v - 1) * 100);
+      if (d !== 0) parts.push(label + (d > 0 ? '约 +' : '约 ') + d + '%');
+    }
+    pct(o.dine, '到店来客'); pct(o.takeout, '外卖单量');
+    if (weather === 'heat') { pct(o.drink, '饮品冰品'); pct(o.util, '水电费'); pct(o.nightPed, '夜市人流'); }
+    else if (weather === 'cold' || weather === 'snow') { pct(o.hotpot, '火锅汤品'); pct(o.nightPed, '夜市人流'); pct(o.util, '水电费'); }
+    else if (weather === 'storm' || weather === 'fog') { pct(o.timeout, '配送超时风险'); }
+    return parts.length ? parts.join(' · ') : '到店与外卖都平稳';
+  }
+  /* 一座城某天的天气账：暴雨/大雾/雪按营收比例算损耗（食材损耗、
+     临时用工、超时退款），高温/寒潮算多出来的水电费（空调/取暖全开，
+     平日水电约占营收 6%，多出的部分按 WX_OPS.util 折算，单店封顶）。
+     结账与预警共用这一处，不各算各的。 */
+  function wxCityLoss(day, city, stores) {
+    /* 不记住城市：结账逐城查不能把面板的当前城市改掉 */
+    var c = wxCityKey(city) || '广州';
+    var wx = wxForecast(day, { city: c });
+    var w = { city: c, weather: wx, name: WX_NAME[wx], extreme: !!WX_EXTREME[wx],
+      temp: wxTempOf(day, c, wx, wxSeedOf(null)) };
+    var list = (stores || openStores()).filter(function (s) {
+      return (wxCityKey(s && s.city) || '广州') === w.city;
+    });
+    var rev = list.reduce(function (a, s) { return a + Math.max(0, num(s.revenue, 0)); }, 0);
+    var baseLoss = 0;
+    if (WX_SEVERE[w.weather]) baseLoss = Math.round(rev * WX_SEVERE[w.weather]);
+    else if (w.weather === 'heat' || w.weather === 'cold') {
+      var utilMul = wxOpsFactors(w.weather).util - 1;
+      baseLoss = Math.round(list.reduce(function (a, s) {
+        return a + Math.min(220, Math.max(0, num(s.revenue, 0)) * 0.06 * utilMul);
+      }, 0));
+    }
+    return { day: day, city: w.city, weather: w.weather, name: w.name, temp: w.temp,
+      extreme: w.extreme, stores: list.length, rev: Math.round(rev), baseLoss: baseLoss };
+  }
+  /* 预警：查的是 forDay（默认明天）某座城的天气；不极端返回 null。
+     没指定城市时按记住的城市（与 wxOfDay 同口径）。 */
   function wxWarning(forDay, opts) {
     opts = opts || {};
     var day = Math.round(num(forDay, nowDay() + 1));
-    var wx = wxOfDay(day, opts).weather;
-    if (!WX_SEVERE[wx]) return null;
-    var rev = openStores().reduce(function (a, s) { return a + Math.max(0, num(s.revenue, 0)); }, 0);
-    var baseLoss = Math.round(rev * WX_SEVERE[wx]);
+    var w = wxOfDay(day, opts);
+    if (!w.extreme) return null;
+    var loss = wxCityLoss(day, w.city);
+    var baseLoss = loss.baseLoss;
+    var tail = { storm: '，外卖单会涌进来，路上也慢', fog: '，能见度低，骑手跑不快',
+      snow: '，路滑难行', heat: '，饮品冰品会卖爆，空调电费也跟着涨',
+      cold: '，火锅汤品会卖爆，夜市街区人会少' }[w.weather] || '';
     return {
-      forDay: day, weather: wx, name: WX_NAME[wx],
-      level: wx === 'storm' ? 'alert' : 'warn', baseLoss: baseLoss,
-      title: '明天' + WX_NAME[wx] + (wx === 'storm' ? '，外卖单会涌进来，路上也慢' : wx === 'fog' ? '，能见度低，骑手跑不快' : '，路滑难行'),
-      text: baseLoss > 0 ? '不提前安排，食材损耗、临时用工和超时退款约要多花 ¥' + baseLoss.toLocaleString() + '。'
-                          : '提前安排骑手和备货，能少些手忙脚乱。'
+      forDay: day, weather: w.weather, name: w.name, city: w.city, temp: w.temp,
+      level: w.weather === 'storm' ? 'alert' : 'warn', baseLoss: baseLoss,
+      title: '明天' + w.city + w.name + tail,
+      text: baseLoss > 0
+        ? '不提前安排，' + (w.weather === 'heat' || w.weather === 'cold'
+            ? '多出来的水电费约 ¥' : '食材损耗、临时用工和超时退款约要多花 ¥') + baseLoss.toLocaleString() + '。'
+        : '提前安排骑手和备货，能少些手忙脚乱。'
     };
   }
   var WX_ACTIONS = {
@@ -62200,7 +62418,16 @@ var CITYSTATS = {
     var forDay = Math.round(num(opts.forDay, nowDay() + 1));
     if (forDay < nowDay()) return { ok: false, reason: '那天的天气已经过去了。' };
     if (d.settled[String(forDay)]) return { ok: false, reason: '那天的账已经结了。' };
-    if (!wxOfDay(forDay, opts).severe) return { ok: false, reason: '那天天气不严重，不用额外花钱。' };
+    /* 指定城市看那座城，没指定时任一门店城市极端都值得安排 */
+    var anyExtreme = wxOfDay(forDay, opts).extreme;
+    if (!anyExtreme && opts.city == null && opts.lat == null) {
+      var seen = {};
+      openStores().forEach(function (s) {
+        var c = wxCityKey(s && s.city) || '广州';
+        if (!seen[c]) { seen[c] = 1; if (wxOfDay(forDay, { city: c }).extreme) anyExtreme = true; }
+      });
+    }
+    if (!anyExtreme) return { ok: false, reason: '那天天气不严重，不用额外花钱。' };
     var p = d.wxPrep[String(forDay)];
     if (!isObj(p) || !isObj(p.actions)) {
       p = d.wxPrep[String(forDay)] = { forDay: forDay, actions: {}, spent: 0 };
@@ -62216,33 +62443,197 @@ var CITYSTATS = {
     p.spent += cost;
     return { ok: true, action: action, cost: cost, stores: stores, factors: wxPrepFactors(forDay) };
   }
-  /* 严重天气当天结账：没应对掉的那部分损耗真金白银扣账（食材损耗、
-     临时用工、超时退款），应对过的按系数少扣；同一天只结一次。
-     现金不够时扣到账上有的为止，差额记在日志里不假装付清。 */
+  /* 极端天气当天结账：各座城按自己的天气算账、汇总一次扣——暴雨
+     大雾下雪扣损耗（食材损耗、临时用工、超时退款），高温寒潮扣多
+     出来的水电费；提前安排过的按系数少扣。同一天只结一次，现金
+     不够时扣到账上有的为止，差额记在日志里不假装付清。 */
   function wxSettle(day, opts) {
     opts = opts || {};
     var d = dynState(); var G = gameRef();
     day = Math.round(num(day, nowDay()));
     if (!d || !G || d.settled[String(day)]) return null;
-    var wx = wxOfDay(day, opts).weather;
-    if (!WX_SEVERE[wx]) { d.settled[String(day)] = { day: day, weather: wx, charged: 0 }; return null; }
-    var rev = openStores().reduce(function (a, s) { return a + Math.max(0, num(s.revenue, 0)); }, 0);
-    var baseLoss = Math.round(rev * WX_SEVERE[wx]);
+    var stores = openStores();
+    var cities = {};
+    stores.forEach(function (s) { cities[wxCityKey(s && s.city) || '广州'] = 1; });
+    if (!Object.keys(cities).length) cities[wxResolve(opts, false).city] = 1;
+    var parts = Object.keys(cities).map(function (c) { return wxCityLoss(day, c, stores); });
+    var baseLoss = parts.reduce(function (a, p) { return a + p.baseLoss; }, 0);
+    var home = wxOfDay(day, opts);
+    if (baseLoss <= 0) {
+      d.settled[String(day)] = { day: day, weather: home.weather, name: home.name, city: home.city, charged: 0 };
+      return null;
+    }
     var f = wxPrepFactors(day);
     var due = Math.round(baseLoss * f.lossMul);
+    var worst = parts.slice().sort(function (a, b) { return b.baseLoss - a.baseLoss; })[0];
+    var why = parts.filter(function (p) { return p.baseLoss > 0; }).map(function (p) {
+      return p.city + p.name + (p.weather === 'heat' || p.weather === 'cold' ? '多出的水电费' : '损耗');
+    }).join('、') + '（食材损耗、临时用工、超时退款与水电费）';
     var charged = 0;
     if (due > 0 && G.mut && G.mut.money && typeof G.mut.money.spend === 'function') {
-      if (G.mut.money.spend(due, WX_NAME[wx] + '损耗（食材损耗、临时用工与超时退款）')) charged = due;
+      if (G.mut.money.spend(due, why)) charged = due;
       else {
         var cash = (G.sel && typeof G.sel.cash === 'function') ? G.sel.cash() : 0;
-        if (cash > 0 && G.mut.money.spend(cash, WX_NAME[wx] + '损耗（食材损耗、临时用工与超时退款）')) charged = cash;
+        if (cash > 0 && G.mut.money.spend(cash, why)) charged = cash;
       }
     }
-    var rec = { day: day, weather: wx, name: WX_NAME[wx], baseLoss: baseLoss, prepSpent: f.spent,
+    var rec = { day: day, weather: home.weather, name: home.name, city: home.city,
+                worstCity: worst.city, worstWeather: worst.weather, worstName: worst.name,
+                cities: parts, baseLoss: baseLoss, prepSpent: f.spent,
                 charged: charged, unpaid: due - charged, avoided: baseLoss - due };
     d.settled[String(day)] = rec;
     d.wxLog.unshift(rec); while (d.wxLog.length > 30) d.wxLog.pop();
     return rec;
+  }
+
+  /* ---- v2.96 门店天气系数（经营侧单一出口） ----
+     全国大盘的天气压制已在来客大盘里（晴天为 1、坏天气打折），这里
+     只补两截没算过的：一是这座城与广州的天气差（广州晴、北京寒潮，
+     北京店来客再少一截；各城同天气时为 1，不重复压），二是品类
+     （高温天饮品冰品卖爆、寒潮天火锅汤品卖爆，按门店业态里这类
+     生意的占比折算到整店来客）。两截封顶合并 0.8–1.2，晴/多云
+     且各城无差时恒为 1。来客两条路（sim expectedTraffic 与顾客
+     需求基数）乘同一个值、互斥不叠乘。结果按天/城/业态缓存，
+     快进逐店查表不重算天气。 */
+  var _wxStoreCache = {}, _wxStoreCacheN = 0;
+  function wxStoreParts(store, day) {
+    day = Math.round(num(day, nowDay()));
+    var city = wxCityKey(store && store.city) || '广州';
+    var kind = (store && typeof store.kind === 'string') ? store.kind : '';
+    var seed = wxSeedOf(null);
+    var key = seed + '|' + day + '|' + city + '|' + kind;
+    if (_wxStoreCache[key]) return _wxStoreCache[key];
+    var wxCity = wxForecast(day, { city: city });
+    var wxRef = city === '广州' ? wxCity : wxForecast(day, { city: '广州' });
+    var ops = wxOpsFactors(wxCity), ref = wxOpsFactors(wxRef);
+    /* 比广州天气差：全额少一截；比广州天气好：只给三成相对优势
+       （晴天城市是回到常态，不是凭空多一成客人）。 */
+    var dineRaw = ops.dine / ref.dine;
+    var dineRatio = clamp(dineRaw > 1 ? 1 + (dineRaw - 1) * 0.3 : dineRaw, 0.82, 1.05);
+    var takeRaw = ops.takeout / ref.takeout;
+    var takeoutRatio = clamp(takeRaw < 1 ? 1 + (takeRaw - 1) * 0.3 : takeRaw, 0.9, 1.3);
+    var catF = 1;
+    if (wxCity === 'heat' || wxCity === 'cold') {
+      var drinkShare = /茶饮|咖啡|饮品|甜品|烘焙/.test(kind) ? 0.5 : /火锅|汤/.test(kind) ? 0.05 : 0.15;
+      var hotpotShare = /火锅|汤|串串|麻辣烫/.test(kind) ? 0.55 : /茶饮|咖啡|饮品|甜品|烘焙/.test(kind) ? 0.03 : 0.12;
+      catF = 1 + (ops.drink - 1) * drinkShare + (ops.hotpot - 1) * hotpotShare;
+    }
+    var parts = { city: city, weather: wxCity, name: WX_NAME[wxCity],
+      factor: +clamp(dineRatio * catF, 0.8, 1.2).toFixed(4),
+      dineRatio: +dineRatio.toFixed(4), catFactor: +clamp(catF, 0.9, 1.2).toFixed(4),
+      takeoutFactor: +takeoutRatio.toFixed(4) };
+    if (_wxStoreCacheN > 1024) { _wxStoreCache = {}; _wxStoreCacheN = 0; }
+    _wxStoreCache[key] = parts; _wxStoreCacheN++;
+    return parts;
+  }
+  function wxStoreFactor(store, day) { return wxStoreParts(store, day).factor; }
+  /* 外卖单量的城市偏离：全国雨天外卖加成已在配送分流里，这里只补
+     这座城比广州更差/更好天气的那一截。 */
+  function wxTakeoutFactor(store, day) { return wxStoreParts(store, day).takeoutFactor; }
+
+  /* ---- v2.96 极端天气进城里消息：预警 → 当日 → 复盘 ----
+     与城里的动静同一条消息流（feedAdd「城里消息」），复盘同时记入
+     企业大事。每天每阶段只报影响最大的一座城，不刷屏；同一件事
+     只报一次（去重记号随存档走，旧档懒补齐）。 */
+  function wxNewsTick(today) {
+    var d = dynState(); if (!d) return null;
+    today = Math.round(num(today, nowDay()));
+    var stores = openStores();
+    var cities = {};
+    stores.forEach(function (s) { cities[wxCityKey(s && s.city) || '广州'] = 1; });
+    var cityList = Object.keys(cities);
+    if (!cityList.length) return null;
+    var sent = [];
+    function feed(key, text) {
+      if (d.v296.news[key] != null) return false;
+      d.v296.news[key] = today;
+      try { if (typeof feedAdd === 'function') feedAdd('城里消息', text); } catch (e) {}
+      sent.push(text);
+      return true;
+    }
+    function worst(day) {
+      var parts = cityList.map(function (c) { return wxCityLoss(day, c, stores); })
+        .filter(function (p) { return p.extreme; })
+        .sort(function (a, b) { return b.baseLoss - a.baseLoss; });
+      return parts[0] || null;
+    }
+    /* 预警：明天有极端天气 */
+    var wm = worst(today + 1);
+    if (wm) {
+      feed('warn|' + (today + 1) + '|' + wm.city,
+        '气象台说明天' + wm.city + wm.name + '（约 ' + wm.temp + '°C）：' + wxImpactText(wm.weather) +
+        '。提前安排骑手、备货和人手，能少花冤枉钱。');
+    }
+    /* 当日：今天正赶上 */
+    var td = worst(today);
+    if (td) {
+      feed('today|' + today + '|' + td.city,
+        '今天' + td.city + td.name + '（' + td.temp + '°C）：' + wxImpactText(td.weather) +
+        '。店里已经按这个节奏在跑了。');
+    }
+    /* 复盘：昨天的账结完了 */
+    var rec = d.settled[String(today - 1)];
+    if (isObj(rec) && num(rec.baseLoss, 0) > 0) {
+      var label = (rec.worstCity || rec.city || '') + (rec.worstName || rec.name || '坏天气');
+      var detail = '昨天' + label + '的账结完了：多花了 ¥' + Math.max(0, Math.round(num(rec.charged, 0))).toLocaleString() +
+        (num(rec.avoided, 0) > 0 ? '，提前安排省下约 ¥' + Math.round(num(rec.avoided, 0)).toLocaleString() : '，这次没提前安排') +
+        (num(rec.unpaid, 0) > 0 ? '，还有 ¥' + Math.round(num(rec.unpaid, 0)).toLocaleString() + ' 现金不够没付清' : '') + '。';
+      if (feed('review|' + (today - 1), detail)) {
+        try {
+          if (typeof histRecord === 'function') {
+            histRecord('经营', label + '复盘', detail, -Math.max(0, Math.round(num(rec.charged, 0))));
+          }
+        } catch (e) {}
+      }
+    }
+    /* 去重记号只留近 60 天 */
+    Object.keys(d.v296.news).forEach(function (k) {
+      if (num(d.v296.news[k], 0) < today - 60) delete d.v296.news[k];
+    });
+    return sent;
+  }
+
+  /* ---- v2.96 天气卡：今日天气 + 未来三日预报 + 经营影响 ----
+     城市页、地图面板共用这一张；文案只写游戏世界的事。 */
+  function wxCardHTML(opts) {
+    opts = opts || {};
+    var day = Math.round(num(opts.day, nowDay()));
+    var w = wxOfDay(day, opts);
+    var out = wxOutlook(day + 1, { city: w.city }, 3);
+    var html = '<div class="dyn-wxcard"><h4>今日天气 · ' + esc(w.city) + ' ' + esc(w.name) +
+      ' ' + w.temp + '°C</h4><p>' + esc(wxImpactText(w.weather)) + '。</p>';
+    html += '<p>未来三日：' + out.map(function (o) {
+      var dt = dateOfDay(o.day);
+      return (dt.getUTCMonth() + 1) + '月' + dt.getUTCDate() + '日 ' + esc(o.name) + ' 约' + o.temp + '°C' +
+        (o.extreme ? '（要提前安排）' : '');
+    }).join('；') + '。预报大体准，偶尔会偏一档。</p></div>';
+    return html;
+  }
+  /* 门店页一行：这家店所在城市今天什么天气、对生意什么影响 */
+  function wxStoreLine(store, day) {
+    var w = wxOfDay(day == null ? nowDay() : day, { city: wxCityKey(store && store.city) || '广州' });
+    return '今日天气 · ' + w.city + ' ' + w.name + ' ' + w.temp + '°C：' + wxImpactText(w.weather) + '。';
+  }
+  /* ---- v2.96 地图天气画面编排：雨幕/雾/光照沿既有图层 ----
+     集成组按返回值给既有图层上色定密度：rainCurtain 喂雨幕层、
+     fog 喂远景雾、lightMul 喂天空与建筑光照、heatHaze 喂高温泛白、
+     coldTint 喂寒潮冷色。密度随细节预算只降不升、全部封顶，
+     不新增图层请求。 */
+  function wxVisualPlan(o) {
+    o = o || {};
+    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var rain = { sun: 0, cloud: 0, rain: 0.45, storm: 1, snow: 0.35, fog: 0.08, heat: 0, cold: 0 }[wx];
+    var fog = wxOpsFactors(wx).fog;
+    return { weather: wx, name: WX_NAME[wx],
+      rainCurtain: +clamp(rain * scale, 0, 1).toFixed(3),
+      rainStreaks: Math.floor(1400 * scale * rain),
+      fogStrength: +clamp((0.12 + fog * 0.8) * (1 - dark * 0.25), 0.05, 0.95).toFixed(3),
+      lightMul: +clamp({ sun: 1, cloud: 0.92, rain: 0.78, storm: 0.62, snow: 0.88, fog: 0.8, heat: 1.08, cold: 0.9 }[wx] * (1 - dark * 0.55), 0.25, 1.1).toFixed(3),
+      heatHaze: wx === 'heat' ? +clamp(0.55 * scale, 0, 0.6).toFixed(3) : 0,
+      coldTint: wx === 'cold' || wx === 'snow' ? 0.5 : 0,
+      wetGround: wx === 'rain' || wx === 'storm' ? 0.85 : wx === 'snow' ? 0.4 : 0 };
   }
 
   /* v2.93 C4 按日记账老键回收：settled/charged 是「这天结过账」
@@ -62272,6 +62663,7 @@ var CITYSTATS = {
     if (d.lastDay != null && today <= d.lastDay) return d;
     var from = d.lastDay == null ? today : d.lastDay + 1;
     for (var day = Math.max(from, today - 2); day <= today; day++) { wxSettle(day); lightSettle(day); }
+    wxNewsTick(today); /* v2.96 极端天气预警/当日/复盘进城里消息 */
     /* 繁荣度只记今天的真实门店面貌，过去的日子不补编 */
     var groups = {};
     openStores().forEach(function (s) {
@@ -62521,7 +62913,9 @@ var CITYSTATS = {
         label: '今天' + WX_NAME[wx],
         trend: wxTomorrow.severe ? 'down' : 'flat',
         trendText: '明天' + wxTomorrow.name + (wxTomorrow.severe ? '，要提前安排' : ''),
-        impact: '到店客流约为平时的 ' + env.dine + ' 倍，外卖约为 ' + env.takeout + ' 倍' }
+        impact: '到店客流约为平时的 ' + env.dine + ' 倍，外卖约为 ' + env.takeout + ' 倍' +
+          (wx === 'heat' ? '，饮品冰品约为 ' + env.drink + ' 倍，水电费约为 ' + env.util + ' 倍' :
+           wx === 'cold' || wx === 'snow' ? '，火锅汤品约为 ' + env.hotpot + ' 倍，夜市人流约为 ' + env.nightPed + ' 倍' : '') }
     ];
     return { day: day, hour: hour, weather: wx, festival: fest ? fest.name : null,
       flow: +flow.toFixed(3), orders: orders, items: items,
@@ -62595,6 +62989,7 @@ var CITYSTATS = {
         (etaMin != null ? '（预计 ' + etaMin + ' 分钟）' : '') + (r.late ? ' · 超时了' : ' · 准时') + '</p>';
     }).join('');
     html += '</div>';
+    html += '<div class="dyn-sec">' + wxCardHTML(o) + '</div>';
     html += '<div class="dyn-sec"><h4>明天天气</h4>';
     if (!warn) html += '<p>明天' + wxOfDay(nowDay() + 1, o).name + '，不用额外安排。</p>';
     else {
@@ -62612,7 +63007,7 @@ var CITYSTATS = {
     if (lastWx) {
       var chargedTxt = Math.max(0, Math.round(num(lastWx.charged, 0))).toLocaleString();
       var avoidedN = Math.max(0, Math.round(num(lastWx.avoided, 0)));
-      html += '<p>上回' + esc(lastWx.name || '坏天气') + '：损耗扣了 ¥' + chargedTxt +
+      html += '<p>上回' + esc((lastWx.worstCity || '') + (lastWx.worstName || lastWx.name || '坏天气')) + '：多花了 ¥' + chargedTxt +
         (avoidedN > 0 ? '，提前安排省下约 ¥' + avoidedN.toLocaleString() : '') + '。</p>';
     }
     html += '</div></div>';
@@ -62758,7 +63153,7 @@ var CITYSTATS = {
     o = o || {};
     var dark = clamp(num(o.dark, 0), 0, 1);
     var wx = WX_NAME[o.weather] ? o.weather : 'sun';
-    var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22 }[wx];
+    var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22, heat: 1, cold: 0.5 }[wx];
     var span = clamp(num(o.spanM, 220), 40, 900);
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
     return { waterTone: dark > 0.5 ? '#0F2C47' : '#478FB5',
@@ -62779,7 +63174,7 @@ var CITYSTATS = {
       : (hour >= 19 || hour < 5.5 ? 1 : hour >= 17.5 || hour < 7 ? 0.45 : 0);
     var wx = WX_NAME[o.weather] ? o.weather : 'sun';
     var warm = (hour >= 6 && hour < 8.5) || (hour >= 16.5 && hour < 19) ? 1 : 0;
-    var fogBase = { sun: 0.32, cloud: 0.45, rain: 0.62, storm: 0.72, snow: 0.58, fog: 0.92 }[wx];
+    var fogBase = { sun: 0.32, cloud: 0.45, rain: 0.62, storm: 0.72, snow: 0.58, fog: 0.92, heat: 0.26, cold: 0.5 }[wx];
     return { hour: r3(hour), dark: dark, warm: warm, weather: wx,
       skyTone: dark > 0.6 ? '#0B1626' : warm ? '#7FB2DE' : '#5FA8E6',
       horizonTone: dark > 0.6 ? '#16283E' : warm ? '#F0D3A8' : '#D9E8F2',
@@ -62845,7 +63240,7 @@ var CITYSTATS = {
     var anchors = span >= 300 ? 6 : span >= 180 ? 4 : 2;
     if (scale < 0.45) anchors = Math.min(anchors, 4);
     var towers = span > 420 ? 2 : 1;
-    var fogMul = { sun: 1, cloud: 0.92, rain: 0.78, storm: 0.66, snow: 0.8, fog: 0.55 }[wx];
+    var fogMul = { sun: 1, cloud: 0.92, rain: 0.78, storm: 0.66, snow: 0.8, fog: 0.55, heat: 0.96, cold: 0.82 }[wx];
     var deckGlow = clamp(dark * (0.55 + prosperity * 0.45) * fogMul * (fest ? 1.15 : 1), 0, 1);
     return { spanM: Math.round(span), towers: towers,
       towerHeightM: Math.round(clamp(30 + span * 0.085, 40, 84)),
@@ -62871,7 +63266,7 @@ var CITYSTATS = {
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
     var prosperity = clamp(num(o.prosperity, 50), 0, 100) / 100;
     var fest = !!o.festival;
-    var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22 }[wx];
+    var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22, heat: 1, cold: 0.5 }[wx];
     var sparkle = clamp((1 - dark) * wxMul, 0, 1);
     var reflection = clamp(0.22 + dark * (0.38 + prosperity * 0.3) + (wx === 'rain' || wx === 'storm' ? 0.1 : 0) + (fest ? dark * 0.08 : 0), 0, 0.95);
     var bands = scale < 0.4 ? 2 : 3;
@@ -62947,6 +63342,7 @@ var CITYSTATS = {
       facadeMaterial: { glass: facadeMaterialPlan({ kind: 'office', height: 110, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }),
         stone: facadeMaterialPlan({ kind: 'hotel', height: 54, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }),
         coating: facadeMaterialPlan({ kind: 'resi', height: 18, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }) },
+      weatherVisual: wxVisualPlan({ weather: atmo.weather, dark: dark, detailScale: budget.detailScale }),
       festival: fest ? fest.name : null };
   }
 
@@ -62958,6 +63354,11 @@ var CITYSTATS = {
     prosperityDistricts: prosperityDistricts, prosperityHTML: prosperityHTML,
     trajRecord: trajRecord, trajHarvest: trajHarvest, trajList: trajList, trajGet: trajGet, trajReplay: trajReplay,
     wxForecast: wxForecast, wxOfDay: wxOfDay, wxToday: wxToday, WX_NAME: WX_NAME,
+    wxOpsFactors: wxOpsFactors, WX_OPS: WX_OPS, wxOutlook: wxOutlook,
+    wxImpactText: wxImpactText, wxCityLoss: wxCityLoss, wxCityKey: wxCityKey,
+    wxStoreFactor: wxStoreFactor, wxStoreParts: wxStoreParts, wxTakeoutFactor: wxTakeoutFactor,
+    wxNewsTick: wxNewsTick, wxCardHTML: wxCardHTML, wxStoreLine: wxStoreLine,
+    wxVisualPlan: wxVisualPlan,
     wxWarning: wxWarning, wxRespond: wxRespond, wxPrepFactors: wxPrepFactors,
     wxSettle: wxSettle, WX_ACTIONS: WX_ACTIONS, dynDayTick: dynDayTick,
     dynPanelHTML: dynPanelHTML, dynBindPanel: dynBindPanel,
@@ -63621,7 +64022,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.95';
+var TWIN_GAME_VERSION = 'v2.96';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -87982,7 +88383,13 @@ function custDemandBase(store, day) {
   var staffF = 1;
   try { if (typeof staffServiceFactor === 'function') staffF = staffServiceFactor(store); } catch (e) { staffF = 1; }
   if (typeof staffF !== 'number' || !isFinite(staffF) || staffF <= 0) staffF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF * dlgF * staffF);
+  /* v2.96 天气进需求基数：与 sim 侧来客口径乘同一个
+   * DynCity.wxStoreFactor（本城天气差 + 高温饮品/寒潮火锅品类），
+   * 两条路径互斥不叠乘；常态恒 1。 */
+  var wxF = 1;
+  try { if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxStoreFactor === 'function') wxF = DynCity.wxStoreFactor(store, day); } catch (e) {}
+  if (typeof wxF !== 'number' || !isFinite(wxF) || wxF <= 0) wxF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF * dlgF * staffF * wxF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */
@@ -88265,6 +88672,17 @@ function _cust2DelivF() {
 }
 function _cust2ChannelFor(seg, rng, delivF) {
   var ch = CUST2_CHANNEL[seg] || CUST2_CHANNEL.office;
+  /* v2.96 坏天气外卖涌进来：delivF>1 时外卖占比按倍数抬高（封顶
+   * 占总量六成），多出来的人从堂食里挪，总量守恒；delivF<=1 时
+   * 与旧口径逐位一致（抽中了外卖再按 keep 概率改堂食）。 */
+  if (typeof delivF === 'number' && isFinite(delivF) && delivF > 1) {
+    var delivShare = Math.min(0.6, ch.deliv * delivF);
+    var dineShare = Math.max(0, ch.dine - (delivShare - ch.deliv));
+    var r2 = rng();
+    if (r2 < dineShare) return 'dine';
+    if (r2 < dineShare + delivShare) return 'deliv';
+    return 'takeaway';
+  }
   var r = rng();
   var channel;
   if (r < ch.dine) channel = 'dine';
@@ -104427,6 +104845,9 @@ var CAP_LISTED_PARAMS = {
   creditSpreadPct: { A: 0.80, B: 1.50, C: 2.50, D: 4.00 }, // 信用等级加点（百分点）
   creditOverduePenaltyMult: 1.5, // 逾期罚息在原利率基础上上浮 50%
   creditLoansCap: 40,
+  bonusMaxPer10: 10,         // 每10股转增+送股合计上限（10转10封顶，董事会方案口径）
+  bonusLeadTradingDays: 10,  // 预案披露后经股东大会审议，约10个交易日后到除权日
+  bonusHistCap: 40,
 };
 /* 发行时机构配售名册（虚构机构名，确定性分配；权重为占新股比例，余下为公众股东） */
 var CAP_LISTED_INSTITUTIONS = [
@@ -104436,7 +104857,7 @@ var CAP_LISTED_INSTITUTIONS = [
   { name: '白云红利低波基金', w: 0.05 }, { name: '南粤产业升级基金', w: 0.04 },
 ];
 var CAP_LISTED_SHOCK = { // 公告对次一交易日股价的冲击（因果通道，幅度封顶 ±9%）
-  '分红': 0.015, '回购': 0.025, '质押': -0.010, '减持': -0.030, '增持': 0.025,
+  '分红': 0.015, '回购': 0.025, '质押': -0.010, '减持': -0.030, '增持': 0.025, '送转': 0.010,
   '业绩预增': 0.050, '业绩预减': -0.050, '重大合同': 0.030, '处罚': -0.060,
   '定期报告': 0, '上市公告': 0, '停牌': 0, '复牌': 0.005, '股东大会': 0, '其他': 0,
 };
@@ -104461,6 +104882,11 @@ function _capListedFin() { // 近12月营收/净利润（capIpoFinancials 唯一
   try { return capIpoFinancials(); } catch (e) { return { months: 0, rev12C: 0, net12C: 0, net6C: 0 }; }
 }
 function _capListedRng(tag) { return _capRng(capSeed() + _capHash('listed|' + tag)); }
+function _capListedAdjIssueC(L) { // 复权后的发行价（送转前与原价一致）
+  if (!(L && L.issuePriceC > 0)) return 0;
+  return Math.max(1, Math.round(L.issuePriceC
+    / _capClamp(_capListedNum(L.priceAdjFactor, 1), 1, 1000)));
+}
 
 /* ================= 创始人持股成本批次账（v2.95） =================
  * 批次 = {day, source, shares, costC}：取得日期、来源、剩余股数、剩余
@@ -104476,8 +104902,8 @@ function _capListedRng(tag) { return _capRng(capSeed() + _capHash('listed|' + ta
  * 对账：批次股数合计恒等于当前创始人持股。注资新股由流水新增
  * 批次；其他股权变动（期权池摊薄等）造成的差额从最新批次核销或
  * 以「持股变动核定」批次补齐（按当时平均成本），小额取整差并入
- * 最新批次。质押不消耗批次，分红不改成本（本公司没有送转股
- * 入口；若将来有，须按比例增股数、总成本不变地摊薄每股成本）。
+ * 最新批次。质押不消耗批次，分红不改成本；送转股除权时每批股数
+ * 同比例增加、总成本不变，每股成本同比例摊薄（见送转股一节）。
  * 未上市不建账：开局与筹备期零变化，挂牌时才建立。 */
 function _capListedCostLidNum(x) {
   var m = /^L(\d+)$/.exec(String((x && x.lid) || ''));
@@ -104645,7 +105071,8 @@ function _capListedCostSummary(st, L) {
         perShareC: x.shares > 0 ? Math.round(x.costC / x.shares * 100) / 100 : 0 };
     }),
     note: '卖出时先卖最早取得的股份，成本逐批核销；创始出资按注册资本与持股比例核定（每股面值 1 元），'
-      + '后续增资按个人账户注资流水逐笔入账，没有流水的出资不编造。质押不核销成本，分红不改成本。' };
+      + '后续增资按个人账户注资流水逐笔入账，没有流水的出资不编造。质押不核销成本，分红不改成本；'
+      + '送转股后每批股数同比例增加、成本合计不变，每股成本同比例摊薄。' };
 }
 
 /* ================= 1. 状态懒补齐 / 坏数据清洗 ================= */
@@ -104688,9 +105115,13 @@ function capListedNormalize(st) {
     return true;
   }).sort(function (a, b) { return a.d - b.d; });
   /* 逐根核对涨跌幅封顶：坏数据里的价格钳回当日涨跌停内，前收盘以真实上一根为准 */
+  /* 送转后历史K线已前复权，首日昨收须用复权后的发行价核对涨跌停，
+   * 否则会把复权价钳回除权前的区间。发行价本身仍记当年原价。 */
+  var adjIssueC = L.issuePriceC > 0
+    ? Math.max(1, Math.round(L.issuePriceC / _capClamp(_capListedNum(L.priceAdjFactor, 1), 1, 1000))) : 0;
   var prevC = (L.bars.length && L.listDay > 0 && L.bars[0].d !== L.listDay && _capListedInt(L.bars[0].prevCloseC, 0) > 0)
     ? _capListedInt(L.bars[0].prevCloseC, 0)
-    : (L.issuePriceC > 0 ? L.issuePriceC : (L.bars.length ? L.bars[0].c : 0));
+    : (adjIssueC > 0 ? adjIssueC : (L.bars.length ? L.bars[0].c : 0));
   L.bars.forEach(function (b, i) {
     var first = (L.listDay > 0 && b.d === L.listDay) || (L.listDay === 0 && i === 0);
     var up = first ? CAP_LISTED_PARAMS.firstDayUpPct : CAP_LISTED_PARAMS.limitPct;
@@ -104826,6 +105257,46 @@ function capListedNormalize(st) {
   if (!Array.isArray(L.reportedKeys)) L.reportedKeys = [];
   L.reportedKeys = L.reportedKeys.filter(function (x) { return typeof x === 'string'; }).slice(-120);
   L.lastAbnormalHaltDay = Math.max(0, _capListedInt(L.lastAbnormalHaltDay, 0));
+  /* 送转股权益账（v2.96）：只在已上市时懒种子，未上市不落键、零变化。
+   * 资本公积只认发行溢价这一笔可核对的账：募资净额扣新股面值入股本
+   * 的部分；上市前没有溢价记录的出资不编造。旧档没有这一键时按发行
+   * 记录补齐；已有值只清洗不重算，转增扣减后不会被种子冲回。 */
+  if (_capListedIsListed(st)) {
+    var reserveSeedC = Math.max(0, L.netRaiseC - L.newShares * CAP_LISTED_PARAMS.faceValueC);
+    if (typeof L.capitalReserveC !== 'number' || !isFinite(L.capitalReserveC))
+      L.capitalReserveC = reserveSeedC;
+    L.capitalReserveC = _capClamp(Math.round(L.capitalReserveC), 0,
+      Math.max(reserveSeedC, L.netRaiseC));
+    L.priceAdjFactor = _capClamp(_capListedNum(L.priceAdjFactor, 1), 1, 1000);
+    if (!L.bonusPlan || typeof L.bonusPlan !== 'object' || Array.isArray(L.bonusPlan)) L.bonusPlan = null;
+    if (L.bonusPlan) {
+      var bp = L.bonusPlan;
+      bp.convPer10 = Math.round(_capListedNum(bp.convPer10, 0) * 100) / 100;
+      bp.bonusPer10 = Math.round(_capListedNum(bp.bonusPer10, 0) * 100) / 100;
+      bp.day = _capListedInt(bp.day, 0);
+      bp.recordDay = _capListedInt(bp.recordDay, 0);
+      bp.exDay = _capListedInt(bp.exDay, 0);
+      bp.implAnnounced = !!bp.implAnnounced;
+      if (!(bp.convPer10 >= 0 && bp.bonusPer10 >= 0
+          && bp.convPer10 + bp.bonusPer10 > 0
+          && bp.convPer10 + bp.bonusPer10 <= CAP_LISTED_PARAMS.bonusMaxPer10
+          && bp.day >= L.listDay && bp.exDay > bp.day
+          && bp.recordDay >= bp.day && bp.recordDay < bp.exDay
+          && !(today > 0 && bp.day > today))) L.bonusPlan = null;
+    }
+    if (!Array.isArray(L.bonusHist)) L.bonusHist = [];
+    L.bonusHist = L.bonusHist.filter(function (x) {
+      if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
+      x.day = _capListedInt(x.day, 0); x.exDay = _capListedInt(x.exDay, 0);
+      x.convPer10 = Math.round(_capListedNum(x.convPer10, 0) * 100) / 100;
+      x.bonusPer10 = Math.round(_capListedNum(x.bonusPer10, 0) * 100) / 100;
+      ['sharesBefore', 'sharesAfter', 'addedShares', 'prevCloseC', 'exPriceC'].forEach(function (k) {
+        x[k] = Math.max(0, _capListedInt(x[k], 0));
+      });
+      return x.exDay > 0 && x.sharesAfter > x.sharesBefore
+        && !(today > 0 && x.exDay > today);
+    }).slice(-CAP_LISTED_PARAMS.bonusHistCap);
+  }
   _capListedCostSync(st, L); // 已上市：成本批次懒补齐/清洗/对账；未上市零变化
   return L;
 }
@@ -105050,7 +105521,7 @@ function _capListedSyncDividends(st, uptoDay) {
     L.divKeys.push(key);
     var founderShares = _capListedFounderShares(st);
     var dpsC = founderShares > 0 ? Math.round(grossC / founderShares) : 0;
-    var priceC = L.bars.length ? L.bars[L.bars.length - 1].c : L.issuePriceC;
+    var priceC = L.bars.length ? L.bars[L.bars.length - 1].c : _capListedAdjIssueC(L);
     var shock = dpsC > 0 && priceC > 0 ? _capClamp(0.015 - dpsC / priceC, -0.09, 0.09) : 0.015;
     capListedDisclose('分红', '行无疆现金分红公告',
       '公司实施现金分红，每股派 ' + capPriceC(dpsC) + ' 元；创始人按持股应得 ' + capMoneyC(grossC)
@@ -105219,7 +105690,7 @@ function _capListedAnchorC(st) { // 基本面锚：近12月净利润×合理PE/�
   var L = st.listed, fin = _capListedFin();
   if (fin.net12C > 0 && L.sharesTotal > 0)
     return Math.max(1, Math.round(fin.net12C * CAP_LISTED_PARAMS.anchorPE / L.sharesTotal));
-  return L.issuePriceC || 0;
+  return _capListedAdjIssueC(L);
 }
 function _capListedNewsShock(st, day, prevDay) { // 经营事件冲击：读 marketNews 中与本公司相关条目
   var L = st.listed, shock = 0, n = 0;
@@ -105237,7 +105708,7 @@ function _capListedNewsShock(st, day, prevDay) { // 经营事件冲击：读 mar
 function _capListedGenBar(st, day) {
   var L = st.listed;
   var prev = L.bars.length ? L.bars[L.bars.length - 1] : null;
-  var prevCloseC = prev ? prev.c : L.issuePriceC;
+  var prevCloseC = prev ? prev.c : _capListedAdjIssueC(L);
   var prevDay = prev ? prev.d : L.listDay - 1;
   var firstDay = !prev;
   var regime = (typeof capRegimeAt === 'function') ? capRegimeAt(st, day) : (st.regime && st.regime.state) || '震荡';
@@ -105314,6 +105785,14 @@ function capListedDaily(st, day) {
     }
     _capListedReportDue(st, d - 1);
     _capListedSyncDividends(st, d - 1);
+    /* 送转除权在当日行情生成前实施：昨收已复权，当日涨跌停按除权
+     * 参考价算；停牌撞上除权日则顺延到复牌日，不在停牌中除权。 */
+    if (L.bonusPlan && d >= L.bonusPlan.exDay) {
+      if (_capListedIsHalted(L, d)) {
+        L.bonusPlan.exDay = capNextTradingDay(d);
+        L.bonusPlan.recordDay = capPrevTradingDay(L.bonusPlan.exDay);
+      } else _capListedBonusImplement(st, L, d);
+    }
     if (!_capListedIsHalted(L, d)) out = _capListedGenBar(st, d);
     if (d === day) break;
     d = capNextTradingDay(d);
@@ -105324,6 +105803,23 @@ function capListedTick() { // 日推进入口：补齐到今天的日线、到�
   var st = capState(), L = capListedNormalize(st);
   if (!_capListedIsListed(st)) return null;
   var day = capDay();
+  /* 送转实施公告提前发：预案后约7个交易日、除权日前披露登记日与除权日 */
+  if (L.bonusPlan && !L.bonusPlan.implAnnounced && day < L.bonusPlan.exDay
+      && day >= capAddTradingDays(L.bonusPlan.day, 7)) {
+    L.bonusPlan.implAnnounced = true;
+    capListedDisclose('送转', '行无疆利润分配及资本公积转增股本实施公告',
+      '股东大会已审议通过送转股方案：每10股转增 ' + L.bonusPlan.convPer10
+      + ' 股、送红股 ' + L.bonusPlan.bonusPer10 + ' 股，股权登记日 '
+      + _capListedDateLabel(L.bonusPlan.recordDay) + '，除权日 '
+      + _capListedDateLabel(L.bonusPlan.exDay)
+      + '，新增股份于除权日上市流通（限售股送转所得仍在限售期内）。',
+      { shock: 0, day: day });
+  }
+  /* 除权日已过但行情早已生成到除权日之后（旧档/快进漏接）：当场补实施，
+   * 历史K线整段前复权，市值与成本账仍对得上 */
+  if (L.bonusPlan && day >= L.bonusPlan.exDay && L.lastBarDay >= L.bonusPlan.exDay
+      && !_capListedIsHalted(L, L.bonusPlan.exDay))
+    _capListedBonusImplement(st, L, L.bonusPlan.exDay);
   var target = capIsTradingDay(day) ? day : capPrevTradingDay(day);
   var bar = target >= L.listDay ? capListedDaily(st, target) : null;
   _capListedReportDue(st, day);
@@ -105442,7 +105938,7 @@ function capListedMACD(input) { // EMA12/26，DEA 为 DIF 的 9 日 EMA，柱 = 
 /* ================= 4. 行情报价（全部读真实账，缺数标暂缺） ================= */
 function _capListedLastPriceC(st) {
   var L = st.listed;
-  if (!L.bars.length) return L.issuePriceC || 0;
+  if (!L.bars.length) return _capListedAdjIssueC(L);
   var bar = L.bars[L.bars.length - 1], day = capDay();
   if (bar.d === day && capIsTradingDay(day) && typeof capIsMarketOpen === 'function'
       && capIsMarketOpen(day, capMin()) && !_capListedIsHalted(L, day)) {
@@ -105467,7 +105963,7 @@ function capListedQuote() {
   if (!_capListedIsListed(st)) return { listed: false, note: capListedStatus().note };
   capListedTick();
   var bar = L.bars.length ? L.bars[L.bars.length - 1] : null;
-  var prevCloseC = bar ? bar.prevCloseC : L.issuePriceC;
+  var prevCloseC = bar ? bar.prevCloseC : _capListedAdjIssueC(L);
   var priceC = _capListedLastPriceC(st);
   var fin = _capListedFin();
   var missing = [];
@@ -105509,7 +106005,7 @@ function capListedQuote() {
     priceC: priceC, prevCloseC: prevCloseC,
     changeC: priceC - prevCloseC,
     changePct: prevCloseC > 0 ? Math.round((priceC / prevCloseC - 1) * 10000) / 100 : 0,
-    openC: bar ? bar.o : L.issuePriceC, highC: bar ? bar.h : L.issuePriceC, lowC: bar ? bar.l : L.issuePriceC,
+    openC: bar ? bar.o : _capListedAdjIssueC(L), highC: bar ? bar.h : _capListedAdjIssueC(L), lowC: bar ? bar.l : _capListedAdjIssueC(L),
     avgC: bar && bar.v > 0 ? Math.round(bar.amtC / bar.v) : priceC,
     limitUpC: bar ? bar.limitUpC : Math.round(prevCloseC * (1 + CAP_LISTED_PARAMS.firstDayUpPct)),
     limitDownC: bar ? bar.limitDownC : Math.round(prevCloseC * (1 + CAP_LISTED_PARAMS.firstDayDownPct)),
@@ -105521,7 +106017,7 @@ function capListedQuote() {
     volumeRatio: (bar && avgV5 > 0) ? Math.round(bar.v / avgV5 * 100) / 100 : null,
     sharesTotal: L.sharesTotal, sharesFloat: L.sharesFloat,
     marketCapC: priceC * L.sharesTotal, floatMarketCapC: priceC * L.sharesFloat,
-    issuePriceC: L.issuePriceC, listDay: L.listDay,
+    issuePriceC: L.issuePriceC, adjIssuePriceC: _capListedAdjIssueC(L), listDay: L.listDay,
     epsC: Math.round(epsC), peTTM: pe, pb: pb, bvpsC: bvpsC, psTTM: ps, roePct: roe,
     divYieldPct: priceC > 0 ? Math.round(dps12C / priceC * 10000) / 100 : 0,
     dps12C: dps12C, debtRatioPct: debtRatio, knownLiabC: knownLiabC,
@@ -105645,6 +106141,16 @@ function capListedCalendar() {
   push(L.listDay + CAP_LISTED_PARAMS.founderLockDays, '解禁', '创始人限售股解禁', '控股股东限售36个月，解禁后减持仍须预披露并受额度限制');
   L.divHist.forEach(function (x) {
     if (x.exDay >= day - 30) push(x.exDay, '分红除权', '现金分红除权除息日', '每股派 ' + capPriceC(x.dpsC) + ' 元');
+  });
+  if (L.bonusPlan) {
+    push(L.bonusPlan.recordDay, '送转', '送转股股权登记日',
+      '每10股转增 ' + L.bonusPlan.convPer10 + ' 股、送红股 ' + L.bonusPlan.bonusPer10 + ' 股，登记日在册股东得股');
+    push(L.bonusPlan.exDay, '送转', '送转股除权日', '新增股份上市流通，股价按送转比例除权');
+  }
+  (L.bonusHist || []).forEach(function (x) {
+    if (x.exDay >= day - 30) push(x.exDay, '送转', '送转股已除权',
+      '每10股转增 ' + x.convPer10 + ' 股、送红股 ' + x.bonusPer10 + ' 股，总股本增至 '
+      + x.sharesAfter.toLocaleString() + ' 股');
   });
   if (L.halt) push(L.halt.untilDay, '停牌', '停牌预计结束', L.halt.reason);
   return out.filter(function (x) { return x.day >= day - 30; })
@@ -106253,6 +106759,344 @@ function capFounderCreditRepay(loanId, amountC) {
       + (remainC > 0 ? '，这笔还欠 ' + capMoneyC(remainC) : '，这笔提款还清了') };
 }
 
+/* ================= 12. 送转股：资本公积转增 + 未分配利润送红股（v2.96） =================
+ * 真实规则：转增股本的钱从资本公积出、送红股的钱从未分配利润出，
+ * 每新增一股按面值 ¥1 转入股本，公司净资产一分不增；全体股东同
+ * 比例得股，持股比例不变；除权参考价 = 除权前收盘价 ÷（1＋每股
+ * 送转比例），市值不虚增。预案披露后经股东大会审议，股权登记日
+ * 次一交易日除权；限售股送转所得股份仍在限售期内，质押股份同
+ * 比例增加、融资本金不变。
+ * 账目口径（读真实账，缺数明说不编）：资本公积只认发行溢价
+ * （募资净额扣新股面值，懒种子见 capListedNormalize）；未分配利润
+ * 没有单独台账，用备考净资产倒算：净资产 − 股本（注册资本）−
+ * 资本公积，净资产账读不到时送红股不可用、明说暂缺，转增不受
+ * 影响。倒算为负就是没有可送的利润，不许透支送股。
+ * 除权同步点一处不漏：总股本/流通股/发行构成、创始人与公众持股
+ * （比例不变）、成本批次（股数同比例增、总成本不变）、质押股数、
+ * 减持计划与近90日已减股数、机构持股、历史K线与每股派息前复权、
+ * 注册资本。股价锚（净利润×PE÷总股本）与授信额度（持股市值
+ * 比例）都是派生读数，股数与价格同比例反向变化后自动不变，
+ * 身家不虚增、不双计。 */
+function _capListedNetAssetsC() { // 备考净资产（与行情页每股净资产同一本账）
+  try {
+    if (typeof valBuildBS === 'function') {
+      var bs = valBuildBS();
+      if (bs && isFinite(bs.netAssetsC)) return Math.round(bs.netAssetsC);
+    }
+  } catch (e) {}
+  try {
+    if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.finNetAssetsC === 'function') {
+      var na = GAME.sel.finNetAssetsC();
+      if (na != null && isFinite(na)) return Math.round(na);
+    }
+  } catch (e) {}
+  return null;
+}
+function _capListedEquityAcct(st, L) {
+  var shareCapitalC = Math.max(0, _capListedInt(st.equityStruct && st.equityStruct.regCapitalC, 0))
+    || L.sharesTotal * CAP_LISTED_PARAMS.faceValueC;
+  var netAssetsC = _capListedNetAssetsC();
+  var retainedC = netAssetsC == null ? null
+    : netAssetsC - shareCapitalC - (L.capitalReserveC || 0);
+  var maxPer10 = function (amtC) {
+    if (!(amtC > 0) || !(L.sharesTotal > 0)) return 0;
+    return Math.floor(amtC / CAP_LISTED_PARAMS.faceValueC / L.sharesTotal * 1000) / 100;
+  };
+  return { shareCapitalC: shareCapitalC, capitalReserveC: L.capitalReserveC || 0,
+    netAssetsC: netAssetsC, retainedC: retainedC,
+    maxConvPer10: Math.min(CAP_LISTED_PARAMS.bonusMaxPer10, maxPer10(L.capitalReserveC || 0)),
+    maxBonusPer10: retainedC == null ? null
+      : Math.min(CAP_LISTED_PARAMS.bonusMaxPer10, maxPer10(retainedC)),
+    note: '资本公积按发行溢价核定（募资净额扣新股面值入股本的部分）；'
+      + (retainedC == null
+        ? '未分配利润的账眼下读不到，送红股先办不了，转增不受影响'
+        : '未分配利润按净资产扣股本与资本公积倒算，账上没有的利润不编造') };
+}
+function _capListedBonusCalc(st, L, convPer10, bonusPer10) {
+  convPer10 = Math.round(_capListedNum(convPer10, NaN) * 100) / 100;
+  bonusPer10 = Math.round(_capListedNum(bonusPer10, NaN) * 100) / 100;
+  if (!isFinite(convPer10) || !isFinite(bonusPer10)
+      || convPer10 < 0 || bonusPer10 < 0
+      || convPer10 > CAP_LISTED_PARAMS.bonusMaxPer10
+      || bonusPer10 > CAP_LISTED_PARAMS.bonusMaxPer10)
+    return { valid: false, reason: '每10股转增、送股各填 0–' + CAP_LISTED_PARAMS.bonusMaxPer10 + ' 股' };
+  if (!(convPer10 + bonusPer10 > 0))
+    return { valid: false, reason: '先填每10股转增几股、送几股，两样都是零就没有方案' };
+  if (convPer10 + bonusPer10 > CAP_LISTED_PARAMS.bonusMaxPer10)
+    return { valid: false, reason: '每10股转增加送股合计最多 ' + CAP_LISTED_PARAMS.bonusMaxPer10 + ' 股，这套方案超了' };
+  var acct = _capListedEquityAcct(st, L);
+  var total = L.sharesTotal;
+  var addedConvShares = Math.floor(total * convPer10 / 10);
+  var addedBonusShares = Math.floor(total * bonusPer10 / 10);
+  var addedShares = addedConvShares + addedBonusShares;
+  if (!(addedShares > 0))
+    return { valid: false, reason: '按这个比例算下来新增股份还不到 1 股，比例填大一点' };
+  var newTotal = total + addedShares;
+  var needReserveC = addedConvShares * CAP_LISTED_PARAMS.faceValueC;
+  var needRetainedC = addedBonusShares * CAP_LISTED_PARAMS.faceValueC;
+  var blockers = [];
+  if (needReserveC > acct.capitalReserveC)
+    blockers.push('资本公积只有 ' + capMoneyC(acct.capitalReserveC) + '，每10股最多转增 '
+      + acct.maxConvPer10 + ' 股，这套方案要转 ' + capMoneyC(needReserveC) + '，不够');
+  if (addedBonusShares > 0 && acct.retainedC == null)
+    blockers.push('未分配利润的账眼下读不到，送红股先办不了；只做转增不受影响');
+  else if (needRetainedC > Math.max(0, acct.retainedC || 0))
+    blockers.push('未分配利润只有 ' + capMoneyC(Math.max(0, acct.retainedC || 0))
+      + '，每10股最多送 ' + acct.maxBonusPer10 + ' 股，这套方案要送 '
+      + capMoneyC(needRetainedC) + '，不够');
+  var priceC = _capListedLastPriceC(st);
+  var exPriceC = priceC > 0 ? Math.max(1, Math.round(priceC * total / newTotal)) : 0;
+  var founderPct = _capListedNum(st.equityStruct.founderPct, 0);
+  var founderBefore = _capListedFounderShares(st);
+  var founderAfter = Math.round(newTotal * founderPct / 100);
+  var cost = _capListedCostSummary(st, L);
+  var fin = _capListedFin();
+  var epsBeforeC = Math.round(fin.net12C / total * 100) / 100;
+  var epsAfterC = Math.round(fin.net12C / newTotal * 100) / 100;
+  var bvpsBeforeC = acct.netAssetsC > 0 ? Math.round(acct.netAssetsC / total * 100) / 100 : null;
+  var bvpsAfterC = acct.netAssetsC > 0 ? Math.round(acct.netAssetsC / newTotal * 100) / 100 : null;
+  return { valid: true, feasible: blockers.length === 0, blockers: blockers,
+    convPer10: convPer10, bonusPer10: bonusPer10,
+    sharesTotalBefore: total, sharesTotalAfter: newTotal,
+    addedConvShares: addedConvShares, addedBonusShares: addedBonusShares,
+    addedShares: addedShares, needReserveC: needReserveC, needRetainedC: needRetainedC,
+    capitalReserveC: acct.capitalReserveC, retainedC: acct.retainedC,
+    netAssetsC: acct.netAssetsC, shareCapitalC: acct.shareCapitalC,
+    maxConvPer10: acct.maxConvPer10, maxBonusPer10: acct.maxBonusPer10,
+    priceC: priceC, exPriceC: exPriceC,
+    marketCapBeforeC: priceC * total, marketCapAfterC: exPriceC * newTotal,
+    founderSharesBefore: founderBefore, founderSharesAfter: founderAfter,
+    founderPct: Math.round(founderPct * 100) / 100,
+    floatSharesBefore: L.sharesFloat,
+    floatSharesAfter: Math.min(newTotal, Math.round(L.sharesFloat * newTotal / total)),
+    avgCostBeforeC: cost.avgCostC,
+    avgCostAfterC: founderAfter > 0 ? Math.round(cost.totalCostC / founderAfter * 100) / 100 : 0,
+    totalCostC: cost.totalCostC,
+    epsBeforeC: epsBeforeC, epsAfterC: epsAfterC,
+    bvpsBeforeC: bvpsBeforeC, bvpsAfterC: bvpsAfterC,
+    acctNote: acct.note };
+}
+function _capListedBonusBlockReason(st, L) {
+  if (!_capListedIsListed(st)) return '公司还没挂牌上市，送转股要等上市之后';
+  if (capDay() < L.listDay) return '还没到挂牌交易日（' + _capListedDateLabel(L.listDay) + '），送转股先等挂牌';
+  if (!L.bars.length) return '挂牌后还没有成交价，除权参考价算不出来，先等第一个交易日';
+  if (_capListedIsHalted(L, capDay())) return '股票停牌中，送转股方案等复牌再披露';
+  var sens = _capListedSensitivePeriod();
+  if (sens) return '正处' + sens.label + '披露前窗口期，送转股方案等定期报告披露后再发';
+  if (L.bonusPlan) return '上一套送转股方案已在' + _capListedDateLabel(L.bonusPlan.day)
+    + '披露，' + _capListedDateLabel(L.bonusPlan.exDay) + '除权；这一套没走完，不能再发新方案';
+  return '';
+}
+function _capListedBonusPlanView(plan) {
+  if (!plan) return null;
+  return { convPer10: plan.convPer10, bonusPer10: plan.bonusPer10,
+    day: plan.day, dateLabel: _capListedDateLabel(plan.day),
+    recordDay: plan.recordDay, recordDateLabel: _capListedDateLabel(plan.recordDay),
+    exDay: plan.exDay, exDateLabel: _capListedDateLabel(plan.exDay),
+    implAnnounced: !!plan.implAnnounced };
+}
+function capListedBonusInfo() {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { listed: false, plan: null, hist: [],
+      reason: '公司还没挂牌上市，送转股要等上市之后',
+      note: '上市之后才能用资本公积转增股本、用未分配利润送红股' };
+  var acct = _capListedEquityAcct(st, L);
+  var block = _capListedBonusBlockReason(st, L);
+  return { listed: true, code: L.code, sharesTotal: L.sharesTotal,
+    shareCapitalC: acct.shareCapitalC, capitalReserveC: acct.capitalReserveC,
+    retainedC: acct.retainedC, netAssetsC: acct.netAssetsC,
+    maxConvPer10: acct.maxConvPer10, maxBonusPer10: acct.maxBonusPer10,
+    plan: _capListedBonusPlanView(L.bonusPlan),
+    hist: (L.bonusHist || []).slice().reverse().map(function (x) {
+      return { day: x.day, exDay: x.exDay, exDateLabel: _capListedDateLabel(x.exDay),
+        convPer10: x.convPer10, bonusPer10: x.bonusPer10,
+        sharesBefore: x.sharesBefore, sharesAfter: x.sharesAfter,
+        addedShares: x.addedShares, prevCloseC: x.prevCloseC, exPriceC: x.exPriceC };
+    }),
+    canPropose: !block, blockReason: block,
+    note: acct.note + '。送转只是把净资产在股本与公积、利润之间挪一挪，'
+      + '公司净资产不增，全体股东同比例得股、持股比例不变；股数变多，'
+      + '每股收益与每股净资产同比例摊薄，除权价按比例下调，总市值不虚增。' };
+}
+function _capListedBonusNote(c) {
+  return '每10股' + (c.convPer10 > 0 ? '转增 ' + c.convPer10 + ' 股' : '')
+    + (c.convPer10 > 0 && c.bonusPer10 > 0 ? '、' : '')
+    + (c.bonusPer10 > 0 ? '送红股 ' + c.bonusPer10 + ' 股' : '')
+    + '：总股本 ' + c.sharesTotalBefore.toLocaleString() + ' 股→'
+    + c.sharesTotalAfter.toLocaleString() + ' 股，你的持股 '
+    + c.founderSharesBefore.toLocaleString() + ' 股→' + c.founderSharesAfter.toLocaleString()
+    + ' 股（占比 ' + c.founderPct + '% 不变），除权参考价约 ' + capPriceC(c.exPriceC)
+    + ' 元（现价 ' + capPriceC(c.priceC) + ' 元），你的平均成本 '
+    + capPriceC(c.avgCostBeforeC) + ' 元/股→' + capPriceC(c.avgCostAfterC)
+    + ' 元/股（成本合计不变）；每股收益 ' + capPriceC(c.epsBeforeC) + ' 元→'
+    + capPriceC(c.epsAfterC) + ' 元'
+    + (c.bvpsBeforeC != null ? '，每股净资产 ' + capPriceC(c.bvpsBeforeC) + ' 元→'
+      + capPriceC(c.bvpsAfterC) + ' 元' : '，每股净资产的账暂缺')
+    + '，都是股数变多摊薄的，公司净资产与总市值不因此增加';
+}
+/* 方案实时预览：只测算不落账，填数即算新总股本/你的持股/除权价/摊薄成本 */
+function capListedBonusPreview(convPer10, bonusPer10) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，送转股要等上市之后' };
+  var c = _capListedBonusCalc(st, L, convPer10, bonusPer10);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  c.ok = true;
+  c.blockReason = _capListedBonusBlockReason(st, L);
+  c.note = _capListedBonusNote(c)
+    + (c.blockers.length ? '；办不了：' + c.blockers.join('；') : '')
+    + (c.blockReason ? '；眼下也不能披露：' + c.blockReason : '');
+  return c;
+}
+function capListedBonusPropose(convPer10, bonusPer10) {
+  var st = capState(), L = capListedNormalize(st);
+  var block = _capListedBonusBlockReason(st, L);
+  if (block) return { ok: false, reason: block };
+  var c = _capListedBonusCalc(st, L, convPer10, bonusPer10);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  if (!c.feasible) return { ok: false, reason: c.blockers.join('；') };
+  var day = capDay();
+  var exDay = capAddTradingDays(day, CAP_LISTED_PARAMS.bonusLeadTradingDays);
+  var recordDay = capPrevTradingDay(exDay);
+  L.bonusPlan = { convPer10: c.convPer10, bonusPer10: c.bonusPer10, day: day,
+    recordDay: recordDay, exDay: exDay, implAnnounced: false };
+  capListedDisclose('送转', '行无疆利润分配及资本公积转增股本预案公告',
+    '董事会审议通过利润分配预案：以总股本 ' + c.sharesTotalBefore.toLocaleString() + ' 股为基数，'
+    + '每10股' + (c.convPer10 > 0 ? '以资本公积转增 ' + c.convPer10 + ' 股' : '')
+    + (c.convPer10 > 0 && c.bonusPer10 > 0 ? '、' : '')
+    + (c.bonusPer10 > 0 ? '以未分配利润送红股 ' + c.bonusPer10 + ' 股' : '')
+    + '，合计新增 ' + c.addedShares.toLocaleString() + ' 股，实施后总股本 '
+    + c.sharesTotalAfter.toLocaleString() + ' 股。转增需资本公积 ' + capMoneyC(c.needReserveC)
+    + '（现有 ' + capMoneyC(c.capitalReserveC) + '）'
+    + (c.addedBonusShares > 0 ? '，送股需未分配利润 ' + capMoneyC(c.needRetainedC)
+      + '（现有 ' + capMoneyC(Math.max(0, c.retainedC || 0)) + '）' : '')
+    + '。送转后公司净资产不变，每股收益由 ' + capPriceC(c.epsBeforeC) + ' 元摊薄到 '
+    + capPriceC(c.epsAfterC) + ' 元'
+    + (c.bvpsBeforeC != null ? '，每股净资产由 ' + capPriceC(c.bvpsBeforeC) + ' 元摊薄到 '
+      + capPriceC(c.bvpsAfterC) + ' 元' : '')
+    + '；全体股东持股比例不变，限售股送转所得股份仍在限售期内。预案尚需股东大会审议，'
+    + '股权登记日 ' + _capListedDateLabel(recordDay) + '，除权日 ' + _capListedDateLabel(exDay) + '。');
+  capEmit('bonus-plan');
+  return { ok: true, convPer10: c.convPer10, bonusPer10: c.bonusPer10,
+    day: day, recordDay: recordDay, exDay: exDay,
+    recordDateLabel: _capListedDateLabel(recordDay),
+    exDateLabel: _capListedDateLabel(exDay), preview: c,
+    reason: '预案已披露：' + _capListedBonusNote(c) + '。股权登记日 '
+      + _capListedDateLabel(recordDay) + '，' + _capListedDateLabel(exDay)
+      + '除权；股东大会审议期间资本公积与未分配利润若不够，方案会终止并公告' };
+}
+/* 除权日实施：全套同步一次落账，落完才发公告（公告里的清洗对账
+ * 读到的已是新股本）。账不够则终止方案，不做一半。 */
+function _capListedBonusImplement(st, L, exDay) {
+  var plan = L.bonusPlan;
+  if (!plan) return null;
+  var c = _capListedBonusCalc(st, L, plan.convPer10, plan.bonusPer10);
+  if (!c.valid || !c.feasible) {
+    L.bonusPlan = null;
+    capListedDisclose('送转', '行无疆送转股方案终止公告',
+      '原定' + _capListedDateLabel(exDay) + '实施的送转股方案（每10股转增 ' + plan.convPer10
+      + ' 股、送红股 ' + plan.bonusPer10 + ' 股）因'
+      + (c.valid ? c.blockers.join('；') : c.reason)
+      + '，经董事会审议终止实施，总股本与各股东持股不变。',
+      { shock: -0.02, day: exDay });
+    capEmit('bonus-cancel');
+    return { ok: false, cancelled: true, reason: c.valid ? c.blockers.join('；') : c.reason };
+  }
+  var factor = c.sharesTotalAfter / c.sharesTotalBefore;
+  var prevCloseC = L.bars.length ? L.bars[L.bars.length - 1].c : c.priceC;
+  var exPriceC = Math.max(1, Math.round(prevCloseC * c.sharesTotalBefore / c.sharesTotalAfter));
+  var scale = function (n) { return Math.round(n * factor); };
+  var adjPx = function (n) { return n > 0 ? Math.max(1, Math.round(n / factor)) : n; };
+  /* 历史K线前复权：价同比例下调、量同比例上调，成交额与涨跌幅不变 */
+  L.bars.forEach(function (b) {
+    b.o = adjPx(b.o); b.h = adjPx(b.h); b.l = adjPx(b.l); b.c = adjPx(b.c);
+    b.prevCloseC = adjPx(b.prevCloseC);
+    b.limitUpC = adjPx(b.limitUpC); b.limitDownC = adjPx(b.limitDownC);
+    b.v = scale(b.v);
+  });
+  L.priceAdjFactor = _capClamp((L.priceAdjFactor || 1) * factor, 1, 1000);
+  (L.divHist || []).forEach(function (x) { x.dpsC = Math.round(x.dpsC / factor * 100) / 100; });
+  (L.reductions || []).forEach(function (r) {
+    r.shares = scale(r.shares); r.priceC = adjPx(r.priceC);
+  });
+  if (L.pledge) {
+    L.pledge.shares = Math.min(c.founderSharesAfter, scale(L.pledge.shares));
+    (L.pledge.hist || []).forEach(function (x) {
+      x.shares = scale(x.shares); x.priceC = adjPx(x.priceC);
+    });
+  }
+  if (L.reducePlan) {
+    L.reducePlan.shares = scale(L.reducePlan.shares);
+    L.reducePlan.soldShares = scale(L.reducePlan.soldShares || 0);
+  }
+  (L.institutions || []).forEach(function (x) { x.shares0 = scale(x.shares0); });
+  /* 成本批次摊薄：每批股数同比例增、总成本不变，取整差落最大一批，
+   * 合计恒等于除权后的创始人持股 */
+  var lots = L.costLots || [];
+  lots.forEach(function (lot) { lot.shares = scale(lot.shares); });
+  var lotSum = lots.reduce(function (s, x) { return s + x.shares; }, 0);
+  if (lots.length && lotSum !== c.founderSharesAfter) {
+    var big = lots[0];
+    lots.forEach(function (lot) { if (lot.shares > big.shares) big = lot; });
+    big.shares = Math.max(1, big.shares + (c.founderSharesAfter - lotSum));
+  }
+  L.sharesTotal = c.sharesTotalAfter;
+  L.sharesFloat = c.floatSharesAfter;
+  L.newShares = Math.min(c.sharesTotalAfter, scale(L.newShares));
+  L.sharesOld = c.sharesTotalAfter - L.newShares;
+  L.capitalReserveC = Math.max(0, (L.capitalReserveC || 0) - c.needReserveC);
+  var eq = st.equityStruct;
+  eq.regCapitalC = (eq.regCapitalC || 0) + c.addedShares * CAP_LISTED_PARAMS.faceValueC;
+  if (eq.shares && typeof eq.shares === 'object' && !Array.isArray(eq.shares))
+    Object.keys(eq.shares).forEach(function (k) {
+      if (typeof eq.shares[k] === 'number') eq.shares[k] = scale(eq.shares[k]);
+    });
+  if (typeof eq.totalShares === 'number') eq.totalShares = c.sharesTotalAfter;
+  if (!Array.isArray(eq.history)) eq.history = [];
+  eq.history.push({ day: exDay, kind: '送转股',
+    note: '每10股转增 ' + c.convPer10 + ' 股、送红股 ' + c.bonusPer10 + ' 股，总股本 '
+      + c.sharesTotalBefore.toLocaleString() + ' 股→' + c.sharesTotalAfter.toLocaleString()
+      + ' 股，各股东持股比例不变，创始人仍占 ' + c.founderPct + '%' });
+  if (eq.history.length > 200) eq.history.splice(0, eq.history.length - 200);
+  var rec = { day: plan.day, exDay: exDay, convPer10: c.convPer10, bonusPer10: c.bonusPer10,
+    sharesBefore: c.sharesTotalBefore, sharesAfter: c.sharesTotalAfter,
+    addedShares: c.addedShares, prevCloseC: prevCloseC, exPriceC: exPriceC };
+  if (!Array.isArray(L.bonusHist)) L.bonusHist = [];
+  L.bonusHist.push(rec);
+  if (L.bonusHist.length > CAP_LISTED_PARAMS.bonusHistCap)
+    L.bonusHist.splice(0, L.bonusHist.length - CAP_LISTED_PARAMS.bonusHistCap);
+  var implAnnounced = plan.implAnnounced;
+  var recordDay = plan.recordDay;
+  L.bonusPlan = null;
+  if (!implAnnounced)
+    capListedDisclose('送转', '行无疆利润分配及资本公积转增股本实施公告',
+      '股东大会已审议通过送转股方案：每10股转增 ' + c.convPer10 + ' 股、送红股 '
+      + c.bonusPer10 + ' 股，股权登记日 ' + _capListedDateLabel(recordDay)
+      + '，除权日 ' + _capListedDateLabel(exDay) + '，新增股份于除权日上市流通'
+      + '（限售股送转所得仍在限售期内）。',
+      { shock: 0, day: Math.min(capPrevTradingDay(exDay), capDay()) });
+  capListedDisclose('送转', '行无疆送转股除权公告',
+    '今日除权：每10股转增 ' + c.convPer10 + ' 股、送红股 ' + c.bonusPer10 + ' 股已到账，'
+    + '总股本由 ' + c.sharesTotalBefore.toLocaleString() + ' 股增至 '
+    + c.sharesTotalAfter.toLocaleString() + ' 股，流通股增至 '
+    + c.floatSharesAfter.toLocaleString() + ' 股；除权参考价 ' + capPriceC(exPriceC)
+    + ' 元（除权前收盘 ' + capPriceC(prevCloseC) + ' 元按送转比例下调），总市值不因送转增加。'
+    + '每股收益摊薄到 ' + capPriceC(c.epsAfterC) + ' 元'
+    + (c.bvpsAfterC != null ? '，每股净资产摊薄到 ' + capPriceC(c.bvpsAfterC) + ' 元' : '')
+    + '；全体股东持股比例不变，质押股份同比例增加、融资本金不变。'
+    + '送红股的个人所得税递延到股份转让时按持股期限差别化计征，转增股本不征个人所得税。',
+    { shock: 0, day: exDay });
+  capEmit('bonus-ex');
+  return { ok: true, exDay: exDay, exPriceC: exPriceC, prevCloseC: prevCloseC,
+    sharesTotalBefore: c.sharesTotalBefore, sharesTotalAfter: c.sharesTotalAfter,
+    addedShares: c.addedShares, founderSharesAfter: c.founderSharesAfter,
+    reason: '除权完成：总股本 ' + c.sharesTotalAfter.toLocaleString() + ' 股，除权参考价 '
+      + capPriceC(exPriceC) + ' 元，你的持股 ' + c.founderSharesAfter.toLocaleString()
+      + ' 股（占比 ' + c.founderPct + '% 不变），平均成本摊薄到 '
+      + capPriceC(c.avgCostAfterC) + ' 元/股' };
+}
+
 /* ================= 注册入口（集成组拼接后自动生效，守卫式） ================= */
 function capListedInstall() {
   try {
@@ -106288,6 +107132,13 @@ function capListedInstall() {
       GAME.mut.capital.founderReduceExecute = capFounderReduceExecute;
       GAME.mut.capital.founderCreditDraw = capFounderCreditDraw;
       GAME.mut.capital.founderCreditRepay = capFounderCreditRepay;
+    }
+    if (GAME.sel && !GAME.sel.capListedBonusInfo) {
+      GAME.sel.capListedBonusInfo = capListedBonusInfo;
+      GAME.sel.capListedBonusPreview = capListedBonusPreview;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.listedBonusPropose) {
+      GAME.mut.capital.listedBonusPropose = capListedBonusPropose;
     }
     if (typeof GAME.on === 'function' && !GAME._capListedHook) {
       GAME._capListedHook = true;
@@ -106504,6 +107355,10 @@ function _lstFundFlow() {
 }
 function _lstFounderBank() {
   try { if (typeof capFounderBank === 'function') return capFounderBank() || null; } catch (e) {}
+  return null;
+}
+function _lstBonusInfo() {
+  try { if (typeof capListedBonusInfo === 'function') return capListedBonusInfo() || null; } catch (e) {}
   return null;
 }
 /* 均线：优先读数入口；入口缺席时按收盘价现算（只是画法，不造数）。
@@ -107068,6 +107923,126 @@ function _lstPrepHtml(status) {
   h += '<div id="lstPrepMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
 }
+/* 送转股：资本公积转增与送红股的账、方案填写与实时预览。
+ * 预览只改画面不落账；披露预案先确认把摊薄与除权说清。 */
+function _lstBonusPreviewHtml(p) {
+  if (!p || !p.ok)
+    return _lstEsc((p && p.reason) || '填每10股转增、送几股，这里当场算新总股本、你的持股与除权价。');
+  return '<b style="color:#F5C86B">方案预览</b><br>' +
+    '总股本 ' + _lstShares(p.sharesTotalBefore) + ' → <b>' + _lstShares(p.sharesTotalAfter) + '</b>' +
+    '（新增 ' + _lstShares(p.addedShares) + '）<br>' +
+    '你的持股 ' + _lstShares(p.founderSharesBefore) + ' → <b>' + _lstShares(p.founderSharesAfter) +
+    '</b>，占比 ' + _lstPct(p.founderPct) + ' 不变<br>' +
+    '除权参考价 <b>' + _lstPriceC(p.exPriceC) + ' 元</b>（现价 ' + _lstPriceC(p.priceC) +
+    ' 元按送转比例下调），总市值不虚增<br>' +
+    '你的平均成本 ' + _lstPriceC(p.avgCostBeforeC) + ' 元/股 → <b>' +
+    _lstPriceC(p.avgCostAfterC) + ' 元/股</b>（成本合计不变）<br>' +
+    '每股收益 ' + _lstPriceC(p.epsBeforeC) + ' 元 → ' + _lstPriceC(p.epsAfterC) + ' 元' +
+    (_lstNum(p.bvpsBeforeC) != null
+      ? ' · 每股净资产 ' + _lstPriceC(p.bvpsBeforeC) + ' 元 → ' + _lstPriceC(p.bvpsAfterC) + ' 元'
+      : ' · 每股净资产暂缺') + '，股数变多同比例摊薄' +
+    (p.blockers && p.blockers.length
+      ? '<br><span style="color:#FF9D9D">办不了：' + _lstEsc(p.blockers.join('；')) + '</span>' : '') +
+    (p.blockReason
+      ? '<br><span style="color:#FF9D9D">眼下也不能披露：' + _lstEsc(p.blockReason) + '</span>' : '');
+}
+function _lstBonusHtml(info) {
+  var h = '<div class="miniCard glass" style="margin-top:10px"><h4>送转股</h4>';
+  if (!info || !info.listed)
+    return h + _lstEmpty('上市之后才能用资本公积转增股本、用未分配利润送红股。') + '</div>';
+  h += _lstKv('总股本', _lstShares(info.sharesTotal)) +
+    _lstKv('资本公积', _lstMoneyC(info.capitalReserveC) +
+      '（每10股最多转增 ' + (_lstNum(info.maxConvPer10) || 0) + ' 股）') +
+    _lstKv('未分配利润', _lstNum(info.retainedC) == null
+      ? '暂缺（账读不到，送红股先办不了）'
+      : _lstMoneyC(info.retainedC) + '（每10股最多送 ' +
+        (_lstNum(info.maxBonusPer10) || 0) + ' 股）');
+  if (info.plan) {
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:6px">' +
+      '已披露的方案：每10股转增 ' + info.plan.convPer10 + ' 股、送红股 ' +
+      info.plan.bonusPer10 + ' 股；股权登记日 ' + _lstEsc(info.plan.recordDateLabel) +
+      '，除权日 ' + _lstEsc(info.plan.exDateLabel) +
+      '。这一套走完之前不能再发新方案。</div>';
+  }
+  if (info.hist && info.hist.length) {
+    var last = info.hist[0];
+    h += _lstKv('最近一次除权', _lstEsc(last.exDateLabel) + ' · 每10股转增 ' +
+      last.convPer10 + ' 股、送 ' + last.bonusPer10 + ' 股，总股本增至 ' +
+      _lstShares(last.sharesAfter));
+  }
+  h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+    '<label style="font-size:12.5px;font-weight:700">每10股转增 ' +
+    '<input id="lstConvPer10" type="number" min="0" max="10" step="0.5" value="0" ' +
+    'style="width:80px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 股</label>' +
+    '<label style="font-size:12.5px;font-weight:700">送红股 ' +
+    '<input id="lstBonusPer10" type="number" min="0" max="10" step="0.5" value="0" ' +
+    'style="width:80px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 股</label>' +
+    '<button class="actBtn" id="lstBonusBtn" style="min-height:44px">披露送转股预案</button></div>' +
+    '<div id="lstBonusPreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+    'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+    '填每10股转增、送几股，这里当场算新总股本、你的持股与除权价。</div>' +
+    '<div style="font-size:11.5px;color:var(--mut);line-height:1.7;margin-top:8px">' +
+    '转增的钱从资本公积出、送红股的钱从未分配利润出，新增股份按面值转入股本，' +
+    '公司净资产不增，股数变多后每股收益与每股净资产摊薄、除权价下调；' +
+    '全体股东同比例得股，持股比例不变，限售股送转所得仍在限售期内，' +
+    '押出去的股份同比例增加、融资本金不变。预案披露后经股东大会审议，约十个交易日后除权；' +
+    '停牌或定期报告披露前窗口期不能披露方案。送红股的个人所得税递延到卖股时按持股期限算，' +
+    '转增股本不征个人所得税。</div>' +
+    '<div id="lstBonusMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function _lstBindBonus(body, st, el, B, d) {
+  var box = _lstQ(body, '#lstBonusPreview');
+  var convInp = _lstQ(body, '#lstConvPer10');
+  var bonusInp = _lstQ(body, '#lstBonusPer10');
+  var update = function () {
+    if (!box) return;
+    var conv = convInp ? parseFloat(convInp.value) : 0;
+    var bonus = bonusInp ? parseFloat(bonusInp.value) : 0;
+    var p = null;
+    if (typeof capListedBonusPreview === 'function'
+        && ((isFinite(conv) && conv > 0) || (isFinite(bonus) && bonus > 0))) {
+      try { p = capListedBonusPreview(isFinite(conv) ? conv : 0, isFinite(bonus) ? bonus : 0); }
+      catch (e) { p = null; }
+    }
+    box.innerHTML = _lstBonusPreviewHtml(p);
+  };
+  [convInp, bonusInp].forEach(function (inp) {
+    if (inp && inp.addEventListener) {
+      inp.addEventListener('input', update);
+      inp.addEventListener('change', update);
+    }
+  });
+  update();
+  var btn = _lstQ(body, '#lstBonusBtn');
+  if (btn && btn.addEventListener) {
+    btn.addEventListener('click', function () {
+      var conv = convInp ? parseFloat(convInp.value) : 0;
+      var bonus = bonusInp ? parseFloat(bonusInp.value) : 0;
+      if (!_lstConfirm('确认披露送转股预案？\n每10股转增 ' + (isFinite(conv) ? conv : 0) +
+        ' 股、送红股 ' + (isFinite(bonus) ? bonus : 0) +
+        ' 股。送转不增净资产，股数变多后每股收益与每股净资产摊薄，除权价下调；' +
+        '预案一披露，市场都看着。')) return;
+      var r = null;
+      try {
+        if (typeof capListedBonusPropose === 'function')
+          r = capListedBonusPropose(isFinite(conv) ? conv : 0, isFinite(bonus) ? bonus : 0);
+      } catch (e) { r = null; }
+      var msg = _lstQ(body, '#lstBonusMsg');
+      if (!r || !r.ok) {
+        var reason = (r && r.reason) || '送转股的通道还没开通，稍后再试';
+        if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
+        _lstToast(reason);
+        update();
+        return;
+      }
+      _lstToast(r.reason || '送转股预案已披露');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+}
 function capRenderListedMarket(body, st, el, B, d) {
   if (!body) return false;
   var status = _lstStatus();
@@ -107102,9 +108077,11 @@ function capRenderListedMarket(body, st, el, B, d) {
     _lstChartHtml() + '</div>' +
     '<div style="flex:1 1 320px;min-width:290px">' +
     _lstValuationHtml(q) + _lstHoldersHtml() + '</div></div>';
+  h += _lstBonusHtml(_lstBonusInfo());
   h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
     _lstDisclosuresHtml() + _lstFlowHtml() + _lstCalendarHtml() + '</div>';
   body.innerHTML = h;
+  _lstBindBonus(body, st, el, B, d);
   _lstQA(body, '[data-lstperiod]').forEach(function (btn) {
     if (!btn.addEventListener) return;
     btn.addEventListener('click', function () {
@@ -107302,7 +108279,8 @@ function _lstCostBasisHtml(bank) {
     '卖出时先卖最早拿到的股份，成本逐批核销，个税按卖价减成本与费用后的所得算。' +
     '创始出资那一批按注册资本与持股比例核定（每股面值 1 元）；后来注资的股份' +
     '按个人账户的注资流水逐笔入账，没有流水的出资不编造。押出去的股份不核销' +
-    '成本，分红也不改成本。</div>';
+    '成本，分红也不改成本；送转股后每批股数同比例增加、成本合计不变，' +
+    '每股成本同比例摊薄。</div>';
   return h;
 }
 /* 减持预计：股数/方式一变就重算，只改画面不落账 */
@@ -145107,7 +146085,8 @@ STOREOPS_READY = true;
 // decor3d-models.js — 3D 门店装修程序化建模（建模组 + 美术组）
 // 普通 script，非 module。契约：
 //   Decor3DModels.build(THREE, catItem)   -> THREE.Group（原点在占地中心，地面 y=0，+z 为正面，1 格 = 1 米）
-//   Decor3DModels.buildRoom(THREE, opts)  -> THREE.Group（原点在地面中心，x 向右，z 向前，入口在 +z 边）
+//   Decor3DModels.buildRoom(THREE, opts)  -> THREE.Group（原点在地面中心，x 向右，z 向前，入口在 +z 边；
+//                                             opts.wallStyle/floorStyle 选墙面地面风格，不给是开局样子）
 // 画风：写实拟真、高饱和明快、柔和光影、现代感；木地板 / 墨绿卡座 / 原木桌 / 玻璃幕墙 / 吊灯绿植。
 // 全部程序化几何 + MeshStandardMaterial，离线无外部素材/字体：木纹、大理石、皮革、
 // 织物、墙面与地板纹理都由离屏 canvas 现画并缓存画布（上限 8 张），每件模型从缓存
@@ -145184,6 +146163,7 @@ var Decor3DModels = (function () {
       leather: function (color, w, h) { return texMat('leather', color, w, h); },
       fabric: function (color, w, h) { return texMat('fabric', color, w, h); },
       wallTex: function (w, h) { return texMat('wall', 0xf7efdd, w, h); },
+      wallStyleTex: function (plan, w, h) { return texMat(plan.kind, plan.color, w, h); },
       wood:      mat(0xcf9f63, 0.54, 0, { envMapIntensity: 0.55 }),   // 原木
       woodLight: mat(0xe8bc82, 0.5, 0, { envMapIntensity: 0.6 }),
       woodDark:  mat(0x8f5c33, 0.6),
@@ -145309,9 +146289,15 @@ var Decor3DModels = (function () {
     wall:    { size: 256, repeatPerMeter: 0.35, roughness: 0.95, bump: 0.006,
                clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.25, seed: 5531 },
     floor:   { size: 512, repeatPerMeter: 0.5,  roughness: 0.34, bump: 0.01,
-               clearcoat: 0.55, clearcoatRoughness: 0.3, envMapIntensity: 0.9, seed: 6641 }
+               clearcoat: 0.55, clearcoatRoughness: 0.3, envMapIntensity: 0.9, seed: 6641 },
+    // 墙面地面风格新添两类（v2.96）：品牌砖墙与黑白拼砖画的是真颜色，
+    // 其余风格复用上面六类肌理染色，画布总数仍压在上限内。
+    brick:   { size: 512, repeatPerMeter: 0.55, roughness: 0.88, bump: 0.02,
+               clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.3, seed: 7753 },
+    checker: { size: 256, repeatPerMeter: 0.5,  roughness: 0.3,  bump: 0.006,
+               clearcoat: 0.5, clearcoatRoughness: 0.28, envMapIntensity: 0.85, seed: 8861 }
   };
-  var TEX_KINDS = ['wood', 'marble', 'leather', 'fabric', 'wall', 'floor'];
+  var TEX_KINDS = ['wood', 'marble', 'leather', 'fabric', 'wall', 'floor', 'brick', 'checker'];
   var TEX_CACHE_MAX = 8;
 
   function materialRecipe(kind) {
@@ -145334,6 +146320,32 @@ var Decor3DModels = (function () {
   }
   function textureCacheKey(kind) {
     return TEX_RECIPES[kind] ? 'decor3d-tex:' + kind + ':' + TEX_RECIPES[kind].size : null;
+  }
+
+  // ---------- 墙面地面风格配方（v2.96，纯数据，可单测） ----------
+  // 每种风格落到哪类程序肌理、染什么色、光泽多强；认不出的风格
+  // 回到开局的暖白抹灰 + 原木地板，房间永远建得出来。
+  var ROOM_WALL_STYLES = {
+    warmPlaster: { kind: 'wall', color: 0xf7efdd, wainscot: 'wood' },
+    greenPanel:  { kind: 'wall', color: 0x22684a, wainscot: 'green', panelTrim: true },
+    woodSlat:    { kind: 'wood', color: 0xd9a86c, wainscot: 'wood', slats: true },
+    brandBrick:  { kind: 'brick', color: 0xf6e7d8, wainscot: 'woodDark' }
+  };
+  var ROOM_FLOOR_STYLES = {
+    oakFloor:    { kind: 'floor', color: 0xffffff, roughness: 0.34, clearcoat: 0.55, fallback: 0xc79a63 },
+    greyStone:   { kind: 'marble', color: 0xcfccc2, roughness: 0.22, clearcoat: 0.6, fallback: 0xb9b6ac },
+    checkerTile: { kind: 'checker', color: 0xffffff, roughness: 0.3, clearcoat: 0.5, fallback: 0x8a8a86 },
+    darkWood:    { kind: 'floor', color: 0x8f7156, roughness: 0.38, clearcoat: 0.45, fallback: 0x6b4226 }
+  };
+  function roomStylePlan(wallStyle, floorStyle) {
+    var wId = ROOM_WALL_STYLES[wallStyle] ? wallStyle : 'warmPlaster';
+    var fId = ROOM_FLOOR_STYLES[floorStyle] ? floorStyle : 'oakFloor';
+    function copy(src, id) {
+      var out = { id: id };
+      for (var k in src) out[k] = src[k];
+      return out;
+    }
+    return { wall: copy(ROOM_WALL_STYLES[wId], wId), floor: copy(ROOM_FLOOR_STYLES[fId], fId) };
   }
 
   // 画布缓存：每类只画一次，缩略图与正场景共用画布、各建各的贴图；
@@ -145540,9 +146552,52 @@ var Decor3DModels = (function () {
       ctx.fillRect((joint + size / 2) % size, r * plankH, 2, plankH);
     }
   }
+  function paintBrick(ctx, size, rnd) {
+    ctx.fillStyle = '#e6d9c2';                            // 灰缝底
+    ctx.fillRect(0, 0, size, size);
+    var rows = 8, bh = size / rows, bw = size / 4, gap = 5;
+    var tones = ['#a8503a', '#b45a40', '#9c4a34', '#ac5540', '#a04e38'];
+    for (var r = 0; r < rows; r++) {
+      var off = (r % 2) * bw / 2;                         // 错缝砌
+      for (var c = -1; c < 5; c++) {
+        var x = c * bw + off, y = r * bh;
+        ctx.fillStyle = tones[Math.floor(rnd() * tones.length)];
+        ctx.fillRect(x + gap / 2, y + gap / 2, bw - gap, bh - gap);
+        ctx.fillStyle = 'rgba(255,220,190,0.16)';         // 砖面受光
+        ctx.fillRect(x + gap / 2, y + gap / 2, bw - gap, 5);
+        ctx.fillStyle = 'rgba(60,24,14,0.20)';
+        ctx.fillRect(x + gap / 2, y + bh - gap / 2 - 5, bw - gap, 5);
+        for (var i = 0; i < 16; i++) {                    // 砖面砂点
+          texDot(ctx, size, x + gap + rnd() * (bw - gap * 2),
+            y + gap + rnd() * (bh - gap * 2), 0.8 + rnd() * 1.6,
+            i % 2 ? 'rgba(70,30,18,0.18)' : 'rgba(255,226,196,0.16)');
+        }
+      }
+    }
+  }
+  function paintChecker(ctx, size, rnd) {
+    var n = 4, cell = size / n;
+    for (var r = 0; r < n; r++) {
+      for (var c = 0; c < n; c++) {
+        var dark = (r + c) % 2 === 0;
+        ctx.fillStyle = dark ? '#2b2f33' : '#f5f1e6';
+        ctx.fillRect(c * cell, r * cell, cell, cell);
+        ctx.fillStyle = dark ? 'rgba(255,255,255,0.10)' : 'rgba(120,110,90,0.10)';
+        ctx.fillRect(c * cell, r * cell, cell, 6);        // 砖边高光
+        ctx.strokeStyle = 'rgba(90,84,70,0.55)';          // 砖缝
+        ctx.lineWidth = 3;
+        ctx.strokeRect(c * cell + 1.5, r * cell + 1.5, cell - 3, cell - 3);
+        for (var i = 0; i < 10; i++) {                    // 石面细点
+          texDot(ctx, size, c * cell + rnd() * cell, r * cell + rnd() * cell,
+            0.7 + rnd() * 1.2, dark ? 'rgba(255,255,255,0.12)' : 'rgba(110,100,80,0.14)');
+        }
+      }
+    }
+  }
   var TEX_PAINTERS = {
     wood: paintWood, marble: paintMarble, leather: paintLeather,
-    fabric: paintFabric, wall: paintWall, floor: paintFloor
+    fabric: paintFabric, wall: paintWall, floor: paintFloor,
+    brick: paintBrick, checker: paintChecker
   };
   function textureCanvas(kind) {
     var recipe = TEX_RECIPES[kind];
@@ -145557,13 +146612,14 @@ var Decor3DModels = (function () {
     _texCanvasCache[kind] = c;
     return c;
   }
-  function floorTexture(THREE, cols, rows) {
-    var canvas = textureCanvas('floor');
+  function floorTexture(THREE, cols, rows, kind) {
+    var k = TEX_RECIPES[kind] ? kind : 'floor';
+    var canvas = textureCanvas(k);
     if (!canvas || !THREE.CanvasTexture) return null;
     var tex = toTexture(THREE, canvas);
     if (tex) {
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      var rep = textureRepeat('floor', cols, rows);
+      var rep = textureRepeat(k, cols, rows);
       tex.repeat.set(Math.max(1, rep.x), Math.max(1, rep.y));
       tex.anisotropy = 8;
     }
@@ -146743,30 +147799,43 @@ var Decor3DModels = (function () {
     g.name = 'decor3d_room';
     var P = palette(THREE);
     var i, x, z;
+    /* 墙面地面风格：不给就是开局样子，建出来的房间与从前一模一样。 */
+    var plan = roomStylePlan(opts.wallStyle, opts.floorStyle);
+    g.userData.wallStyle = plan.wall.id;
+    g.userData.floorStyle = plan.floor.id;
+    function wallMat(w, h) { return P.wallStyleTex(plan.wall, w, h); }
+    function wainscotMat(w, h) {
+      if (plan.wall.wainscot === 'green') return P.leather(0x174a33, w, h);
+      if (plan.wall.wainscot === 'woodDark') return P.texMat('wood', 0x8f5c33, w, h);
+      return P.woodPanel(w, h);
+    }
 
     // 外部地面（深蓝灰，衬得店里暖光更亮）
     var ground = B(g, THREE, P.mat(0x2c4556, 1, 0, { envMapIntensity: 0.15 }), W + 26, 0.1, D + 26, 0, -0.27, 2);
     ground.castShadow = false;
 
-    // 木地板：清漆面带反射感，吊灯和窗光在地上拖出柔亮
-    var fTex = floorTexture(THREE, cols, rows);
-    var fBump = fTex ? floorTexture(THREE, cols, rows) : null;
+    // 地面按风格换肌理与光泽：原木/深色木纹走地板纹，石材走大理石纹，
+    // 拼砖走黑白格；清漆面带反射感，吊灯和窗光在地上拖出柔亮。
+    var fTex = floorTexture(THREE, cols, rows, plan.floor.kind);
+    var fBump = fTex ? floorTexture(THREE, cols, rows, plan.floor.kind) : null;
     if (fBump && 'colorSpace' in fBump) fBump.colorSpace = THREE.NoColorSpace || '';
     var floorMat = fTex
       ? (THREE.MeshPhysicalMaterial
         ? new THREE.MeshPhysicalMaterial({
-            map: fTex, bumpMap: fBump, bumpScale: 0.012, roughness: 0.34, clearcoat: 0.55,
+            color: plan.floor.color, map: fTex, bumpMap: fBump, bumpScale: 0.012,
+            roughness: plan.floor.roughness, clearcoat: plan.floor.clearcoat,
             clearcoatRoughness: 0.3, envMapIntensity: 0.9
           })
         : new THREE.MeshStandardMaterial({
-            map: fTex, bumpMap: fBump, bumpScale: 0.012, roughness: 0.4, envMapIntensity: 0.8
+            color: plan.floor.color, map: fTex, bumpMap: fBump, bumpScale: 0.012,
+            roughness: plan.floor.roughness + 0.06, envMapIntensity: 0.8
           }))
-      : P.wood;
+      : P.mat(plan.floor.fallback, 0.6, 0, { envMapIntensity: 0.55 });
     var floor = new THREE.Mesh(new THREE.BoxGeometry(W, 0.18, D), floorMat);
     floor.position.set(0, -0.09, 0);
     floor.receiveShadow = true;
     g.add(floor);
-    if (!fTex) { // 无 canvas 时用薄板拼条纹
+    if (!fTex && plan.floor.kind === 'floor') { // 无 canvas 时木地板用薄板拼条纹
       for (i = 0; i < rows * 2; i++) {
         var strip = B(g, THREE, i % 2 ? P.wood : P.woodLight, W, 0.012, 0.48,
           0, 0.006, -D / 2 + 0.25 + i * 0.5);
@@ -146787,10 +147856,25 @@ var Decor3DModels = (function () {
     g.add(grid);
 
     // 后墙（-z）：暖白 + 木饰面墙裙 + 菜单牌 + 层架
-    B(g, THREE, P.wallTex(W, H), W + 0.4, H, 0.2, 0, H / 2, -D / 2 - 0.1);
-    B(g, THREE, P.woodPanel(W, 1.05), W, 1.05, 0.05, 0, 0.525, -D / 2 + 0.025);
+    B(g, THREE, wallMat(W, H), W + 0.4, H, 0.2, 0, H / 2, -D / 2 - 0.1);
+    B(g, THREE, wainscotMat(W, 1.05), W, 1.05, 0.05, 0, 0.525, -D / 2 + 0.025);
     B(g, THREE, P.woodDark, W, 0.06, 0.07, 0, 1.08, -D / 2 + 0.03);
     B(g, THREE, P.woodDark, W, 0.12, 0.06, 0, 0.06, -D / 2 + 0.03);              // 踢脚线
+    if (plan.wall.panelTrim) {                                                    // 墨绿墙板黄铜线框
+      for (i = 0; i < 5; i++) {
+        x = -5.6 + i * 2.8;
+        B(g, THREE, P.brass, 0.035, 1.7, 0.03, x - 1.15, 2.25, -D / 2 + 0.02);
+        B(g, THREE, P.brass, 0.035, 1.7, 0.03, x + 1.15, 2.25, -D / 2 + 0.02);
+        B(g, THREE, P.brass, 2.34, 0.035, 0.03, x, 3.1, -D / 2 + 0.02);
+        B(g, THREE, P.brass, 2.34, 0.035, 0.03, x, 1.4, -D / 2 + 0.02);
+      }
+    }
+    if (plan.wall.slats) {                                                        // 原木格栅上后墙
+      for (i = 0; i < 36; i++) {
+        B(g, THREE, i % 2 ? P.woodLight : P.wood, 0.09, 2.25, 0.05,
+          -6.65 + i * 0.38, 2.22, -D / 2 + 0.03);
+      }
+    }
     var mTex = menuTexture(THREE);
     [-4.4, -2.2, 2.2, 4.4].forEach(function (mx) {
       B(g, THREE, P.woodDark, 1.7, 1.15, 0.05, mx, 2.35, -D / 2 + 0.05);
@@ -146815,12 +147899,12 @@ var Decor3DModels = (function () {
       0.9 + i * 0.55, 1.78, -D / 2 + 0.17, 1.15, 0.8, 0.9, i);
 
     // 左侧墙（-x）：大窗格 + 暖白墙垛
-    B(g, THREE, P.wallTex(D, 0.75), 0.2, 0.75, D + 0.4, -W / 2 - 0.1, 0.375, 0);  // 窗下墙
-    B(g, THREE, P.wallTex(D, 0.55), 0.2, 0.55, D + 0.4, -W / 2 - 0.1, H - 0.275, 0); // 窗上墙
-    B(g, THREE, P.woodPanel(D, 0.75), 0.06, 0.75, D, -W / 2 + 0.02, 0.375, 0);
+    B(g, THREE, wallMat(D, 0.75), 0.2, 0.75, D + 0.4, -W / 2 - 0.1, 0.375, 0);  // 窗下墙
+    B(g, THREE, wallMat(D, 0.55), 0.2, 0.55, D + 0.4, -W / 2 - 0.1, H - 0.275, 0); // 窗上墙
+    B(g, THREE, wainscotMat(D, 0.75), 0.06, 0.75, D, -W / 2 + 0.02, 0.375, 0);
     for (i = 0; i <= 4; i++) {
       z = -D / 2 + i * (D / 4);
-      B(g, THREE, P.wallTex(0.4, H), 0.22, H, 0.34, -W / 2 - 0.1, H / 2, z);         // 墙垛
+      B(g, THREE, wallMat(0.4, H), 0.22, H, 0.34, -W / 2 - 0.1, H / 2, z);         // 墙垛
     }
     for (i = 0; i < 4; i++) {
       z = -D / 2 + (i + 0.5) * (D / 4);
@@ -146833,8 +147917,8 @@ var Decor3DModels = (function () {
     }
 
     // 右侧墙（+x）：暖白 + 木格栅 + 装饰画 + 壁灯
-    B(g, THREE, P.wallTex(D, H), 0.2, H, D + 0.4, W / 2 + 0.1, H / 2, 0);
-    B(g, THREE, P.woodPanel(D, 1.05), 0.05, 1.05, D, W / 2 - 0.025, 0.525, 0);
+    B(g, THREE, wallMat(D, H), 0.2, H, D + 0.4, W / 2 + 0.1, H / 2, 0);
+    B(g, THREE, wainscotMat(D, 1.05), 0.05, 1.05, D, W / 2 - 0.025, 0.525, 0);
     B(g, THREE, P.woodDark, 0.07, 0.06, D, W / 2 - 0.03, 1.08, 0);
     for (i = 0; i < 16; i++) {
       B(g, THREE, P.woodLight, 0.035, 1.5, 0.07, W / 2 - 0.03, 2.35, -3.4 + i * 0.24);
@@ -146852,7 +147936,7 @@ var Decor3DModels = (function () {
 
     // 玻璃幕墙面（+z 入口）：通高玻璃 + 黑框 + 中央双开门
     var fz = D / 2;
-    B(g, THREE, P.wallTex(W, 0.5), W + 0.4, 0.5, 0.22, 0, H - 0.25, fz + 0.08);    // 门头墙
+    B(g, THREE, wallMat(W, 0.5), W + 0.4, 0.5, 0.22, 0, H - 0.25, fz + 0.08);    // 门头墙
     B(g, THREE, P.greenDeep, 3.4, 0.42, 0.06, 0, H - 0.25, fz + 0.21);           // 门头招牌板
     var hTex = signTexture(THREE, '行无疆', null, '#174f36', '#f6efe3', '#c9a24b', false);
     if (hTex) {
@@ -146964,6 +148048,7 @@ var Decor3DModels = (function () {
     materialRecipe: materialRecipe, materialKinds: TEX_KINDS.slice(),
     textureRepeat: textureRepeat, textureCacheKey: textureCacheKey,
     textureCacheInfo: textureCacheInfo, clearTextureCache: clearTextureCache,
+    roomStylePlan: roomStylePlan,
     personDetailPlan: personDetailPlan
   };
 })();
@@ -146978,6 +148063,10 @@ if (typeof window !== 'undefined') window['Decor3DModels'] = Decor3DModels;
  * 钱只走 GAME.mut.money.spend：应用时按「整店造价 − 上次已付造价」的差额
  * 真扣现金（摆得更便宜不退钱，差额为 0 不扣）；预检不过一分钱不动、
  * 店里什么都不改。摆法模板存在 GAME.state.decorTemplates，随档走。
+ * 墙面与地面风格随每家店自己的摆法存（store.decor3d.style）：开局的
+ * 暖白抹灰 + 原木地板是默认样子、不另收费也不另存字段，旧档进来
+ * 一模一样；换了别的风格，造价并进整店造价一起按差额扣，档次只
+ * 进环境舒适度一处，再顺着来客系数同一个出口走、封顶不变。
  * 界面文案只写店里世界的事（摆什么、花多少钱、客人走得顺不顺），
  * 不写实现口径。就绪旗 DECOR3D_READY：函数声明会提升、var 初始化不会，
  * 守卫只认它。
@@ -147045,6 +148134,81 @@ var DECOR3D_CATS = [
   { id: 'green', name: '软装绿植' },
   { id: 'light', name: '灯光墙面' },
 ];
+
+/* 墙面与地面风格（v2.96）：每种带整店造价与舒适加分（进环境舒适度
+ * 的软装分里一起算，边际递减照旧）。默认两种是店里开局的样子，
+ * 造价 0、舒适加分 0，选它们等于没换；swatch 是风格卡上的材质
+ * 小样配色，界面照着画色块纹理。 */
+var DECOR3D_WALL_STYLES = [
+  { id: 'warmPlaster', name: '暖白抹灰', price: 0, comfort: 0,
+    desc: '店里开局的暖白墙，干净明亮，不另收费',
+    swatch: 'linear-gradient(145deg,#f7efdd,#e8dcc4)' },
+  { id: 'greenPanel', name: '墨绿墙板', price: 12800, comfort: 0.16,
+    desc: '墨绿墙板配黄铜线条，客人坐下更放松，环境舒适度更高',
+    swatch: 'repeating-linear-gradient(90deg,#1e5c40 0 26px,#174a33 26px 28px,#c9a24b 28px 29px)' },
+  { id: 'woodSlat', name: '原木格栅', price: 16800, comfort: 0.20,
+    desc: '一排排原木格栅上墙，暖意足，环境舒适度更高',
+    swatch: 'repeating-linear-gradient(90deg,#c79a63 0 10px,#8f5c33 10px 13px,#e2b47c 13px 15px)' },
+  { id: 'brandBrick', name: '品牌砖墙', price: 14800, comfort: 0.18,
+    desc: '红砖墙配行无疆招牌，进门就认得出，环境舒适度更高',
+    swatch: 'repeating-linear-gradient(0deg,#a8503a 0 14px,#e8dcc8 14px 16px),repeating-linear-gradient(90deg,#b45a40 0 34px,#e8dcc8 34px 36px)' },
+];
+var DECOR3D_FLOOR_STYLES = [
+  { id: 'oakFloor', name: '原木地板', price: 0, comfort: 0,
+    desc: '店里开局的原木地板，脚感温润，不另收费',
+    swatch: 'repeating-linear-gradient(0deg,#c9955c 0 16px,#8a5a30 16px 18px,#c08d54 18px 34px,#8a5a30 34px 36px)' },
+  { id: 'greyStone', name: '浅灰石材', price: 18800, comfort: 0.20,
+    desc: '浅灰石材地面，灯光映在地上，环境舒适度更高',
+    swatch: 'linear-gradient(135deg,#d8d5cc 0%,#b9b6ac 45%,#e3e0d6 70%,#a9a69c 100%)' },
+  { id: 'checkerTile', name: '黑白拼砖', price: 15800, comfort: 0.16,
+    desc: '黑白拼砖一格一格，复古利落，环境舒适度更高',
+    swatch: 'conic-gradient(#2b2f33 25%,#f5f1e6 0 50%,#2b2f33 0 75%,#f5f1e6 0) 0 0/36px 36px' },
+  { id: 'darkWood', name: '深色木纹', price: 13800, comfort: 0.14,
+    desc: '深色木纹地板，沉稳压得住场，环境舒适度更高',
+    swatch: 'repeating-linear-gradient(0deg,#6b4226 0 16px,#3f2716 16px 18px,#7a4e2c 18px 34px,#3f2716 34px 36px)' },
+];
+var DECOR3D_DEFAULT_STYLE = { wall: 'warmPlaster', floor: 'oakFloor' };
+var _d3WallById = Object.create(null);
+DECOR3D_WALL_STYLES.forEach(function (s) { _d3WallById[s.id] = s; });
+var _d3FloorById = Object.create(null);
+DECOR3D_FLOOR_STYLES.forEach(function (s) { _d3FloorById[s.id] = s; });
+
+/* 认一套墙面地面风格：认不出的部分回到开局样子（坏档清洗与读
+ * 存档走这里）；没给（undefined）表示沿用这家店已应用的风格，
+ * 给了 null 表示明确用开局样子。 */
+function decor3dStyleOf(style, store) {
+  if (style === undefined) {
+    var cur = store && store.decor3d && typeof store.decor3d === 'object'
+      ? store.decor3d.style : null;
+    return decor3dStyleOf(cur == null ? null : cur);
+  }
+  var s = (style && typeof style === 'object') ? style : {};
+  return {
+    wall: _d3WallById[s.wall] ? s.wall : DECOR3D_DEFAULT_STYLE.wall,
+    floor: _d3FloorById[s.floor] ? s.floor : DECOR3D_DEFAULT_STYLE.floor,
+  };
+}
+function _d3StyleIsDefault(style) {
+  var s = decor3dStyleOf(style);
+  return s.wall === DECOR3D_DEFAULT_STYLE.wall && s.floor === DECOR3D_DEFAULT_STYLE.floor;
+}
+/* 应用时认风格：给了就得是认得出的墙面/地面，认不出整笔不办，
+ * 不悄悄换成别的样子扣钱（读存档的清洗才走回退）。 */
+function _d3StyleInputOk(style) {
+  if (style === undefined || style === null) return true;
+  if (typeof style !== 'object' || Array.isArray(style)) return false;
+  if (style.wall !== undefined && !_d3WallById[style.wall]) return false;
+  if (style.floor !== undefined && !_d3FloorById[style.floor]) return false;
+  return true;
+}
+function decor3dStyleCost(style) {
+  var s = decor3dStyleOf(style);
+  return _d3WallById[s.wall].price + _d3FloorById[s.floor].price;
+}
+function _d3StyleComfort(style) {
+  var s = decor3dStyleOf(style);
+  return _d3WallById[s.wall].comfort + _d3FloorById[s.floor].comfort;
+}
 
 var _d3ById = Object.create(null);
 DECOR3D_CATALOG.forEach(function (c) { _d3ById[c.id] = c; });
@@ -147228,9 +148392,15 @@ function decor3dValidate(items) {
 /* ================= 摆法测算（纯函数） =================
  * 动线通畅度：占地率 + 从店门出发能走到的地面占比（走不到的角落扣分）
  * + 窄口占比（四邻三面被堵的格子，通道宽度的近似）+ 店门/后厨被堵扣分。
- * 其余口径见参数区注释。未知家具不计价、不占地。 */
-function decor3dMetrics(items, store) {
+ * 其余口径见参数区注释。未知家具不计价、不占地。
+ * style 是墙面地面风格：不给就按这家店已应用的风格算（没应用过
+ * 就是开局样子，造价与舒适分都是 0，数字与从前一模一样）；给了
+ * 就按给的那套算，界面预览与应用都走这里。风格造价并进整店
+ * 造价，风格档次只加进环境舒适度的软装分一处。 */
+function decor3dMetrics(items, store, style) {
   var P = DECOR3D_PARAMS;
+  var styleNorm = decor3dStyleOf(style, store);
+  var styleCost = decor3dStyleCost(styleNorm);
   var list = Array.isArray(items) ? items : [];
   var cost = 0, seats = 0, comfortSum = 0;
   var occ = [], x, z, i;
@@ -147323,7 +148493,8 @@ function decor3dMetrics(items, store) {
       P.turnMin, P.turnMax);
   }
   var comfort = _d3Clamp(
-    P.comfortBase + P.comfortSpan * (1 - Math.exp(-comfortSum / P.comfortScale)), 0, 5);
+    P.comfortBase + P.comfortSpan *
+      (1 - Math.exp(-(comfortSum + _d3StyleComfort(styleNorm)) / P.comfortScale)), 0, 5);
   var dailyCap = seats > 0 ? Math.round(seats * P.dailyPerSeat * (1 + turnover)) : 0;
   var trafficFactor = _d3Clamp(
     1 + (flow - P.trafficFlow0) * P.trafficFlowK
@@ -147332,7 +148503,10 @@ function decor3dMetrics(items, store) {
     P.trafficMin, P.trafficMax);
 
   return {
-    cost: cost,
+    cost: cost + styleCost,
+    furnitureCost: cost,
+    styleCost: styleCost,
+    style: styleNorm,
     seats: seats,
     flow: flow,
     turnover: _d3R4(turnover),
@@ -147344,11 +148518,13 @@ function decor3dMetrics(items, store) {
 }
 
 /* ================= 应用摆法 =================
- * 预检全过才动钱：摆法合法 → 整店造价不超预算限额 → 差额不超过账上现金。
+ * 预检全过才动钱：摆法合法 → 整店造价（家具 + 墙面地面风格）不超
+ * 预算限额 → 差额不超过账上现金。
  * charged = max(0, 整店造价 − 上次已付造价)，真扣现金；摆得比上次便宜
- * 不退钱。失败零副作用：不扣钱、不改店。 */
+ * 不退钱。失败零副作用：不扣钱、不改店、风格也不换。
+ * style 不给表示沿用这家店已应用的风格，只换摆法不换墙面地面。 */
 var _d3ApplyGuard = Object.create(null);
-function decor3dApply(store, items) {
+function decor3dApply(store, items, style) {
   var real = _d3ResolveStore(store);
   if (!real) {
     return { ok: false, reason: '没找到这家店，请回门店列表重新进来。' };
@@ -147364,20 +148540,26 @@ function decor3dApply(store, items) {
   }
   _d3ApplyGuard[key] = true;
   try {
-    return _d3ApplyInner(real, items);
+    return _d3ApplyInner(real, items, style);
   } finally {
     delete _d3ApplyGuard[key];
   }
 }
-function _d3ApplyInner(store, items) {
+function _d3ApplyInner(store, items, style) {
   /* 先把摆法抄一份再测算扣款：扣款消息里改原数组，混不进店里。 */
   var savedItems = Array.isArray(items) ? _d3CloneItems(items) : items;
+  if (!_d3StyleInputOk(style)) {
+    return { ok: false, reason: '这套墙面地面风格认不出来，请在风格卡里重新选一种再应用。' };
+  }
+  var styleNorm = decor3dStyleOf(style, store);
   var v = decor3dValidate(savedItems);
   if (!v.ok) return { ok: false, reason: v.reason };
-  var metrics = decor3dMetrics(savedItems, store);
+  var metrics = decor3dMetrics(savedItems, store, styleNorm);
   if (metrics.cost > metrics.budgetLimit) {
-    return { ok: false, reason: '这套摆法造价 ' + _d3Money(metrics.cost) + '，超过这家店 ' +
-      _d3Money(metrics.budgetLimit) + ' 的装修预算，先撤掉几件贵的再应用。' };
+    return { ok: false, reason: '这套装修造价 ' + _d3Money(metrics.cost) + '（家具 ' +
+      _d3Money(metrics.furnitureCost) + ' + 墙面地面 ' + _d3Money(metrics.styleCost) +
+      '），超过这家店 ' + _d3Money(metrics.budgetLimit) +
+      ' 的装修预算，先撤掉几件贵的或换套便宜些的风格再应用。' };
   }
   /* 已付造价按整数认、封顶预算限额：小数/负数/天价坏数不造差额。 */
   var prevCost = (store.decor3d && typeof store.decor3d.appliedCost === 'number' &&
@@ -147409,28 +148591,36 @@ function _d3ApplyInner(store, items) {
     items: savedItems,
     appliedCost: metrics.cost,
     metrics: {
-      cost: metrics.cost, seats: metrics.seats, flow: metrics.flow,
+      cost: metrics.cost, furnitureCost: metrics.furnitureCost,
+      styleCost: metrics.styleCost,
+      seats: metrics.seats, flow: metrics.flow,
       turnover: metrics.turnover, comfort: metrics.comfort,
       dailyCap: metrics.dailyCap, budgetLimit: metrics.budgetLimit,
       trafficFactor: metrics.trafficFactor,
     },
     appliedDay: _d3Day(),
   };
-  _d3Feed((store.name || '门店') + '照新摆法重新布置了店堂，' + metrics.seats + ' 个座位，动线通畅度 ' +
+  /* 开局风格不另存字段，旧档与没换过风格的店存档一模一样；
+   * 换过才把这家店的墙面地面记下来，各店各记各的。 */
+  if (!_d3StyleIsDefault(styleNorm)) store.decor3d.style = styleNorm;
+  _d3Feed((store.name || '门店') + '照新摆法重新布置了店堂，墙面' +
+    _d3WallById[styleNorm.wall].name + '、地面' + _d3FloorById[styleNorm.floor].name +
+    '，' + metrics.seats + ' 个座位，动线通畅度 ' +
     metrics.flow + (charged > 0 ? '，这次补了 ' + _d3Money(charged) + '。' : '，没再花钱。'));
   _d3Emit(store);
-  return { ok: true, charged: charged, metrics: metrics };
+  return { ok: true, charged: charged, metrics: metrics, style: styleNorm };
 }
 
 /* 来客系数唯一出口：没应用过摆法的店恒 1；应用过的按店里真摆法
- * 现算并钳 0.92–1.10（v2.93 A8：不认存档里的旧快照，摆法本身
- * 不合法时回 1，等进店清洗后再算）。 */
+ * 与这家店的墙面地面风格现算并钳 0.92–1.10（v2.93 A8：不认存档
+ * 里的旧快照，摆法本身不合法时回 1，等进店清洗后再算）。风格
+ * 只顺着环境舒适度进这一个出口，不另开一条来客通道。 */
 function decor3dTrafficFactor(store) {
   var real = _d3ResolveStore(store);
   if (!real || !real.decor3d || typeof real.decor3d !== 'object') return 1;
   if (!Array.isArray(real.decor3d.items)) return 1;
   if (!decor3dValidate(real.decor3d.items).ok) return 1;
-  var tf = decor3dMetrics(real.decor3d.items, real).trafficFactor;
+  var tf = decor3dMetrics(real.decor3d.items, real, decor3dStyleOf(real.decor3d.style)).trafficFactor;
   return _d3Clamp(tf, DECOR3D_PARAMS.trafficMin, DECOR3D_PARAMS.trafficMax);
 }
 
@@ -147471,12 +148661,18 @@ function decor3dEnsure(store) {
     uids[String(cand.uid)] = true;
     clean.push(cand);
   }
-  var metrics = decor3dMetrics(clean, store);
+  /* 墙面地面风格清洗：认不出的墙面/地面各自回到开局样子，
+   * 杂字段不留；洗完是开局风格就不另存字段，旧档零变化。 */
+  var styleNorm = decor3dStyleOf(d.style);
+  var metrics = decor3dMetrics(clean, store, styleNorm);
   var appliedCost = _d3Num(d.appliedCost, NaN);
-  /* 只留摆法/已付造价/测算/应用日子四样，坏档塞的杂字段不进存档。 */
+  /* 只留摆法/风格/已付造价/测算/应用日子，坏档塞的杂字段不进存档。 */
   Object.keys(d).forEach(function (k) {
-    if (k !== 'items' && k !== 'appliedCost' && k !== 'metrics' && k !== 'appliedDay') delete d[k];
+    if (k !== 'items' && k !== 'style' && k !== 'appliedCost' &&
+        k !== 'metrics' && k !== 'appliedDay') delete d[k];
   });
+  if (_d3StyleIsDefault(styleNorm)) delete d.style;
+  else d.style = styleNorm;
   d.items = clean;
   /* 已付造价认原数（摆便宜了不退钱），按整数封顶到预算限额，
    * 坏档写出天价也不占便宜；负数/读不出按当前摆法造价对齐。 */
@@ -147723,6 +148919,7 @@ function openDecor3D(store) {
       ? _d3CloneItems(store.decor3d.items) : decor3dDefaultLayout(store),
     appliedCost: (store.decor3d && typeof store.decor3d.appliedCost === 'number')
       ? store.decor3d.appliedCost : 0,
+    style: decor3dStyleOf(store.decor3d && store.decor3d.style),
     cat: 'seats',
     placingId: null, placingRot: 0, ghostCell: null, ghostOk: false,
     selectedUid: null,
@@ -147765,6 +148962,9 @@ function openDecor3D(store) {
     '.d3-thumb{height:88px;border-radius:9px;margin-bottom:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;' +
     'background:radial-gradient(90% 110% at 50% 18%,#3d6486 0%,#1d3d5c 55%,#122c47 100%)}' +
     '.d3-thumb img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 6px 8px rgba(0,0,0,.35))}' +
+    '.d3-stylepic{height:88px;border-radius:9px;margin-bottom:8px;border:1px solid rgba(255,255,255,.18);' +
+    'box-shadow:inset 0 -18px 24px rgba(0,0,0,.18),inset 0 10px 18px rgba(255,255,255,.14)}' +
+    '.d3-card .pick{color:#35e0a1;font-size:12px;font-weight:700;margin-top:3px}' +
     '.d3-vignette{position:absolute;inset:0;z-index:3;pointer-events:none;' +
     'background:radial-gradient(115% 90% at 50% 42%,rgba(0,0,0,0) 58%,rgba(4,14,28,.42) 100%)}' +
     '.d3-card .nm{font-size:14px;font-weight:700;line-height:1.3}' +
@@ -147810,7 +149010,7 @@ function openDecor3D(store) {
         '<div class="d3-toast" id="d3Toast"></div>' +
       '</div>' +
       '<div class="d3-side">' +
-        '<h3>装修家具与设备库</h3>' +
+        '<h3>装修家具与墙面地面</h3>' +
         '<div class="d3-tabs" id="d3Tabs"></div>' +
         '<div class="d3-cards" id="d3Cards"></div>' +
         '<div class="d3-tpl"><h4>已存摆法模板（点名字套用到这家店）</h4><div id="d3Tpls"></div></div>' +
@@ -147836,20 +149036,33 @@ function openDecor3D(store) {
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.style.display = 'none'; }, 4200);
   }
-  function metrics() { return decor3dMetrics(S.items, S.store); }
+  function metrics() { return decor3dMetrics(S.items, S.store, S.style); }
+  /* 撤销一并记下当时的墙面地面，退回去样子和预算一起退。 */
   function pushUndo() {
-    S.undoStack.push(JSON.stringify(S.items));
+    S.undoStack.push(JSON.stringify({ items: S.items, style: S.style }));
     if (S.undoStack.length > 50) S.undoStack.shift();
     S.redoStack.length = 0;
+  }
+  function snapshot() { return JSON.stringify({ items: S.items, style: S.style }); }
+  function restoreSnapshot(json) {
+    var snap = JSON.parse(json);
+    if (Array.isArray(snap)) { S.items = snap; return; }
+    S.items = snap.items || [];
+    S.style = decor3dStyleOf(snap.style);
+    if (sceneApi) sceneApi.setStyle(S.style);
   }
   function selectedItem() {
     for (var i = 0; i < S.items.length; i++) if (String(S.items[i].uid) === String(S.selectedUid)) return S.items[i];
     return null;
   }
 
-  /* ---- 右侧家具库 ---- */
+  /* ---- 右侧家具库与墙面地面风格 ---- */
+  var D3_TABS = DECOR3D_CATS.concat([
+    { id: 'wallStyle', name: '墙面风格' },
+    { id: 'floorStyle', name: '地面风格' },
+  ]);
   function renderTabs() {
-    $('d3Tabs').innerHTML = DECOR3D_CATS.map(function (c) {
+    $('d3Tabs').innerHTML = D3_TABS.map(function (c) {
       return '<button class="d3-tab' + (S.cat === c.id ? ' on' : '') + '" data-cat="' + c.id + '">' + c.name + '</button>';
     }).join('');
     Array.prototype.forEach.call(root.querySelectorAll('.d3-tab'), function (b) {
@@ -147857,6 +149070,7 @@ function openDecor3D(store) {
     });
   }
   function renderCards() {
+    if (S.cat === 'wallStyle' || S.cat === 'floorStyle') { renderStyleCards(); return; }
     var list = DECOR3D_CATALOG.filter(function (c) { return c.cat === S.cat; });
     $('d3Cards').innerHTML = list.map(function (c) {
       var attr = c.seats > 0 ? ('座位 ' + c.seats + ' 座') : c.desc;
@@ -147883,6 +149097,38 @@ function openDecor3D(store) {
         S.selectedUid = null;
         renderCards(); refreshHint(); refreshSelbar();
         if (sceneApi) sceneApi.updateGhost();
+      };
+    });
+  }
+  /* 风格卡：材质小样当预览，选中高亮；点一下店堂立刻换样子，
+   * 底部预算与舒适度跟着跳，点「应用装修」才真花钱。 */
+  function renderStyleCards() {
+    var isWall = S.cat === 'wallStyle';
+    var list = isWall ? DECOR3D_WALL_STYLES : DECOR3D_FLOOR_STYLES;
+    var curId = isWall ? S.style.wall : S.style.floor;
+    $('d3Cards').innerHTML = list.map(function (s) {
+      var on = s.id === curId;
+      return '<button class="d3-card' + (on ? ' on' : '') + '" data-style="' + s.id + '">' +
+        '<div class="d3-stylepic" style="background:' + s.swatch + '"></div>' +
+        '<div class="nm">' + _d3Esc(s.name) + '</div>' +
+        '<div class="pr">' + (s.price > 0 ? '整店造价 ' + _d3Money(s.price) : '不另收费') + '</div>' +
+        '<div class="ds">' + _d3Esc(s.desc) + '</div>' +
+        (on ? '<div class="pick">店里正用这一套</div>' : '') +
+      '</button>';
+    }).join('');
+    Array.prototype.forEach.call(root.querySelectorAll('[data-style]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-style');
+        if ((isWall ? S.style.wall : S.style.floor) === id) return;
+        pushUndo();
+        if (isWall) S.style = { wall: id, floor: S.style.floor };
+        else S.style = { wall: S.style.wall, floor: id };
+        S.placingId = null;
+        renderCards(); refreshStats(); refreshHint();
+        if (sceneApi) sceneApi.setStyle(S.style);
+        var s = isWall ? _d3WallById[id] : _d3FloorById[id];
+        toast((isWall ? '墙面' : '地面') + '换成「' + s.name + '」先看看，' +
+          '环境舒适度与来客意愿在底部，顺眼再点「应用装修」。');
       };
     });
   }
@@ -147922,14 +149168,20 @@ function openDecor3D(store) {
     var pct = m.budgetLimit > 0 ? Math.min(100, Math.round(m.cost / m.budgetLimit * 100)) : 0;
     var flowWord = m.flow >= 90 ? '极佳' : m.flow >= 80 ? '顺畅' : m.flow >= 65 ? '略挤' : '拥堵';
     var turnTxt = (m.turnover >= 0 ? '+' : '') + Math.round(m.turnover * 100) + '%';
+    var trafficPct = (m.trafficFactor - 1) * 100;
+    var trafficTxt = (trafficPct >= 0 ? '+' : '') + trafficPct.toFixed(1) + '%';
     $('d3Stats').innerHTML =
       '<span>装修预算消耗 <b class="' + (m.cost > m.budgetLimit ? 'bad' : 'gold') + '">' + _d3Money(m.cost) +
         '</b> / 限额 ' + _d3Money(m.budgetLimit) +
         '<span class="d3-bar"><i style="width:' + pct + '%"></i></span> ' + pct + '%</span>' +
+      '<span>墙面地面 <b>' + _d3Esc(_d3WallById[S.style.wall].name) + ' · ' +
+        _d3Esc(_d3FloorById[S.style.floor].name) + '</b> ' +
+        (m.styleCost > 0 ? _d3Money(m.styleCost) : '不另收费') + '</span>' +
       '<span>总座位数 <b>' + m.seats + '座</b></span>' +
       '<span>动线通畅度 <b>' + m.flow + '（' + flowWord + '）</b></span>' +
       '<span>预计翻台率加成 <b>' + turnTxt + '</b></span>' +
       '<span>环境舒适度 <b>' + m.comfort.toFixed(1) + ' ★</b></span>' +
+      '<span>来客意愿 <b>' + trafficTxt + '</b></span>' +
       '<span>日均客流上限 <b>' + m.dailyCap + '人/日</b></span>' +
       '<span>本次应用需补 <b class="gold">' + _d3Money(charged) + '</b></span>';
     root.querySelector('[data-act="undo"]').disabled = !S.undoStack.length;
@@ -148020,14 +149272,14 @@ function openDecor3D(store) {
         if (sceneApi) sceneApi.setRoam(S.roam);
       } else if (act === 'undo') {
         if (!S.undoStack.length) return;
-        S.redoStack.push(JSON.stringify(S.items));
-        S.items = JSON.parse(S.undoStack.pop());
+        S.redoStack.push(snapshot());
+        restoreSnapshot(S.undoStack.pop());
         S.selectedUid = null;
         afterItemsChange();
       } else if (act === 'redo') {
         if (!S.redoStack.length) return;
-        S.undoStack.push(JSON.stringify(S.items));
-        S.items = JSON.parse(S.redoStack.pop());
+        S.undoStack.push(snapshot());
+        restoreSnapshot(S.redoStack.pop());
         S.selectedUid = null;
         afterItemsChange();
       } else if (act === 'template') {
@@ -148048,13 +149300,16 @@ function openDecor3D(store) {
         renderTemplates();
         toast('模板「' + name + '」存好了，下次开新店能直接套用。');
       } else if (act === 'apply') {
-        var r = decor3dApply(S.store, S.items);
+        var r = decor3dApply(S.store, S.items, S.style);
         if (r.ok) {
           S.appliedCost = r.metrics.cost;
-          refreshStats();
-          toast('装修已应用，店里照新样子营业。' +
+          S.style = r.style;
+          refreshStats(); renderCards();
+          toast('装修已应用，店里照新样子营业。墙面' + _d3WallById[S.style.wall].name +
+            '、地面' + _d3FloorById[S.style.floor].name + '。' +
             (r.charged > 0 ? '这次补了 ' + _d3Money(r.charged) + '。' : '这次没再花钱。') +
-            '总座位 ' + r.metrics.seats + '，动线通畅度 ' + r.metrics.flow + '。');
+            '总座位 ' + r.metrics.seats + '，动线通畅度 ' + r.metrics.flow +
+            '，环境舒适度 ' + r.metrics.comfort.toFixed(1) + '。');
         } else {
           toast('还没应用上：' + r.reason);
         }
@@ -148239,7 +149494,10 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   function tryBuildRoom() {
     var M = (typeof Decor3DModels !== 'undefined') ? Decor3DModels : null;
     if (!M || typeof M.buildRoom !== 'function') return null;
-    var opt = { cols: DECOR3D_COLS, rows: DECOR3D_ROWS, THREE: THREE };
+    var opt = {
+      cols: DECOR3D_COLS, rows: DECOR3D_ROWS, THREE: THREE,
+      wallStyle: S.style.wall, floorStyle: S.style.floor,
+    };
     var tries = [
       function () { return M.buildRoom(THREE, opt); },
       function () { return M.buildRoom(opt); },
@@ -148254,15 +149512,24 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     }
     return null;
   }
+  /* 兜底房间也照选中的墙面地面换色，样子简些但风格不丢。 */
+  var _d3FallbackColors = {
+    warmPlaster: 0xf2e7d5, greenPanel: 0x1e5c40, woodSlat: 0xc79a63, brandBrick: 0xa8503a,
+    oakFloor: 0xc79a63, greyStone: 0xb9b6ac, checkerTile: 0x8a8a86, darkWood: 0x6b4226,
+  };
   function fallbackRoom() {
     var g = new THREE.Group();
     var floor = new THREE.Mesh(
       new THREE.BoxGeometry(DECOR3D_COLS, 0.3, DECOR3D_ROWS),
-      new THREE.MeshStandardMaterial({ color: 0xc79a63, roughness: 0.85 }));
+      new THREE.MeshStandardMaterial({
+        color: _d3FallbackColors[S.style.floor] || 0xc79a63, roughness: 0.85,
+      }));
     floor.position.y = -0.15;
     floor.receiveShadow = true;
     g.add(floor);
-    var wallMat = new THREE.MeshStandardMaterial({ color: 0xf2e7d5, roughness: 0.95 });
+    var wallMat = new THREE.MeshStandardMaterial({
+      color: _d3FallbackColors[S.style.wall] || 0xf2e7d5, roughness: 0.95,
+    });
     var back = new THREE.Mesh(new THREE.BoxGeometry(DECOR3D_COLS, 3.1, 0.25), wallMat);
     back.position.set(0, 1.55, -DECOR3D_ROWS / 2 - 0.12);
     back.receiveShadow = true;
@@ -148856,6 +150123,16 @@ function _d3BuildScene(THREE, stage, S, hooks) {
 
   return {
     rebuild: rebuild,
+    /* 换墙面地面：只重建房间这一层，家具与人不动；旧房间的
+     * 几何、材质与贴图当场放掉，反复切换不攒着占地方。 */
+    setStyle: function (style) {
+      S.style = decor3dStyleOf(style);
+      var oldRoom = room;
+      room = tryBuildRoom() || fallbackRoom();
+      scene.add(room);
+      if (oldRoom) { scene.remove(oldRoom); disposeObj(oldRoom); }
+      requestRender();
+    },
     makeThumbs: makeThumbs,
     refreshSelection: refreshSelection,
     updateGhost: updateGhost,

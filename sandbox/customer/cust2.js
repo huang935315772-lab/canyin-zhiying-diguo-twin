@@ -381,7 +381,13 @@ function custDemandBase(store, day) {
   var staffF = 1;
   try { if (typeof staffServiceFactor === 'function') staffF = staffServiceFactor(store); } catch (e) { staffF = 1; }
   if (typeof staffF !== 'number' || !isFinite(staffF) || staffF <= 0) staffF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF * dlgF * staffF);
+  /* v2.96 天气进需求基数：与 sim 侧来客口径乘同一个
+   * DynCity.wxStoreFactor（本城天气差 + 高温饮品/寒潮火锅品类），
+   * 两条路径互斥不叠乘；常态恒 1。 */
+  var wxF = 1;
+  try { if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxStoreFactor === 'function') wxF = DynCity.wxStoreFactor(store, day); } catch (e) {}
+  if (typeof wxF !== 'number' || !isFinite(wxF) || wxF <= 0) wxF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF * dlgF * staffF * wxF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */
@@ -664,6 +670,17 @@ function _cust2DelivF() {
 }
 function _cust2ChannelFor(seg, rng, delivF) {
   var ch = CUST2_CHANNEL[seg] || CUST2_CHANNEL.office;
+  /* v2.96 坏天气外卖涌进来：delivF>1 时外卖占比按倍数抬高（封顶
+   * 占总量六成），多出来的人从堂食里挪，总量守恒；delivF<=1 时
+   * 与旧口径逐位一致（抽中了外卖再按 keep 概率改堂食）。 */
+  if (typeof delivF === 'number' && isFinite(delivF) && delivF > 1) {
+    var delivShare = Math.min(0.6, ch.deliv * delivF);
+    var dineShare = Math.max(0, ch.dine - (delivShare - ch.deliv));
+    var r2 = rng();
+    if (r2 < dineShare) return 'dine';
+    if (r2 < dineShare + delivShare) return 'deliv';
+    return 'takeaway';
+  }
   var r = rng();
   var channel;
   if (r < ch.dine) channel = 'dine';

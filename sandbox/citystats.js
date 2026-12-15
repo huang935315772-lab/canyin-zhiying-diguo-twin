@@ -349,10 +349,13 @@ var CITY_HEAT_BLOBS = [
 ];
 /* 科学城商圈（黄埔）不在五区表里，热力用其 TRADES 基数：客流 3.1 万/日 · ¥95/人 · 竞品 28 家 */
 var CITY_TRADE_EXTRA = { '科学城商圈': { flow: 31000, spend: 95, comp: 28 } };
-/* 天气效果文案：与 cityreal.js 的 WXS 表同文（晴/多云/小雨/暴雨/雪/雾） */
+/* 天气效果文案（DynCity 不在场时的回退；数值与 dyncity 的天气
+ * 经营系数表同口径：小雨外卖 +24%/到店 -8%，暴雨 +45%/-22% 等） */
 var CITY_WX_FX = {
   '晴': '到店客流平稳', '多云': '客流无明显变化', '小雨': '外卖 +24% · 到店 -8%',
-  '暴雨': '外卖 +45% · 到店 -22%', '雪': '热饮火锅 +30% · 路况缓慢', '雾': '到店 -12% · 能见度低',
+  '暴雨': '外卖 +45% · 到店 -22%', '雪': '火锅汤品约 +25% · 路况缓慢', '大雾': '到店 -12% · 能见度低',
+  '雾': '到店 -12% · 能见度低',
+  '高温': '饮品冰品约 +35% · 水电费约 +22%', '寒潮': '火锅汤品约 +32% · 夜市人流约 -38%',
 };
 /* 食材价格：与供应链「价格行情」图同款生成式（基数/漂移/振幅/种子一致），
  * 30 天窗口随游戏天滚动，idx = (day-1) % 30；蔬菜/海鲜无价格序列，不编 */
@@ -515,8 +518,22 @@ function cityFlowCurve(day, min, city) {
   };
 }
 
-/* 2. 天气影响：当前天气（cityreal 实况）+ 文案 + 今日天气系数（SIM） */
-function cityWeather(day) {
+/* 2. 天气影响：本城今日天气（与地图画面、预警结账同一口径）+
+ * 经营影响文案 + 未来三日预报 + 今日大盘天气系数（SIM）。
+ * DynCity 不在场时回退地图实况名与文案表。 */
+function cityWeather(day, city) {
+  var wf = 1;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') wf = SIM.weatherFactor(day); } catch (e) {}
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxOfDay === 'function') {
+      var k = _cityKey(city) || _cityCurrent();
+      var w = DynCity.wxOfDay(day, { city: k });
+      return { name: w.name, weather: w.weather, city: w.city, temp: w.temp, extreme: w.extreme,
+        fx: (typeof DynCity.wxImpactText === 'function') ? DynCity.wxImpactText(w.weather) : (CITY_WX_FX[w.name] || '客流无明显变化'),
+        outlook: (typeof DynCity.wxOutlook === 'function') ? DynCity.wxOutlook(day + 1, { city: k }, 3) : [],
+        factor: wf };
+    }
+  } catch (e) {}
   var name = '晴', temp = null;
   try {
     if (typeof CITYREAL !== 'undefined' && CITYREAL && typeof CITYREAL.state === 'function') {
@@ -525,9 +542,7 @@ function cityWeather(day) {
       if (st && typeof st.temp === 'number') temp = st.temp;
     }
   } catch (e) {}
-  var wf = 1;
-  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') wf = SIM.weatherFactor(day); } catch (e) {}
-  return { name: name, fx: CITY_WX_FX[name] || '客流无明显变化', temp: temp, factor: wf };
+  return { name: name, fx: CITY_WX_FX[name] || '客流无明显变化', temp: temp, factor: wf, outlook: [] };
 }
 
 /* 3. 各区商圈排行：今日客流/营收（商圈基数 × 今日系数）、我们门店数、竞争店数 */
@@ -775,7 +790,7 @@ function cityPanelValues(day, min, city) {
   var curve = cityFlowCurve(day, min, k);
   var districts = cityDistrictStats(day, k);
   var rv = cityRivals();
-  var wx = cityWeather(day);
+  var wx = cityWeather(day, k);
   var mktDay = cityMarketDay(day, k), mktDaySoFar = cityMarketDaySoFar(day, min, k);
   var mktAnnual = cityMarketAnnual(cityGameYear(day), k);
   var share = cityOurShare(day, min, k);
