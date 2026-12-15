@@ -220,9 +220,25 @@ function _macroClean(st) {
   var today = _macroDay();
   st.v = 1;
   st.anchorDay = Math.min(today, Math.round(_macroNum(st.anchorDay, 1, 1000000, today)));
-  st.anchorYM = Math.round(_macroNum(st.anchorYM, 2000 * 12, 2100 * 12, _macroYM(st.anchorDay)));
-  st.settledMonths = Math.round(_macroNum(st.settledMonths, 0, 1200, 0));
+  /* 锚定年月只认锚定日：两处对不上是串档/坏档，以锚定日为准，
+   * 否则一次打开会补结几十年、读数跳到不相干的年月。 */
+  st.anchorYM = _macroYM(st.anchorDay);
+  var elapsedMonths = Math.max(0, _macroYM(today) - st.anchorYM);
+  var settledRaw = Math.round(_macroNum(st.settledMonths, 0, 1200, 0));
+  st.settledMonths = Math.min(settledRaw, elapsedMonths);
   st.indicators = _macroCleanIndicators(st.indicators);
+  if (settledRaw > elapsedMonths) {
+    /* 已结月份超前于锚定后实际走过的月份：眼下读数是未来
+     * 月份的，按实际月份从平常水平逐月重算回来，不跳账。 */
+    var ind = macroBaselineIndicators(), hist0 = [{ ym: st.anchorYM,
+      phase: macroPhaseOf(ind), indicators: ind }];
+    for (var mi = 1; mi <= st.settledMonths; mi++) {
+      ind = macroStepMonth(ind, mi, st.anchorYM);
+      hist0.push({ ym: st.anchorYM + mi, phase: macroPhaseOf(ind), indicators: ind });
+    }
+    st.indicators = ind;
+    st.history = hist0.slice(-_macroParams.historyCap);
+  }
   st.phase = macroPhaseOf(st.indicators);
   var hist = [];
   (Array.isArray(st.history) ? st.history : []).slice(-_macroParams.historyCap).forEach(function (h) {

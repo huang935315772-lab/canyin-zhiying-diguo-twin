@@ -674,6 +674,11 @@ function csrV250Tick(day) {
   var f = d.fund;
   var fundPaid = 0, fundDue = 0;
   if (f && f.startedDay != null && _csrNum(f.nextCycleDay) != null) {
+    /* v3.29 B 组：补跑窗封顶 370 天，毒档 nextCycleDay 一万天前
+     * 不再逐月计提几百期；跳过期数保持原周期相位。 */
+    if (f.nextCycleDay < day - 370) {
+      f.nextCycleDay += Math.ceil((day - 370 - f.nextCycleDay) / CSR_FUND_CYCLE_DAYS) * CSR_FUND_CYCLE_DAYS;
+    }
     while (f.nextCycleDay <= day) {
       f.cycles = Math.round(f.cycles || 0) + 1;
       var emp = _csrEmployeeCount();

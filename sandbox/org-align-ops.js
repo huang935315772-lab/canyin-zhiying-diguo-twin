@@ -139,12 +139,18 @@ function _oaCenterDef(id) {
 }
 /* 一个现有中心的原账读数：负责人、编制、月预算（¥万），
  * 读不到的项为 null，不编。 */
+function _oaBound(v, lo, hi) {
+  var n = _oaNum(v);
+  return n == null ? null : Math.max(lo, Math.min(hi, n));
+}
 function _oaDeptView(d, role, fn) {
   if (!d) return null;
   return {
-    deptId: d.id, deptName: String(d.name || d.id), role: role, fn: fn || null,
-    lead: d.lead ? String(d.lead) : null,
-    hc: _oaNum(d.hc), budgetWan: _oaNum(d.budget), usedPct: _oaNum(d.used),
+    deptId: d.id, deptName: String(d.name || d.id).slice(0, 40), role: role, fn: fn || null,
+    lead: d.lead ? String(d.lead).slice(0, 40) : null,
+    /* 编制预算收回界内：负数与天文数不进总账 */
+    hc: _oaBound(d.hc, 0, 100000), budgetWan: _oaBound(d.budget, 0, 1000000),
+    usedPct: _oaBound(d.used, 0, 1000),
   };
 }
 
@@ -215,8 +221,10 @@ function orgAlignMapping() {
   });
   var totalHc = 0, totalBudgetWan = 0;
   _oaDepts().forEach(function (d) {
-    totalHc += _oaNum(d && d.hc) || 0;
-    totalBudgetWan += _oaNum(d && d.budget) || 0;
+    var dv = _oaDeptView(d, 'total');
+    if (!dv) return;
+    totalHc += dv.hc || 0;
+    totalBudgetWan += dv.budgetWan || 0;
   });
   return {
     centers: centers, legacy: legacy, sharedOnly: sharedOnly,
@@ -238,18 +246,25 @@ function orgAlignShareholders() {
   if (eq) {
     _oaHolders.forEach(function (h) {
       var pct = _oaNum(eq[h.pct]);
-      if (pct != null && pct > 0) {
+      /* 单个持股超一百是坏账，不摆；合计超一百按比例收回一百，
+       * 股东会读数永远不超整家公司。 */
+      if (pct != null && pct > 0 && pct <= 100) {
         holders.push({ key: h.key, label: h.label, pct: Math.round(pct * 100) / 100 });
         totalPct += pct;
       }
     });
+    if (totalPct > 100) {
+      holders.forEach(function (h) { h.pct = Math.round(h.pct / totalPct * 10000) / 100; });
+      totalPct = 100;
+    }
   }
   var available = holders.length > 0;
   var gov = (st && st.governance && typeof st.governance === 'object' && !Array.isArray(st.governance))
     ? st.governance : null;
   var board = (gov && gov.board && typeof gov.board === 'object' && !Array.isArray(gov.board))
     ? gov.board : null;
-  var seats = (board && Array.isArray(board.seats)) ? board.seats.filter(function (s) { return s && typeof s === 'object'; }) : [];
+  var seats = (board && Array.isArray(board.seats))
+    ? board.seats.filter(function (s) { return s && typeof s === 'object'; }).slice(0, 30) : [];
   var majorLineYuan = null;
   try {
     if (typeof governanceMajorLineYuan === 'function') majorLineYuan = _oaNum(governanceMajorLineYuan());
@@ -266,10 +281,10 @@ function orgAlignShareholders() {
       established: !!board,
       seats: seats.map(function (s) {
         return { type: s.type || null, label: _oaSeatLabels[s.type] || '董事',
-          name: s.name ? String(s.name) : null, vacant: !!s.vacant };
+          name: s.name ? String(s.name).slice(0, 40) : null, vacant: !!s.vacant };
       }),
-      termEndTxt: board && _oaNum(board.termEndDay) != null ? _oaDate(board.termEndDay) : null,
-      nextMeetingTxt: board && _oaNum(board.nextMeetingDay) != null ? _oaDate(board.nextMeetingDay) : null,
+      termEndTxt: board && _oaBound(board.termEndDay, 1, 100000) != null ? _oaDate(board.termEndDay) : null,
+      nextMeetingTxt: board && _oaBound(board.nextMeetingDay, 1, 100000) != null ? _oaDate(board.nextMeetingDay) : null,
       majorLineYuan: majorLineYuan,
       note: board
         ? '董事会管战略、重大投资与高管任免，审计监察查账直接报到这里。'
@@ -306,18 +321,24 @@ function orgAlignRegions() {
   var perCity = {}, counted = 0;
   var list = stores && Array.isArray(stores.list) ? stores.list : [];
   if (list.length) {
-    list.forEach(function (s) {
+    list.slice(0, 100000).forEach(function (s) {
       if (s && s.city) { perCity[s.city] = (perCity[s.city] || 0) + 1; counted++; }
     });
   } else if (stores) {
-    if (_oaNum(stores.gz) != null) { perCity['广州'] = stores.gz; counted += stores.gz; }
+    var gz = _oaBound(stores.gz, 0, 100000);
+    if (gz != null) { perCity['广州'] = Math.floor(gz); counted += Math.floor(gz); }
     var byCity = (stores.byCity && typeof stores.byCity === 'object') ? stores.byCity : {};
-    Object.keys(byCity).forEach(function (city) {
-      var n = _oaNum(byCity[city]);
-      if (n != null && n > 0) { perCity[city] = (perCity[city] || 0) + n; counted += n; }
+    Object.keys(byCity).slice(0, 500).forEach(function (city) {
+      var n = _oaBound(byCity[city], 0, 100000);
+      if (n != null && n > 0) {
+        perCity[city] = Math.min(100000, (perCity[city] || 0) + Math.floor(n));
+        counted += Math.floor(n);
+      }
     });
+    counted = Math.min(100000, counted);
   }
-  var total = stores ? _oaNum(stores.total) : null;
+  var total = stores ? _oaBound(stores.total, 0, 100000) : null;
+  if (total != null) total = Math.floor(total);
   var regions = _oaRegions.map(function (r) {
     var n = 0, cities = [];
     r.cities.forEach(function (city) {
@@ -349,7 +370,8 @@ function _oaClean(raw) {
   var sel = (typeof raw.selectedCenterId === 'string' && _oaCenterDef(raw.selectedCenterId))
     ? raw.selectedCenterId : null;
   var day = _oaNum(raw.updatedDay);
-  return { v: 1, selectedCenterId: sel, updatedDay: day != null ? Math.max(0, Math.floor(day)) : 0 };
+  return { v: 1, selectedCenterId: sel,
+    updatedDay: day != null ? Math.max(0, Math.min(100000, Math.floor(day))) : 0 };
 }
 function _oaPeek() {
   if (!_oaHasState()) return null;

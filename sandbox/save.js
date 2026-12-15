@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.28';
+var TWIN_GAME_VERSION = 'v3.29';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -239,6 +239,16 @@ function _saveTrimDeep(root) {
         } else if (el && typeof el === 'object') stack.push(el);
       }
     } else {
+      /* v3.29 B 组：原型键在任意深度剥掉。顶层各域此前只在
+       * _saveApplyScalar/_saveOverlayNewKeys 挡一层，嵌套的
+       * __proto__/constructor/prototype 原样进活状态并自续进
+       * 下一份档，后续逐键合并会换掉对象原型。正常档没有这
+       * 三个键，剥掉零变化。 */
+      ['__proto__', 'constructor', 'prototype'].forEach(function (bk) {
+        if (Object.prototype.hasOwnProperty.call(v, bk)) {
+          try { delete v[bk]; trimmed = true; } catch (e) {}
+        }
+      });
       var keys = Object.keys(v);
       if (keys.length > _SAVE_DEEP_KEY_CAP) {
         for (var x = _SAVE_DEEP_KEY_CAP; x < keys.length; x++) {

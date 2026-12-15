@@ -181,12 +181,14 @@ test('坏档清洗与旧档兼容：原型键/天文读数收回界内，周期�
     '"history":[{"ym":1,"indicators":{"gdp":999}},' +
     '{"__proto__":{"polluted":1},"indicators":{"gdp":5}}],"log":"坏"}'));`);
   const st = J(g, 'GAME.state.cross.macroops327');
-  expect(st.settledMonths).toBe(1200);
-  expect(st.indicators.gdp).toBe(7.5);
-  expect(st.indicators.cpi).toBe(4.5);
-  expect(st.indicators.baseRate).toBe(5);
+  // v3.29：锚定当天不可能已结 1200 个月，超前月份收回实际月份，
+  // 读数按实际月份从平常水平重算，不拿未来月份的形势跳账
+  expect(st.settledMonths).toBe(0);
+  expect(st.indicators.gdp).toBe(5);
+  expect(st.indicators.cpi).toBe(1.5);
+  expect(st.indicators.baseRate).toBe(3.1);
   expect(st.indicators.income).toBe(5.5); // 坏读数回平常水平
-  expect(st.phase).toBe('overheating');   // 按清洗后读数重算，不信存档写的
+  expect(st.phase).toBe('steady');   // 按清洗后读数重算，不信存档写的
   expect(ev(g, '({}).polluted')).toBeUndefined();
   for (const k of ['loan', 'demand', 'rent', 'food']) {
     expect(coeffs(g)[k]).toBeLessThanOrEqual(1.08);

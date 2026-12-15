@@ -66,7 +66,7 @@ test('源码扫描：顶层模块只剩相对时长还写「第 X 天」拼接',
   }
   // 保留项：调研队在外第几天（expand）、总监空缺第几天与过渡期
   // 第几天（talent）都是相对时长，不是具体日期。
-  expect(offenders).toHaveLength(4);
+  expect(offenders).toHaveLength(3); // v3.29 调研报告文案改「还要等 X 天」后 expand 只剩 1 处
   expect(offenders.every(o => o.startsWith('expand.js') || o.startsWith('talent.js'))).toBe(true);
 });
 

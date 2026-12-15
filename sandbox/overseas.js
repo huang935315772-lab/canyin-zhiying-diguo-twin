@@ -7028,6 +7028,7 @@ function overseasV256Tick(day) {
   if (!o) return { ok: true, changed: false }; /* 没动过就零变化 */
   _ovHeal(o);
   var target = _ovNum(day) != null ? Math.floor(day) : _ovDay();
+  if (target > 36500) target = 36500; /* v3.29 B 组：与存档天数同界 */
   if (target <= o.lastTickDay) {
     return { ok: true, changed: false, charged: 0, settledDays: 0, netCny: 0,
       cashDeltaCny: 0, monthlyFeePocketUsed: 0, monthlyFeeDebtAdded: 0,
@@ -7039,7 +7040,9 @@ function overseasV256Tick(day) {
   var regionDebtAdded = 0;
   var monthlyFeePocketUsed = 0, monthlyFeeDebtAdded = 0;
   var debtPenaltyCny = 0;
-  var fromDay = o.lastTickDay;
+  /* v3.29 B 组：逐日结算补跑窗封顶 370 天（与资本域同口径），
+   * 毒档 lastTickDay 一万天前不再逐日磨一万天。 */
+  var fromDay = Math.max(o.lastTickDay, target - 370);
 
   /* 调研到期出报告 */
   Object.keys(o.research).forEach(function (id) {

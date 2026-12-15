@@ -2955,12 +2955,16 @@ function _rivalDishStep(st, day) {
 function rivalDayTick(day) {
   var st = rivalState();
   if (typeof day !== 'number') day = _rivalNowDay();
+  if (day > 36500) day = 36500; /* v3.29 B 组：无限/天文日与存档同界，不落毒 _day */
   if (day <= st._day) return st; // 幂等：同一天重复调不重跑
   /* 快进补跑：GAME 的 time 事件跨多日只发一次（advanceDays / advanceMinutes
    * 整段跳完才 emit），若只处理目标日会丢掉中间每天的日结 / 促销烧钱 / 筹备推进，
    * 与逐日推进结果不一致（稿 §3 总则 / §6.1）。故按 st._day 逐日补跑，
    * 补跑期间 _rivalTickDay 顶替全局日，保证闸门 / 随机 / 日志都按正在处理的那一天走。 */
   if (!(st._day >= 0)) st._day = day - 1; // _day 缺失的异常档：只处理当日，不回放全部历史
+  /* v3.29 B 组：补跑窗封顶 370 天（与资本域同口径），毒档把
+   * _day 写到一万天前不再逐日磨一万天；窗外直接对齐到窗边。 */
+  if (day - st._day > 370) st._day = day - 370;
   while (st._day < day) {
     var d = st._day + 1;
     _rivalTickDay = d;

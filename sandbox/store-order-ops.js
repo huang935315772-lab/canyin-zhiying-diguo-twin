@@ -116,7 +116,10 @@ function _ord328Lost(store, day) {
     if (!stats) return null;
     var ds = (stats[day] && stats[day][store.id]) || (stats[day - 1] && stats[day - 1][store.id]) || null;
     if (!ds || !(ds.arrived > 0)) return null;
-    return { arrived: Math.round(ds.arrived), lost: Math.max(0, Math.round(ds.lost || 0)) };
+    var arrived = Math.min(1000000, Math.round(ds.arrived));
+    /* 走掉的人不可能比到店的人还多，坏记录收回这个界内 */
+    return { arrived: arrived,
+      lost: Math.max(0, Math.min(arrived, Math.round(ds.lost || 0))) };
   } catch (e) { return null; }
 }
 function _ord328RosterMode(storeId, day) {
@@ -183,7 +186,16 @@ function _ord328Clean(st) {
       endedLogged: !!r.endedLogged,
     });
   });
-  st.rounds = rounds.slice(0, P.roundCap);
+  /* 全公司同时至多三家加派着：坏档塞十家同时生效的轮次，
+   * 按先后只留三家，多的丢掉，不绕过人手上限刷来客。 */
+  var keptRounds = [];
+  rounds.forEach(function (r) {
+    var concurrent = keptRounds.filter(function (x) {
+      return r.startDay < x.endDay && x.startDay < r.endDay;
+    }).length;
+    if (concurrent < P.maxStores) keptRounds.push(r);
+  });
+  st.rounds = keptRounds.slice(0, P.roundCap);
   var cooldowns = {};
   var rawC = (st.cooldowns && typeof st.cooldowns === 'object' && !Array.isArray(st.cooldowns)) ? st.cooldowns : {};
   Object.keys(rawC).slice(0, 200).forEach(function (k) {
@@ -345,7 +357,17 @@ function storeOrderTrafficFactor(storeOrId, day) {
   var d = (day == null) ? _ord328Day() : Math.round(_ord328Num(day, 0, 100000, _ord328Day()));
   var round = _ord328RoundFor(st, store.id, d);
   if (!round) return 1;
-  return Math.round((1 + Math.min(STORE_ORDER_PARAMS.bonusCap, round.bonus)) * 10000) / 10000;
+  var bonus = Math.min(STORE_ORDER_PARAMS.bonusCap, round.bonus);
+  /* 与宏观形势合算封顶：城里形势已经把客人往店里推时，打包台
+   * 那截不再全额叠上去，两截合起来至多多一成，同一批客人
+   * 不重复算。形势平稳或转冷时打包台好处照常（仍至多多 2%）。 */
+  try {
+    if (typeof macroDemandFactor === 'function') {
+      var macF = +macroDemandFactor();
+      if (isFinite(macF) && macF > 1) bonus = Math.min(bonus, Math.max(0, 1.10 / macF - 1));
+    }
+  } catch (e) {}
+  return Math.round((1 + bonus) * 10000) / 10000;
 }
 /* 老板亲手加派打包台/出餐口：先核压单与重复，全过了才真
  * 扣钱、才落键；拒绝时一分不动。 */
@@ -400,7 +422,8 @@ function storeOrderTick(day) {
     if (!r.endedLogged && r.endDay <= today) {
       r.endedLogged = true;
       ended++;
-      _ord328Log(st, today, r.storeName + '的打包台加派到' + _ord328Date(r.endDay - 1) +
+      /* 日志日子落在撤下那天：逐日走与快进跳天补记同一天 */
+      _ord328Log(st, r.endDay, r.storeName + '的打包台加派到' + _ord328Date(r.endDay - 1) +
         '就撤下了，出餐口回到平常的人手。');
     }
   });

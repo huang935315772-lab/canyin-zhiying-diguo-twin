@@ -130,10 +130,10 @@ function _penvDeriveMix(store) {
     night: _penvClamp01(0.12 + youth * 0.58 - family * 0.10),
   });
 }
-function _penvMixOf(store) {
+function _penvMixOf(store, day) {
   try {
     if (typeof popProfileOf === 'function') {
-      var p = popProfileOf(store);
+      var p = popProfileOf(store, day);
       if (p && typeof p === 'object') {
         return { mix: _penvCleanMix(p), profile: p, rough: false };
       }
@@ -286,7 +286,7 @@ function popEnvReactionOf(storeOrId, day) {
   var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _penvStoreById(storeOrId);
   if (!store || _penvBadId(store.id) || !_penvOpen(store)) return null;
   var d = (day == null) ? _penvDay() : Math.round(_penvNum(day, 0, 100000, _penvDay()));
-  var got = _penvMixOf(store);
+  var got = _penvMixOf(store, d);
   var mix = got.mix, profile = got.profile;
   var env = _penvEnvInputs(store, d);
   var rawParts = _penvTargetParts(store, mix, env);

@@ -599,7 +599,12 @@ function paceV252Tick(day) {
   if (!p) return { ok: true, changed: false }; /* 没动过就零变化 */
   _paceHeal(p);
   var target = _paceNum(day) != null ? Math.floor(day) : _paceDay();
+  if (target > 36500) target = 36500; /* v3.29 B 组：与存档天数同界 */
   if (target <= p.lastTickDay) return { ok: true, changed: false };
+  /* v3.29 B 组：补跑窗封顶 370 天（与资本域同口径）。毒档把
+   * lastTickDay 写到一万天前时逐日补跑会真扣一万天服务费；
+   * 窗外的日子不补扣、不办事，直接对齐到窗边。 */
+  if (target - p.lastTickDay > 370) p.lastTickDay = target - 370;
   var charged = 0, stopped = false;
   while (p.lastTickDay < target) {
     var d = p.lastTickDay + 1;

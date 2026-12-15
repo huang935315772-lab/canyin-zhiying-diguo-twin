@@ -87,20 +87,45 @@ function _kltDateLabel(day) {
 /* 移动平均：与输入等长，不足周期为 null（不拿半截平均冒充） */
 function klineMA(values, period) {
   var p = Math.max(1, Math.floor(_kltNum(period) || 5));
-  var out = [], sum = 0, vals = Array.isArray(values) ? values : [];
+  var out = [], sum = 0, bad = 0, vals = Array.isArray(values) ? values : [];
+  var clean = function (v) {
+    var n = _kltNum(v);
+    return (n == null || Math.abs(n) > 1e15) ? null : n;
+  };
   vals.forEach(function (v, i) {
-    var n = _kltNum(v) || 0;
-    sum += n; if (i >= p) sum -= (_kltNum(vals[i - p]) || 0);
-    out.push(i >= p - 1 ? Math.round(sum / p * 100) / 100 : null);
+    var n = clean(v);
+    if (n == null) bad++; else sum += n;
+    if (i >= p) {
+      var old = clean(vals[i - p]);
+      if (old == null) bad--; else sum -= old;
+    }
+    /* 窗口里有缺数就明说暂缺，不拿零冒充把均线拉歪 */
+    out.push(i >= p - 1 && bad === 0 ? Math.round(sum / p * 100) / 100 : null);
   });
   return out;
 }
 /* 日行情 → 周K/月K 真聚合：开取首根开、高低取极值、收取末根收、
    量与成交额逐根相加。dateOf 可注入（测试用），缺省走游戏日历。 */
 function klineAggregateBars(dayBars, period, dateOf) {
-  var bars = (Array.isArray(dayBars) ? dayBars : []).filter(function (b) {
-    return b && _kltNum(b.d) != null && _kltNum(b.c) != null;
-  }).slice().sort(function (a, b) { return a.d - b.d; });
+  /* 坏行情先清洗：收盘须为正数、同日只留最后一根、开高低缺了
+   * 用收盘补且高低不倒挂、量额不为负。极端数收回界内。 */
+  var byDay = {};
+  (Array.isArray(dayBars) ? dayBars : []).forEach(function (b) {
+    if (!b) return;
+    var d = _kltNum(b.d), c = _kltNum(b.c);
+    if (d == null || c == null || c <= 0 || c > 1e12) return;
+    var o = _kltNum(b.o), h = _kltNum(b.h), l = _kltNum(b.l);
+    o = (o != null && o > 0 && o <= 1e12) ? o : c;
+    h = Math.max(o, c, (h != null && h > 0 && h <= 1e12) ? h : 0);
+    l = Math.min(o, c, (l != null && l > 0 && l <= 1e12) ? l : Math.min(o, c));
+    var v = _kltNum(b.v), amt = _kltNum(b.amtC);
+    byDay[Math.floor(d)] = { d: Math.floor(d), o: o, h: h, l: l, c: c,
+      v: Math.min(1e12, Math.max(0, v || 0)),
+      amtC: Math.min(1e15, Math.max(0, amt || 0)),
+      prevCloseC: b.prevCloseC };
+  });
+  var bars = Object.keys(byDay).map(function (k) { return byDay[k]; })
+    .sort(function (a, b) { return a.d - b.d; });
   if (period !== 'week' && period !== 'month') return bars;
   var toDate = typeof dateOf === 'function' ? dateOf : _kltDateOf;
   var out = [], cur = null, curKey = null;
@@ -139,6 +164,16 @@ function klineOrderBook(q) {
   if (volume <= 0) { empty.note = '今日还没有成交，盘口暂缺'; return empty; }
   var tick = 1; /* 0.01 元 = 1 分 */
   var limitUp = _kltNum(q.limitUpC), limitDown = _kltNum(q.limitDownC);
+  /* 最新价已在涨跌停区间之外（或涨跌停本身倒挂）是行情对不上：
+   * 盘口明说暂缺，不摆穿过涨跌停价的挂单。 */
+  if ((limitUp != null && limitUp <= 0) || (limitDown != null && limitDown <= 0)
+      || (limitUp != null && limitDown != null && limitUp < limitDown)
+      || (limitUp != null && priceC > limitUp)
+      || (limitDown != null && priceC < limitDown)) {
+    empty.note = '最新价与涨跌停对不上，盘口暂缺';
+    return empty;
+  }
+  volume = Math.min(volume, 1e12);
   var seed = Math.abs(Math.floor((_kltNum(q.day) || 0) * 2654435761 + priceC * 97)) % 100000;
   function lots(side, level) { /* 手 */
     var h = Math.sin(seed + level * 131 + (side === 'ask' ? 17 : 41)) * 10000;

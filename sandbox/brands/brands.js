@@ -5547,7 +5547,10 @@ function brandV246Tick(day) {
       lic.lastDay = d;
       if (d >= lic.nextSettleDay) {
         summary.settled += brandLicenseSettle(lic, d);
-        while (lic.nextSettleDay <= d) lic.nextSettleDay += BRAND_PARAMS.licenseSettleDays;
+        /* v3.29 B 组：算术跳到下一结算日，毒档日子一万天前不逐月磨 */
+        if (lic.nextSettleDay <= d) {
+          lic.nextSettleDay += (Math.floor((d - lic.nextSettleDay) / BRAND_PARAMS.licenseSettleDays) + 1) * BRAND_PARAMS.licenseSettleDays;
+        }
       }
       if ((lic.state === '营业中' || lic.state === '整改中') && d >= lic.nextInspectDay) {
         var r = brandLicenseInspectInternal(lic, d, false);

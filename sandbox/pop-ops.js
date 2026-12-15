@@ -165,7 +165,10 @@ function _popClean(st) {
     var start = Math.min(today, Math.round(_popNum(r.startDay, 0, 100000, 0)));
     adjusts[k] = {
       startDay: start,
-      untilDay: Math.round(_popNum(r.untilDay, start, start + _popParams.adjustDays + _popParams.adjustRenewWindow, start + _popParams.adjustDays)),
+      /* 续轮管到旧到期日之后三十天：上限按今天算（临到期续最多
+       * 管到今天之后三十七天），不能按首轮开始日算，否则续的
+       * 日子会被下一次清洗截掉大半、钱白花。 */
+      untilDay: Math.round(_popNum(r.untilDay, start, today + _popParams.adjustDays + _popParams.adjustRenewWindow, start + _popParams.adjustDays)),
       cost: Math.round(_popNum(r.cost, 0, 100000, 0)),
       fit: Math.round(_popClamp01(r.fit) * 1000) / 1000,
       expiredNotified: r.expiredNotified ? 1 : 0,
@@ -292,7 +295,7 @@ function _popCuisineScores(p, city) {
 var _popKindTicket = { '粤菜': 85, '川湘菜': 70, '火锅': 110, '粉面': 32, '快餐': 38, '烘焙': 45, '日料': 150, '西餐': 140 };
 /* 一家店眼下的街坊画像（只读现算）：商圈定大盘，门店生意强度
  * 微调收入档；调研做完的商圈报准数，没做的报粗估区间。 */
-function popProfileOf(storeOrId) {
+function popProfileOf(storeOrId, day) {
   var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _popStoreById(storeOrId);
   if (!store) return null;
   var city = String(store.city || ''), zone = String(store.zone || '');
@@ -347,7 +350,9 @@ function popProfileOf(storeOrId) {
   p.fit = Math.round(_popClamp01(kindFit * 0.65 + priceFit * 0.35) * 1000) / 1000;
   var st = _popPeek();
   var sv = st ? st.surveys[key] : null;
-  var today = _popDay();
+  /* 所问的日子（不传为今天）：回看过去或推演将来时，调研与
+   * 调整期都按那一天判，不拿今天的状态串过去。 */
+  var today = (day == null) ? _popDay() : Math.round(_popNum(day, 0, 100000, _popDay()));
   p.surveyed = !!(sv && today >= sv.doneDay);
   p.surveyPending = !!(sv && today < sv.doneDay);
   p.surveyDoneDay = sv ? sv.doneDay : null;
@@ -415,9 +420,9 @@ function _popCongestion(p, day, weather, holiday) {
  * 看，环境差是将来咬进来客的那一小截，封顶 ±2.5 个百分点。
  * 大盘天气/节假日涨落既有来客账已算，这里不重复。 */
 function popDemandOf(storeOrId, day) {
-  var p = popProfileOf(storeOrId);
-  if (!p) return null;
   var d = (day == null) ? _popDay() : Math.round(_popNum(day, 0, 100000, _popDay()));
+  var p = popProfileOf(storeOrId, d);
+  if (!p) return null;
   var wx = _popWeather(p.city, d);
   var cal = _popHoliday(d);
   var promo = _popPromoRunning(d);

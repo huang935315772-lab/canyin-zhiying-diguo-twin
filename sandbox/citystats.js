@@ -474,6 +474,9 @@ function cityMarketDay(day, city) { var a = cityMarketAnnual(cityGameYear(day), 
 function cityMarketDaySoFar(day, min, city) { var m = cityMarketDay(day, city); if (!(m > 0)) return null; return m * cityCurveFraction(day, min); }
 /* 竞品开闭店净变化：自锚点日起每天 -2..+2 家（确定性种子），累计钳制 ±600 家（广州口径） */
 function cityCompetitorNet(day) {
+  /* v3.29 B 组：天文/无限日按存档天数上限封顶，不逐日磨到挂死 */
+  if (!(day > CITY_ANCHOR_DAY)) return 0;
+  if (day > 36500) day = 36500;
   var net = 0;
   for (var d = CITY_ANCHOR_DAY; d < day; d++) net += Math.floor(_cityHash(d) * 5) - 2;
   return _cityClamp(net, -600, 600);

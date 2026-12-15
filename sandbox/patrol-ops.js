@@ -310,13 +310,19 @@ function _pt326Clean(st) {
     if (status === 'pending' && pendingSeen) return; /* 同时只留一趟待处置 */
     if (status === 'pending') pendingSeen = true;
     seen[v.id] = 1;
+    /* 整改价按问题种类与轻重重算（与现场清单同一张价目表），
+     * 不信存档里写的价：坏档把价写成零也白嫖不到整改。 */
+    var fixPrice = { queue: [0, 900, 1800, 3200], rating: [0, 1200, 2400, 4000],
+      hygiene: [0, 800, 1600, 3000], equip: [0, 1500, 2800, 4500],
+      roster: [0, 1200, 2000, 2000], complaint: [0, 700, 1500, 2600],
+      fatigue: [0, 900, 1600, 1600], morale: [0, 800, 1400, 1400] };
     var findings = (Array.isArray(v.findings) ? v.findings : [])
       .filter(function (f) { return f && typeof f === 'object' && _PT326_KINDS.indexOf(f.kind) >= 0; })
       .slice(0, 8).map(function (f) {
+        var sev = Math.round(_pt326Num(f.sev, 1, 3, 1));
         return { kind: f.kind, label: String(f.label || '现场问题').slice(0, 40),
           detail: String(f.detail || '').slice(0, 220),
-          sev: Math.round(_pt326Num(f.sev, 1, 3, 1)),
-          fixCost: Math.round(_pt326Num(f.fixCost, 0, PATROL_OPS_PARAMS.fixCostCap, 0)) };
+          sev: sev, fixCost: fixPrice[f.kind][sev] };
       });
     var day = Math.min(today, Math.round(_pt326Num(v.day, 0, 100000, today)));
     visits.push({
@@ -327,9 +333,11 @@ function _pt326Clean(st) {
       findings: findings,
       sevTotal: findings.reduce(function (n, f) { return n + f.sev; }, 0),
       fixCost: Math.min(PATROL_OPS_PARAMS.fixCostCap,
-        Math.round(_pt326Num(v.fixCost, 0, PATROL_OPS_PARAMS.fixCostCap,
-          findings.reduce(function (n, f) { return n + f.fixCost; }, 0)))),
-      praiseCost: Math.round(_pt326Num(v.praiseCost, 0, PATROL_OPS_PARAMS.praiseCap, 0)),
+        findings.reduce(function (n, f) { return n + f.fixCost; }, 0)),
+      /* 表彰价有底子：坏档写成零收回底价，不白请一顿 */
+      praiseCost: Math.round(_pt326Num(v.praiseCost,
+        PATROL_OPS_PARAMS.praiseBase, PATROL_OPS_PARAMS.praiseCap,
+        PATROL_OPS_PARAMS.praiseBase)),
       status: status,
       action: _pt326Action(v.action) ? v.action : null,
       actionCost: Math.round(_pt326Num(v.actionCost, 0, PATROL_OPS_PARAMS.fixCostCap, 0)),

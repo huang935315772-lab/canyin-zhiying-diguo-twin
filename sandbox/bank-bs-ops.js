@@ -169,14 +169,39 @@ function _bbsCleanBank(raw, prof) {
   var seed = _bbsSeedBank(prof);
   var src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
   var b = {};
-  ['deposits', 'loans', 'npl', 'provision', 'capital', 'bonds', 'reserves', 'interbank'].forEach(function (k) {
-    b[k] = Math.round(_bbsNum(src[k], 0, 1e13, seed[k]));
-  });
-  if (b.deposits <= 0) b.deposits = seed.deposits;
-  if (b.loans <= 0) b.loans = seed.loans;
-  b.npl = Math.min(b.npl, b.loans);
-  b.provision = Math.min(b.provision, Math.round(b.loans * 0.2));
-  if (b.capital <= 0) b.capital = seed.capital;
+  /* 规模收回这家行自己的量级：存款贷款按开局家底的五分之一到
+   * 五倍封顶，天文数进不来，一家行也绑架不了全体系的松紧
+   * （系数按存款加权）。多年经营的正常涨幅远在界内。 */
+  b.deposits = Math.round(_bbsNum(src.deposits, seed.deposits * 0.2, seed.deposits * 5, seed.deposits));
+  b.loans = Math.round(_bbsNum(src.loans, seed.loans * 0.2, seed.loans * 5, seed.loans));
+  b.loans = Math.max(1, Math.min(b.loans, Math.round(b.deposits * 0.92)));
+  b.npl = Math.min(Math.round(_bbsNum(src.npl, 0, 1e13, seed.npl)), b.loans);
+  b.provision = Math.min(Math.round(_bbsNum(src.provision, 0, 1e13, seed.provision)),
+    Math.round(b.loans * 0.2));
+  b.capital = Math.round(_bbsNum(src.capital, b.loans * 0.85 * 0.02, seed.capital * 5, seed.capital));
+  b.bonds = Math.round(_bbsNum(src.bonds, 0, b.deposits * 0.6, seed.bonds));
+  b.reserves = Math.round(_bbsNum(src.reserves, 0, b.deposits, seed.reserves));
+  b.interbank = Math.round(_bbsNum(src.interbank, 0, b.deposits, seed.interbank));
+  /* 两边必须配平（贷款+债券+准备金-拨备 = 存款+同业拆借+资本）：
+   * 正常结账出来的家底本来就平、原样保留；坏档不平的按结账
+   * 同一口径用准备金/同业拆借补平，不摆一本对不上的账。 */
+  var imbalance = (b.loans + b.bonds + b.reserves - b.provision)
+    - (b.deposits + b.interbank + b.capital);
+  if (Math.abs(imbalance) > 1) {
+    var assetsNoRes = b.loans + b.bonds - b.provision;
+    var liabCap = b.deposits + b.capital;
+    if (liabCap >= assetsNoRes) {
+      b.reserves = liabCap - assetsNoRes;
+      b.interbank = 0;
+      if (b.reserves > b.deposits * 0.30) {
+        var extra = Math.round(b.reserves - b.deposits * 0.30);
+        b.bonds += extra; b.reserves -= extra;
+      }
+    } else {
+      b.reserves = Math.round(b.deposits * 0.05);
+      b.interbank = assetsNoRes + b.reserves - liabCap;
+    }
+  }
   return b;
 }
 /* 城里形势给银行的压力：只读宏观形势卡的读数（没接上或读不到
@@ -189,13 +214,20 @@ function _bbsMacroStressFor(day) {
       var snap = macroSnapshot();
       if (snap && snap.engaged && snap.indicators) {
         ind = snap.indicators;
-        /* 快进补齐时按那一周所在月份的公布读数算，与逐周走一致 */
-        if (Array.isArray(snap.history) && snap.history.length) {
+        /* 快进补齐时按那一周所在月份的公布读数算，与逐周走一致。
+         * 读宏观账本里留的全部月份，不只快照摆出的最近一年，
+         * 免得跳得久了早期周次拿眼下形势冒充当时形势。 */
+        var hist = snap.history;
+        try {
+          var rawHist = GAME.state.cross.macroops327.history;
+          if (Array.isArray(rawHist) && rawHist.length) hist = rawHist;
+        } catch (e) {}
+        if (Array.isArray(hist) && hist.length) {
           var dt = _bbsDateOf(day);
           var ym = dt.getFullYear() * 12 + dt.getMonth();
-          for (var i = snap.history.length - 1; i >= 0; i--) {
-            if (snap.history[i] && snap.history[i].ym <= ym && snap.history[i].indicators) {
-              ind = snap.history[i].indicators; break;
+          for (var i = hist.length - 1; i >= 0; i--) {
+            if (hist[i] && hist[i].ym <= ym && hist[i].indicators) {
+              ind = hist[i].indicators; break;
             }
           }
         }
@@ -339,18 +371,21 @@ function _bbsClean(st) {
   var today = _bbsDay();
   st.v = 1;
   st.anchorDay = Math.min(today, Math.round(_bbsNum(st.anchorDay, 1, 1000000, today)));
-  st.settledWeeks = Math.round(_bbsNum(st.settledWeeks, 0, 5200, 0));
+  /* 已结周数不许超前于锚定后实际走过的日子（串档/坏档收回） */
+  st.settledWeeks = Math.min(Math.round(_bbsNum(st.settledWeeks, 0, 5200, 0)),
+    Math.max(0, Math.floor((today - st.anchorDay) / _bbsParams.weekDays)));
   var banks = {};
   var src = (st.banks && typeof st.banks === 'object' && !Array.isArray(st.banks)) ? st.banks : {};
   _bbsProfiles().forEach(function (prof) { banks[prof.id] = _bbsCleanBank(src[prof.id], prof); });
   st.banks = banks;
   st.relief = _bbsRound(_bbsNum(st.relief, 0, _bbsParams.reliefCap, 0), 4);
-  st.reliefUntilDay = Math.round(_bbsNum(st.reliefUntilDay, 0, 1000000, 0));
+  /* 豁免与冷却都有期限：坏档写成永久的收回最长一轮之内 */
+  st.reliefUntilDay = Math.round(_bbsNum(st.reliefUntilDay, 0, today + _bbsParams.reliefDays, 0));
   var cd = {};
   var cdSrc = (st.cooldownUntil && typeof st.cooldownUntil === 'object' && !Array.isArray(st.cooldownUntil))
     ? st.cooldownUntil : {};
   ['repay', 'guarantee', 'restructure'].forEach(function (k) {
-    cd[k] = Math.round(_bbsNum(cdSrc[k], 0, 1000000, 0));
+    cd[k] = Math.round(_bbsNum(cdSrc[k], 0, today + _bbsParams.cooldownDays[k], 0));
   });
   st.cooldownUntil = cd;
   var pledges = {};
@@ -366,8 +401,8 @@ function _bbsClean(st) {
   var hist = [];
   (Array.isArray(st.history) ? st.history : []).slice(-_bbsParams.historyCap).forEach(function (h) {
     if (!h || typeof h !== 'object' || Array.isArray(h)) return;
-    hist.push({ week: Math.round(_bbsNum(h.week, 0, 5200, 0)),
-      day: Math.round(_bbsNum(h.day, 0, 1000000, st.anchorDay)),
+    hist.push({ week: Math.round(_bbsNum(h.week, 0, st.settledWeeks, 0)),
+      day: Math.round(_bbsNum(h.day, 0, today, st.anchorDay)),
       factor: _bbsRound(_bbsNum(h.factor, _bbsParams.factorFloor, _bbsParams.factorCap, 1), 4) });
   });
   if (!hist.length) hist = [{ week: st.settledWeeks, day: st.anchorDay + st.settledWeeks * 7,
@@ -693,10 +728,11 @@ function bankBsAddGuarantee(opts) {
   var ln = _bbsPickLoan(opts);
   if (!ln) return { ok: false, reason: '眼下没有在贷合同，追加担保无从记起' };
   var balance = Math.round(+ln.balance);
+  /* 担保只认合同上记的那一处：追加时已把担保记进合同的
+   * 担保物价值，家底卡上的追加记录是同一笔的台账，不能再
+   * 加一遍，否则覆盖五成会被算成足额、再也追加不了。 */
   var covered = (ln.collateral && +ln.collateral.value > 0)
     ? Math.round(+ln.collateral.value * 0.6) : 0;
-  var st0 = _bbsPeek();
-  if (st0 && st0.pledges[ln.bankId]) covered += st0.pledges[ln.bankId].value;
   if (covered >= balance) {
     return { ok: false, reason: '这笔贷款的担保已经足额覆盖，再追加也帮不上忙' };
   }

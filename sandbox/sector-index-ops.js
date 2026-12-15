@@ -176,6 +176,10 @@ var _secMemo = {};
 function _secCumAt(day) {
   var anchor = _secParams.anchorDay;
   var cityBase = _secCityBase();
+  /* 备忘按城市基数分开记：基数读数变了（或刚读到），同日点位
+   * 跟着新基数走，不拿旧基数算出的点位串档。 */
+  var memoKey = day + '|' + cityBase.cateringYi + '|' + cityBase.gdpGrowth
+    + '|' + (cityBase.known ? 1 : 0);
   var blank = function () {
     var o = {};
     _secSectors.forEach(function (s) {
@@ -183,11 +187,13 @@ function _secCumAt(day) {
     });
     return o;
   };
-  if (_secMemo[day]) return _secMemo[day];
-  /* 从备忘里离目标最近的一天续算（锚点恒为零涨幅起点） */
+  if (_secMemo[memoKey]) return Object.assign({}, _secMemo[memoKey]);
+  /* 从备忘里离目标最近的一天续算（锚点恒为零涨幅起点）；
+   * 只续同一城市基数下算出的备忘，不混基数。 */
   var cum = blank(), from = anchor, bestDist = Math.abs(day - anchor);
   Object.keys(_secMemo).forEach(function (k) {
-    var kd = +k, dist = Math.abs(day - kd);
+    if (k.slice(k.indexOf('|')) !== memoKey.slice(memoKey.indexOf('|'))) return;
+    var kd = parseInt(k, 10), dist = Math.abs(day - kd);
     if (dist < bestDist) {
       bestDist = dist;
       from = kd;
@@ -213,8 +219,9 @@ function _secCumAt(day) {
     }
   }
   if (Object.keys(_secMemo).length > 8) _secMemo = {};
-  _secMemo[day] = cum;
-  return cum;
+  _secMemo[memoKey] = cum;
+  /* 返回副本：调用方改返回值不毒备忘 */
+  return Object.assign({}, cum);
 }
 function _secCompanyAt(sector, comp, day, cum, prevCum) {
   var years = (day - _secParams.anchorDay) / 365;

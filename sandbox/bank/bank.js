@@ -1573,7 +1573,10 @@ function _bankProcessDay(day) {
       /* 并购贷浮动合同跟 5 年期 LPR，其余产品跟 1 年期（签约时 spread 口径一致） */
       var baseLpr = ln.kind === 'acq' ? st.lpr.y5 : st.lpr.y1;
       ln.rate = Math.round((baseLpr + (ln.spread || 0) / 10000) * 10000) / 10000;
-      while (ln.nextRepriceDay <= day) ln.nextRepriceDay += BANK_PARAMS.repriceCycleDays;
+      /* v3.29 B 组：算术跳到下一重定价日，毒档日子一万天前不逐季磨 */
+      if (ln.nextRepriceDay <= day) {
+        ln.nextRepriceDay += (Math.floor((day - ln.nextRepriceDay) / BANK_PARAMS.repriceCycleDays) + 1) * BANK_PARAMS.repriceCycleDays;
+      }
       if (ln.rate !== old) _bankLedger(st, '重定价', '浮动利率贷款按季调整为 ' + _bankPct(ln.rate) + '（原 ' + _bankPct(old) + '）');
     }
   });

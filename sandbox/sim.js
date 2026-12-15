@@ -738,6 +738,13 @@ SIM.snapshot = function () {
 };
 SIM.tick = function (dtMin) {
   if (!SIM.running || SIM.speed === 0 || !(dtMin > 0)) return;
+  /* v3.29 B 组：无限数/天文分钟逐段磨永不返回（挂死）。拒无限
+   * 数，单次推进封顶一年且不越存档天数上限 36500（与时钟
+   * advanceDays 同界）；正常快进至多 30 天，不受影响。 */
+  if (!isFinite(dtMin)) return;
+  dtMin = Math.min(dtMin, 1440 * 370,
+    Math.max(0, (36500 - SIM.day) * 1440 + (1439 - SIM.min)));
+  if (!(dtMin > 0)) return;
   const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
   let rem = dtMin;
   while (rem > 0) {
@@ -752,7 +759,8 @@ SIM.tick = function (dtMin) {
 SIM.fastForwardAsync = function (totalMin, opts) {
   opts = opts || {};
   const chunkMin = Math.max(5, opts.chunkMin || 240);
-  let left = Math.max(0, totalMin || 0);
+  /* v3.29 B 组：无限数/天文分钟同 tick 封顶，否则分片永不结束 */
+  let left = isFinite(totalMin) ? Math.min(Math.max(0, totalMin || 0), 1440 * 370) : 0;
   return new Promise(resolve => {
     const run = () => {
       if (left <= 0 || !SIM.running) {
@@ -1798,7 +1806,8 @@ SIM.reset = function (opts) {
   if (typeof emp3ResetRuntime === 'function') { try { emp3ResetRuntime(opts && opts.keepEmp3DayStats ? { keepDayStats: true } : undefined); } catch (e) {} }
 };
 SIM._flowAll = function (minutes, sliceHour, sliceAbs) {
-  if (minutes <= 0) return;
+  if (!(minutes > 0) || !isFinite(minutes)) return; /* v3.29 B 组：无限切片不磨 */
+  if (minutes > 1440) minutes = 1440;
   /* v2.71 性能：本切片就绪检查只解析一次（见 _mkSliceEnv），结束恢复旧值。
    * v2.72：环境解析提到入口，门店表/配送就绪/需求生成函数都走环境一份，
    * 不再每切片走 SIM.data.stores() 的 _gs/_hasGame 缺失全局检查链
@@ -1857,7 +1866,8 @@ SIM._flowAll = function (minutes, sliceHour, sliceAbs) {
 /* 流量按 5 分钟步进：各环节的累积器数学假设步长远小于环节时长（点单 3 / 制作 8 分钟），
    大步长会让厨房等环节的吞吐被步长卡住（每步最多只出 capCook 道菜）。包装层切小步，单步逻辑不变。 */
 SIM.flowTick = function (store, minutes) {
-  if (minutes <= 0) return;
+  if (!(minutes > 0) || !isFinite(minutes)) return; /* v3.29 B 组：无限步长不磨 */
+  if (minutes > 1440) minutes = 1440;
   let left = minutes;
   while (left > 0) { const step = Math.min(5, left); SIM._flowStep(store, step); left -= step; }
 };
