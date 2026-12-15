@@ -644,6 +644,7 @@ function secHQ(B, tab) {
   if (typeof popStreetMount === 'function') popStreetMount(B);
   if (typeof orgAlignMount === 'function') orgAlignMount(B);
   if (typeof orgExecMount === 'function') orgExecMount(B);
+  if (typeof orgRegionMount === 'function') orgRegionMount(B);
   if (typeof storeOrderMount === 'function') storeOrderMount(B);
   if (typeof fin3Mount === 'function') fin3Mount(B);
   if (typeof kitchenMount === 'function') kitchenMount(B);

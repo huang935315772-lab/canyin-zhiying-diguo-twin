@@ -986,6 +986,9 @@ function abBrandTrafficFactor(store, day) {
   /* v3.30 营销活动账：同一批客人只认一场，账上活动只补差额
    * （可为负，扣回团购/临期多算的那截），共用总封顶一处。 */
   try { if (typeof mktLedgerTrafficBonus === 'function') gbBonus += +mktLedgerTrafficBonus(store, day) || 0; } catch (e) {}
+  /* v3.32 定向主攻：只让在办活动招客更准一小截，与活动账差额
+   * 相加共用总封顶一处收口，不另乘；没选主攻恒 0。 */
+  try { if (typeof mktFunnelFocusBonus === 'function') gbBonus += Math.max(0, +mktFunnelFocusBonus(store, day) || 0); } catch (e) {}
   if (!abBrandHasState()) return Math.max(AB_BRAND_PARAMS.factorFloor, Math.min(AB_BRAND_PARAMS.factorCap, 1 + gbBonus));
   var b = abBrandPeek();
   var bonus = gbBonus;
@@ -2399,6 +2402,7 @@ function abBrandBindCenter(el, rerender) {
 /* 品牌营销中心页 = 对照实验（上）+ 品牌活动（下），入口不变 */
 function abCenterHTML() {
   return ((typeof mktLedgerCardHTML === 'function') ? mktLedgerCardHTML() : '') +
+    ((typeof mktFunnelCardHTML === 'function') ? mktFunnelCardHTML() : '') +
     abExperimentHTML() +
     ((typeof abMktPlanHTML === 'function') ? abMktPlanHTML() : '') +
     abBrandCenterHTML() +
@@ -2406,6 +2410,7 @@ function abCenterHTML() {
 }
 function abBindCenter(el, rerender) {
   if (typeof mktLedgerBind === 'function') mktLedgerBind(el, rerender);
+  if (typeof mktFunnelBind === 'function') mktFunnelBind(el, rerender);
   abBindExperiment(el, rerender);
   if (typeof abMktBindPlan === 'function') abMktBindPlan(el, rerender);
   abBrandBindCenter(el, rerender);

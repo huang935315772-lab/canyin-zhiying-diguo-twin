@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.31）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.32）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -36648,6 +36648,7 @@ function secHQ(B, tab) {
   if (typeof popStreetMount === 'function') popStreetMount(B);
   if (typeof orgAlignMount === 'function') orgAlignMount(B);
   if (typeof orgExecMount === 'function') orgExecMount(B);
+  if (typeof orgRegionMount === 'function') orgRegionMount(B);
   if (typeof storeOrderMount === 'function') storeOrderMount(B);
   if (typeof fin3Mount === 'function') fin3Mount(B);
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -36896,6 +36897,7 @@ function wbHome(el, B, d) {
   if (typeof equipOpsMount === 'function') equipOpsMount(el, d);
   if (typeof banquetOpsMount === 'function') banquetOpsMount(el, d);
   if (typeof popSocialMount === 'function') popSocialMount(el, d);
+  if (typeof popFlowMount === 'function') popFlowMount(el, d);
   wb280MemberCard(el, d);
   wb280RiskCard(el, d);
   wbQaInspCard(el, d);
@@ -42098,7 +42100,7 @@ function deptAttrition(d) {
 }
 function deptEffLive(d) {
   if (!EMP) {
-    const f0 = (typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1;
+    const f0 = (typeof orgRegionCombinedSpeedFactor === 'function') ? orgRegionCombinedSpeedFactor(d.id) : ((typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1);
     return Math.max(50, Math.min(98, Math.round(d.eff * ((typeof f0 === 'number' && isFinite(f0) && f0 > 0) ? f0 : 1))));
   }
   const ab = deptAvgAbility(d), ratio = Math.min(1, deptStaffed(d.id) / d.hc), wl = deptAvgWorkload(d), at = deptAttrition(d);
@@ -42111,7 +42113,7 @@ function deptEffLive(d) {
   const audDrag = (typeof auditOpsEffDrag === 'function') ? auditOpsEffDrag(d.id) : 0;
   /* v3.30 高管团队：负责人风格与培训只经部门办事速度这一处
    * 进效率（封顶正负百分之三已在高管那摊算好）；没调过恒 1。 */
-  const execF = (typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1;
+  const execF = (typeof orgRegionCombinedSpeedFactor === 'function') ? orgRegionCombinedSpeedFactor(d.id) : ((typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1);
   const effBase = Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod + audDrag;
   return Math.max(50, Math.min(98, Math.round(effBase * ((typeof execF === 'number' && isFinite(execF) && execF > 0) ? execF : 1))));
 }
@@ -57367,6 +57369,9 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof storeOrderTick === 'function') storeOrderTick(day); } catch (e) {}
   try { if (typeof mktLedgerTick === 'function') mktLedgerTick(day); } catch (e) {}
   try { if (typeof popSocialTick === 'function') popSocialTick(day); } catch (e) {}
+  try { if (typeof popFlowTick === 'function') popFlowTick(day); } catch (e) {}
+  try { if (typeof mktFunnelTick === 'function') mktFunnelTick(day); } catch (e) {}
+  try { if (typeof orgRegionTick === 'function') orgRegionTick(day); } catch (e) {}
   try { if (typeof fin3Tick === 'function') fin3Tick(day); } catch (e) {}
   try { if (typeof kitchen331Tick === 'function') kitchen331Tick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}
@@ -60754,7 +60759,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.29</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.32</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -77058,6 +77063,781 @@ function popSocialMount(el, d) {
   };
   draw();
 }
+/* ================= 周边人流（sandbox/pop-flow-ops.js）v3.32 A组 =================
+ * 店门口那条街上的人不是凭空冒出来的：早上赶去上班上学、中午
+ * 出来吃饭办事、傍晚逛街回家、深夜还有一拨吃夜宵的。本文件把
+ * 「周边人流去哪儿、怎么来、哪个时段最挤」摆到老板眼前：
+ *   ① 六类去向（上班/上学/购物逛街/就医办事/休闲娱乐/回家）、
+ *      四种来法（步行/地铁公交/开车/骑行）、四个时段（早高峰/
+ *      午市/晚高峰/夜宵）的强弱，按街坊构成（上班族/学生/家庭/
+ *      年轻人/收入/夜宵旺度，读街坊画像 popProfileOf，画像不在
+ *      场时按商圈确定性派生粗构成并明说粗估）与日子（工作日通勤
+ *      潮汐齐、周末节假日上班上学散了、逛街休闲旺）确定性演算：
+ *      同一家店同一天每次打开都是同一副样子，不掷骰子。各去向
+ *      占比凑满一整份、各来法占比凑满一整份。
+ *   ② 防双计（关键）：这些人流平日本来就在既有来客里，上面的
+ *      构成只是摆给老板看清门口人流的样子，绝不整份再乘进经营
+ *      账。老板亲手开通一档时段引流（早高峰通勤招呼/午市接驳/
+ *      晚市商圈联动/夜宵接驳四选一、真扣钱、管 14 天）之后，才
+ *      多引一小截增量：来客增量封顶 1.5 个百分点，且随日子走——
+ *      午市接驳撞上周末写字楼空了就引得少，晚市联动周末最旺。
+ *      没开通、到期、关了的店增量恒为 0，开局与旧档零变化。
+ *   ③ 单一出口、共用总封顶：来客只经
+ *      popFlowCombinedTrafficFactor 一处出口 = 结伴那一截
+ *      （popSocialCombinedTrafficFactor，已含街坊与环境两截；
+ *      它不在场时退 popEnvCombinedFactor，再退 popTrafficFactor）
+ *      + 本文件引流增量，仍共用 0.94–1.06 总封顶，不另开一层。
+ *      增量单独看的函数只供摆数，集成处不要拿它再乘一遍。
+ *   ④ 一家店同时只开通一档，还剩 3 天内可续或换一档（再花一份
+ *      钱、日子顺延）；正开通着且还剩多于 3 天时拒绝重复花钱。
+ *      现金不够、大额门没确认、关店、坏输入一律拒绝且零副作用
+ *      （一分不动、不落键）。只看构成与卡片不落键。
+ * 状态挂 GAME.state.cross.popflow332（随全量克隆进存档，格式
+ * 仍为 1），懒种子：只看不落键；旧档没有这一格照常打开。
+ * 文案只写游戏世界里的事（门口人去哪儿、怎么来、哪个时段挤、
+ * 引流花多少钱管到哪天、来客约多几成），日期一律年月日。
+ * 集成（集成组）：本文件排在 pop-social-ops.js 之后拼入。来客
+ * 接线只改一处：storeops/storeops.js 里原来乘
+ * popSocialCombinedTrafficFactor(store, d)（或更早的
+ * popEnvCombinedFactor）的那一行，换成
+ * popFlowCombinedTrafficFactor(store, d)（它内部已含前面几截），
+ * 不要几个系数相乘、不要再叠封顶。运营页可摆
+ * popFlowCardHTML() 并 popFlowBind 绑按钮，或 popFlowMount(el, d)
+ * 一行；日界调 popFlowTick(day) 一行（引流到期提醒，不调也不
+ * 丢账，打开卡片会懒结算）；读档后调 popFlowRestore(存档里的
+ * cross.popflow332，旧档传 undefined)。引流的钱只经
+ * GAME.mut.money.spend 一处真扣、过大额聚合门，不另记营收。 */
+var _pflowParams = {
+  factorFloor: 0.94,       /* 与街坊/结伴共用总封顶下限 */
+  factorCap: 1.06,         /* 与街坊/结伴共用总封顶上限 */
+  deltaCap: 0.015,         /* 时段引流来客增量封顶 1.5 个百分点 */
+  progBaseCost: 500,       /* 时段引流：底子 500 元 + 按座位 */
+  progPerSeat: 4,          /* 每座 4 元（接驳牌、联动物料、迎宾人手） */
+  progDays: 14,            /* 一档引流管 14 天，够过两个周末与工作日 */
+  progRenewWindow: 3,      /* 还剩 3 天内可以续或换一档 */
+  storeCap: 160, logCap: 40,
+};
+var _pflowDests = [
+  { id: 'work', name: '上班', when: '工作日早晚两头最齐，周末节假日散了' },
+  { id: 'school', name: '上学', when: '开学日子早晚齐，假期里少一大截' },
+  { id: 'shopping', name: '购物逛街', when: '周末与节假日最旺，傍晚也有一拨' },
+  { id: 'errand', name: '就医办事', when: '工作日白天稳当，周末少一些' },
+  { id: 'leisure', name: '休闲娱乐', when: '周五晚上与周末最齐，夜里也热闹' },
+  { id: 'home', name: '回家', when: '傍晚往居民区回的那一拨，顺路买吃的' },
+];
+var _pflowModes = [
+  { id: 'walk', name: '步行' },
+  { id: 'transit', name: '地铁公交' },
+  { id: 'car', name: '开车' },
+  { id: 'ride', name: '骑行' },
+];
+var _pflowSlots = [
+  { id: 'morning', name: '早高峰', progName: '早高峰通勤招呼', costMul: 0.9,
+    dest: 'work', when: '工作日早上赶上班上学的人流最齐，周末散了',
+    kindFit: { '烘焙': 0.95, '粉面': 0.85, '快餐': 0.80, '粤菜': 0.60, '川湘菜': 0.50, '西餐': 0.45, '日料': 0.40, '火锅': 0.35 } },
+  { id: 'lunch', name: '午市', progName: '午市接驳引流', costMul: 1.0,
+    dest: 'work', when: '工作日中午上班族与办事的人出来吃饭，周末写字楼空了',
+    kindFit: { '快餐': 0.95, '粉面': 0.90, '川湘菜': 0.80, '粤菜': 0.75, '西餐': 0.65, '日料': 0.60, '烘焙': 0.55, '火锅': 0.50 } },
+  { id: 'evening', name: '晚高峰', progName: '晚市商圈联动引流', costMul: 1.15,
+    dest: 'shopping', when: '傍晚下班逛街回家的人流最齐，周末更旺',
+    kindFit: { '火锅': 0.95, '粤菜': 0.90, '川湘菜': 0.85, '西餐': 0.85, '日料': 0.80, '烘焙': 0.55, '粉面': 0.50, '快餐': 0.45 } },
+  { id: 'night', name: '夜宵', progName: '夜宵接驳引流', costMul: 1.05,
+    dest: 'leisure', when: '年轻人多的街坊夜里热闹，周五周六最旺',
+    kindFit: { '火锅': 0.95, '川湘菜': 0.90, '粉面': 0.75, '粤菜': 0.65, '西餐': 0.55, '日料': 0.55, '快餐': 0.50, '烘焙': 0.40 } },
+];
+var _pflowMsg = '';
+function _pflowNum(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _pflowClamp01(v) { return _pflowNum(v, 0, 1, 0); }
+function _pflowBadId(id) {
+  return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
+}
+function _pflowDay() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; } catch (e) { return 214; }
+}
+function _pflowDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _pflowMoney(n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); }
+function _pflowEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _pflowCash() {
+  try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; }
+}
+function _pflowStores() {
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores) ? GAME.state.stores.list : null;
+    return Array.isArray(list) ? list.filter(function (s) { return s && !_pflowBadId(s.id); }) : [];
+  } catch (e) { return []; }
+}
+function _pflowStoreById(id) {
+  if (_pflowBadId(id)) return null;
+  var found = null;
+  _pflowStores().forEach(function (s) { if (String(s.id) === String(id)) found = s; });
+  return found;
+}
+function _pflowOpen(s) {
+  return !!s && s.status !== '已关店' && s.status !== '停业整顿' && s.status !== '装修中' && s.status !== 'closed';
+}
+function _pflowSeats(s) {
+  return (s && typeof s.seats === 'number' && isFinite(s.seats) && s.seats > 0)
+    ? Math.min(1000, Math.floor(s.seats)) : 60;
+}
+function _pflowHash(str) {
+  var h = 2166136261, s = String(str);
+  for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function _pflowJitter(key, salt) {
+  return ((_pflowHash(key + '|' + salt) % 2001) - 1000) / 1000;
+}
+function _pflowOpts(opts) {
+  return (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+}
+function _pflowSlot(slotId) {
+  var found = null;
+  _pflowSlots.forEach(function (s) { if (s.id === slotId) found = s; });
+  return found;
+}
+function _pflowCalendar(day) {
+  var dt;
+  try { dt = (typeof gameDate === 'function') ? gameDate(day) : new Date(2026, 4, 4 + (day - 1)); }
+  catch (e) { dt = new Date(2026, 4, 4 + (day - 1)); }
+  var m = dt.getMonth() + 1, d = dt.getDate(), wd = dt.getDay();
+  return {
+    weekday: wd, friday: wd === 5, weekend: wd === 0 || wd === 6,
+    holiday: (m === 10 && d <= 7) || (m === 1 && d >= 28) || (m === 2 && d <= 4) || (m === 5 && d <= 5),
+  };
+}
+/* 占比归一凑满一整份：四舍五入到千分位后，差额补给最大的一项，
+ * 保证各占比加起来正好是 1，不多不少。 */
+function _pflowShares(raw) {
+  var keys = Object.keys(raw), total = 0;
+  keys.forEach(function (k) { raw[k] = Math.max(0, +raw[k] || 0); total += raw[k]; });
+  if (!(total > 0)) { raw[keys[0]] = 1; total = 1; }
+  var out = {}, sum = 0, top = keys[0];
+  keys.forEach(function (k) {
+    out[k] = Math.round(raw[k] / total * 1000) / 1000;
+    sum += out[k];
+    if (out[k] > out[top]) top = k;
+  });
+  out[top] = Math.round((out[top] + (1 - sum)) * 1000) / 1000;
+  return out;
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _pflowHasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.popflow332 && typeof GAME.state.cross.popflow332 === 'object' && !Array.isArray(GAME.state.cross.popflow332)); } catch (e) { return false; }
+}
+function _pflowBlank(today) {
+  return { v: 1, seq: 0, engagedDay: today, programs: {},
+    stats: { launches: 0, costTotal: 0 }, log: [] };
+}
+/* 坏档清洗：原型键、天文数、假引流（不认识的时段档、管到天荒
+ * 地老）收回界内。只清洗已有状态、不给旧档添新格。 */
+function _pflowClean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _pflowDay();
+  st.v = 1;
+  st.seq = Math.round(_pflowNum(st.seq, 0, 1000000, 0));
+  st.engagedDay = Math.min(today, Math.round(_pflowNum(st.engagedDay, 0, 100000, 0)));
+  var programs = {};
+  var raw = (st.programs && typeof st.programs === 'object' && !Array.isArray(st.programs)) ? st.programs : {};
+  Object.keys(raw).slice(0, 400).forEach(function (k) {
+    if (_pflowBadId(k) || Object.keys(programs).length >= _pflowParams.storeCap) return;
+    var r = raw[k];
+    if (!r || typeof r !== 'object' || Array.isArray(r) || !_pflowSlot(r.slot)) return;
+    var start = Math.min(today, Math.round(_pflowNum(r.startDay, 0, 100000, 0)));
+    programs[k] = {
+      slot: r.slot, startDay: start,
+      /* 续档管到旧到期日之后 14 天：上限按今天算（临到期续最
+       * 多管到今天之后 17 天），不能按首档开始日算。 */
+      untilDay: Math.round(_pflowNum(r.untilDay, start, today + _pflowParams.progDays + _pflowParams.progRenewWindow, start + _pflowParams.progDays - 1)),
+      cost: Math.round(_pflowNum(r.cost, 0, 100000, 0)),
+      fit: Math.round(_pflowClamp01(r.fit) * 1000) / 1000,
+      expiredNotified: r.expiredNotified ? 1 : 0,
+    };
+  });
+  st.programs = programs;
+  var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
+  st.stats = {
+    launches: Math.round(_pflowNum(stats.launches, 0, 100000, 0)),
+    costTotal: Math.round(_pflowNum(stats.costTotal, 0, 100000000, 0)),
+  };
+  st.log = (Array.isArray(st.log) ? st.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
+    .slice(0, _pflowParams.logCap).map(function (x) { return { day: Math.round(_pflowNum(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 320) }; });
+  return st;
+}
+function _pflowPeek() {
+  if (!_pflowHasState()) return null;
+  try { return _pflowClean(GAME.state.cross.popflow332); } catch (e) { return null; }
+}
+function _pflowEnsure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_pflowHasState()) GAME.state.cross.popflow332 = _pflowBlank(_pflowDay());
+  return _pflowClean(GAME.state.cross.popflow332);
+}
+/* 读档后以存档为准：传存档里的 popflow332，旧档传 undefined 删掉残留。 */
+function popFlowRestore(saved) {
+  if (arguments.length === 0) return _pflowPeek();
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.popflow332 = _pflowClean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.popflow332;
+  }
+  return _pflowPeek();
+}
+function _pflowLog(st, day, text) {
+  st.log.unshift({ day: day, text: text });
+  if (st.log.length > _pflowParams.logCap) st.log.length = _pflowParams.logCap;
+  try { if (typeof feedAdd === 'function') feedAdd('运营管理中心', '运营', text, '经营'); } catch (e) {}
+}
+function _pflowSpend(amount, why, storeId) {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.spend === 'function' &&
+      GAME.mut.money.spend(amount, why,
+        { acct: 'misc', bizRef: { type: 'popflow332', id: String(storeId == null ? '' : storeId) }, memo: why }));
+  } catch (e) { return false; }
+}
+/* 大额聚合门：与其它部门同一道门。被拦返回结果，没拦返回 null。 */
+function _pflowGate(fee, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try { gate = governanceMajorExecuteGate('invest', fee, opts, { boardCheck: true, boardConsume: true }); }
+  catch (e) {
+    return { ok: false, reason: 'gate', cost: fee, msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，钱一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: fee,
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要花 ' + _pflowMoney(fee) + '，没确认之前一分钱不动。',
+  };
+}
+function _pflowGateRollback(opts) {
+  try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+}
+function _pflowGateCommit(opts) {
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
+}
+
+/* ---------- 街坊构成：优先读街坊画像，缺席确定性派生 ---------- */
+function _pflowCleanMix(raw) {
+  var m = {
+    youth: _pflowClamp01(raw.youth), income: _pflowClamp01(raw.income),
+    office: _pflowClamp01(raw.office), family: _pflowClamp01(raw.family),
+    student: _pflowClamp01(raw.student), priceSens: _pflowClamp01(raw.priceSens),
+    night: _pflowClamp01(raw.night), takeout: _pflowClamp01(raw.takeout),
+    walk: _pflowClamp01(raw.walk), car: _pflowClamp01(raw.car),
+    metro: _pflowClamp01(raw.metro), bus: _pflowClamp01(raw.bus),
+  };
+  Object.keys(m).forEach(function (k) { m[k] = Math.round(m[k] * 1000) / 1000; });
+  return m;
+}
+/* 画像不在场时的粗构成：商圈关键词定大盘，与街坊画像同方向。 */
+function _pflowDeriveMix(store) {
+  var zone = String(store.zone || ''), key = String(store.city || '') + '|' + zone;
+  var base = { youth: 0.42, income: 0.55, office: 0.30, family: 0.30, student: 0.06 };
+  if (/大学|下沙|五角场|学生/.test(zone)) base = { youth: 0.62, income: 0.38, office: 0.16, family: 0.12, student: 0.45 };
+  else if (/陆家嘴|福田中心|科技园|高新|滨江|金融|CBD|写字楼/.test(zone)) base = { youth: 0.45, income: 0.78, office: 0.62, family: 0.18, student: 0.04 };
+  else if (/社区|客村|员村|同和|嘉禾|市桥|闵行|通州|宝安|龙岗|白云/.test(zone)) base = { youth: 0.38, income: 0.52, office: 0.28, family: 0.46, student: 0.05 };
+  else if (/天河|静安寺|徐家汇|三里屯|湖滨|太古里|春熙路|海岸城|中关村|望京|西湖/.test(zone)) base = { youth: 0.52, income: 0.66, office: 0.36, family: 0.24, student: 0.08 };
+  var income = _pflowClamp01(base.income + _pflowJitter(key, 'inc') * 0.03);
+  var youth = _pflowClamp01(base.youth + _pflowJitter(key, 'youth') * 0.04);
+  var office = _pflowClamp01(base.office + _pflowJitter(key, 'office') * 0.03);
+  var family = _pflowClamp01(base.family + _pflowJitter(key, 'family') * 0.03);
+  var car = _pflowClamp01(0.10 + income * 0.42 - base.student * 0.12);
+  var metro = _pflowClamp01(0.22 + office * 0.30 - car * 0.15);
+  var walk = _pflowClamp01(1 - car - metro - 0.08);
+  return _pflowCleanMix({
+    youth: youth, income: income, office: office, family: family, student: base.student,
+    priceSens: _pflowClamp01(0.92 - income * 0.62 + base.student * 0.28),
+    takeout: _pflowClamp01(0.22 + youth * 0.48 + office * 0.18 - family * 0.14),
+    night: _pflowClamp01(0.12 + youth * 0.58 - family * 0.10),
+    walk: walk, car: car, metro: metro, bus: 1 - car - metro - walk,
+  });
+}
+function _pflowMixOf(store, day) {
+  try {
+    if (typeof popProfileOf === 'function') {
+      var p = popProfileOf(store, day);
+      if (p && typeof p === 'object') return { mix: _pflowCleanMix(p), profile: p, rough: false };
+    }
+  } catch (e) {}
+  return { mix: _pflowDeriveMix(store), profile: null, rough: true };
+}
+
+/* ---------- 人流构成：去向、来法、时段潮汐 ---------- */
+/* 业态与座位对不对这档时段：烘焙粉面招早高峰、快餐招午市、
+ * 火锅粤菜招晚市、火锅川湘招夜宵；店大晚市联动摆得开。 */
+function _pflowFitOf(store, slot) {
+  var kind = String(store.kind || '');
+  var fit = (slot.kindFit[kind] != null) ? slot.kindFit[kind] : 0.55;
+  var seats = _pflowSeats(store);
+  if ((slot.id === 'evening' || slot.id === 'lunch') && seats >= 90) fit += 0.04;
+  if (slot.id === 'evening' && seats < 45) fit -= 0.06;
+  if (slot.id === 'morning' && seats < 60) fit += 0.03;
+  return Math.round(_pflowNum(fit, 0.25, 0.98, 0.55) * 1000) / 1000;
+}
+/* 某一天门口人流的构成（纯算）：街坊构成定底子，日子挪份额——
+ * 工作日上班上学齐、周末节假日散了，逛街休闲周末旺，回家那拨
+ * 傍晚往居民区回。去向与来法各自凑满一整份；时段给出强弱
+ * （0–100 的热闹程度）与全天占比。 */
+function _pflowFlowOf(store, mix, day) {
+  var cal = _pflowCalendar(day);
+  var rest = cal.weekend || cal.holiday;
+  var destShares = _pflowShares({
+    work: (0.06 + mix.office * 0.55) * (rest ? 0.22 : 1),
+    school: (0.02 + mix.student * 0.55) * (cal.holiday ? 0.30 : rest ? 0.45 : 1),
+    shopping: (0.05 + mix.youth * 0.16 + mix.income * 0.14) * (rest ? 1.70 : cal.friday ? 1.25 : 1),
+    errand: (0.04 + mix.family * 0.10 + (1 - mix.youth) * 0.06) * (rest ? 0.65 : 1),
+    leisure: (0.04 + mix.youth * 0.20 + mix.night * 0.12) * (rest ? 1.55 : cal.friday ? 1.35 : 1),
+    home: (0.06 + mix.family * 0.28 + mix.office * 0.10) * (rest ? 0.85 : 1),
+  });
+  /* 来法：画像里的步行那截拆出骑行（年轻人学生多骑得多），
+   * 地铁与公交合为一拨；画像出行四项缺席时按构成现算。 */
+  var car = mix.car, transit = mix.metro + mix.bus, walkAll = mix.walk;
+  if (car + transit + walkAll < 0.05) {
+    car = _pflowClamp01(0.10 + mix.income * 0.42 - mix.student * 0.12);
+    transit = _pflowClamp01(0.30 + mix.office * 0.25 - car * 0.15);
+    walkAll = Math.max(0.05, 1 - car - transit);
+  }
+  var rideShare = _pflowNum(0.18 + mix.youth * 0.35 + mix.student * 0.25, 0.10, 0.65, 0.3);
+  var modeShares = _pflowShares({
+    walk: walkAll * (1 - rideShare),
+    transit: transit,
+    car: car,
+    ride: walkAll * rideShare,
+  });
+  /* 时段潮汐：早高峰看上班上学、午市看上班族与办事、晚高峰看
+   * 下班逛街回家、夜宵看年轻人夜里热闹；周末早高峰塌下去，
+   * 午市晚市反倒旺。 */
+  var slotRaw = {
+    morning: (0.10 + mix.office * 0.42 + mix.student * 0.38) * (rest ? 0.38 : 1),
+    lunch: (0.16 + mix.office * 0.34 + mix.family * 0.08) * (rest ? (mix.office >= 0.45 ? 0.62 : 1.15) : 1),
+    evening: (0.18 + mix.office * 0.16 + mix.youth * 0.16 + mix.family * 0.14) * (rest ? 1.30 : cal.friday ? 1.18 : 1),
+    night: (0.03 + mix.night * 0.30 + mix.youth * 0.08) * (cal.friday || cal.weekend ? 1.35 : 1),
+  };
+  var slotShares = _pflowShares(slotRaw);
+  var topRaw = Math.max(slotRaw.morning, slotRaw.lunch, slotRaw.evening, slotRaw.night);
+  var periods = _pflowSlots.map(function (s) {
+    var strength = Math.round(_pflowNum(slotRaw[s.id] / topRaw * 100, 5, 100, 50));
+    return {
+      id: s.id, name: s.name, progName: s.progName, when: s.when,
+      share: slotShares[s.id], strength: strength,
+      strengthName: strength >= 85 ? '最挤' : strength >= 65 ? '偏挤' : strength >= 45 ? '平稳' : '清淡',
+      fit: _pflowFitOf(store, s),
+    };
+  });
+  return {
+    dests: _pflowDests.map(function (d) {
+      return { id: d.id, name: d.name, when: d.when, share: destShares[d.id] };
+    }),
+    modes: _pflowModes.map(function (m) {
+      return { id: m.id, name: m.name, share: modeShares[m.id] };
+    }),
+    periods: periods,
+    destShares: destShares, modeShares: modeShares, slotShares: slotShares,
+  };
+}
+/* 引流增量（纯算）：只多引一小截，绝不把整份人流再乘一遍。
+ * 那个时段当天越挤、对应去向的人越多、业态越对路，引得越多；
+ * 午市接驳撞上周末时段塌下去，增量跟着塌。封顶 1.5 个百分点。 */
+function _pflowDelta(flow, slot, fit) {
+  var slotShare = flow.slotShares[slot.id] || 0;
+  var destShare = flow.destShares[slot.dest] || 0;
+  var fitAdj = 0.60 + 0.60 * _pflowClamp01(fit);
+  var delta = (0.002 + slotShare * 0.022 + destShare * 0.012) * fitAdj;
+  return Math.round(Math.min(_pflowParams.deltaCap, Math.max(0, delta)) * 10000) / 10000;
+}
+function _pflowActiveProg(storeId, day) {
+  var st = _pflowPeek();
+  if (!st) return null;
+  var prog = st.programs[String(storeId)];
+  if (!prog || day < prog.startDay || day > prog.untilDay) return null;
+  return prog;
+}
+/* 今天这家店门口人流的构成（只读，不落键不动账）：去向、来法、
+ * 时段强弱与业态契合摆给老板看；正开通着引流时 trafficDelta
+ * 才是真正进经营账的增量，没开通恒 0。关店与坏输入返回 null。 */
+function popFlowOf(storeOrId, day) {
+  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _pflowStoreById(storeOrId);
+  if (!store || _pflowBadId(store.id) || !_pflowOpen(store)) return null;
+  var d = (day == null) ? _pflowDay() : Math.round(_pflowNum(day, 0, 100000, _pflowDay()));
+  var got = _pflowMixOf(store, d);
+  var cal = _pflowCalendar(d);
+  var flow = _pflowFlowOf(store, got.mix, d);
+  var topDest = flow.dests.slice().sort(function (a, b) { return b.share - a.share; })[0];
+  var topMode = flow.modes.slice().sort(function (a, b) { return b.share - a.share; })[0];
+  var topPeriod = flow.periods.slice().sort(function (a, b) { return b.share - a.share; })[0];
+  var bestSlot = flow.periods.slice().sort(function (a, b) {
+    return (b.fit * (0.5 + b.share)) - (a.fit * (0.5 + a.share));
+  })[0];
+  var prog = _pflowActiveProg(store.id, d);
+  var delta = 0, progInfo = null;
+  if (prog) {
+    var slot = _pflowSlot(prog.slot);
+    delta = _pflowDelta(flow, slot, prog.fit);
+    progInfo = {
+      slot: prog.slot, progName: slot.progName, slotName: slot.name,
+      startDay: prog.startDay, untilDay: prog.untilDay,
+      untilTxt: _pflowDate(prog.untilDay), cost: prog.cost, fit: prog.fit,
+    };
+  }
+  return {
+    storeId: store.id, storeName: String(store.name || '未命名门店'),
+    city: String(store.city || ''), zone: String(store.zone || ''),
+    kind: String(store.kind || ''),
+    day: d, dateTxt: _pflowDate(d),
+    weekend: cal.weekend, holiday: cal.holiday, friday: cal.friday,
+    dayName: cal.holiday ? '节假日' : cal.weekend ? '周末' : cal.friday ? '周五' : '工作日',
+    rough: got.rough, mix: got.mix,
+    dests: flow.dests, modes: flow.modes, periods: flow.periods,
+    topDest: topDest.id, topDestName: topDest.name,
+    topMode: topMode.id, topModeName: topMode.name,
+    topPeriod: topPeriod.id, topPeriodName: topPeriod.name,
+    bestSlot: bestSlot.id, bestSlotName: bestSlot.name,
+    prog: progInfo, running: !!prog,
+    trafficDelta: delta,
+  };
+}
+/* 增量单独看（只供摆数）：没开通恒 0。集成处不要拿它再乘
+ * 前面的系数——用下面的 popFlowCombinedTrafficFactor。 */
+function popFlowTrafficDelta(storeOrId, day) {
+  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _pflowStoreById(storeOrId);
+  if (!store || _pflowBadId(store.id) || !_pflowOpen(store)) return 0;
+  var d = (day == null) ? _pflowDay() : Math.round(_pflowNum(day, 0, 100000, _pflowDay()));
+  if (!_pflowActiveProg(store.id, d)) return 0;
+  var r = popFlowOf(store, d);
+  return r ? r.trafficDelta : 0;
+}
+function _pflowClampFactor(f) {
+  return Math.round(_pflowNum(f, _pflowParams.factorFloor, _pflowParams.factorCap, 1) * 10000) / 10000;
+}
+/* 因果单一出口（来客）：结伴那一截（含街坊与环境）+ 引流增量，
+ * 共用 0.94–1.06 总封顶。前面几截不在场时逐级退，退到最后
+ * 按 1。没开通引流时原样返回前面的系数；都没动过恒 1。 */
+function popFlowCombinedTrafficFactor(storeOrId, day) {
+  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _pflowStoreById(storeOrId);
+  if (!store || _pflowBadId(store.id) || !_pflowOpen(store)) return 1;
+  var base = 1;
+  try {
+    var f = null;
+    if (typeof popSocialCombinedTrafficFactor === 'function') f = +popSocialCombinedTrafficFactor(store, day);
+    else if (typeof popEnvCombinedFactor === 'function') f = +popEnvCombinedFactor(store, day);
+    else if (typeof popTrafficFactor === 'function') f = +popTrafficFactor(store, day);
+    if (f != null && isFinite(f) && f > 0) base = f;
+  } catch (e) {}
+  var delta = popFlowTrafficDelta(store, day);
+  if (!delta) return _pflowClampFactor(base);
+  return _pflowClampFactor(base + delta);
+}
+
+/* ---------- 老板亲手：开通一档时段引流 ---------- */
+/* 报价（只读）：四档引流各自的花费、契合、管期内平均约多引
+ * 多少来客（按未来 14 天的日子逐日演算平均，周末与工作日都
+ * 算进去），并点出最划算的一档。slotId 不传时按最划算的那档
+ * 报价。 */
+function popFlowQuote(storeId, slotId) {
+  var store = _pflowStoreById(storeId);
+  if (!store) return { ok: false, reason: 'none', msg: '没找着这家店，先看门店名单再定。' };
+  if (slotId != null && !_pflowSlot(slotId)) {
+    return { ok: false, reason: 'slot', msg: '引流只有早高峰通勤招呼、午市接驳、晚市商圈联动、夜宵接驳四档，选一档再开通。' };
+  }
+  var today = _pflowDay();
+  var got = _pflowMixOf(store, today);
+  var seats = _pflowSeats(store);
+  var options = _pflowSlots.map(function (s) {
+    var fit = _pflowFitOf(store, s);
+    var cost = Math.round((_pflowParams.progBaseCost + seats * _pflowParams.progPerSeat) * s.costMul / 10) * 10;
+    var dSum = 0, shareSum = 0;
+    for (var i = 0; i < _pflowParams.progDays; i++) {
+      var flow = _pflowFlowOf(store, got.mix, today + i);
+      dSum += _pflowDelta(flow, s, fit);
+      shareSum += flow.slotShares[s.id];
+    }
+    var todayFlow = _pflowFlowOf(store, got.mix, today);
+    var todayPeriod = todayFlow.periods.filter(function (x) { return x.id === s.id; })[0];
+    return {
+      slot: s.id, name: s.name, progName: s.progName, when: s.when,
+      cost: cost, fit: fit,
+      shareToday: todayPeriod.share, strengthToday: todayPeriod.strength,
+      avgShare: Math.round(shareSum / _pflowParams.progDays * 1000) / 1000,
+      trafficGainPct: Math.round(dSum / _pflowParams.progDays * 1000) / 10,
+    };
+  });
+  var best = options.slice().sort(function (a, b) {
+    return b.trafficGainPct - a.trafficGainPct;
+  })[0];
+  var chosen = slotId ? options.filter(function (o) { return o.slot === slotId; })[0] : best;
+  var st = _pflowPeek();
+  var prog = st ? st.programs[String(store.id)] : null;
+  var active = !!(prog && today >= prog.startDay && today <= prog.untilDay);
+  var renewing = !!(active && today <= prog.untilDay);
+  var untilDay = renewing ? prog.untilDay + _pflowParams.progDays : today + _pflowParams.progDays - 1;
+  var can = true, reason = '';
+  if (!_pflowOpen(store)) {
+    can = false;
+    reason = String(store.name || '这家店') + '眼下没在营业，时段引流等开起来再开通。';
+  } else if (active && prog.untilDay - today > _pflowParams.progRenewWindow) {
+    can = false;
+    reason = String(store.name || '这家店') + '正开通着' + _pflowSlot(prog.slot).progName +
+      '（管到' + _pflowDate(prog.untilDay) + '），还剩 ' + (prog.untilDay - today) +
+      ' 天，临到期再续或换一档，别重复花钱。';
+  }
+  return {
+    ok: true, can: can, reason: reason, today: today,
+    storeId: store.id, storeName: String(store.name || '未命名门店'),
+    slot: chosen.slot, progName: chosen.progName, slotName: chosen.name,
+    cost: chosen.cost, fit: chosen.fit, days: _pflowParams.progDays,
+    renewing: renewing, switching: !!(renewing && prog.slot !== chosen.slot),
+    untilDay: untilDay, untilTxt: _pflowDate(untilDay),
+    trafficGainPct: chosen.trafficGainPct,
+    recommended: best.slot, recommendedName: best.progName,
+    options: options, rough: got.rough,
+  };
+}
+function popFlowOpenDo(storeId, slotId, opts) {
+  /* 兼容 popFlowOpenDo(id, { founderConfirmed: true }) 写法 */
+  if (slotId && typeof slotId === 'object' && !Array.isArray(slotId)) {
+    opts = slotId; slotId = null;
+  }
+  opts = _pflowOpts(opts);
+  var q = popFlowQuote(storeId, slotId);
+  if (!q.ok) return q;
+  var what = '给' + q.storeName + '开通' + q.progName;
+  if (!q.can) return { ok: false, reason: 'blocked', cost: q.cost, msg: q.reason };
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
+    return { ok: false, reason: 'state', cost: q.cost, msg: what + '眼下办不了，钱一分没动。' };
+  }
+  var cash = _pflowCash();
+  if (cash != null && cash < q.cost) {
+    return { ok: false, reason: 'cash', cost: q.cost, cash: cash,
+      msg: '账上现金只有 ' + _pflowMoney(cash) + '，' + what + '要 ' + _pflowMoney(q.cost) + '，先把现金腾出来再办，一分没动。' };
+  }
+  var blocked = _pflowGate(q.cost, opts, what);
+  if (blocked) return blocked;
+  var why = '时段引流：' + q.storeName + '开通' + q.progName + '，接驳牌与联动物料跟上';
+  if (!_pflowSpend(q.cost, why, q.storeId)) {
+    _pflowGateRollback(opts);
+    return { ok: false, reason: 'cash', cost: q.cost, msg: what + '没办成，钱一分没动，稍后再办。' };
+  }
+  _pflowGateCommit(opts);
+  var st = _pflowEnsure();
+  st.seq++;
+  var prev = st.programs[String(q.storeId)];
+  st.programs[String(q.storeId)] = {
+    slot: q.slot,
+    startDay: (prev && q.today <= prev.untilDay) ? prev.startDay : q.today,
+    untilDay: q.untilDay, cost: q.cost, fit: q.fit, expiredNotified: 0,
+  };
+  st.stats.launches++;
+  st.stats.costTotal += q.cost;
+  var text = what + '开通了：' + q.slotName + '那拨人流往店里招呼，花了 ' + _pflowMoney(q.cost) +
+    '，管到' + q.untilTxt + '。门口人流平日本来就在来客里，这档引流只多引一小截——' +
+    '管期内来客平均约多 ' + q.trafficGainPct + '%（哪天那个时段挤，哪天多得明显；与街坊结伴合起来至多多 6%）。';
+  _pflowLog(st, q.today, text);
+  return { ok: true, storeId: q.storeId, slot: q.slot, progName: q.progName,
+    cost: q.cost, fit: q.fit, untilDay: q.untilDay, untilTxt: q.untilTxt,
+    trafficGainPct: q.trafficGainPct,
+    msg: '✔ ' + text };
+}
+/* 日界/懒结算：引流到期提醒一次，重复调不重复记；没动过这
+ * 摊事直接返回不落键。 */
+function popFlowTick(day) {
+  var out = { programsExpired: 0 };
+  if (!_pflowHasState()) return out;
+  var today = (day == null) ? _pflowDay() : Math.round(_pflowNum(day, 0, 100000, _pflowDay()));
+  var st = _pflowEnsure();
+  if (!st) return out;
+  Object.keys(st.programs).forEach(function (k) {
+    var prog = st.programs[k];
+    if (today > prog.untilDay && !prog.expiredNotified) {
+      prog.expiredNotified = 1;
+      out.programsExpired++;
+      var store = _pflowStoreById(k);
+      _pflowLog(st, prog.untilDay + 1, (store ? String(store.name || '门店') : '门店') +
+        '的' + _pflowSlot(prog.slot).progName + '到期了，接驳牌撤下来，多引的那一小截人流回落了；想接着吃这口，再开通一档。');
+    }
+  });
+  return out;
+}
+/* 一屏读数（只读）：每家营业门店今天的人流构成与引流报价。
+ * 不落键。 */
+function popFlowView() {
+  var today = _pflowDay();
+  var st = _pflowPeek();
+  var rows = _pflowStores().filter(_pflowOpen).map(function (s) {
+    var r = popFlowOf(s, today);
+    r.quote = popFlowQuote(s.id);
+    r.trafficFactor = popFlowCombinedTrafficFactor(s, today);
+    return r;
+  }).filter(Boolean);
+  rows.sort(function (a, b) { return b.periods[2].share - a.periods[2].share; });
+  var stats = st ? st.stats : { launches: 0, costTotal: 0 };
+  return {
+    today: today, dateTxt: _pflowDate(today), engaged: !!st,
+    stores: rows,
+    runningCount: rows.filter(function (r) { return r.running; }).length,
+    stats: stats,
+    log: st ? st.log.slice(0, 6) : [],
+  };
+}
+function popFlowKpis() {
+  var v = popFlowView();
+  return [
+    ['正开通时段引流的店', v.runningCount ? v.runningCount + ' 家' : '还没有'],
+    ['今天晚高峰最挤的店', v.stores.length
+      ? v.stores[0].storeName + ' · 晚高峰约占全天人流 ' + Math.round(v.stores[0].periods[2].share * 100) + '%'
+      : '没有营业门店'],
+    ['今天最旺的去向', v.stores.length ? v.stores[0].topDestName : '暂无'],
+    ['时段引流已花', v.stats.costTotal ? _pflowMoney(v.stats.costTotal) : '还没花过'],
+  ];
+}
+function popFlowEffect() {
+  var v = popFlowView();
+  var byStore = {};
+  v.stores.forEach(function (r) {
+    if (r.running) {
+      byStore[String(r.storeId)] = {
+        slot: r.prog.slot, trafficDelta: r.trafficDelta,
+        trafficFactor: r.trafficFactor,
+      };
+    }
+  });
+  return { engaged: v.engaged, running: v.runningCount, byStore: byStore, stats: v.stats };
+}
+
+/* 周边人流卡：去向、来法、时段强弱与引流按钮摆在眼前。打开
+ * 时先懒结算；没动过这摊事时只看不落键。 */
+function popFlowCardHTML() {
+  popFlowTick();
+  var v = popFlowView();
+  var msg = _pflowMsg;
+  _pflowMsg = '';
+  var kpi = function (label, val, sub) {
+    return '<div style="flex:1;min-width:120px"><div style="font-size:11.5px;color:var(--mut);font-weight:700">' + label + '</div>' +
+      '<div style="font-size:17px;font-weight:800">' + val + '</div>' +
+      '<div style="font-size:11px;color:var(--mut);font-weight:700">' + sub + '</div></div>';
+  };
+  var pct = function (x) { return Math.round(x * 100) + '%'; };
+  var bar = function (label, share, tail) {
+    return '<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;font-weight:700;line-height:1.7">' +
+      '<span style="min-width:64px">' + _pflowEsc(label) + '</span>' +
+      '<span style="flex:1;height:8px;border:1px solid var(--line,#888);border-radius:4px;overflow:hidden" aria-hidden="true">' +
+      '<span style="display:block;height:100%;width:' + Math.round(share * 100) + '%;background:var(--acc,#F5C86B)"></span></span>' +
+      '<span>' + _pflowEsc(tail) + '</span></div>';
+  };
+  var rows = v.stores.map(function (r) {
+    var head = '<b>' + _pflowEsc(r.storeName) + '</b> <span class="pill">今天' + _pflowEsc(r.dayName) +
+      ' · 门口人流多半是去' + _pflowEsc(r.topDestName) + '的</span><br>' +
+      '<small style="color:var(--mut)">' + _pflowEsc(r.city) +
+      (r.zone ? ' · ' + _pflowEsc(r.zone) : ' · 商圈暂缺') +
+      (r.kind ? ' · 本店业态' + _pflowEsc(r.kind) : '') +
+      ' · 最合本店的是' + _pflowEsc(r.bestSlotName) + '那拨人' +
+      (r.rough ? '（街坊构成粗估）' : '') + '</small>';
+    var destBars = r.dests.map(function (d) {
+      return bar(d.name, d.share, '约占 ' + pct(d.share));
+    }).join('');
+    var modeTxt = '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:2px">怎么来：' +
+      r.modes.map(function (m) { return _pflowEsc(m.name) + '约' + pct(m.share); }).join(' · ') + '</div>';
+    var periodBars = r.periods.map(function (p) {
+      return bar(p.name, p.share, '约占全天 ' + pct(p.share) + ' · ' + p.strengthName + '（热闹 ' + p.strength + '）· 与本店契合 ' + Math.round(p.fit * 100) + ' 分');
+    }).join('');
+    var status = r.running
+      ? '<div style="font-size:11.5px;font-weight:700;margin-top:2px">正开通着' + _pflowEsc(r.prog.progName) +
+        '，管到' + _pflowEsc(r.prog.untilTxt) + '；今天来客约多 ' +
+        (Math.round(r.trafficDelta * 1000) / 10) + '%。</div>'
+      : '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">还没开通时段引流，门口人流照平日来，来客一分不变；最划算的是' +
+        _pflowEsc(r.quote.recommendedName) + '。</div>';
+    var btnStyle = 'min-height:44px;padding:10px 14px;margin:4px 6px 4px 0;border-radius:10px;border:1px solid var(--line,#888);';
+    var btns = r.quote.options.map(function (o) {
+      var label = '开通' + o.progName + ' · 花 ' + _pflowMoney(o.cost) +
+        ' · 来客约多 ' + o.trafficGainPct + '%';
+      if (!r.quote.can) {
+        return '<button class="actBtn" disabled aria-pressed="false" style="' + btnStyle + '">✕ ' + _pflowEsc(label) + '</button>';
+      }
+      var hot = o.slot === r.quote.recommended
+        ? 'border:2px solid var(--acc,#F5C86B);font-weight:800;' : '';
+      return '<button class="actBtn" data-popflow-open="' + _pflowEsc(String(r.storeId)) + '|' + o.slot +
+        '" aria-pressed="false" style="' + btnStyle + hot + '">' + _pflowEsc(label) + '</button>';
+    }).join('');
+    var whyNot = r.quote.can ? ''
+      : '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">' + _pflowEsc(r.quote.reason) + '</div>';
+    return '<div style="padding:10px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">' +
+      '<div>' + head + '</div>' + destBars + modeTxt + periodBars + status +
+      '<div style="margin-top:6px">' + btns + '</div>' + whyNot + '</div>';
+  }).join('');
+  return '<div class="miniCard glass" id="popFlowCard" style="margin-bottom:12px"><h4>周边人流</h4>' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:6px 0">' +
+    kpi('正开通时段引流的店', v.runningCount ? v.runningCount + ' 家' : '还没有', '一档管 14 天，到期自动回落') +
+    kpi('今天晚高峰最挤的店', v.stores.length ? _pflowEsc(v.stores[0].storeName) : '暂无',
+      v.stores.length ? '晚高峰约占全天人流 ' + pct(v.stores[0].periods[2].share) : '有营业门店后摆在这里') +
+    kpi('今天最旺的去向', v.stores.length ? _pflowEsc(v.stores[0].topDestName) : '暂无', '工作日上班齐，周末逛街休闲旺') +
+    kpi('时段引流已花', v.stats.costTotal ? _pflowMoney(v.stats.costTotal) : '还没花过', '引流只多引一小截，不重复算平日的人流') +
+    '</div>' +
+    '<div class="cpNote" style="margin:6px 0">门口的人去哪儿、怎么来、哪个时段最挤，看街坊构成，也看日子：工作日早晚通勤潮汐齐、午市上班族出来吃饭，周末上班上学散了、逛街休闲旺，年轻人多的街坊夜宵热闹。门口人流平日本来就在来客里，开通一档时段引流只多引一小截，没开通一分不变。</div>' +
+    '<div class="toolRow"><span class="cnt popFlowMsg">' + _pflowEsc(msg) + '</span></div>' +
+    (rows || '<div style="font-size:12px;color:var(--mut);font-weight:700">眼下没有营业中的门店，人流的事等门店开起来再办。</div>') +
+    (v.log.length ? '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.7">' +
+      v.log.slice(0, 3).map(function (x) { return _pflowEsc(_pflowDate(x.day) + ' · ' + x.text); }).join('<br>') + '</div>' : '') +
+    '</div>';
+}
+function _pflowConfirm(text) {
+  try { return typeof confirm === 'function' ? !!confirm(text) : false; } catch (e) { return false; }
+}
+function popFlowBind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    _pflowMsg = m || '';
+    if (typeof rerender === 'function') rerender();
+  };
+  root.querySelectorAll('[data-popflow-open]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var parts = String(b.getAttribute('data-popflow-open') || '').split('|');
+      var id = parts[0], slotId = parts[1];
+      var q = popFlowQuote(id, slotId);
+      if (!q.ok || !q.can) { done(q.msg || q.reason); return; }
+      if (!_pflowConfirm('给' + q.storeName + '开通' + q.progName + '，花 ' + _pflowMoney(q.cost) +
+        '，管到' + q.untilTxt + '，管期内来客平均约多 ' + q.trafficGainPct + '%。确认吗？')) return;
+      var run = function (opts) { return popFlowOpenDo(id, slotId, opts); };
+      var r = run({});
+      if (r && r.needFounderConfirm && _pflowConfirm(r.msg + '\n确认要办吗？')) r = run({ founderConfirmed: true });
+      done(r && r.msg);
+    });
+  });
+}
+/* 运营管理中心页挂载：把周边人流卡摆到眼前，按钮点完重画。 */
+function popFlowMount(el, d) {
+  if (!el || (d && d.id !== 'ops') || typeof document === 'undefined' || !document.createElement) return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div id="popFlowBox"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#popFlowBox');
+  var draw = function () {
+    box.innerHTML = popFlowCardHTML();
+    popFlowBind(box, draw);
+  };
+  draw();
+}
 /* ================= 创始人巡店（sandbox/patrol-ops.js）v3.26 =================
  * 老板亲手选一家门店、亲自跑一趟：把宏观的帝国账落到一家店的
  * 现场——门口排没排队、客人给几分、后厨设备转得顺不顺、排班
@@ -80861,6 +81641,975 @@ function orgExecMount(el) {
   var box = card.querySelector('#orgExecBox');
   if (!box) return;
   var draw = function () { box.innerHTML = orgExecCardHTML(); orgExecBind(box, draw); };
+  draw();
+}
+/* ================= 集团组织 · 区域事业部三级（sandbox/org-region-ops.js）v3.32 =================
+ * 组织路线第三小步（ORG-ARCHITECTURE-DESIGN §5/§11 路线 3）：
+ * 华南/华东/华北/华中/西南/西北六大区摆成三级——区域总经理
+ * 带城市经理、城市经理带督导、督导巡店带店长。门店按真实
+ * 城市归区：先读门店名册每家店的城市，名册还没摆出来时读
+ * 城市分布账（广州数 + 各城市数，与中心归位同一口径）；
+ * 对不上城市的门店与认不出的城市明说暂缺、单列未归区，
+ * 不硬分、不编数。没开拓的区就摆未开拓，不编人。
+ * 三级岗的人只读运营管理中心真实名册：名册岗位「区域经理」
+ * 的人按华南、华东、华北的顺序带先开拓的区（名册没记辖区，
+ * 顺序对位摆在明处，老板任命后钉住不再挪）；「运营督导」
+ * 按各区门店多少摊开巡店（门店多的区多派，摊法摆在明处）。
+ * 名册里没有城市经理这个岗，有店的城市一律明说待任命、
+ * 眼下由区域经理直带督导，不编人。名册还没摆出来时人数读
+ * 岗位编制账、姓名明说暂缺，工资按岗位薪资带中位粗估并
+ * 标明。管理跨度 = 本区门店 ÷ 在岗督导，一名督导管超过
+ * 八家店标吃紧、超过十家标很吃紧，没督导的区同样吃紧。
+ * 区域编制 = 区域总经理一岗 + 有店城市的城市经理岗 +
+ * 督导岗（每八家店一岗向上取整）；组织成本只读原账派生
+ * 摆数、不另记账：工资是摊到本区的人在名册上的月薪合计，
+ * 社保公积金按工资的百分之三十二派生（与工资预算同一
+ * 口径），管理费按工资一成派生估算，三笔都不从这里扣钱。
+ * 老板亲手能办两件事（都真扣钱、都有冷却）：
+ *   ① 为吃紧区域增派督导：临时多派一名督导巡店整改，
+ *      包干花钱、管三十天；正派着且还剩多于五天不重复
+ *      花钱，临到期且仍吃紧可续派。不吃紧的区不派——
+ *      人手够了还派人是白花钱。
+ *   ② 任命区域经理：给已开拓却没人带的区任命一位区域
+ *      总经理，人从名册里店长教练中挑绩效最高、在职的
+ *      那位晋升（真人真名，不编人；名册里挑不出人就
+ *      拒绝），花任命交接的钱，任命后长期带这一区。
+ *   老板精力有限，任一件事办完，七天内不再办下一件，
+ *   防一天把六个区全办一遍刷好处。
+ * 后果只经部门办事速度一处出口
+ * orgRegionCombinedSpeedFactor(部门)：既有高管那一截
+ * （orgExecSpeedFactor，在场才读）乘上区域这一截——增派
+ * 的督导每名在岗期间办事约快百分之零点八，任命的区域
+ * 总经理每位约快百分之零点六，区域这一截合计至多约快
+ * 百分之二，合并后压在正负百分之五之内。区域的事只
+ * 利索运营管理中心一处（督导巡店整改归它带），别的
+ * 中心原样返回既有那一截；没增派、没任命时恒等于既有
+ * 系数，开局零变化。钱只经 GAME.mut.money.spend 真扣
+ * （进人力账），过大额聚合门；被拦、现金不够、冷却没到、
+ * 区不吃紧、区里已有人带，一分不动、不落键。
+ * 状态挂 GAME.state.cross.orgregion332（随全量克隆进
+ * 存档，格式仍为 1），懒种子：只看卡、读快照、算办事
+ * 快慢都不落键，第一次真办成一件事才建；台账记年月日
+ * 并经 feedAdd 挂进公司动态。文案只写游戏世界里的事
+ * （哪区几家店、谁带哪区、一名督导管几家店、花多少钱
+ * 管到哪天），日期一律年月日。
+ * 集成（集成组）接线点：
+ *   - 本文件排在 org-exec-ops.js 之后拼入（读它那一截
+ *     时全守卫，先后不致命，但按此序最稳）。
+ *   - 办事耗时只改一处口径：talent.js 里两处
+ *     orgExecSpeedFactor(d.id) 调用换成
+ *     orgRegionCombinedSpeedFactor(d.id)（它内部已含高管
+ *     那一截，不要两个系数相乘、不要再叠一层封顶）。
+ *   - 总部页或运营管理中心页挂 orgRegionMount(el) 一行
+ *     （按钮事件在挂载里绑好）；或自摆 orgRegionCardHTML()
+ *     后调 orgRegionBind(box, 重画函数)。
+ *   - 日界调 orgRegionTick(day) 一行（增派到期提醒，不调
+ *     也不丢账，打开卡片会懒结算）；读档后调
+ *     orgRegionRestore(存档里的 cross.orgregion332，旧档
+ *     传 undefined) 清洗残留。
+ * 入口：orgRegionView() 一屏读数、orgRegionOf(区) 单区
+ * 读数、orgRegionDispatchSupervisor(区, opts) 增派督导、
+ * orgRegionAppointManager(区, opts) 任命区域经理、
+ * orgRegionCombinedSpeedFactor(部门) 办事快慢单一出口。 */
+var ORG_REGION_PARAMS = {
+  dispatchCost: 15000,       /* 增派一名督导三十天包干：月薪加差旅 */
+  dispatchDays: 30,          /* 一次增派管三十天 */
+  dispatchRenewWindow: 5,    /* 还剩五天内且仍吃紧可续派 */
+  appointCost: 18000,        /* 任命一位区域总经理：交接与调薪预付 */
+  globalCooldownDays: 7,     /* 老板办完一件，七天内不再办下一件 */
+  spanTight: 8,              /* 一名督导管超过八家店算吃紧 */
+  spanVeryTight: 10,         /* 超过十家算很吃紧 */
+  storesPerSupervisor: 8,    /* 督导编制：每八家店一岗 */
+  dispatchGain: 0.008,       /* 增派督导在岗，运营办事约快百分之零点八 */
+  appointGain: 0.006,        /* 任命一位区域总经理，运营办事约快百分之零点六 */
+  regionGainCap: 0.02,       /* 区域这一截合计至多约快百分之二 */
+  combinedFloor: 0.95,       /* 与高管那一截合并后压在正负百分之五内 */
+  combinedCap: 1.05,
+  socialRate: 0.32,          /* 社保公积金按工资百分之三十二（工资预算口径） */
+  mgmtRate: 0.10,            /* 管理费按工资一成派生估算，只摆数 */
+  logCap: 40,
+};
+/* 六大区与各自的城市（在中心归位六大区口径上补齐常见城市，
+ * 认不出的城市单列未归区，不硬分）。顺序即名册区域经理
+ * 对位带区的顺序：华南、华东、华北先带。 */
+var ORG_REGIONS = [
+  { id: 'south', name: '华南', cities: ['广州', '深圳', '东莞', '佛山', '珠海', '中山', '惠州', '汕头', '湛江', '海口', '三亚', '南宁', '桂林', '柳州'] },
+  { id: 'east', name: '华东', cities: ['上海', '杭州', '南京', '苏州', '宁波', '无锡', '常州', '南通', '扬州', '徐州', '温州', '合肥', '福州', '厦门', '泉州', '济南', '青岛', '烟台', '潍坊'] },
+  { id: 'north', name: '华北', cities: ['北京', '天津', '石家庄', '唐山', '保定', '太原', '大同', '呼和浩特', '包头'] },
+  { id: 'central', name: '华中', cities: ['武汉', '长沙', '郑州', '洛阳', '南昌', '赣州', '襄阳', '宜昌', '岳阳'] },
+  { id: 'southwest', name: '西南', cities: ['成都', '重庆', '昆明', '大理', '贵阳', '遵义', '绵阳'] },
+  { id: 'northwest', name: '西北', cities: ['西安', '宝鸡', '榆林', '兰州', '天水', '银川', '西宁', '乌鲁木齐'] },
+];
+var _org332Msg = '';
+
+function _org332Num(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _org332Day() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; } catch (e) { return 214; }
+}
+function _org332Date(day) {
+  var d = Math.floor(day);
+  if (d >= 1) { try { if (typeof fmtDate === 'function') return fmtDate(d); } catch (e) {} }
+  var dt = new Date(2026, 4, 4 + (d - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _org332Money(n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); }
+function _org332Esc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _org332Cash() {
+  try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; }
+}
+function _org332RegionDef(id) {
+  for (var i = 0; i < ORG_REGIONS.length; i++) if (ORG_REGIONS[i].id === id) return ORG_REGIONS[i];
+  return null;
+}
+function _org332BadId(id) {
+  return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
+}
+function _org332Opts(opts) {
+  return (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+}
+
+/* ---------- 门店按真实城市归区（读不到明说暂缺，不硬分） ---------- */
+/* 先读门店名册每家店的城市（已关店的不再归区管）；名册还
+ * 没摆出来时读城市分布账（广州数 + 各城市数）。两处都读
+ * 不到返回 null，各区门店数标暂缺。认不出的城市单列。 */
+function _org332StoreCounts() {
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) {}
+  var stores = (st && st.stores && typeof st.stores === 'object') ? st.stores : null;
+  if (!stores) return null;
+  var perCity = {}, counted = 0, source = null;
+  var list = Array.isArray(stores.list) ? stores.list : [];
+  if (list.length) {
+    source = 'list';
+    list.slice(0, 100000).forEach(function (s) {
+      if (!s || typeof s !== 'object') return;
+      if (s.status === '已关店' || s.status === 'closed') return;
+      var city = (typeof s.city === 'string' && s.city) ? s.city.slice(0, 20) : '城市暂缺';
+      perCity[city] = Math.min(100000, (perCity[city] || 0) + 1);
+      counted++;
+    });
+  } else {
+    var gz = (typeof stores.gz === 'number' && isFinite(stores.gz))
+      ? Math.max(0, Math.min(100000, Math.floor(stores.gz))) : null;
+    var byCity = (stores.byCity && typeof stores.byCity === 'object' && !Array.isArray(stores.byCity))
+      ? stores.byCity : null;
+    if (gz == null && !byCity) return null;
+    source = 'byCity';
+    if (gz) { perCity['广州'] = gz; counted += gz; }
+    if (byCity) {
+      Object.keys(byCity).slice(0, 500).forEach(function (city) {
+        if (_org332BadId(city)) return;
+        var n = (typeof byCity[city] === 'number' && isFinite(byCity[city]))
+          ? Math.max(0, Math.min(100000, Math.floor(byCity[city]))) : 0;
+        if (n > 0) {
+          perCity[city] = Math.min(100000, (perCity[city] || 0) + n);
+          counted += n;
+        }
+      });
+    }
+    if (!counted) return null;
+  }
+  var total = (typeof stores.total === 'number' && isFinite(stores.total))
+    ? Math.max(0, Math.min(100000, Math.floor(stores.total))) : null;
+  return { perCity: perCity, counted: Math.min(100000, counted), total: total, source: source };
+}
+
+/* ---------- 名册三级岗的人（只读真实名册，不编人） ---------- */
+/* 岗位编制账一行：编制、在岗、薪资带中位（名册没摆出来时
+ * 人数与工资粗估的依据）。 */
+function _org332PosRow(slot) {
+  try {
+    var rows = (typeof DEPT_POS !== 'undefined' && DEPT_POS && Array.isArray(DEPT_POS.ops))
+      ? DEPT_POS.ops : [];
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i] && rows[i][0] === slot) {
+        var band = String(rows[i][3] || '').replace(/¥|k/g, '').split('–');
+        var lo = (+band[0] || 0) * 1000, hi = (+band[1] || 0) * 1000;
+        return {
+          quota: Math.max(0, Math.floor(_org332Num(rows[i][1], 0, 10000, 0))),
+          onDuty: Math.max(0, Math.floor(_org332Num(rows[i][2], 0, 10000, 0))),
+          salaryMid: (lo && hi) ? Math.round((lo + hi) / 2) : null,
+        };
+      }
+    }
+  } catch (e) {}
+  return { quota: 0, onDuty: 0, salaryMid: null };
+}
+/* 名册里运营管理中心某个岗位的人（姓名、月薪、绩效、状态）。
+ * 名册还没摆出来返回 null——人数改读岗位编制账，姓名暂缺，
+ * 绝不替老板编一个人出来。 */
+function _org332Roster(slot) {
+  try {
+    if (typeof EMP === 'undefined' || !Array.isArray(EMP)) return null;
+    return EMP.filter(function (e) {
+      return e && typeof e === 'object' && e.dept === 'ops' && e.slot === slot && e.name;
+    }).map(function (e) {
+      return {
+        name: String(e.name).slice(0, 20),
+        salary: (typeof e.salary === 'number' && isFinite(e.salary) && e.salary > 0)
+          ? Math.min(1000000, Math.round(e.salary)) : null,
+        perf: (typeof e.perf === 'number' && isFinite(e.perf)) ? Math.round(e.perf) : null,
+        ability: (typeof e.ability === 'number' && isFinite(e.ability)) ? Math.round(e.ability) : null,
+        status: e.status ? String(e.status).slice(0, 10) : '在职',
+      };
+    });
+  } catch (e) { return null; }
+}
+/* 一摊人的月薪合计：名册在场逐人加真数；名册不在场按岗位
+ * 薪资带中位乘人数粗估并标 rough。 */
+function _org332SalaryOf(people, count, slot) {
+  if (people) {
+    var sum = 0, missing = false;
+    people.forEach(function (p) {
+      if (p.salary != null) sum += p.salary; else missing = true;
+    });
+    return { salary: sum, rough: missing };
+  }
+  var row = _org332PosRow(slot);
+  return { salary: row.salaryMid != null ? row.salaryMid * count : 0, rough: true };
+}
+
+/* ---------- 状态：挂 cross.orgregion332，懒种子、坏档清洗 ---------- */
+function _org332HasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.orgregion332 && typeof GAME.state.cross.orgregion332 === 'object' && !Array.isArray(GAME.state.cross.orgregion332)); } catch (e) { return false; }
+}
+function _org332Blank() {
+  return { v: 1, lastActionDay: null, regions: {},
+    stats: { dispatches: 0, appointments: 0, spentTotal: 0 }, log: [] };
+}
+/* 坏档清洗：只认六大区，原型键与陌生区丢掉；增派管到天荒
+ * 地老收回界内（临到期续派至多管到今天之后三十五天）；
+ * 任命的人只认店长教练晋升这一路，姓名截断。 */
+function _org332Clean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _org332Day();
+  var out = _org332Blank();
+  out.lastActionDay = (st.lastActionDay == null || !isFinite(+st.lastActionDay)) ? null
+    : Math.min(today, Math.round(_org332Num(st.lastActionDay, 0, 100000, 0)));
+  var raw = (st.regions && typeof st.regions === 'object' && !Array.isArray(st.regions)) ? st.regions : {};
+  ORG_REGIONS.forEach(function (def) {
+    var rec = raw[def.id];
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return;
+    var clean = {
+      extraStartDay: (rec.extraStartDay == null || !isFinite(+rec.extraStartDay)) ? null
+        : Math.min(today, Math.round(_org332Num(rec.extraStartDay, 0, 100000, 0))),
+      extraUntilDay: (rec.extraUntilDay == null || !isFinite(+rec.extraUntilDay)) ? null
+        : Math.round(_org332Num(rec.extraUntilDay, 0,
+            today + ORG_REGION_PARAMS.dispatchDays + ORG_REGION_PARAMS.dispatchRenewWindow, 0)),
+      extraCost: Math.round(_org332Num(rec.extraCost, 0, 1000000, 0)),
+      expiredNotified: rec.expiredNotified ? 1 : 0,
+      lastDispatchDay: (rec.lastDispatchDay == null || !isFinite(+rec.lastDispatchDay)) ? null
+        : Math.min(today, Math.round(_org332Num(rec.lastDispatchDay, 0, 100000, 0))),
+      appointed: null,
+    };
+    if (clean.extraUntilDay == null || clean.extraStartDay == null) {
+      clean.extraStartDay = null; clean.extraUntilDay = null; clean.extraCost = 0;
+    }
+    var ap = rec.appointed;
+    if (ap && typeof ap === 'object' && !Array.isArray(ap) &&
+        typeof ap.name === 'string' && ap.name.trim() && ap.fromSlot === '店长教练') {
+      clean.appointed = {
+        name: ap.name.trim().slice(0, 20), fromSlot: '店长教练',
+        day: Math.min(today, Math.round(_org332Num(ap.day, 0, 100000, 0))),
+        cost: Math.round(_org332Num(ap.cost, 0, 1000000, 0)),
+      };
+    }
+    if (clean.extraUntilDay != null || clean.appointed || clean.lastDispatchDay != null) {
+      out.regions[def.id] = clean;
+    }
+  });
+  var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
+  out.stats = {
+    dispatches: Math.round(_org332Num(stats.dispatches, 0, 100000, 0)),
+    appointments: Math.round(_org332Num(stats.appointments, 0, 100000, 0)),
+    spentTotal: Math.round(_org332Num(stats.spentTotal, 0, 100000000, 0)),
+  };
+  out.log = (Array.isArray(st.log) ? st.log : [])
+    .filter(function (x) { return x && typeof x === 'object' && x.text; })
+    .slice(0, ORG_REGION_PARAMS.logCap)
+    .map(function (x) { return { day: Math.round(_org332Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) }; });
+  return out;
+}
+/* 只看不落键：清洗的是副本，原账一个字不动。 */
+function _org332Peek() {
+  if (!_org332HasState()) return null;
+  try { return _org332Clean(JSON.parse(JSON.stringify(GAME.state.cross.orgregion332))); } catch (e) { return null; }
+}
+function _org332Ensure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_org332HasState()) GAME.state.cross.orgregion332 = _org332Blank();
+  var cleaned = _org332Clean(GAME.state.cross.orgregion332);
+  GAME.state.cross.orgregion332 = cleaned;
+  return cleaned;
+}
+/* 读档后以存档为准：传存档里的 orgregion332，旧档传
+ * undefined 删掉残留。 */
+function orgRegionRestore(saved) {
+  if (arguments.length === 0) return _org332Peek();
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  var cleaned = (saved && typeof saved === 'object' && !Array.isArray(saved))
+    ? _org332Clean(JSON.parse(JSON.stringify(saved))) : null;
+  if (cleaned) GAME.state.cross.orgregion332 = cleaned;
+  else delete GAME.state.cross.orgregion332;
+  return _org332Peek();
+}
+function _org332Log(st, day, text) {
+  st.log.unshift({ day: day, text: text });
+  if (st.log.length > ORG_REGION_PARAMS.logCap) st.log.length = ORG_REGION_PARAMS.logCap;
+  try { if (typeof feedAdd === 'function') feedAdd('运营管理中心', '创始人', text, '组织'); } catch (e) {}
+}
+function _org332Spend(amount, regionId, why) {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.spend === 'function' &&
+      GAME.mut.money.spend(amount, why, { acct: 'labor', bizRef: { type: 'orgregion332', id: String(regionId) }, memo: why }));
+  } catch (e) { return false; }
+}
+/* 大额聚合门：与其它部门同一道门。被拦返回结果，没拦返回 null。 */
+function _org332Gate(fee, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try { gate = governanceMajorExecuteGate('invest', fee, opts, { boardCheck: true, boardConsume: true }); }
+  catch (e) {
+    return { ok: false, reason: 'gate', cost: fee, msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，钱一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: fee,
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要花 ' + _org332Money(fee) + '，没确认之前一分钱不动。',
+  };
+}
+function _org332GateRollback(opts) {
+  try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+}
+function _org332GateCommit(opts) {
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
+}
+
+/* ---------- 六大区一屏读数（只读，不落键） ---------- */
+/* 督导按各区门店多少摊开：先按比例取整，余数大的区先补
+ * 一名；门店为零的区不摊。摊的是名册在岗督导总数，增派
+ * 的临时督导另算。 */
+function _org332AllocateSupervisors(regions, poolCount) {
+  var opened = regions.filter(function (r) { return r.storeCount > 0; });
+  var totalStores = opened.reduce(function (n, r) { return n + r.storeCount; }, 0);
+  var alloc = {};
+  regions.forEach(function (r) { alloc[r.id] = 0; });
+  if (!totalStores || poolCount <= 0) return alloc;
+  var remainders = [];
+  var assigned = 0;
+  opened.forEach(function (r, ix) {
+    var exact = poolCount * r.storeCount / totalStores;
+    alloc[r.id] = Math.floor(exact);
+    assigned += alloc[r.id];
+    remainders.push({ id: r.id, rem: exact - Math.floor(exact), ix: ix });
+  });
+  remainders.sort(function (a, b) { return (b.rem - a.rem) || (a.ix - b.ix); });
+  for (var i = 0; assigned < poolCount && i < remainders.length; i++) {
+    alloc[remainders[i].id]++;
+    assigned++;
+  }
+  return alloc;
+}
+function orgRegionView() {
+  var today = _org332Day();
+  var st = _org332Peek();
+  var counts = _org332StoreCounts();
+  var mgrRoster = _org332Roster('区域经理');
+  var supRoster = _org332Roster('运营督导');
+  var mgrPos = _org332PosRow('区域经理');
+  var supPos = _org332PosRow('运营督导');
+  var mgrPoolCount = mgrRoster ? mgrRoster.length : mgrPos.onDuty;
+  var supPoolCount = supRoster ? supRoster.length : supPos.onDuty;
+  var appointedNames = {};
+  if (st) {
+    Object.keys(st.regions).forEach(function (id) {
+      var ap = st.regions[id].appointed;
+      if (ap) appointedNames[ap.name] = id;
+    });
+  }
+  /* 区域经理对位带区：已任命的区钉住任命的人，其余已开拓
+   * 的区按华南、华东、华北顺序分名册里的人，分完为止。 */
+  var base = ORG_REGIONS.map(function (def) {
+    var cities = [], storeCount = null;
+    if (counts) {
+      storeCount = 0;
+      def.cities.forEach(function (city) {
+        if (counts.perCity[city] > 0) {
+          cities.push({ city: city, stores: counts.perCity[city] });
+          storeCount += counts.perCity[city];
+        }
+      });
+    }
+    return { def: def, cities: cities, storeCount: storeCount };
+  });
+  var alloc = _org332AllocateSupervisors(
+    base.map(function (b) { return { id: b.def.id, storeCount: b.storeCount || 0 }; }),
+    supPoolCount);
+  var mgrQueue = mgrRoster
+    ? mgrRoster.filter(function (p) { return !appointedNames[p.name]; })
+    : null;
+  var mgrQueueCount = mgrPoolCount;
+  var supCursor = 0;
+  var regions = base.map(function (b) {
+    var def = b.def;
+    var opened = b.storeCount != null && b.storeCount > 0;
+    var rec = st ? st.regions[def.id] : null;
+    var appointed = rec ? rec.appointed : null;
+    var manager = null;
+    if (!opened) {
+      manager = { name: null, slot: null, status: '未开拓', appointed: false,
+        note: def.name + '还没开拓，区域总经理的岗先空着，有店了再任命。' };
+    } else if (appointed) {
+      manager = { name: appointed.name, slot: '区域总经理', status: '已任命', appointed: true,
+        fromSlot: appointed.fromSlot, appointedDay: appointed.day,
+        appointedTxt: _org332Date(appointed.day),
+        note: appointed.name + '由店长教练晋升任命，' + _org332Date(appointed.day) + '起带' + def.name + '。' };
+    } else if (mgrQueue && mgrQueue.length) {
+      var person = mgrQueue.shift();
+      manager = { name: person.name, slot: '区域经理', status: '在岗', appointed: false,
+        salary: person.salary, perf: person.perf,
+        note: person.name + '是名册里的区域经理，眼下带' + def.name + '。' };
+    } else if (!mgrRoster && mgrQueueCount > 0) {
+      mgrQueueCount--;
+      manager = { name: null, slot: '区域经理', status: '在岗', appointed: false,
+        note: '名册里有区域经理带' + def.name + '，姓名暂缺，名册摆出来再对名字。' };
+    } else {
+      manager = { name: null, slot: null, status: '待任命', appointed: false,
+        note: def.name + '还没有区域总经理，老板任命一位才有人带这一片。' };
+    }
+    var allocated = opened ? (alloc[def.id] || 0) : 0;
+    var supNames = null;
+    if (supRoster) {
+      supNames = supRoster.slice(supCursor, supCursor + allocated);
+      supCursor += allocated;
+    }
+    var extraActive = !!(rec && rec.extraUntilDay != null &&
+      today >= rec.extraStartDay && today <= rec.extraUntilDay);
+    var extraDaysLeft = extraActive ? rec.extraUntilDay - today : 0;
+    var onDutySup = allocated + (extraActive ? 1 : 0);
+    var span = (opened && onDutySup > 0)
+      ? Math.round(b.storeCount / onDutySup * 10) / 10 : null;
+    var tight = opened && (onDutySup === 0 || span > ORG_REGION_PARAMS.spanTight);
+    var tightLevel = !tight ? '从容'
+      : (onDutySup === 0 || span > ORG_REGION_PARAMS.spanVeryTight) ? '很吃紧' : '吃紧';
+    var cityQuota = opened ? b.cities.length : 0;
+    var supQuota = opened
+      ? Math.max(1, Math.ceil(b.storeCount / ORG_REGION_PARAMS.storesPerSupervisor)) : 0;
+    var staffingQuota = opened ? 1 + cityQuota + supQuota : 0;
+    var staffingOnDuty = opened
+      ? ((manager.status === '在岗' || manager.status === '已任命') ? 1 : 0) + onDutySup : 0;
+    /* 组织成本只读原账派生：工资加社保公积金加管理费。 */
+    var mgrSalary = { salary: 0, rough: false };
+    if (opened && (manager.status === '在岗' || manager.status === '已任命')) {
+      if (manager.salary != null) mgrSalary = { salary: manager.salary, rough: false };
+      else if (appointed) {
+        var coach = (_org332Roster('店长教练') || []).filter(function (p) {
+          return p.name === appointed.name;
+        })[0];
+        mgrSalary = coach && coach.salary != null
+          ? { salary: coach.salary, rough: false }
+          : _org332SalaryOf(null, 1, '区域经理');
+      } else {
+        mgrSalary = _org332SalaryOf(null, 1, '区域经理');
+      }
+    }
+    var supSalary = _org332SalaryOf(supNames, allocated, '运营督导');
+    var salary = mgrSalary.salary + supSalary.salary;
+    var social = Math.round(salary * ORG_REGION_PARAMS.socialRate);
+    var mgmt = Math.round(salary * ORG_REGION_PARAMS.mgmtRate);
+    var canDispatch = tight && (!extraActive ||
+      extraDaysLeft <= ORG_REGION_PARAMS.dispatchRenewWindow);
+    return {
+      id: def.id, name: def.name,
+      storeCount: b.storeCount, cities: b.cities, opened: opened,
+      manager: manager,
+      cityManagers: {
+        quota: cityQuota, onDuty: 0, names: [],
+        status: opened ? '待任命' : '未开拓',
+        note: opened
+          ? '名册里暂无城市经理这个岗，' + cityQuota + ' 座有店的城市待任命，眼下由区域经理直带督导。'
+          : def.name + '未开拓，城市经理的岗先空着。',
+      },
+      supervisors: {
+        quota: supQuota, allocated: allocated, onDuty: onDutySup,
+        names: supNames ? supNames.map(function (p) { return p.name; }) : null,
+        extraActive: extraActive,
+        extraUntilDay: extraActive ? rec.extraUntilDay : null,
+        extraUntilTxt: extraActive ? _org332Date(rec.extraUntilDay) : null,
+        extraDaysLeft: extraDaysLeft,
+        span: span, tight: tight, tightLevel: tightLevel,
+        spanTxt: !opened ? '未开拓'
+          : onDutySup === 0 ? '没督导巡店'
+          : '一名督导管 ' + span + ' 家店',
+      },
+      staffing: { quota: staffingQuota, onDuty: staffingOnDuty },
+      cost: {
+        salary: salary, social: social, mgmt: mgmt,
+        total: salary + social + mgmt,
+        rough: mgrSalary.rough || supSalary.rough,
+      },
+      canDispatch: canDispatch,
+      dispatchCost: ORG_REGION_PARAMS.dispatchCost,
+      canAppoint: opened && manager.status === '待任命',
+      appointCost: ORG_REGION_PARAMS.appointCost,
+      note: !opened
+        ? (b.storeCount == null
+            ? def.name + '的门店分布暂缺，先不摆人。'
+            : def.name + '还没有店，未开拓，不摆人。')
+        : tight
+          ? def.name + b.storeCount + ' 家店，' +
+            (onDutySup === 0 ? '还没有督导巡店' : '一名督导管 ' + span + ' 家店') +
+            '，' + tightLevel + '，巡店整改容易拖。'
+          : def.name + b.storeCount + ' 家店，一名督导管 ' + span + ' 家店，巡得过来。',
+    };
+  });
+  var unassigned = [], unassignedCount = 0;
+  if (counts) {
+    var knownCity = {};
+    ORG_REGIONS.forEach(function (def) {
+      def.cities.forEach(function (c) { knownCity[c] = true; });
+    });
+    Object.keys(counts.perCity).forEach(function (city) {
+      if (!knownCity[city]) {
+        unassigned.push({ city: city, stores: counts.perCity[city] });
+        unassignedCount += counts.perCity[city];
+      }
+    });
+  }
+  var assignedStores = regions.reduce(function (n, r) { return n + (r.storeCount || 0); }, 0);
+  var nextTxt = (st && st.lastActionDay != null &&
+    today - st.lastActionDay < ORG_REGION_PARAMS.globalCooldownDays)
+    ? _org332Date(st.lastActionDay + ORG_REGION_PARAMS.globalCooldownDays) : '';
+  return {
+    today: today, dateTxt: _org332Date(today), engaged: !!st,
+    regions: regions,
+    pool: {
+      regionManagers: mgrRoster ? mgrRoster.map(function (p) { return p.name; }) : null,
+      regionManagerQuota: mgrPos.quota, regionManagerOnDuty: mgrPoolCount,
+      supervisors: supRoster ? supRoster.map(function (p) { return p.name; }) : null,
+      supervisorQuota: supPos.quota, supervisorOnDuty: supPoolCount,
+      rosterMissing: !mgrRoster || !supRoster,
+    },
+    totals: {
+      storeTotal: counts ? counts.total : null,
+      countedStores: counts ? counts.counted : null,
+      assignedStores: counts ? assignedStores : null,
+      unassigned: unassigned, unassignedCount: unassignedCount,
+      openedRegions: regions.filter(function (r) { return r.opened; }).length,
+      tightRegions: regions.filter(function (r) { return r.supervisors.tight; })
+        .map(function (r) { return r.name; }),
+      staffingQuota: regions.reduce(function (n, r) { return n + r.staffing.quota; }, 0),
+      staffingOnDuty: regions.reduce(function (n, r) { return n + r.staffing.onDuty; }, 0),
+      costTotal: regions.reduce(function (n, r) { return n + r.cost.total; }, 0),
+      salaryTotal: regions.reduce(function (n, r) { return n + r.cost.salary; }, 0),
+    },
+    note: !counts
+      ? '门店分布暂缺：哪座城有几家店眼下读不到，六大区先摆着，不硬分、不编数。'
+      : (counts.total != null && counts.counted < counts.total
+          ? '门店一共 ' + counts.total + ' 家，眼下能对上城市的 ' + counts.counted +
+            ' 家，其余分布暂缺，不硬分到各区；跨度与吃紧只按对得上的门店算。'
+          : '门店按所在城市归区，区域总经理带城市经理、督导再到店长，一级带一级。') +
+        (unassignedCount
+          ? '另有 ' + unassignedCount + ' 家店的城市还没归进六大区（' +
+            unassigned.map(function (u) { return u.city + ' ' + u.stores + ' 家'; }).join('、') +
+            '），先单列着。'
+          : ''),
+    nextTxt: nextTxt,
+    stats: st ? st.stats : { dispatches: 0, appointments: 0, spentTotal: 0 },
+    log: st ? st.log.slice(0, 6) : [],
+  };
+}
+function orgRegionOf(regionId) {
+  var v = orgRegionView();
+  for (var i = 0; i < v.regions.length; i++) {
+    if (v.regions[i].id === regionId) return v.regions[i];
+  }
+  return null;
+}
+function orgRegionKpis() {
+  var v = orgRegionView();
+  return [
+    ['已开拓大区', v.totals.openedRegions + ' / 6',
+      v.regions.filter(function (r) { return r.opened; }).map(function (r) { return r.name; }).join('、') || '还没开拓'],
+    ['吃紧区域', v.totals.tightRegions.length ? v.totals.tightRegions.join('、') : '没有',
+      '一名督导管超过八家店算吃紧'],
+    ['区域编制', v.totals.staffingOnDuty + ' / ' + v.totals.staffingQuota + ' 人',
+      '区域总经理、城市经理与督导三级岗'],
+    ['区域组织成本', _org332Money(v.totals.costTotal) + ' / 月',
+      '工资、社保公积金与管理费派生摆数'],
+  ];
+}
+
+/* ---------- 因果单一出口：部门办事速度 ---------- */
+/* 区域这一截（只供摆数）：增派督导在岗与任命的区域总经理
+ * 合成，封顶约百分之二。没办过恒为零。集成处不要拿它再
+ * 乘一遍——用下面的 orgRegionCombinedSpeedFactor。 */
+function orgRegionGain() {
+  var st = _org332Peek();
+  if (!st) return 0;
+  var today = _org332Day();
+  var counts = _org332StoreCounts();
+  var gain = 0;
+  ORG_REGIONS.forEach(function (def) {
+    var rec = st.regions[def.id];
+    if (!rec) return;
+    var opened = false;
+    if (counts) {
+      opened = def.cities.some(function (c) { return counts.perCity[c] > 0; });
+    }
+    if (!opened) return;
+    if (rec.extraUntilDay != null && today >= rec.extraStartDay && today <= rec.extraUntilDay) {
+      gain += ORG_REGION_PARAMS.dispatchGain;
+    }
+    if (rec.appointed) gain += ORG_REGION_PARAMS.appointGain;
+  });
+  return Math.round(Math.min(ORG_REGION_PARAMS.regionGainCap, gain) * 10000) / 10000;
+}
+/* 办事快慢单一出口：既有高管那一截乘区域这一截，合并压在
+ * 正负百分之五内。区域的事只利索运营管理中心，别的中心
+ * 原样返回既有那一截；没增派、没任命恒等于既有系数。 */
+function orgRegionCombinedSpeedFactor(deptId) {
+  var base = 1;
+  try {
+    if (typeof orgExecSpeedFactor === 'function') {
+      var f = +orgExecSpeedFactor(deptId);
+      if (isFinite(f) && f > 0) base = f;
+    }
+  } catch (e) {}
+  var gain = deptId === 'ops' ? orgRegionGain() : 0;
+  var combined = base * (1 + gain);
+  combined = Math.max(ORG_REGION_PARAMS.combinedFloor,
+    Math.min(ORG_REGION_PARAMS.combinedCap, combined));
+  return Math.round(combined * 10000) / 10000;
+}
+
+/* ---------- 老板亲手：增派督导 / 任命区域经理 ---------- */
+function _org332Precheck(regionId) {
+  var def = _org332BadId(regionId) ? null : _org332RegionDef(regionId);
+  if (!def) return { ok: false, reason: 'none', msg: '先定好是哪一个区，六大区都在名单上。' };
+  var view = orgRegionView();
+  var region = null;
+  view.regions.forEach(function (r) { if (r.id === def.id) region = r; });
+  var today = _org332Day();
+  var st = _org332Peek();
+  if (st && st.lastActionDay != null &&
+      today - st.lastActionDay < ORG_REGION_PARAMS.globalCooldownDays) {
+    return { ok: false, reason: 'cooldown', region: region,
+      msg: '老板刚亲自办过区域的事，' +
+        _org332Date(st.lastActionDay + ORG_REGION_PARAMS.globalCooldownDays) +
+        '之后再办下一件——增派督导、任命区域经理都得老板亲自盯，急不来，钱一分没动。' };
+  }
+  return { ok: true, def: def, region: region, today: today };
+}
+/* 真扣钱才落键：现金、大额门都过了才花钱，花成之后才记账。
+ * 拒绝零副作用。 */
+function _org332Commit(pre, cost, what, why, opts, apply) {
+  var cash = _org332Cash();
+  if (cash != null && cash < cost) {
+    return { ok: false, reason: 'cash', cost: cost, cash: cash,
+      msg: '账上现金只有 ' + _org332Money(cash) + '，' + what + '要 ' + _org332Money(cost) +
+        '，先把现金腾出来再办，一分没动。' };
+  }
+  var blocked = _org332Gate(cost, opts, what);
+  if (blocked) return blocked;
+  if (!_org332Spend(cost, pre.def.id, why)) {
+    _org332GateRollback(opts);
+    return { ok: false, reason: 'cash', cost: cost, msg: what + '没办成，钱一分没动，稍后再办。' };
+  }
+  _org332GateCommit(opts);
+  var st = _org332Ensure();
+  if (!st.regions[pre.def.id]) {
+    st.regions[pre.def.id] = {
+      extraStartDay: null, extraUntilDay: null, extraCost: 0,
+      expiredNotified: 0, lastDispatchDay: null, appointed: null,
+    };
+  }
+  apply(st, st.regions[pre.def.id]);
+  st.lastActionDay = pre.today;
+  st.stats.spentTotal += cost;
+  return { ok: true, st: st, rec: st.regions[pre.def.id] };
+}
+/* 为吃紧区域增派督导：临时多派一名，管三十天，真扣包干钱。 */
+function orgRegionDispatchSupervisor(regionId, opts) {
+  opts = _org332Opts(opts);
+  var pre = _org332Precheck(regionId);
+  if (!pre.ok) return pre;
+  var region = pre.region;
+  var what = '给' + pre.def.name + '增派督导';
+  if (!region.opened) {
+    return { ok: false, reason: 'unopened',
+      msg: region.storeCount == null
+        ? pre.def.name + '的门店分布暂缺，哪片吃紧还看不清，先不派人，钱一分没动。'
+        : pre.def.name + '还没有店，未开拓，不用派督导，钱一分没动。' };
+  }
+  if (!region.supervisors.tight) {
+    return { ok: false, reason: 'notTight',
+      msg: pre.def.name + '一名督导管 ' + region.supervisors.span +
+        ' 家店，巡得过来，不吃紧就别多花这笔钱，钱一分没动。' };
+  }
+  if (region.supervisors.extraActive &&
+      region.supervisors.extraDaysLeft > ORG_REGION_PARAMS.dispatchRenewWindow) {
+    return { ok: false, reason: 'active',
+      msg: pre.def.name + '已经增派了督导，管到' + region.supervisors.extraUntilTxt +
+        '，还剩 ' + region.supervisors.extraDaysLeft + ' 天，临到期仍吃紧再续派，别重复花钱。' };
+  }
+  var cost = ORG_REGION_PARAMS.dispatchCost;
+  var renewing = region.supervisors.extraActive;
+  var untilDay = renewing
+    ? region.supervisors.extraUntilDay + ORG_REGION_PARAMS.dispatchDays
+    : pre.today + ORG_REGION_PARAMS.dispatchDays - 1;
+  var why = '增派督导：' + pre.def.name + '临时多派一名督导巡店整改三十天';
+  var done = _org332Commit(pre, cost, what, why, opts, function (st, rec) {
+    if (!renewing) rec.extraStartDay = pre.today;
+    rec.extraUntilDay = untilDay;
+    rec.extraCost = cost;
+    rec.expiredNotified = 0;
+    rec.lastDispatchDay = pre.today;
+    st.stats.dispatches++;
+  });
+  if (!done.ok) return done;
+  var after = orgRegionOf(pre.def.id);
+  var text = '老板' + _org332Date(pre.today) + '给' + pre.def.name +
+    (renewing ? '续派' : '增派') + '了一名督导：' + pre.def.name + region.storeCount +
+    ' 家店原先' + (region.supervisors.onDuty === 0
+      ? '没督导巡店'
+      : '一名督导管 ' + region.supervisors.span + ' 家店') + '，' +
+    region.supervisors.tightLevel + '；多派一名后' +
+    (after && after.supervisors.span != null
+      ? '一名督导管 ' + after.supervisors.span + ' 家店' : '有人巡店了') +
+    '，包干花了 ' + _org332Money(cost) + '，管到' + _org332Date(untilDay) +
+    '。巡店整改利索一点，运营管理中心办事约快百分之' +
+    (Math.round(orgRegionGain() * 1000) / 10) + '。';
+  _org332Log(done.st, pre.today, text);
+  _org332Msg = '✔ ' + text;
+  return { ok: true, regionId: pre.def.id, regionName: pre.def.name, cost: cost,
+    untilDay: untilDay, untilTxt: _org332Date(untilDay), renewing: renewing,
+    span: after ? after.supervisors.span : null,
+    factor: orgRegionCombinedSpeedFactor('ops'), msg: _org332Msg };
+}
+/* 任命区域经理：从名册店长教练里挑绩效最高、在职的那位
+ * 晋升带这一区，真扣任命交接的钱。挑不出人就拒绝。 */
+function _org332AppointCandidate() {
+  var coaches = _org332Roster('店长教练');
+  if (!coaches) return null;
+  var st = _org332Peek();
+  var appointedNames = {};
+  if (st) {
+    Object.keys(st.regions).forEach(function (id) {
+      var ap = st.regions[id].appointed;
+      if (ap) appointedNames[ap.name] = true;
+    });
+  }
+  var pool = coaches.filter(function (p) {
+    return p.status === '在职' && !appointedNames[p.name];
+  });
+  pool.sort(function (a, b) {
+    return ((b.perf || 0) - (a.perf || 0)) || ((b.ability || 0) - (a.ability || 0));
+  });
+  return pool.length ? pool[0] : null;
+}
+function orgRegionAppointManager(regionId, opts) {
+  opts = _org332Opts(opts);
+  var pre = _org332Precheck(regionId);
+  if (!pre.ok) return pre;
+  var region = pre.region;
+  var what = '给' + pre.def.name + '任命区域经理';
+  if (!region.opened) {
+    return { ok: false, reason: 'unopened',
+      msg: region.storeCount == null
+        ? pre.def.name + '的门店分布暂缺，先看清哪片有店再任命，钱一分没动。'
+        : pre.def.name + '还没有店，未开拓，先开出店来再任命区域经理，钱一分没动。' };
+  }
+  if (region.manager.status !== '待任命') {
+    return { ok: false, reason: 'seated',
+      msg: pre.def.name + '已经有人带了' +
+        (region.manager.name ? '（' + region.manager.name + '）' : '') +
+        '，不用再任命，钱一分没动。' };
+  }
+  var candidate = _org332AppointCandidate();
+  if (!candidate) {
+    return { ok: false, reason: 'noCandidate',
+      msg: '名册里眼下挑不出能晋升带区的店长教练，先把人培养出来再任命，钱一分没动。' };
+  }
+  var cost = ORG_REGION_PARAMS.appointCost;
+  var why = '任命区域经理：' + candidate.name + '晋升带' + pre.def.name;
+  var done = _org332Commit(pre, cost, what, why, opts, function (st, rec) {
+    rec.appointed = {
+      name: candidate.name, fromSlot: '店长教练', day: pre.today, cost: cost,
+    };
+    st.stats.appointments++;
+  });
+  if (!done.ok) return done;
+  var text = '老板' + _org332Date(pre.today) + '任命' + candidate.name + '带' +
+    pre.def.name + '：他原是店长教练，绩效 ' + (candidate.perf != null ? candidate.perf : '暂缺') +
+    ' 分，晋升为' + pre.def.name + '区域总经理，带这一片 ' + region.storeCount +
+    ' 家店，任命交接花了 ' + _org332Money(cost) +
+    '。有人专管这一片，巡店整改有人盯，运营管理中心办事约快百分之' +
+    (Math.round(orgRegionGain() * 1000) / 10) + '。';
+  _org332Log(done.st, pre.today, text);
+  _org332Msg = '✔ ' + text;
+  return { ok: true, regionId: pre.def.id, regionName: pre.def.name,
+    name: candidate.name, fromSlot: '店长教练', cost: cost,
+    factor: orgRegionCombinedSpeedFactor('ops'), msg: _org332Msg };
+}
+/* 日界/懒结算：增派到期提醒一次，重复调不重复记；没动过
+ * 这摊事直接返回不落键。 */
+function orgRegionTick(day) {
+  var out = { ended: 0 };
+  if (!_org332HasState()) return out;
+  var today = (day == null) ? _org332Day()
+    : Math.round(_org332Num(day, 0, 100000, _org332Day()));
+  var st = _org332Ensure();
+  if (!st) return out;
+  ORG_REGIONS.forEach(function (def) {
+    var rec = st.regions[def.id];
+    if (rec && rec.extraUntilDay != null && today > rec.extraUntilDay && !rec.expiredNotified) {
+      rec.expiredNotified = 1;
+      out.ended++;
+      _org332Log(st, rec.extraUntilDay + 1, def.name + '增派的督导到期撤下了，管到' +
+        _org332Date(rec.extraUntilDay) + '为止；这一片若还吃紧，老板可以再增派一名。');
+    }
+  });
+  return out;
+}
+
+/* ---------- 界面：六大区三级岗一张卡，老板亲手增派、任命 ---------- */
+function orgRegionCardHTML() {
+  orgRegionTick();
+  var v = orgRegionView();
+  var msg = _org332Msg;
+  _org332Msg = '';
+  var btnStyle = 'min-height:44px;padding:10px 14px;margin:4px 6px 4px 0;border-radius:10px;border:1px solid var(--line,#888)';
+  var tiles = v.regions.map(function (r) {
+    var head = '<div style="font-size:13px;font-weight:800">' + _org332Esc(r.name) +
+      ' <small style="color:var(--mut);font-weight:700">' +
+      (r.storeCount == null ? '门店分布暂缺'
+        : r.opened ? r.cities.map(function (c) { return c.city + ' ' + c.stores + ' 家'; }).join(' · ')
+        : '未开拓') + '</small>' +
+      (r.supervisors.tight
+        ? ' <span style="color:#d9534f;font-weight:800">' + r.supervisors.tightLevel + '</span>' : '') +
+      '</div>';
+    var mgrLine = '区域总经理：' + (r.manager.name
+      ? '<b>' + _org332Esc(r.manager.name) + '</b>（' + _org332Esc(r.manager.status) + '）'
+      : _org332Esc(r.manager.status)) + ' · ' + _org332Esc(r.manager.note);
+    var cityLine = '城市经理：' + _org332Esc(r.cityManagers.status) +
+      (r.opened ? '（' + r.cityManagers.quota + ' 座有店的城市）' : '') +
+      ' · ' + _org332Esc(r.cityManagers.note);
+    var supLine = '督导：编制 ' + r.supervisors.quota + ' 名 · 在岗 ' + r.supervisors.onDuty +
+      ' 名' + (r.supervisors.names && r.supervisors.names.length
+        ? '（' + r.supervisors.names.map(_org332Esc).join('、') + '）'
+        : r.opened && r.supervisors.allocated > 0 ? '（姓名暂缺）' : '') +
+      (r.supervisors.extraActive
+        ? '，含增派一名管到' + _org332Esc(r.supervisors.extraUntilTxt) : '') +
+      ' · ' + _org332Esc(r.supervisors.spanTxt) +
+      (r.opened ? '（' + r.supervisors.tightLevel + '）' : '');
+    var costLine = r.opened
+      ? '区域编制 ' + r.staffing.onDuty + ' / ' + r.staffing.quota + ' 人 · 组织成本约 ' +
+        _org332Money(r.cost.total) + ' / 月（工资 ' + _org332Money(r.cost.salary) +
+        '、社保公积金 ' + _org332Money(r.cost.social) + '、管理费 ' +
+        _org332Money(r.cost.mgmt) + (r.cost.rough ? '，粗估' : '') + '）'
+      : '区域编制与组织成本等开拓后再摆';
+    var btns = '';
+    if (r.opened) {
+      btns += r.canDispatch
+        ? '<button class="actBtn" data-orgregion-dispatch="' + r.id + '" style="' + btnStyle +
+          '">增派督导 · 花 ' + _org332Money(r.dispatchCost) + ' 管三十天</button>'
+        : '<button class="actBtn" disabled aria-pressed="false" style="' + btnStyle +
+          '">增派督导 · ' + (r.supervisors.tight ? '已增派，临到期再续' : '不吃紧，不用派') + '</button>';
+      if (r.canAppoint) {
+        btns += '<button class="actBtn" data-orgregion-appoint="' + r.id + '" style="' + btnStyle +
+          '">任命区域经理 · 花 ' + _org332Money(r.appointCost) + '</button>';
+      }
+    }
+    return '<div style="border:1px solid ' +
+      (r.supervisors.tight ? 'rgba(217,83,79,.55)' : 'var(--line,rgba(128,128,128,.35))') +
+      ';border-radius:10px;padding:9px 11px;background:rgba(128,160,200,.06)">' + head +
+      '<div style="font-size:11.5px;font-weight:700;line-height:1.8">' + mgrLine + '<br>' +
+      cityLine + '<br>' + supLine + '<br>' + _org332Esc(costLine) + '</div>' +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      _org332Esc(r.note) + '</div>' +
+      (btns ? '<div style="margin-top:4px">' + btns + '</div>' : '') + '</div>';
+  }).join('');
+  var logRows = v.log.map(function (x) {
+    return '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.8">· ' +
+      _org332Esc(_org332Date(x.day)) + ' ' + _org332Esc(x.text) + '</div>';
+  }).join('');
+  return '<div class="miniCard glass" id="orgRegionCard" style="margin-bottom:12px"><h4>区域事业部</h4>' +
+    '<div class="cpNote" style="margin:6px 0">六大区一级带一级：区域总经理带城市经理、督导巡店带店长。' +
+    '一名督导管超过八家店就吃紧，巡店整改容易拖，老板可以给吃紧的区增派一名督导管三十天；' +
+    '已开拓却没人带的区，可以从店长教练里任命一位区域经理。' +
+    _org332Esc(v.note) +
+    (v.nextTxt ? '老板刚办过一件，' + _org332Esc(v.nextTxt) + '之后再办下一件。' : '') + '</div>' +
+    (msg ? '<div style="font-size:12px;font-weight:800;line-height:1.8;margin:6px 0">' + _org332Esc(msg) + '</div>' : '') +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:8px">' + tiles + '</div>' +
+    (logRows ? '<div style="margin-top:9px">' + logRows + '</div>' : '') +
+    '</div>';
+}
+function _org332Confirm(text) {
+  try { return typeof confirm === 'function' ? !!confirm(text) : false; } catch (e) { return false; }
+}
+function orgRegionBind(box, redraw) {
+  if (!box || !box.querySelectorAll) return;
+  var done = function (m) {
+    _org332Msg = m || '';
+    if (typeof redraw === 'function') redraw();
+  };
+  var runWithGate = function (run, first) {
+    var r = first;
+    if (r && r.needFounderConfirm && _org332Confirm(r.msg + '\n确认要办吗？')) {
+      r = run({ founderConfirmed: true });
+    }
+    done(r && r.msg);
+  };
+  box.querySelectorAll('[data-orgregion-dispatch]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var id = btn.getAttribute('data-orgregion-dispatch');
+      var r = orgRegionOf(id);
+      if (!r) return;
+      if (!_org332Confirm('给' + r.name + '增派一名督导，花 ' +
+        _org332Money(ORG_REGION_PARAMS.dispatchCost) + ' 管三十天，巡店整改利索一点。确认吗？')) return;
+      runWithGate(function (opts) { return orgRegionDispatchSupervisor(id, opts); },
+        orgRegionDispatchSupervisor(id, {}));
+    });
+  });
+  box.querySelectorAll('[data-orgregion-appoint]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var id = btn.getAttribute('data-orgregion-appoint');
+      var r = orgRegionOf(id);
+      if (!r) return;
+      if (!_org332Confirm('给' + r.name + '任命一位区域经理，从店长教练里晋升，花 ' +
+        _org332Money(ORG_REGION_PARAMS.appointCost) + '。确认吗？')) return;
+      runWithGate(function (opts) { return orgRegionAppointManager(id, opts); },
+        orgRegionAppointManager(id, {}));
+    });
+  });
+}
+function orgRegionMount(el) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div id="orgRegionBox"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#orgRegionBox');
+  if (!box) return;
+  var draw = function () { box.innerHTML = orgRegionCardHTML(); orgRegionBind(box, draw); };
   draw();
 }
 /* ================= 门店订单流（sandbox/store-order-ops.js）v3.28 =================
@@ -95192,7 +96941,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.31';
+var TWIN_GAME_VERSION = 'v3.32';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -96835,6 +98584,10 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof fin3Restore === 'function') fin3Restore(g && g.cross ? _saveClone(g.cross.fin331) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'fin331'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof kitchen331Restore === 'function') kitchen331Restore(g && g.cross ? _saveClone(g.cross.kitchen331) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'kitchen331'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof sectorInvRestore === 'function') sectorInvRestore(g && g.cross ? _saveClone(g.cross.sectorinv331) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'sectorinv331'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.32 周边人流/招客四步/区域三级以存档为准强制覆盖，旧档无键清残留。 */
+  try { if (typeof popFlowRestore === 'function') popFlowRestore(g && g.cross ? _saveClone(g.cross.popflow332) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'popflow332'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof mktFunnelRestore === 'function') mktFunnelRestore(g && g.cross ? _saveClone(g.cross.mktfunnel332) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'mktfunnel332'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof orgRegionRestore === 'function') orgRegionRestore(g && g.cross ? _saveClone(g.cross.orgregion332) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'orgregion332'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* ④b 补跑基线跨度封顶：各域 _day/_tickDay 与今天差超 370 天
    * 对齐今天，不让下一次日推进逐日重放远古跨度挂死。 */
@@ -185831,7 +187584,8 @@ function storeOpsTrafficFactor(storeOrId, day) {
    * 0.94–1.06，不再另乘）；没推套餐原样是街坊系数，恒 1 开局。 */
   try {
     var _popF = null;
-    if (typeof popSocialCombinedTrafficFactor === 'function') _popF = popSocialCombinedTrafficFactor(store, d);
+    if (typeof popFlowCombinedTrafficFactor === 'function') _popF = popFlowCombinedTrafficFactor(store, d);
+    else if (typeof popSocialCombinedTrafficFactor === 'function') _popF = popSocialCombinedTrafficFactor(store, d);
     else if (typeof popEnvCombinedFactor === 'function') _popF = popEnvCombinedFactor(store, d);
     else if (typeof popTrafficFactor === 'function') _popF = popTrafficFactor(store, d);
     if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0) f *= _popF;
@@ -204785,6 +206539,9 @@ function abBrandTrafficFactor(store, day) {
   /* v3.30 营销活动账：同一批客人只认一场，账上活动只补差额
    * （可为负，扣回团购/临期多算的那截），共用总封顶一处。 */
   try { if (typeof mktLedgerTrafficBonus === 'function') gbBonus += +mktLedgerTrafficBonus(store, day) || 0; } catch (e) {}
+  /* v3.32 定向主攻：只让在办活动招客更准一小截，与活动账差额
+   * 相加共用总封顶一处收口，不另乘；没选主攻恒 0。 */
+  try { if (typeof mktFunnelFocusBonus === 'function') gbBonus += Math.max(0, +mktFunnelFocusBonus(store, day) || 0); } catch (e) {}
   if (!abBrandHasState()) return Math.max(AB_BRAND_PARAMS.factorFloor, Math.min(AB_BRAND_PARAMS.factorCap, 1 + gbBonus));
   var b = abBrandPeek();
   var bonus = gbBonus;
@@ -206198,6 +207955,7 @@ function abBrandBindCenter(el, rerender) {
 /* 品牌营销中心页 = 对照实验（上）+ 品牌活动（下），入口不变 */
 function abCenterHTML() {
   return ((typeof mktLedgerCardHTML === 'function') ? mktLedgerCardHTML() : '') +
+    ((typeof mktFunnelCardHTML === 'function') ? mktFunnelCardHTML() : '') +
     abExperimentHTML() +
     ((typeof abMktPlanHTML === 'function') ? abMktPlanHTML() : '') +
     abBrandCenterHTML() +
@@ -206205,6 +207963,7 @@ function abCenterHTML() {
 }
 function abBindCenter(el, rerender) {
   if (typeof mktLedgerBind === 'function') mktLedgerBind(el, rerender);
+  if (typeof mktFunnelBind === 'function') mktFunnelBind(el, rerender);
   abBindExperiment(el, rerender);
   if (typeof abMktBindPlan === 'function') abMktBindPlan(el, rerender);
   abBrandBindCenter(el, rerender);
@@ -208690,6 +210449,908 @@ function mktLedgerMount(el) {
   var draw = function () {
     box.innerHTML = mktLedgerCardHTML();
     mktLedgerBind(box, draw);
+  };
+  draw();
+}
+/* ================= 活动招客四步与定向主攻（sandbox/mkt-funnel-ops.js）v3.32 =================
+ * 活动办出去之后，客人不是一下子涌进来的：先看见活动，再点开
+ * 细看，然后走进店里，最后下单付款。本文件把这四步摆给老板
+ * 看，并按五类客人分开算同一场活动的不同反应——价格敏感的
+ * 客人见优惠最容易动心，品牌忠诚的客人本来就常来、不靠优惠，
+ * 高收入客人更看重新品与联名，低频客人能被活动唤醒，高频
+ * 客人下单虽多、却有大半本来就会来（让利多半是白让的）。
+ * 读数从营销活动账的真实活动与花费派生：已结算的按真实花费，
+ * 还在办的按预算摊到今天；还没办过活动时摆平日自然客流的
+ * 常态样子，并明说这不是活动带来的。只看不落键、不动账。
+ * 结算与门店申请上卡面：待结算活动每场摆真实花费输入框与
+ * 结算按钮，点按直接调用活动账既有的结算函数真扣钱；门店
+ * 申请额度与待审批申请的批准/驳回同样调用活动账既有函数。
+ * 本文件不另记一本账，钱与预算只在活动账里动一处。
+ * 定向主攻（定案）：老板亲手选下一场活动主攻哪类客人，真扣
+ * ¥800 调研与定向投放费，明日起管 14 天，管期内不能换、到期
+ * 后可再选再付。主攻只让正在办的活动招客更准一点：来客增量
+ * 经 mktFunnelFocusBonus 一处给出，至多多 0.5 个百分点；没选、
+ * 还没到日子、已到期、或当天这家店没有活动在办时恒为 0，
+ * 开局与旧档零变化。
+ * 状态挂 GAME.state.cross.mktfunnel332（随全量克隆进存档，格式
+ * 仍为 1），懒种子：只看不落键，第一次选主攻才落键；旧档没有
+ * 这一格照常打开。文案只写游戏世界里的事，日期一律年月日。
+ * 集成（集成组）接线点：
+ *   - 本文件排在 marketing-ledger-ops.js 之后拼入。
+ *   - 来客增量：与活动账同一处出口相加、共用同一个总上限，
+ *     不要另乘一截。marketing/abtest.js 的 abBrandTrafficFactor
+ *     里活动账那一行改为
+ *       try { if (typeof mktLedgerTrafficBonus === 'function')
+ *         bonus += mktLedgerTrafficBonus(store, day); } catch (e) {}
+ *       try { if (typeof mktFunnelFocusBonus === 'function')
+ *         bonus += mktFunnelFocusBonus(store, day); } catch (e) {}
+ *     两截相加后仍由既有 factorCap=1.35 一处收口，防双计；
+ *     主攻增量本身至多 0.005，且只在活动账认下的活动在办时
+ *     才有，不会凭空招客。
+ *   - 日界调 mktFunnelTick(day) 一行（主攻到期提醒，不调也不
+ *     丢账，打开卡片会补，重复调不重复记）；读档后调
+ *     mktFunnelRestore(存档里的 cross.mktfunnel332，旧档传
+ *     undefined)。
+ *   - 界面：品牌营销中心页在活动账卡旁挂 mktFunnelMount(el)
+ *     一行，或摆 mktFunnelCardHTML() 后 mktFunnelBind(box, 重画
+ *     函数) 绑结算/申请/主攻按钮。 */
+var _mfParams = {
+  focusCost: 800,          /* 定向主攻：调研与定向投放费，真扣 */
+  focusDays: 14,           /* 明日起管 14 天，够罩住下一场活动 */
+  focusBonusCap: 0.005,    /* 主攻来客增量至多多 0.5 个百分点 */
+  exposureCap: 2000000,
+  logCap: 40,
+};
+/* 五类客人：同一张券摆在面前，五类人的反应不一样。
+ * share 是这类客人在街坊里约占的份量；reach 是活动多容易被
+ * 这类人看见；click/visit/order 是四步里每一步的动心程度；
+ * fresh 是下单的人里真正被活动多招来的份量（余下是本来就
+ * 会来的，让利让给他们多半是白让）。 */
+var _mfSegments = [
+  { id: 'price', name: '价格敏感', share: 0.26, reach: 1.00,
+    click: 1.25, visit: 1.10, order: 1.18, fresh: 0.78,
+    trait: '见优惠最容易动心，券面够大就肯专程跑一趟' },
+  { id: 'loyal', name: '品牌忠诚', share: 0.18, reach: 1.15,
+    click: 0.72, visit: 1.18, order: 1.15, fresh: 0.35,
+    trait: '认准了这家店，不靠优惠也常来，会员日与联名更对胃口' },
+  { id: 'affluent', name: '高收入', share: 0.16, reach: 0.90,
+    click: 0.88, visit: 1.05, order: 1.12, fresh: 0.72,
+    trait: '不图便宜，图新鲜：新品、联名与开业首尝最招他们' },
+  { id: 'infrequent', name: '低频', share: 0.22, reach: 0.80,
+    click: 0.95, visit: 0.92, order: 0.90, fresh: 0.85,
+    trait: '平日很少下馆子，一场对路的活动能把他们唤醒' },
+  { id: 'frequent', name: '高频', share: 0.18, reach: 1.25,
+    click: 1.18, visit: 1.22, order: 1.20, fresh: 0.28,
+    trait: '下单最勤，可大半本来就会来，优惠多半让给了熟客' },
+];
+/* 渠道：同样的钱在不同渠道能被多少人看见、看见的人多容易
+ * 点开细看、走进店里、下单付款。线下门店的「点开细看」是
+ * 路过时停下看牌子、扫码领券那一下。 */
+var _mfChannels = {
+  ad:       { name: '广告投放', perSeen: 0.35, click: 0.045, visit: 0.16, order: 0.52 },
+  social:   { name: '社交私域', perSeen: 0.22, click: 0.075, visit: 0.20, order: 0.55 },
+  offline:  { name: '线下门店', perSeen: 0.90, click: 0.110, visit: 0.34, order: 0.62 },
+  delivery: { name: '外卖平台', perSeen: 0.55, click: 0.140, visit: 0.30, order: 0.68 },
+};
+/* 六类活动对五类客人的招呼程度（1 为寻常）：促销招价格敏感
+ * 与低频、招不动忠诚与高收入；会员招忠诚与高频；广告与联名
+ * 招高收入；节日把低频客人唤出来。reach 是这类活动天生能
+ * 被多少人看见。 */
+var _mfTypes = {
+  '开业': { reach: 1.10, fit: { price: 1.05, loyal: 1.10, affluent: 1.25, infrequent: 1.15, frequent: 1.00 } },
+  '促销': { reach: 1.00, fit: { price: 1.45, loyal: 0.65, affluent: 0.70, infrequent: 1.20, frequent: 1.15 } },
+  '会员': { reach: 0.80, fit: { price: 1.00, loyal: 1.35, affluent: 0.95, infrequent: 1.25, frequent: 1.30 } },
+  '广告': { reach: 1.25, fit: { price: 0.95, loyal: 0.80, affluent: 1.30, infrequent: 1.05, frequent: 0.90 } },
+  '节日': { reach: 1.15, fit: { price: 1.20, loyal: 1.00, affluent: 1.05, infrequent: 1.30, frequent: 1.05 } },
+  '联名': { reach: 1.20, fit: { price: 1.00, loyal: 1.15, affluent: 1.35, infrequent: 1.10, frequent: 1.00 } },
+};
+var _mfStageNames = ['看见活动', '点开细看', '走进店里', '下单付款'];
+var _mfMsg = '';
+function _mfNum(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _mfRound(v, digits) {
+  var p = Math.pow(10, digits == null ? 2 : digits);
+  return Math.round(v * p) / p;
+}
+function _mfBadId(id) {
+  return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
+}
+function _mfDay() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; } catch (e) { return 214; }
+}
+function _mfDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _mfMoney(n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); }
+function _mfEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _mfOpts(opts) {
+  return (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+}
+function _mfCash() {
+  try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; }
+}
+function _mfStores() {
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores) ? GAME.state.stores.list : null;
+    return Array.isArray(list) ? list.filter(function (s) { return s && !_mfBadId(s.id); }) : [];
+  } catch (e) { return []; }
+}
+function _mfStoreById(id) {
+  if (_mfBadId(id)) return null;
+  var found = null;
+  _mfStores().forEach(function (s) { if (String(s.id) === String(id)) found = s; });
+  return found;
+}
+function _mfOpen(s) {
+  return !!s && s.status !== '已关店' && s.status !== '停业整顿' && s.status !== '装修中' && s.status !== 'closed' && s.status !== '停业';
+}
+function _mfSegment(id) {
+  var found = null;
+  _mfSegments.forEach(function (s) { if (s.id === id) found = s; });
+  return found;
+}
+
+/* ---------- 四步招客（纯算）：看见→点开→到店→下单 ---------- */
+/* 同一笔花费摆在不同渠道、办不同活动、招不同客人，四步每
+ * 一步留下的人都不一样；每一步都比上一步少。五类客人各自
+ * 算完再相加，总数正好是五类之和，不另凑数。 */
+function _mfFunnel(type, channel, seenTotal, spend) {
+  var ch = _mfChannels[channel] || _mfChannels.offline;
+  var ty = _mfTypes[type] || { reach: 1, fit: {} };
+  var seen = Math.max(0, Math.min(_mfParams.exposureCap, seenTotal || 0));
+  var weights = _mfSegments.map(function (s) { return s.share * s.reach; });
+  var wSum = weights.reduce(function (a, b) { return a + b; }, 0) || 1;
+  var segments = _mfSegments.map(function (s, i) {
+    var fit = (ty.fit[s.id] != null) ? ty.fit[s.id] : 1;
+    var sSeen = seen * weights[i] / wSum;
+    var clickRate = Math.min(0.45, ch.click * s.click * fit);
+    var visitRate = Math.min(0.75, ch.visit * s.visit * (0.7 + 0.3 * fit));
+    var orderRate = Math.min(0.92, ch.order * s.order * (0.75 + 0.25 * fit));
+    var clicked = sSeen * clickRate;
+    var visited = clicked * visitRate;
+    var ordered = visited * orderRate;
+    return {
+      id: s.id, name: s.name, trait: s.trait, share: s.share, fit: fit,
+      seen: Math.round(sSeen), clicked: Math.round(clicked),
+      visited: Math.round(visited), ordered: Math.round(ordered),
+      clickRate: _mfRound(clickRate, 4), visitRate: _mfRound(visitRate, 4),
+      orderRate: _mfRound(orderRate, 4),
+      seenToOrder: sSeen > 0 ? _mfRound(ordered / sSeen, 4) : 0,
+      freshRatio: s.fresh,
+      freshOrders: Math.round(ordered * s.fresh),
+      /* 本来就会来的那截 = 下单总数减多招来的，两截正好凑满 */
+      wouldComeOrders: Math.round(ordered) - Math.round(ordered * s.fresh),
+    };
+  });
+  var total = { seen: 0, clicked: 0, visited: 0, ordered: 0, freshOrders: 0, wouldComeOrders: 0 };
+  segments.forEach(function (s) {
+    total.seen += s.seen; total.clicked += s.clicked;
+    total.visited += s.visited; total.ordered += s.ordered;
+    total.freshOrders += s.freshOrders; total.wouldComeOrders += s.wouldComeOrders;
+  });
+  total.clickRate = total.seen > 0 ? _mfRound(total.clicked / total.seen, 4) : 0;
+  total.visitRate = total.clicked > 0 ? _mfRound(total.visited / total.clicked, 4) : 0;
+  total.orderRate = total.visited > 0 ? _mfRound(total.ordered / total.visited, 4) : 0;
+  total.seenToOrder = total.seen > 0 ? _mfRound(total.ordered / total.seen, 4) : 0;
+  total.costPerOrder = (spend > 0 && total.ordered > 0) ? Math.round(spend / total.ordered) : null;
+  total.costPerFreshOrder = (spend > 0 && total.freshOrders > 0) ? Math.round(spend / total.freshOrders) : null;
+  return {
+    type: type || '常态', channel: channel || 'offline',
+    channelName: ch.name, spend: Math.round(spend || 0),
+    stages: _mfStageNames.map(function (name, i) {
+      return { name: name, count: [total.seen, total.clicked, total.visited, total.ordered][i] };
+    }),
+    total: total, segments: segments,
+  };
+}
+/* 按花费算一场活动的四步：钱先换成被看见的人数，再逐级往下。 */
+function mktFunnelCalc(opts) {
+  opts = _mfOpts(opts);
+  var type = _mfTypes[opts.type] ? opts.type : '促销';
+  var channel = _mfChannels[opts.channel] ? opts.channel : 'offline';
+  var spend = Math.max(0, Math.min(5000000, +opts.spend || 0));
+  var seen = spend / _mfChannels[channel].perSeen * _mfTypes[type].reach;
+  return _mfFunnel(type, channel, seen, spend);
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _mfHasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.mktfunnel332 && typeof GAME.state.cross.mktfunnel332 === 'object' && !Array.isArray(GAME.state.cross.mktfunnel332)); } catch (e) { return false; }
+}
+function _mfBlank(today) {
+  return { v: 1, seq: 0, engagedDay: today, focus: null,
+    stats: { picks: 0, spent: 0 }, log: [] };
+}
+/* 坏档清洗：不认识的客人类别、原型键、天文数、管到天荒地老
+ * 的主攻都收回界内。只清洗已有状态、不给旧档添新格。 */
+function _mfClean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _mfDay();
+  st.v = 1;
+  st.seq = Math.round(_mfNum(st.seq, 0, 1000000, 0));
+  st.engagedDay = Math.min(today, Math.round(_mfNum(st.engagedDay, 0, 100000, 0)));
+  var f = (st.focus && typeof st.focus === 'object' && !Array.isArray(st.focus)) ? st.focus : null;
+  if (f && _mfSegment(f.segment)) {
+    var picked = Math.min(today, Math.round(_mfNum(f.pickedDay, 0, 100000, today)));
+    var start = picked + 1;
+    st.focus = {
+      segment: f.segment, pickedDay: picked, startDay: start,
+      untilDay: start + _mfParams.focusDays - 1,
+      cost: Math.round(_mfNum(f.cost, 0, 100000, 0)),
+      expiredNotified: f.expiredNotified ? 1 : 0,
+    };
+  } else {
+    st.focus = null;
+  }
+  var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
+  st.stats = {
+    picks: Math.round(_mfNum(stats.picks, 0, 100000, 0)),
+    spent: Math.round(_mfNum(stats.spent, 0, 100000000, 0)),
+  };
+  st.log = (Array.isArray(st.log) ? st.log : [])
+    .filter(function (x) { return x && typeof x === 'object' && x.text; })
+    .slice(0, _mfParams.logCap).map(function (x) {
+      return { day: Math.round(_mfNum(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 320) };
+    });
+  /* 陌生键一律丢掉，原型键更不留 */
+  Object.keys(st).forEach(function (k) {
+    if (['v', 'seq', 'engagedDay', 'focus', 'stats', 'log'].indexOf(k) < 0) delete st[k];
+  });
+  return st;
+}
+function _mfPeek() {
+  if (!_mfHasState()) return null;
+  try { return _mfClean(GAME.state.cross.mktfunnel332); } catch (e) { return null; }
+}
+function _mfEnsure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_mfHasState()) GAME.state.cross.mktfunnel332 = _mfBlank(_mfDay());
+  return _mfClean(GAME.state.cross.mktfunnel332);
+}
+/* 读档后以存档为准：传存档里的 mktfunnel332，旧档传 undefined 删掉残留。 */
+function mktFunnelRestore(saved) {
+  if (arguments.length === 0) return _mfPeek();
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.mktfunnel332 = _mfClean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.mktfunnel332;
+  }
+  return _mfPeek();
+}
+function _mfLog(st, day, text) {
+  st.log.unshift({ day: day, text: text });
+  if (st.log.length > _mfParams.logCap) st.log.length = _mfParams.logCap;
+  try { if (typeof feedAdd === 'function') feedAdd('品牌营销中心', '营销活动', text, '经营'); } catch (e) {}
+}
+
+/* ---------- 付钱：现金一处真扣，大额过大事门 ---------- */
+function _mfSpend(amount, why) {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.spend === 'function' &&
+      GAME.mut.money.spend(amount, why,
+        { acct: 'misc', bizRef: { type: 'mktfunnel332', id: 'focus' }, memo: why }));
+  } catch (e) { return false; }
+}
+function _mfGate(fee, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try { gate = governanceMajorExecuteGate('invest', fee, opts, { boardCheck: true, boardConsume: true }); }
+  catch (e) {
+    return { ok: false, reason: 'gate', cost: fee, msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，钱一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: fee,
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要花 ' + _mfMoney(fee) + '，没确认之前一分钱不动。',
+  };
+}
+function _mfGateRollback(opts) {
+  try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+}
+function _mfGateCommit(opts) {
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
+}
+
+/* ---------- 读活动账：真实活动与花费，不另记账 ---------- */
+function _mfLedgerView() {
+  try {
+    if (typeof mktLedgerView === 'function') {
+      var v = mktLedgerView();
+      if (v && typeof v === 'object') return v;
+    }
+  } catch (e) {}
+  return null;
+}
+/* 一场活动眼下算花了多少：结算/复盘按真实花费，还在办的按
+ * 预算摊到今天（办了几天摊几天的份），没开办的不算花钱。 */
+function _mfCampaignSpend(c, today) {
+  if (!c) return 0;
+  if ((c.status === '结算' || c.status === '复盘') && c.attribution) {
+    return Math.max(0, +c.attribution.totalCost || 0);
+  }
+  if (c.status === '执行' || c.status === '排期') {
+    if (today < c.startDay) return 0;
+    var elapsed = Math.min(c.days || 1, today - c.startDay + 1);
+    return Math.round((+c.budget || 0) * elapsed / Math.max(1, c.days || 1));
+  }
+  return 0;
+}
+/* 平日自然客流的常态样子：按营业门店平日的营收与座位估一天
+ * 有多少人下单，再倒推前面三步。明说是常态，不是活动招的。 */
+function _mfBaseline() {
+  var open = _mfStores().filter(_mfOpen);
+  var orders = 0;
+  open.forEach(function (s) {
+    var rev = +s.revenue || 0;
+    var seats = (typeof s.seats === 'number' && isFinite(s.seats) && s.seats > 0) ? Math.min(1000, s.seats) : 60;
+    orders += rev > 0 ? rev / 48 : seats * 1.6;
+  });
+  if (!open.length) orders = 96;
+  /* 线下常态四步的寻常留存：看见的人里约 2.3% 最后下单 */
+  var seen = orders / 0.023;
+  return _mfFunnel('常态', 'offline', seen, 0);
+}
+
+/* ---------- 一屏读数（只读，不落键） ---------- */
+function mktFunnelView() {
+  var today = _mfDay();
+  var st = _mfPeek();
+  var lv = _mfLedgerView();
+  var campaigns = lv ? (lv.campaigns || []) : [];
+  /* 按活动类别与渠道归堆：同类同渠道的花费合起来算四步 */
+  var groupMap = {}, groupOrder = [];
+  var spendTotal = 0, settledSpend = 0, runningSpend = 0;
+  campaigns.forEach(function (c) {
+    var spend = _mfCampaignSpend(c, today);
+    if (!(spend > 0)) return;
+    spendTotal += spend;
+    if (c.status === '结算' || c.status === '复盘') settledSpend += spend;
+    else runningSpend += spend;
+    var key = c.type + '|' + c.channel;
+    if (!groupMap[key]) {
+      groupMap[key] = { type: c.type, channel: c.channel, count: 0, spend: 0, names: [] };
+      groupOrder.push(key);
+    }
+    groupMap[key].count++;
+    groupMap[key].spend += spend;
+    if (groupMap[key].names.length < 3) groupMap[key].names.push(c.name);
+  });
+  var groups = groupOrder.map(function (key) {
+    var g = groupMap[key];
+    var f = mktFunnelCalc({ type: g.type, channel: g.channel, spend: g.spend });
+    f.count = g.count; f.names = g.names;
+    return f;
+  }).sort(function (a, b) { return b.spend - a.spend; });
+  var baseline = !groups.length;
+  var overall;
+  if (baseline) {
+    overall = _mfBaseline();
+  } else {
+    /* 总四步 = 各堆四步相加，五类客人也逐类相加 */
+    overall = _mfFunnel('合计', 'offline', 0, spendTotal);
+    overall.type = '合计'; overall.channelName = '各渠道合计';
+    overall.total = { seen: 0, clicked: 0, visited: 0, ordered: 0, freshOrders: 0, wouldComeOrders: 0 };
+    overall.segments.forEach(function (s) {
+      s.seen = 0; s.clicked = 0; s.visited = 0; s.ordered = 0;
+      s.freshOrders = 0; s.wouldComeOrders = 0;
+    });
+    groups.forEach(function (g) {
+      ['seen', 'clicked', 'visited', 'ordered', 'freshOrders', 'wouldComeOrders'].forEach(function (k) {
+        overall.total[k] += g.total[k];
+      });
+      g.segments.forEach(function (gs, i) {
+        var s = overall.segments[i];
+        s.seen += gs.seen; s.clicked += gs.clicked; s.visited += gs.visited;
+        s.ordered += gs.ordered; s.freshOrders += gs.freshOrders;
+        s.wouldComeOrders += gs.wouldComeOrders;
+      });
+    });
+    overall.segments.forEach(function (s) {
+      s.clickRate = s.seen > 0 ? _mfRound(s.clicked / s.seen, 4) : 0;
+      s.visitRate = s.clicked > 0 ? _mfRound(s.visited / s.clicked, 4) : 0;
+      s.orderRate = s.visited > 0 ? _mfRound(s.ordered / s.visited, 4) : 0;
+      s.seenToOrder = s.seen > 0 ? _mfRound(s.ordered / s.seen, 4) : 0;
+    });
+    var t = overall.total;
+    t.clickRate = t.seen > 0 ? _mfRound(t.clicked / t.seen, 4) : 0;
+    t.visitRate = t.clicked > 0 ? _mfRound(t.visited / t.clicked, 4) : 0;
+    t.orderRate = t.visited > 0 ? _mfRound(t.ordered / t.visited, 4) : 0;
+    t.seenToOrder = t.seen > 0 ? _mfRound(t.ordered / t.seen, 4) : 0;
+    t.costPerOrder = t.ordered > 0 ? Math.round(spendTotal / t.ordered) : null;
+    t.costPerFreshOrder = t.freshOrders > 0 ? Math.round(spendTotal / t.freshOrders) : null;
+    overall.stages = _mfStageNames.map(function (name, i) {
+      return { name: name, count: [t.seen, t.clicked, t.visited, t.ordered][i] };
+    });
+  }
+  var pendingSettle = campaigns.filter(function (c) {
+    return c.status === '执行' || (c.status === '排期' && today >= c.startDay);
+  }).map(function (c) {
+    return {
+      id: c.id, name: c.name, type: c.type, channel: c.channel,
+      channelName: (_mfChannels[c.channel] || {}).name || c.channel,
+      budget: c.budget, startDay: c.startDay, endDay: c.endDay,
+      startTxt: _mfDate(c.startDay), endTxt: _mfDate(c.endDay),
+      ended: today > c.endDay,
+      storeCount: (c.storeIds || []).length,
+    };
+  });
+  var pendingRequests = lv ? (lv.pendingRequests || []) : [];
+  var focus = null;
+  if (st && st.focus) {
+    var seg = _mfSegment(st.focus.segment);
+    focus = {
+      segment: st.focus.segment, name: seg ? seg.name : st.focus.segment,
+      pickedDay: st.focus.pickedDay, startDay: st.focus.startDay,
+      untilDay: st.focus.untilDay, cost: st.focus.cost,
+      startTxt: _mfDate(st.focus.startDay), untilTxt: _mfDate(st.focus.untilDay),
+      active: today >= st.focus.startDay && today <= st.focus.untilDay,
+      upcoming: today < st.focus.startDay,
+      expired: today > st.focus.untilDay,
+    };
+  }
+  return {
+    today: today, dateTxt: _mfDate(today), engaged: !!st,
+    baseline: baseline,
+    basisTxt: baseline
+      ? '还没办过花钱的活动，下面摆的是平日自然客流一天的常态样子，不是活动招来的客人。办起活动后，这里就换成活动真实花费招来的客人。'
+      : '按活动账里的真实活动算：已结算的按真实花费 ' + _mfMoney(settledSpend)
+        + '，还在办的按预算摊到今天 ' + _mfMoney(runningSpend) + '，合计 ' + _mfMoney(spendTotal) + '。',
+    spendTotal: spendTotal, settledSpend: settledSpend, runningSpend: runningSpend,
+    overall: overall, groups: groups,
+    pendingSettle: pendingSettle, pendingRequests: pendingRequests,
+    focus: focus,
+    stores: _mfStores().filter(_mfOpen).map(function (s) {
+      return { id: s.id, name: String(s.name || '未命名门店') };
+    }),
+    stats: st ? st.stats : { picks: 0, spent: 0 },
+    log: st ? st.log.slice(0, 6) : [],
+  };
+}
+function mktFunnelKpis() {
+  var v = mktFunnelView();
+  var t = v.overall.total;
+  return [
+    [v.baseline ? '平日常态下单（一天约）' : '活动招来下单（约）',
+      t.ordered.toLocaleString('zh-CN') + ' 单',
+      v.baseline ? '自然客流，不是活动招的' : '其中多招来的约 ' + t.freshOrders.toLocaleString('zh-CN') + ' 单'],
+    ['看见活动的人（约）', t.seen.toLocaleString('zh-CN') + ' 人',
+      '点开细看约 ' + t.clicked.toLocaleString('zh-CN') + ' 人'],
+    ['走进店里（约）', t.visited.toLocaleString('zh-CN') + ' 人',
+      t.seen > 0 ? '每 100 个看见的人里约 ' + _mfRound(t.ordered / t.seen * 100, 1) + ' 个下单' : '暂无'],
+    ['下一场主攻', v.focus && !v.focus.expired ? v.focus.name + '客人' : '还没选',
+      v.focus && !v.focus.expired
+        ? '管到' + v.focus.untilTxt + '，活动招客至多多 0.5%'
+        : '选一类客人主攻，花 ' + _mfMoney(_mfParams.focusCost) + ' 管 ' + _mfParams.focusDays + ' 天'],
+  ];
+}
+function mktFunnelEffect() {
+  var v = mktFunnelView();
+  return { engaged: v.engaged, baseline: v.baseline, spendTotal: v.spendTotal,
+    ordered: v.overall.total.ordered, freshOrders: v.overall.total.freshOrders,
+    pendingSettle: v.pendingSettle.length, focus: v.focus };
+}
+
+/* ---------- 结算与门店申请上卡面：调用活动账既有函数 ---------- */
+function _mfCleanActuals(actuals) {
+  var a = _mfOpts(actuals);
+  var fields = ['grossMarginGain', 'baseline', 'discount', 'cannibalization',
+    'fulfillment', 'media', 'newCustomers'];
+  var out = {};
+  for (var i = 0; i < fields.length; i++) {
+    var raw = a[fields[i]];
+    if (raw == null || raw === '') { out[fields[i]] = 0; continue; }
+    var n = +raw;
+    if (!isFinite(n) || n < 0) return null;
+    out[fields[i]] = Math.round(n);
+  }
+  return out;
+}
+/* 结算一场活动：真实花费填好后交给活动账的结算函数真扣钱，
+ * 本文件不另记账。花费填错、超预算、现金不够都由活动账当场
+ * 拒绝，零副作用；结果原样回显到卡面。 */
+function mktFunnelSettleDo(id, actuals, opts) {
+  opts = _mfOpts(opts);
+  if (_mfBadId(id)) return { ok: false, reason: 'none', msg: '没找着这场活动，先看待结算名单再定，一分没动。' };
+  var cleaned = _mfCleanActuals(actuals);
+  if (!cleaned) {
+    return { ok: false, reason: 'amount', msg: '真实花费得填不小于零的数，核对好了再结算，一分没动。' };
+  }
+  if (typeof mktLedgerSettleCampaign !== 'function') {
+    return { ok: false, reason: 'state', msg: '活动账眼下不在手边，结算先放一放，一分没动。' };
+  }
+  var r = null;
+  try { r = mktLedgerSettleCampaign(id, cleaned, opts); } catch (e) { r = null; }
+  if (!r) return { ok: false, reason: 'state', msg: '结算没办成，钱一分没动，稍后再结。' };
+  _mfMsg = r.msg || '';
+  return r;
+}
+/* 门店申请本地活动额度：交给活动账的申请函数，批下来才占桶。 */
+function mktFunnelStoreRequestDo(opts) {
+  opts = _mfOpts(opts);
+  if (typeof mktLedgerStoreRequest !== 'function') {
+    return { ok: false, reason: 'state', msg: '活动账眼下不在手边，申请先放一放，一分没动。' };
+  }
+  var r = null;
+  try {
+    r = mktLedgerStoreRequest({
+      storeId: opts.storeId, channel: opts.channel,
+      amount: Math.round(+opts.amount || 0),
+      reason: String(opts.reason || '').slice(0, 200),
+    });
+  } catch (e) { r = null; }
+  if (!r) return { ok: false, reason: 'state', msg: '申请没递上去，一分没动，稍后再递。' };
+  _mfMsg = r.msg || '';
+  return r;
+}
+/* 批准或驳回门店申请：交给活动账的审批函数，桶不够批不下。 */
+function mktFunnelDecideRequestDo(id, approve) {
+  if (_mfBadId(id)) return { ok: false, reason: 'none', msg: '没找着这笔门店申请，先看申请名单再定，一分没动。' };
+  if (typeof mktLedgerDecideStoreRequest !== 'function') {
+    return { ok: false, reason: 'state', msg: '活动账眼下不在手边，审批先放一放，一分没动。' };
+  }
+  var r = null;
+  try { r = mktLedgerDecideStoreRequest(id, { approve: approve !== false }); } catch (e) { r = null; }
+  if (!r) return { ok: false, reason: 'state', msg: '审批没办成，一分没动，稍后再定。' };
+  _mfMsg = r.msg || '';
+  return r;
+}
+
+/* ---------- 定向主攻：老板亲手选下一场主攻哪类客人 ---------- */
+function mktFunnelFocusQuote(segmentId) {
+  var seg = _mfSegment(segmentId);
+  if (!seg) {
+    return { ok: false, reason: 'segment',
+      msg: '主攻只能选价格敏感、品牌忠诚、高收入、低频、高频五类客人里的一类，一分没动。' };
+  }
+  var today = _mfDay();
+  var st = _mfPeek();
+  var cur = st ? st.focus : null;
+  var can = true, reason = '';
+  if (cur && today <= cur.untilDay) {
+    var curSeg = _mfSegment(cur.segment);
+    can = false;
+    reason = '已经定下主攻' + (curSeg ? curSeg.name : '') + '客人了，管到' + _mfDate(cur.untilDay)
+      + '，管期内不换；到期后再选下一类，别重复花钱。';
+  }
+  var startDay = today + 1;
+  var untilDay = startDay + _mfParams.focusDays - 1;
+  return {
+    ok: true, can: can, reason: reason, today: today,
+    segment: seg.id, name: seg.name, trait: seg.trait,
+    cost: _mfParams.focusCost, days: _mfParams.focusDays,
+    startDay: startDay, untilDay: untilDay,
+    startTxt: _mfDate(startDay), untilTxt: _mfDate(untilDay),
+    bonusMaxPct: 0.5,
+  };
+}
+function mktFunnelFocusPick(segmentId, opts) {
+  opts = _mfOpts(opts);
+  var q = mktFunnelFocusQuote(segmentId);
+  if (!q.ok) return q;
+  var what = '定下主攻' + q.name + '客人';
+  if (!q.can) return { ok: false, reason: 'blocked', cost: q.cost, msg: q.reason };
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
+    return { ok: false, reason: 'state', cost: q.cost, msg: what + '眼下办不了，钱一分没动。' };
+  }
+  var cash = _mfCash();
+  if (cash != null && cash < q.cost) {
+    return { ok: false, reason: 'cash', cost: q.cost, cash: cash,
+      msg: '账上现金只有 ' + _mfMoney(cash) + '，' + what + '要 ' + _mfMoney(q.cost) + '，先把现金腾出来再办，一分没动。' };
+  }
+  var blocked = _mfGate(q.cost, opts, what);
+  if (blocked) return blocked;
+  var why = '定向主攻' + q.name + '客人：街坊调研与定向投放';
+  if (!_mfSpend(q.cost, why)) {
+    _mfGateRollback(opts);
+    return { ok: false, reason: 'cash', cost: q.cost, msg: what + '没办成，钱一分没动，稍后再办。' };
+  }
+  _mfGateCommit(opts);
+  var st = _mfEnsure();
+  st.seq++;
+  st.focus = {
+    segment: q.segment, pickedDay: q.today, startDay: q.startDay,
+    untilDay: q.untilDay, cost: q.cost, expiredNotified: 0,
+  };
+  st.stats.picks++;
+  st.stats.spent += q.cost;
+  var text = '下一场活动主攻' + q.name + '客人定下了：调研与定向投放花了 ' + _mfMoney(q.cost)
+    + '，' + q.startTxt + '起管到' + q.untilTxt + '。这段时间里办的活动会照着这类客人的喜好招呼，'
+    + '招客至多多 0.5%；没办活动的日子一分不变。' + q.trait + '。';
+  _mfLog(st, q.today, text);
+  _mfMsg = '✔ ' + text;
+  return { ok: true, segment: q.segment, name: q.name, cost: q.cost,
+    startDay: q.startDay, untilDay: q.untilDay,
+    startTxt: q.startTxt, untilTxt: q.untilTxt, msg: '✔ ' + text };
+}
+/* 主攻带来的来客增量（单一出口）：只在主攻管期内、且当天这
+ * 家店真有活动在办（活动账认下的那场）时才有，至多多 0.5 个
+ * 百分点；活动越对这类客人的胃口，多得越接近上限。没选、
+ * 没到日子、已到期、没活动、关店一律恒 0。集成处与活动账
+ * 的来客差额相加、共用同一个总上限，不要另乘。 */
+function mktFunnelFocusBonus(storeOrId, day) {
+  var st = _mfPeek();
+  if (!st || !st.focus) return 0;
+  var d = (day == null) ? _mfDay() : Math.round(_mfNum(day, 0, 100000, _mfDay()));
+  if (d < st.focus.startDay || d > st.focus.untilDay) return 0;
+  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _mfStoreById(storeOrId);
+  if (!store || _mfBadId(store.id) || !_mfOpen(store)) return 0;
+  var winner = null;
+  try {
+    if (typeof mktLedgerWinnerOf === 'function') winner = mktLedgerWinnerOf(store, d);
+  } catch (e) { winner = null; }
+  if (!winner) return 0;
+  var ty = _mfTypes[winner.type] || { fit: {} };
+  var fit = (ty.fit[st.focus.segment] != null) ? ty.fit[st.focus.segment] : 1;
+  /* 对胃口的活动吃满上限，不对胃口的也多招一点：0.55–1.0 份 */
+  var score = Math.max(0.55, Math.min(1, 0.55 + (fit - 0.65) * 0.5625));
+  return _mfRound(Math.min(_mfParams.focusBonusCap, _mfParams.focusBonusCap * score), 4);
+}
+/* 日界/懒结算：主攻到期提醒一次，重复调不重复记；没选过
+ * 主攻直接返回不落键。 */
+function mktFunnelTick(day) {
+  var out = { focusExpired: 0 };
+  if (!_mfHasState()) return out;
+  var today = (day == null) ? _mfDay() : Math.round(_mfNum(day, 0, 100000, _mfDay()));
+  var st = _mfEnsure();
+  if (!st || !st.focus) return out;
+  if (today > st.focus.untilDay && !st.focus.expiredNotified) {
+    st.focus.expiredNotified = 1;
+    out.focusExpired++;
+    var seg = _mfSegment(st.focus.segment);
+    _mfLog(st, st.focus.untilDay + 1, '主攻' + (seg ? seg.name : '') + '客人的定向投放到期了（管到'
+      + _mfDate(st.focus.untilDay) + '），活动招客回到寻常样子；下一场想主攻哪类客人，再定一次。');
+  }
+  return out;
+}
+
+/* ---------- 界面卡 ---------- */
+function _mfPct(x, digits) {
+  return _mfRound((x || 0) * 100, digits == null ? 1 : digits) + '%';
+}
+function _mfBtnStyle(hot) {
+  return 'min-height:44px;padding:10px 14px;margin:4px 6px 4px 0;border-radius:10px;'
+    + 'border:1px solid var(--line,#888);' + (hot ? 'border:2px solid var(--acc,#2e7d5b);font-weight:800;' : '');
+}
+function _mfInputStyle() {
+  return 'min-height:44px;padding:8px 10px;margin:4px 6px 4px 0;border-radius:10px;'
+    + 'border:1px solid var(--line,#888);width:118px;box-sizing:border-box;';
+}
+function mktFunnelCardHTML() {
+  mktFunnelTick();
+  var v = mktFunnelView();
+  var msg = _mfMsg;
+  _mfMsg = '';
+  var t = v.overall.total;
+  var kpi = function (label, val, sub) {
+    return '<div style="flex:1;min-width:120px"><div style="font-size:11.5px;color:var(--mut);font-weight:700">' + label + '</div>'
+      + '<div style="font-size:17px;font-weight:800">' + val + '</div>'
+      + '<div style="font-size:11px;color:var(--mut);font-weight:700">' + sub + '</div></div>';
+  };
+  var kpis = mktFunnelKpis().map(function (r) { return kpi(r[0], _mfEsc(r[1]), _mfEsc(r[2])); }).join('');
+  /* 四步条：每一步留下多少人、比上一步留住几成 */
+  var stageMax = Math.max(1, t.seen);
+  var stages = v.overall.stages.map(function (s, i) {
+    var prev = i === 0 ? null : v.overall.stages[i - 1].count;
+    var keep = prev ? ' · 留住上一步的 ' + _mfPct(s.count / prev, 0) : '';
+    return '<div style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;line-height:1.7">'
+      + '<span style="min-width:64px">' + _mfEsc(s.name) + '</span>'
+      + '<span style="flex:1;height:12px;border:1px solid var(--line,#888);border-radius:6px;overflow:hidden" aria-hidden="true">'
+      + '<span style="display:block;height:100%;width:' + Math.max(1, Math.round(s.count / stageMax * 100)) + '%;background:var(--acc,#2e7d5b)"></span></span>'
+      + '<span>约 ' + s.count.toLocaleString('zh-CN') + ' 人' + keep + '</span></div>';
+  }).join('');
+  var segRows = v.overall.segments.map(function (s) {
+    return '<div style="padding:7px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
+      + '<b>' + _mfEsc(s.name) + '客人</b> <span class="pill">下单约 ' + s.ordered.toLocaleString('zh-CN')
+      + ' 单 · 多招来的约 ' + s.freshOrders.toLocaleString('zh-CN') + ' 单</span>'
+      + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
+      + '看见约 ' + s.seen.toLocaleString('zh-CN') + ' 人 → 点开 ' + _mfPct(s.clickRate, 0)
+      + ' → 到店 ' + _mfPct(s.visitRate, 0) + ' → 下单 ' + _mfPct(s.orderRate, 0)
+      + '；下单里本来就会来的约 ' + s.wouldComeOrders.toLocaleString('zh-CN') + ' 单。'
+      + _mfEsc(s.trait) + '。</div></div>';
+  }).join('');
+  var groupRows = v.groups.map(function (g) {
+    return '<div style="font-size:11.5px;font-weight:700;line-height:1.7;padding:5px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
+      + '<b>' + _mfEsc(g.type) + '活动 · ' + _mfEsc(g.channelName) + '</b>（' + g.count + ' 场，花费 '
+      + _mfMoney(g.spend) + '）：看见约 ' + g.total.seen.toLocaleString('zh-CN')
+      + ' 人 → 点开约 ' + g.total.clicked.toLocaleString('zh-CN')
+      + ' → 到店约 ' + g.total.visited.toLocaleString('zh-CN')
+      + ' → 下单约 ' + g.total.ordered.toLocaleString('zh-CN') + ' 单'
+      + (g.total.costPerFreshOrder != null
+        ? '，多招来一位下单客人约花 ' + _mfMoney(g.total.costPerFreshOrder) : '')
+      + '。</div>';
+  }).join('');
+  /* 待结算：每场摆真实花费输入框与结算按钮，点按真扣钱 */
+  var settleFields = [
+    ['discount', '优惠让利 ¥'], ['fulfillment', '多花的履约钱 ¥'], ['media', '投放钱 ¥'],
+    ['grossMarginGain', '多出来的毛利 ¥'], ['baseline', '本来就会有的那截 ¥'],
+    ['cannibalization', '熟客享掉的优惠 ¥'],
+  ];
+  var settleRows = v.pendingSettle.map(function (c) {
+    var inputs = settleFields.map(function (f) {
+      return '<label style="font-size:11.5px;font-weight:700">' + f[1]
+        + '<input type="number" min="0" step="1" value="0" data-mf-in="' + _mfEsc(c.id) + '|' + f[0]
+        + '" style="' + _mfInputStyle() + '"></label>';
+    }).join('');
+    return '<div style="padding:8px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
+      + '<b>' + _mfEsc(c.name) + '</b> <span class="pill">' + (c.ended ? '已办完，等结算' : '还在办') + '</span>'
+      + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
+      + _mfEsc(c.type) + '活动 · ' + _mfEsc(c.channelName) + ' · 预算 ' + _mfMoney(c.budget)
+      + ' · ' + _mfEsc(c.startTxt) + '至' + _mfEsc(c.endTxt)
+      + (c.storeCount ? ' · ' + c.storeCount + ' 家店' : ' · 全部门店')
+      + '。把真实花费填好再结算，没花完的预算退回渠道桶。</div>'
+      + '<div>' + inputs + '</div>'
+      + '<button class="actBtn" data-mf-settle="' + _mfEsc(c.id) + '" style="' + _mfBtnStyle(true)
+      + '">按真实花费结算「' + _mfEsc(c.name) + '」</button></div>';
+  }).join('');
+  /* 门店申请：待审批的批准/驳回，新申请当场递 */
+  var reqRows = v.pendingRequests.map(function (r) {
+    return '<div style="padding:7px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
+      + '<div style="font-size:12px;font-weight:700;line-height:1.7">'
+      + _mfEsc(r.storeName) + '向' + _mfEsc((_mfChannels[r.channel] || {}).name || r.channel)
+      + '桶申请 ' + _mfMoney(r.amount) + ' 本地活动额度'
+      + (r.reason ? '（' + _mfEsc(r.reason) + '）' : '') + '，等审批。</div>'
+      + '<button class="actBtn" data-mf-req-approve="' + _mfEsc(r.id) + '" style="' + _mfBtnStyle(true)
+      + '">批准这笔额度 · ' + _mfMoney(r.amount) + '</button>'
+      + '<button class="actBtn" data-mf-req-reject="' + _mfEsc(r.id) + '" style="' + _mfBtnStyle(false)
+      + '">驳回</button></div>';
+  }).join('');
+  var storeOpts = v.stores.map(function (s) {
+    return '<option value="' + _mfEsc(String(s.id)) + '">' + _mfEsc(s.name) + '</option>';
+  }).join('');
+  var channelOpts = Object.keys(_mfChannels).map(function (k) {
+    return '<option value="' + k + '">' + _mfChannels[k].name + '桶</option>';
+  }).join('');
+  var reqForm = v.stores.length
+    ? '<div style="padding:8px 0"><div style="font-size:12px;font-weight:800">门店申请本地活动额度</div>'
+      + '<label style="font-size:11.5px;font-weight:700">门店 <select data-mf-req-field="storeId" style="'
+      + _mfInputStyle() + 'width:auto">' + storeOpts + '</select></label>'
+      + '<label style="font-size:11.5px;font-weight:700">从哪个桶出 <select data-mf-req-field="channel" style="'
+      + _mfInputStyle() + 'width:auto">' + channelOpts + '</select></label>'
+      + '<label style="font-size:11.5px;font-weight:700">申请额度 ¥<input type="number" min="0" step="1" value="10000" data-mf-req-field="amount" style="'
+      + _mfInputStyle() + '"></label>'
+      + '<label style="font-size:11.5px;font-weight:700">办什么 <input type="text" value="" placeholder="如商圈周年庆" data-mf-req-field="reason" style="'
+      + _mfInputStyle() + 'width:160px"></label>'
+      + '<button class="actBtn" data-mf-req-submit="1" style="' + _mfBtnStyle(true)
+      + '">递交门店申请</button></div>'
+    : '<div style="font-size:12px;color:var(--mut);font-weight:700">眼下没有营业中的门店，门店申请等门店开起来再递。</div>';
+  /* 定向主攻：五类客人五选一 */
+  var focusStatus = (v.focus && !v.focus.expired)
+    ? '<div style="font-size:12px;font-weight:700;line-height:1.7">下一场主攻<b>' + _mfEsc(v.focus.name)
+      + '客人</b>，' + _mfEsc(v.focus.startTxt) + '起管到' + _mfEsc(v.focus.untilTxt)
+      + '；这段时间办的活动招客至多多 0.5%，没办活动的日子一分不变。管期内不换，到期后再选。</div>'
+    : '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.7">还没定主攻。选一类客人，下一场活动就照着他们的喜好招呼，招客至多多 0.5%；没选时活动照寻常样子办，一分不变。</div>';
+  var focusBtns = _mfSegments.map(function (s) {
+    var hot = !!(v.focus && !v.focus.expired && v.focus.segment === s.id);
+    var label = '主攻' + s.name + '客人 · 花 ' + _mfMoney(_mfParams.focusCost)
+      + ' · 明日起管 ' + _mfParams.focusDays + ' 天';
+    if (v.focus && !v.focus.expired) {
+      return '<button class="actBtn" disabled aria-pressed="' + (hot ? 'true' : 'false') + '" style="'
+        + _mfBtnStyle(hot) + '">' + (hot ? '✔ ' : '✕ ') + _mfEsc(label) + '</button>';
+    }
+    return '<button class="actBtn" data-mf-focus="' + s.id + '" aria-pressed="false" style="'
+      + _mfBtnStyle(false) + '">' + _mfEsc(label) + '</button>';
+  }).join('');
+  return '<div class="miniCard glass" id="mktFunnelCard" style="margin-bottom:12px"><h4>活动招客 · 谁被招来了</h4>'
+    + '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:6px 0">' + kpis + '</div>'
+    + '<div class="cpNote" style="margin:6px 0">客人不是一下子涌进来的：先看见活动，再点开细看，然后走进店里，最后下单付款。同一张券摆在五类客人面前反应不一样——价格敏感的见优惠动心，忠诚的本来就常来，高收入的图新鲜，低频的能被唤醒，高频的下单多却大半本来就会来。'
+    + _mfEsc(v.basisTxt) + '</div>'
+    + '<div class="toolRow"><span class="cnt mktFunnelMsg">' + _mfEsc(msg) + '</span></div>'
+    + '<div style="margin:8px 0">' + stages + '</div>'
+    + segRows
+    + (groupRows ? '<div style="margin-top:8px"><div style="font-size:12.5px;font-weight:800">每类活动各招来多少</div>' + groupRows + '</div>' : '')
+    + '<div style="margin-top:10px"><div style="font-size:12.5px;font-weight:800">待结算的活动</div>'
+    + (settleRows || '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:4px">眼下没有等结算的活动。活动开办后摆在这里，办完填真实花费结算。</div>')
+    + '</div>'
+    + '<div style="margin-top:10px"><div style="font-size:12.5px;font-weight:800">门店申请额度</div>'
+    + reqRows + reqForm + '</div>'
+    + '<div style="margin-top:10px"><div style="font-size:12.5px;font-weight:800">下一场活动主攻哪类客人</div>'
+    + focusStatus + '<div>' + focusBtns + '</div></div>'
+    + (v.log.length ? '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.7">'
+      + v.log.slice(0, 3).map(function (x) { return _mfEsc(_mfDate(x.day) + ' · ' + x.text); }).join('<br>') + '</div>' : '')
+    + '</div>';
+}
+function _mfConfirm(text) {
+  try { return typeof confirm === 'function' ? !!confirm(text) : false; } catch (e) { return false; }
+}
+function mktFunnelBind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    _mfMsg = m || '';
+    if (typeof rerender === 'function') rerender();
+  };
+  root.querySelectorAll('[data-mf-settle]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = b.getAttribute('data-mf-settle');
+      var actuals = {};
+      root.querySelectorAll('[data-mf-in]').forEach(function (inp) {
+        var parts = String(inp.getAttribute('data-mf-in') || '').split('|');
+        if (parts[0] === String(id)) actuals[parts[1]] = inp.value;
+      });
+      var cleaned = _mfCleanActuals(actuals);
+      if (!cleaned) { done('真实花费得填不小于零的数，核对好了再结算，一分没动。'); return; }
+      var total = cleaned.discount + cleaned.fulfillment + cleaned.media;
+      if (!_mfConfirm('按真实花费 ' + _mfMoney(total) + ' 结算这场活动（让利 ' + _mfMoney(cleaned.discount)
+        + '、履约 ' + _mfMoney(cleaned.fulfillment) + '、投放 ' + _mfMoney(cleaned.media)
+        + '），钱从账上真扣，确认吗？')) return;
+      var run = function (opts) { return mktFunnelSettleDo(id, cleaned, opts); };
+      var r = run({});
+      if (r && r.needFounderConfirm && _mfConfirm(r.msg + '\n确认要办吗？')) r = run({ founderConfirmed: true });
+      done(r && r.msg);
+    });
+  });
+  root.querySelectorAll('[data-mf-req-approve]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (!_mfConfirm('批准这笔门店额度，从渠道桶里圈住这笔钱，确认吗？')) return;
+      var r = mktFunnelDecideRequestDo(b.getAttribute('data-mf-req-approve'), true);
+      done(r && r.msg);
+    });
+  });
+  root.querySelectorAll('[data-mf-req-reject]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (!_mfConfirm('驳回这笔门店申请，渠道桶一分不占，确认吗？')) return;
+      var r = mktFunnelDecideRequestDo(b.getAttribute('data-mf-req-reject'), false);
+      done(r && r.msg);
+    });
+  });
+  root.querySelectorAll('[data-mf-req-submit]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var fields = {};
+      root.querySelectorAll('[data-mf-req-field]').forEach(function (inp) {
+        fields[inp.getAttribute('data-mf-req-field')] = inp.value;
+      });
+      var r = mktFunnelStoreRequestDo({
+        storeId: fields.storeId, channel: fields.channel,
+        amount: fields.amount, reason: fields.reason,
+      });
+      done(r && r.msg);
+    });
+  });
+  root.querySelectorAll('[data-mf-focus]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var segmentId = b.getAttribute('data-mf-focus');
+      var q = mktFunnelFocusQuote(segmentId);
+      if (!q.ok || !q.can) { done(q.msg || q.reason); return; }
+      if (!_mfConfirm('下一场活动主攻' + q.name + '客人，花 ' + _mfMoney(q.cost)
+        + ' 做调研与定向投放，' + q.startTxt + '起管到' + q.untilTxt
+        + '，这段时间办的活动招客至多多 0.5%。确认吗？')) return;
+      var run = function (opts) { return mktFunnelFocusPick(segmentId, opts); };
+      var r = run({});
+      if (r && r.needFounderConfirm && _mfConfirm(r.msg + '\n确认要办吗？')) r = run({ founderConfirmed: true });
+      done(r && r.msg);
+    });
+  });
+}
+/* 品牌营销中心页挂载：把活动招客卡摆到眼前，按钮点完重画。 */
+function mktFunnelMount(el) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div id="mktFunnelBox"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#mktFunnelBox');
+  if (!box) return;
+  var draw = function () {
+    box.innerHTML = mktFunnelCardHTML();
+    mktFunnelBind(box, draw);
   };
   draw();
 }

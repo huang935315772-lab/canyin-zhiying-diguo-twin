@@ -1460,7 +1460,8 @@ function storeOpsTrafficFactor(storeOrId, day) {
    * 0.94–1.06，不再另乘）；没推套餐原样是街坊系数，恒 1 开局。 */
   try {
     var _popF = null;
-    if (typeof popSocialCombinedTrafficFactor === 'function') _popF = popSocialCombinedTrafficFactor(store, d);
+    if (typeof popFlowCombinedTrafficFactor === 'function') _popF = popFlowCombinedTrafficFactor(store, d);
+    else if (typeof popSocialCombinedTrafficFactor === 'function') _popF = popSocialCombinedTrafficFactor(store, d);
     else if (typeof popEnvCombinedFactor === 'function') _popF = popEnvCombinedFactor(store, d);
     else if (typeof popTrafficFactor === 'function') _popF = popTrafficFactor(store, d);
     if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0) f *= _popF;

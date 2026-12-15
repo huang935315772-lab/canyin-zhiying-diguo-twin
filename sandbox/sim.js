@@ -1448,6 +1448,9 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof storeOrderTick === 'function') storeOrderTick(day); } catch (e) {}
   try { if (typeof mktLedgerTick === 'function') mktLedgerTick(day); } catch (e) {}
   try { if (typeof popSocialTick === 'function') popSocialTick(day); } catch (e) {}
+  try { if (typeof popFlowTick === 'function') popFlowTick(day); } catch (e) {}
+  try { if (typeof mktFunnelTick === 'function') mktFunnelTick(day); } catch (e) {}
+  try { if (typeof orgRegionTick === 'function') orgRegionTick(day); } catch (e) {}
   try { if (typeof fin3Tick === 'function') fin3Tick(day); } catch (e) {}
   try { if (typeof kitchen331Tick === 'function') kitchen331Tick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}
