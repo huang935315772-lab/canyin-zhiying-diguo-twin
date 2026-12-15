@@ -1445,6 +1445,22 @@ function storeOpsTrafficFactor(storeOrId, day) {
       if (typeof _qcF === 'number' && isFinite(_qcF) && _qcF > 0) f *= _qcF;
     }
   } catch (e) {}
+  /* v3.26 周边居民：按街坊口味调整过的店，来客随街坊需求走，
+   * 只乘这一次（封顶 0.94–1.06 已在居民模块内算好）；没调整恒 1。 */
+  try {
+    if (typeof popTrafficFactor === 'function') {
+      var _popF = popTrafficFactor(store, d);
+      if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0) f *= _popF;
+    }
+  } catch (e) {}
+  /* v3.26 创始人巡店：整改/表彰的好处与只看不办的拖延，只乘
+   * 这一次（封顶 +2% / −1.5% 已在巡店模块内算好）；没巡过恒 1。 */
+  try {
+    if (typeof patrolTrafficFactor === 'function') {
+      var _ptF = patrolTrafficFactor(store, d);
+      if (typeof _ptF === 'number' && isFinite(_ptF) && _ptF > 0) f *= _ptF;
+    }
+  } catch (e) {}
   /* v2.90 3D装修布局：应用过的摆法按动线/座位/舒适度进来到客里，
    * 只乘这一次并封顶（decor3d.js 未拼入或没应用过恒 1，默认摆法
    * 校准约 1.00 不扰动开局）。 */

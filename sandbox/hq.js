@@ -639,6 +639,9 @@ function secHQ(B, tab) {
   if (typeof morningBriefMount === 'function') morningBriefMount(B);
   if (typeof cashCalMount === 'function') cashCalMount(B);
   if (typeof queueCareMount === 'function') queueCareMount(B);
+  if (typeof patrolMount === 'function') patrolMount(B);
+  if (typeof popOpsMount === 'function') popOpsMount(B);
+  if (typeof popStreetMount === 'function') popStreetMount(B);
   mountTable('#deptTbl', {
     listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [
