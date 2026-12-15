@@ -46,6 +46,14 @@ var CAP_LISTED_PARAMS = {
   reducePreDiscloseTradingDays: 15, // 减持计划提前 15 个交易日预披露
   blockTradeBandPct: 30,      // 大宗交易成交价在前收盘 ±30% 内
   reducePlanValidDays: 180,   // 减持计划实施期（自可卖日起 6 个月，期内不发新计划）
+  reduceExecAnnualPct: 25,    // 董监高任职期间每年转让不超过其持股总数的 25%
+  blockBuyerLockDays: 180,    // 大宗交易受让方 6 个月内不得转让
+  reduceCostBasisC: 100,      // 限售股原始成本按每股面值 ¥1 计（个税口径明示）
+  reduceIncomeTaxRate: 0.20,  // 限售股转让所得个税 20%（财产转让所得）
+  creditLprBasePct: 3.00,     // 一年期 LPR 基准（随市场状态浮动，见利率演算）
+  creditSpreadPct: { A: 0.80, B: 1.50, C: 2.50, D: 4.00 }, // 信用等级加点（百分点）
+  creditOverduePenaltyMult: 1.5, // 逾期罚息在原利率基础上上浮 50%
+  creditLoansCap: 40,
 };
 /* 发行时机构配售名册（虚构机构名，确定性分配；权重为占新股比例，余下为公众股东） */
 var CAP_LISTED_INSTITUTIONS = [
@@ -197,6 +205,9 @@ function capListedNormalize(st) {
     if (!x || typeof x !== 'object') return false;
     x.day = _capListedInt(x.day, 0); x.shares = Math.max(0, _capListedInt(x.shares, 0));
     if (x.method !== 'block' && x.method !== 'auction') x.method = '';
+    ['priceC', 'grossC', 'feeC', 'taxC', 'netC'].forEach(function (k) {
+      x[k] = Math.max(0, _capListedInt(x[k], 0));
+    });
     return x.day > 0 && x.shares > 0 && !(today > 0 && x.day > today);
   }).slice(-60);
   if (!L.reducePlan || typeof L.reducePlan !== 'object' || Array.isArray(L.reducePlan)) L.reducePlan = null;
@@ -209,10 +220,12 @@ function capListedNormalize(st) {
       || (L.reducePlan.sellFromDay + CAP_LISTED_PARAMS.reducePlanValidDays);
     var earliest = (typeof capAddTradingDays === 'function' && L.reducePlan.day > 0)
       ? capAddTradingDays(L.reducePlan.day, CAP_LISTED_PARAMS.reducePreDiscloseTradingDays) : 0;
+    L.reducePlan.soldShares = Math.max(0, _capListedInt(L.reducePlan.soldShares, 0));
     if (!(L.reducePlan.shares > 0 && L.reducePlan.day > 0)
         || (today > 0 && L.reducePlan.day > today)
         || (earliest > 0 && L.reducePlan.sellFromDay < earliest)
         || (L.sharesTotal > 0 && L.reducePlan.shares > L.sharesTotal)
+        || L.reducePlan.soldShares >= L.reducePlan.shares
         || (today > 0 && L.reducePlan.expireDay < today)) L.reducePlan = null;
   }
   if (!L.creditApp || typeof L.creditApp !== 'object' || Array.isArray(L.creditApp)) L.creditApp = null;
@@ -223,6 +236,34 @@ function capListedNormalize(st) {
     if (!(L.creditApp.day > 0 && L.creditApp.limitC > 0 && L.creditApp.expireDay >= L.creditApp.day)
         || (today > 0 && (L.creditApp.day > today || L.creditApp.expireDay < today))) L.creditApp = null;
   }
+  if (!Array.isArray(L.creditLoans)) L.creditLoans = [];
+  L.creditLoans = L.creditLoans.filter(function (x) {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
+    x.id = String(x.id || '');
+    x.day = _capListedInt(x.day, 0);
+    x.principalC = Math.max(0, _capListedInt(x.principalC, 0));
+    x.balanceC = Math.max(0, _capListedInt(x.balanceC, 0));
+    x.accruedC = Math.max(0, _capListedInt(x.accruedC, 0));
+    x.dueC = Math.max(0, _capListedInt(x.dueC, 0));
+    x.paidC = Math.max(_capListedInt(x.paidC, 0), _capListedInt(x.paidInterestC, 0));
+    x.rateAnnual = _capClamp(_capListedNum(x.rateAnnual, 0), 0, 0.36);
+    x.termMonths = _capClamp(_capListedInt(x.termMonths, 12), 1, 24);
+    x.maturityDay = _capListedInt(x.maturityDay, 0);
+    x.nextInterestDay = _capListedInt(x.nextInterestDay, 0);
+    x.lastAccrueDay = _capListedInt(x.lastAccrueDay, x.day);
+    x.overdueSinceDay = Math.max(0, _capListedInt(x.overdueSinceDay, 0));
+    x.grade = ['A', 'B', 'C', 'D'].indexOf(x.grade) >= 0 ? x.grade : 'B';
+    if (!x.id || !(x.day > 0) || (today > 0 && x.day > today)
+        || !(x.principalC > 0) || !(x.rateAnnual > 0)
+        || x.balanceC > x.principalC
+        || !(x.maturityDay > x.day) || !(x.nextInterestDay > x.day)
+        || x.lastAccrueDay < x.day || (today > 0 && x.lastAccrueDay > today)) return false;
+    x.status = (x.balanceC <= 0 && x.dueC <= 0 && x.accruedC <= 0) ? '已还清'
+      : x.dueC > 0 ? '逾期' : '正常';
+    return true;
+  }).slice(-CAP_LISTED_PARAMS.creditLoansCap);
+  L.creditOverdueCount = Math.max(0, _capListedInt(L.creditOverdueCount, 0));
+  L.creditMarginWarn = !!L.creditMarginWarn;
   if (!Array.isArray(L.reportedKeys)) L.reportedKeys = [];
   L.reportedKeys = L.reportedKeys.filter(function (x) { return typeof x === 'string'; }).slice(-120);
   L.lastAbnormalHaltDay = Math.max(0, _capListedInt(L.lastAbnormalHaltDay, 0));
@@ -488,6 +529,105 @@ function _capListedPledgeWarnCheck(st, day, priceC) {
   }
   L.pledgeWarnLevel = lvl;
 }
+/* ---- 授信提款共用读数（v2.94）：占用、利率、利息结算 ---- */
+function _capListedCreditOutstanding(L) {
+  return (L.creditLoans || []).reduce(function (s, x) {
+    return s + Math.max(0, x.balanceC || 0) + Math.max(0, x.dueC || 0);
+  }, 0);
+}
+function _capListedCreditRate(st) { // LPR 随市场状态浮动 + 信用等级加点
+  var L = st.listed;
+  var regime = (st.regime && st.regime.state) || '震荡';
+  var lprPct = CAP_LISTED_PARAMS.creditLprBasePct
+    + (regime === '牛市' ? 0.20 : regime === '熊市' ? -0.10 : regime === '危机' ? 0.60 : 0);
+  var founderShares = _capListedFounderShares(st);
+  var pledgePct = founderShares > 0 ? L.pledge.shares / founderShares * 100 : 0;
+  var risk = _capListedPledgeRisk(st);
+  var hasOverdue = (L.creditLoans || []).some(function (x) { return x.dueC > 0; });
+  var grade = hasOverdue || risk.level === 'liquid' ? 'D'
+    : risk.level === 'warn' || pledgePct > 45 ? 'C'
+    : pledgePct > 30 || (L.creditOverdueCount || 0) > 0 ? 'B' : 'A';
+  var spreadPct = CAP_LISTED_PARAMS.creditSpreadPct[grade];
+  return { grade: grade, lprPct: Math.round(lprPct * 100) / 100, spreadPct: spreadPct,
+    ratePct: Math.round((lprPct + spreadPct) * 100) / 100,
+    rateAnnual: Math.round((lprPct + spreadPct) * 100) / 10000, regime: regime,
+    note: '一年期 LPR ' + lprPct.toFixed(2) + '%（大盘' + regime + '）+ 信用等级 ' + grade
+      + ' 加点 ' + spreadPct.toFixed(2) + ' 个百分点' };
+}
+/* 提款利息按日计、每月付息、到期还本：到付息日真扣个人账户，
+ * 扣不够的转逾期并按原利率上浮 50% 计罚息；只在日推进里结算，
+ * 读数与拒绝路径不顺手扣钱。未上市/无提款时恒不触发。 */
+function _capListedCreditTick(st, day) {
+  var L = st.listed;
+  if (!_capListedIsListed(st) || !L.creditLoans || !L.creditLoans.length) return;
+  var changed = false;
+  L.creditLoans.forEach(function (loan) {
+    if (loan.status === '已还清') return;
+    var from = Math.max(loan.day, loan.lastAccrueDay || loan.day);
+    if (day > from) {
+      var days = day - from;
+      if (loan.balanceC > 0)
+        loan.accruedC += Math.round(loan.balanceC * loan.rateAnnual * days / 365);
+      if (loan.dueC > 0) // 罚息：逾期部分按上浮后利率与原利率之差补计
+        loan.dueC += Math.round(loan.dueC * loan.rateAnnual
+          * (CAP_LISTED_PARAMS.creditOverduePenaltyMult - 1) * days / 365);
+      loan.lastAccrueDay = day;
+      changed = true;
+    }
+    var guard = 0;
+    while (guard++ < 40) {
+      var interestDue = loan.nextInterestDay <= day && loan.nextInterestDay <= loan.maturityDay;
+      var principalDue = day >= loan.maturityDay && loan.balanceC > 0;
+      if (!interestDue && !principalDue) break;
+      if (interestDue) {
+        loan.dueC += loan.accruedC; loan.accruedC = 0;
+        loan.nextInterestDay += 30;
+      }
+      if (principalDue) { loan.dueC += loan.balanceC; loan.balanceC = 0; }
+      if (loan.dueC > 0) {
+        var pay = Math.min(Math.max(0, st.accounts.founder.bankC), loan.dueC);
+        if (pay > 0) {
+          st.accounts.founder.bankC -= pay;
+          loan.paidC = (loan.paidC || 0) + pay; loan.dueC -= pay;
+          try { _capLedger(st, 'founderBank', principalDue ? '授信还款' : '授信付息', -pay,
+            '私人银行提款' + (principalDue ? '到期还款' : '每月付息') + '（年利率 '
+            + (loan.rateAnnual * 100).toFixed(2) + '%），从个人账户扣除', loan.id); } catch (e) {}
+        }
+        if (loan.dueC > 0 && !loan.overdueSinceDay) {
+          loan.overdueSinceDay = day;
+          L.creditOverdueCount = (L.creditOverdueCount || 0) + 1;
+          try { _capLedger(st, 'founderBank', '授信逾期', 0,
+            '私人银行提款到期未还清，还欠 ' + capMoneyC(loan.dueC)
+            + '，逾期部分按原利率上浮 50% 计罚息，信用等级降到 D 级', loan.id); } catch (e) {}
+          try { capNews(st, '创始人私人银行提款出现逾期，银行已把其信用等级降到 D 级并计罚息', L.code); } catch (e) {}
+        }
+      }
+      changed = true;
+      if (principalDue) break;
+    }
+    loan.status = (loan.balanceC <= 0 && loan.dueC <= 0 && loan.accruedC <= 0) ? '已还清'
+      : loan.dueC > 0 ? '逾期' : '正常';
+    if (loan.dueC <= 0) loan.overdueSinceDay = 0;
+  });
+  /* 追加担保因果链：市值下跌使占用超过随市值浮动的额度时，银行催补担保 */
+  var outstanding = _capListedCreditOutstanding(L);
+  if (L.creditApp && outstanding > 0) {
+    var mktC = _capListedFounderShares(st) * _capListedLastPriceC(st);
+    var limitC = Math.min(L.creditApp.limitC,
+      Math.round(mktC * CAP_LISTED_PARAMS.creditLinePct / 100));
+    var marginCallC = Math.max(0, L.pledge.loanC + outstanding - limitC);
+    if (marginCallC > 0 && !L.creditMarginWarn) {
+      L.creditMarginWarn = true; changed = true;
+      try { _capLedger(st, 'founderBank', '追加担保', 0,
+        '股价下跌后质押融资与提款合计已超过随市值浮动的授信额度，银行要求追加担保或提前还款 '
+        + capMoneyC(marginCallC), L.code); } catch (e) {}
+      try { capNews(st, '行无疆股价下跌，创始人被私人银行要求追加担保或提前还款', L.code); } catch (e) {}
+    } else if (marginCallC <= 0 && L.creditMarginWarn) {
+      L.creditMarginWarn = false; changed = true;
+    }
+  }
+  if (changed) capEmit('credit-tick');
+}
 
 /* ================= 3. 行情：日线生成 / 停牌 ================= */
 function capListedHalt(reason, days) {
@@ -628,6 +768,7 @@ function capListedTick() { // 日推进入口：补齐到今天的日线、到�
   _capListedReportDue(st, day);
   _capListedSyncDividends(st, day);
   _capListedPledgeWarnCheck(st, day);
+  _capListedCreditTick(st, day);
   return bar;
 }
 
@@ -1007,8 +1148,10 @@ function capFounderBank() {
   var otherC = personal.assetsC, personalDebtC = personal.debtC;
   /* 身家只读派生：股权按市值、现金/证券/信托/私人资产相加，
    * 质押融资与个人欠款是负债必须扣——借来的钱进账不等于身家涨了。 */
+  var creditDrawnC = _capListedCreditOutstanding(L);
+  var creditAccruedC = (L.creditLoans || []).reduce(function (sum, x) { return sum + (x.accruedC || 0); }, 0);
   var totalC = nw.netC - nw.equityValueC + equityMktC + trustC + (otherC || 0)
-    - L.pledge.loanC - personalDebtC;
+    - L.pledge.loanC - personalDebtC - creditDrawnC - creditAccruedC;
   var day = capDay();
   var founderUnlockDay = listed ? L.listDay + CAP_LISTED_PARAMS.founderLockDays : null;
   var platformShares = listed ? Math.round(L.sharesTotal * _capListedNum(st.equityStruct.platformPct, 0) / 100) : 0;
@@ -1023,6 +1166,13 @@ function capFounderBank() {
     if (r.method !== 'block') soldAuction90 += r.shares || 0;
     if (r.method !== 'auction') soldBlock90 += r.shares || 0;
   });
+  var soldYear = 0, thisYear = capDate(day).getFullYear();
+  L.reductions.forEach(function (r) {
+    if (capDate(r.day).getFullYear() === thisYear) soldYear += r.shares || 0;
+  });
+  var annualQuotaShares = Math.floor((founderShares + soldYear)
+    * CAP_LISTED_PARAMS.reduceExecAnnualPct / 100);
+  var annualRemainingShares = Math.max(0, annualQuotaShares - soldYear);
   var planCanSell = !!(L.reducePlan && day >= L.reducePlan.sellFromDay
     && day <= (L.reducePlan.expireDay || L.reducePlan.sellFromDay + CAP_LISTED_PARAMS.reducePlanValidDays)
     && !locked && !sens && !_capListedIsHalted(L, day) && day >= L.listDay);
@@ -1041,6 +1191,7 @@ function capFounderBank() {
     { label: '大额存单/国债', amountC: 0, note: '尚未开立' },
     { label: '其他私人资产', amountC: otherC, note: otherC == null ? '暂缺' : '' },
     { label: '股权质押融资（负债）', amountC: -L.pledge.loanC },
+    { label: '私人银行提款（负债）', amountC: -(creditDrawnC + creditAccruedC) },
     { label: '个人欠款（负债）', amountC: -personalDebtC },
   ];
   alloc.forEach(function (a) { a.pct = (a.amountC != null && totalC > 0) ? Math.round(a.amountC / totalC * 10000) / 100 : null; });
@@ -1053,8 +1204,12 @@ function capFounderBank() {
   var _pledgeRiskNow = _capListedPledgeRisk(st);
   var creditRiskFactor = _pledgeRiskNow.level === 'liquid' ? 0
     : _pledgeRiskNow.level === 'warn' ? 0.5 : 1;
+  var creditUsedC = L.pledge.loanC + creditDrawnC;
   var creditLineC = creditApproved
-    ? Math.floor(Math.max(0, creditLimitC - L.pledge.loanC) * creditRiskFactor) : 0;
+    ? Math.floor(Math.max(0, creditLimitC - creditUsedC) * creditRiskFactor) : 0;
+  var creditRate = listed ? _capListedCreditRate(st) : null;
+  var creditOverdueC = (L.creditLoans || []).reduce(function (sum, x) { return sum + (x.dueC || 0); }, 0);
+  var creditMarginCallC = creditApproved ? Math.max(0, creditUsedC - creditLimitC) : 0;
   return {
     listed: listed, code: L.code || '', totalNetWorthC: totalC,
     equityValueC: equityMktC, bankC: nw.bankC, secCashC: nw.secCashC, secPosValueC: nw.posValueC,
@@ -1084,26 +1239,48 @@ function capFounderBank() {
       auctionQuota90dShares: Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100),
       blockQuota90dShares: Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceBlock90dPct / 100),
       sold90dShares: sold90, soldAuction90dShares: soldAuction90, soldBlock90dShares: soldBlock90,
+      soldYearShares: soldYear, annualQuotaShares: annualQuotaShares,
+      annualRemainingShares: annualRemainingShares,
       remainingAuctionShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100) - soldAuction90),
       remainingBlockShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceBlock90dPct / 100) - soldBlock90),
       plan: L.reducePlan ? { shares: L.reducePlan.shares, method: L.reducePlan.method,
         day: L.reducePlan.day, dateLabel: _capListedDateLabel(L.reducePlan.day),
         sellFromDay: L.reducePlan.sellFromDay, sellFromDateLabel: _capListedDateLabel(L.reducePlan.sellFromDay),
         expireDay: L.reducePlan.expireDay, expireDateLabel: _capListedDateLabel(L.reducePlan.expireDay),
+        soldShares: L.reducePlan.soldShares || 0,
+        remainingShares: Math.max(0, L.reducePlan.shares - (L.reducePlan.soldShares || 0)),
         canSellNow: planCanSell } : null,
+      execNote: '成交按当日股价，扣佣金、印花税、过户费，限售股转让所得按 20% 缴个人所得税（原始成本按每股面值 1 元计）；大宗交易受让方 6 个月内不得转让',
       preDiscloseNote: '减持计划须提前 ' + CAP_LISTED_PARAMS.reducePreDiscloseTradingDays
         + ' 个交易日预披露；集中竞价任意连续90日不超过总股本1%，大宗交易不超过2%',
     } : { canReduce: false, reason: '公司还没挂牌上市，股份不能在二级市场减持' },
     credit: {
       approved: creditApproved, creditLineC: creditLineC, availableC: creditLineC,
       riskFactor: creditRiskFactor,
-      limitC: creditLimitC, approvedLimitC: L.creditApp ? L.creditApp.limitC : null, usedC: L.pledge.loanC,
+      limitC: creditLimitC, approvedLimitC: L.creditApp ? L.creditApp.limitC : null, usedC: creditUsedC,
+      pledgeUsedC: L.pledge.loanC, drawnC: creditDrawnC, accruedC: creditAccruedC,
+      overdueC: creditOverdueC, marginCallC: creditMarginCallC, rateQuote: creditRate,
+      loans: (L.creditLoans || []).map(function (x) {
+        return { id: x.id, day: x.day, dateLabel: _capListedDateLabel(x.day),
+          principalC: x.principalC, balanceC: x.balanceC, accruedC: x.accruedC, dueC: x.dueC,
+          owedC: x.balanceC + x.accruedC + x.dueC, paidC: x.paidC || 0,
+          ratePct: Math.round(x.rateAnnual * 10000) / 100, grade: x.grade,
+          termMonths: x.termMonths, maturityDay: x.maturityDay,
+          maturityDateLabel: _capListedDateLabel(x.maturityDay),
+          nextInterestDay: x.nextInterestDay,
+          nextInterestDateLabel: _capListedDateLabel(x.nextInterestDay),
+          monthlyInterestC: Math.round(x.balanceC * x.rateAnnual * 30 / 365),
+          status: x.status };
+      }),
       capC: creditCapC,
       appliedDay: L.creditApp ? L.creditApp.day : null,
       expireDay: L.creditApp ? L.creditApp.expireDay : null,
       expireDateLabel: L.creditApp ? _capListedDateLabel(L.creditApp.expireDay) : '',
       note: !listed ? '挂牌上市后按持股市值核定授信额度'
         : creditApproved ? '授信额度按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定并随市值浮动，已扣质押融资 ' + capMoneyC(L.pledge.loanC)
+          + (creditDrawnC > 0 ? ' 与已提款 ' + capMoneyC(creditDrawnC) : '')
+          + (creditMarginCallC > 0 ? '；占用已超过随市值浮动的额度，银行要求追加担保或提前还款 ' + capMoneyC(creditMarginCallC) : '')
+          + (creditOverdueC > 0 ? '；有 ' + capMoneyC(creditOverdueC) + ' 已逾期，罚息按原利率上浮 50% 计，信用等级降到 D 级' : '')
           + (creditRiskFactor === 0 ? '；质押已跌破平仓线，银行把授信可用额冻结为零，补押或还款、股价回升后恢复'
             : creditRiskFactor < 1 ? '；质押已跌破预警线，银行先把授信可用额收紧一半，股价回升后恢复' : '')
           + '；额度用到 ' + _capListedDateLabel(L.creditApp.expireDay)
@@ -1128,9 +1305,12 @@ function capFounderBank() {
       reason: locked ? '限售期内不能减持' : sens ? '披露前窗口期不能买卖' : '窗口开放',
       quotaShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100) - soldAuction90),
       blockQuotaShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceBlock90dPct / 100) - soldBlock90),
+      annualRemainingShares: annualRemainingShares, soldYearShares: soldYear,
       plan: L.reducePlan ? { shares: L.reducePlan.shares, method: L.reducePlan.method,
         sellFromDay: L.reducePlan.sellFromDay, sellFromDateLabel: _capListedDateLabel(L.reducePlan.sellFromDay),
         expireDay: L.reducePlan.expireDay, expireDateLabel: _capListedDateLabel(L.reducePlan.expireDay),
+        soldShares: L.reducePlan.soldShares || 0,
+        remainingShares: Math.max(0, L.reducePlan.shares - (L.reducePlan.soldShares || 0)),
         canSellNow: planCanSell } : null }
       : { open: false, reason: '还没挂牌上市', quotaShares: 0, plan: null },
     familyOffice: { trustC: trustC, note: trustC > 0 ? '家族信托已设立' : '家族信托尚未设立' },
@@ -1151,7 +1331,7 @@ function capFounderPledge(pct) {
     return { ok: false, reason: '累计质押不能超过创始人持股的 ' + CAP_LISTED_PARAMS.pledgeMaxOfHoldingPct
       + '%（已质押 ' + L.pledge.shares.toLocaleString() + ' 股，本次最多再质押 '
       + Math.max(0, maxShares - L.pledge.shares).toLocaleString() + ' 股）' };
-  if (L.reducePlan && founderShares - L.pledge.shares - shares < L.reducePlan.shares)
+  if (L.reducePlan && founderShares - L.pledge.shares - shares < L.reducePlan.shares - (L.reducePlan.soldShares || 0))
     return { ok: false, reason: '已预披露的减持计划还要留 ' + L.reducePlan.shares.toLocaleString() + ' 股没押出去的股份，这次质押会把计划的股份押掉' };
   var priceC = _capListedLastPriceC(st);
   var loanC = Math.round(shares * priceC * CAP_LISTED_PARAMS.pledgeRate);
@@ -1229,15 +1409,236 @@ function capFounderCreditApply() {
   var mktC = _capListedFounderShares(st) * _capListedLastPriceC(st);
   var limitC = Math.round(mktC * CAP_LISTED_PARAMS.creditLinePct / 100);
   if (!(limitC > 0)) return { ok: false, reason: '按当前股价算不出额度，先等行情恢复' };
-  if (limitC - L.pledge.loanC <= 0)
+  if (limitC - L.pledge.loanC - _capListedCreditOutstanding(L) <= 0)
     return { ok: false, reason: '按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定的额度 ' + capMoneyC(limitC)
-      + ' 已被质押融资 ' + capMoneyC(L.pledge.loanC) + ' 占满，眼下批下来也用不了，先还一部分质押融资或等市值回升' };
+      + ' 已被质押融资与提款占满，眼下批下来也用不了，先还一部分或等市值回升' };
   L.creditApp = { day: day, limitC: limitC, expireDay: day + 365 };
   try { _capLedger(st, 'founderBank', '授信批复', 0,
     '私人银行批复授信额度 ' + capMoneyC(limitC) + '（按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定），用到 ' + _capListedDateLabel(day + 365), L.code); } catch (e) {}
   capEmit('credit');
   return { ok: true, limitC: limitC, expireDay: day + 365,
     reason: '授信批下来了：额度 ' + capMoneyC(limitC) + '，按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定、随市值浮动，用到 ' + _capListedDateLabel(day + 365) + '；已质押融资会占用额度' };
+}
+
+/* v2.94 减持成交接真单：预披露计划窗口内真正卖出——90 日额度
+ * （集中竞价 1% / 大宗 2%）、董监高年减持 25%、限售与窗口期、
+ * 质押占比上限逐项拦；成交价按当日股价（大宗按规模折价、受让方
+ * 锁定 6 个月），扣佣金/印花税/过户费与限售股个税后进个人账户，
+ * 持股真扣、流通股真增，进展公告让股价承压。拒绝零副作用。 */
+function capFounderReduceExecute(shares, method) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st)) return { ok: false, reason: '公司还没挂牌上市，股份不能在二级市场减持' };
+  var day = capDay();
+  if (day < L.listDay + CAP_LISTED_PARAMS.founderLockDays)
+    return { ok: false, reason: '限售期内不能减持，' + _capListedDateLabel(L.listDay + CAP_LISTED_PARAMS.founderLockDays) + '解禁后再说' };
+  if (!L.reducePlan)
+    return { ok: false, reason: '还没有生效的减持计划：先提前 ' + CAP_LISTED_PARAMS.reducePreDiscloseTradingDays + ' 个交易日预披露，披露期满才能卖' };
+  var plan = L.reducePlan;
+  if (method && method !== plan.method)
+    return { ok: false, reason: '预披露的计划是' + (plan.method === 'block' ? '大宗交易' : '集中竞价') + '，成交方式要和公告一致，不能临时换' };
+  if (day < plan.sellFromDay)
+    return { ok: false, reason: '预披露期还没满，' + _capListedDateLabel(plan.sellFromDay) + '起才能开始卖' };
+  var sens = _capListedSensitivePeriod();
+  if (sens) return { ok: false, reason: '正处' + sens.label + '披露前窗口期，窗口期内不能买卖本公司股票' };
+  if (_capListedIsHalted(L, day)) return { ok: false, reason: '股票停牌中，成交等复牌再办' };
+  if (!capIsTradingDay(day)) return { ok: false, reason: '今天休市，成交要等下一个交易日' };
+  shares = Math.floor(_capListedNum(shares, 0));
+  if (!(shares > 0)) return { ok: false, reason: '先填这次打算卖多少股' };
+  var planRemaining = plan.shares - (plan.soldShares || 0);
+  if (shares % 100 !== 0 && shares !== planRemaining)
+    return { ok: false, reason: '卖出按 100 股整数倍下单（把计划剩余股数一次卖清的零股除外）' };
+  if (shares > planRemaining)
+    return { ok: false, reason: '这一轮计划还剩 ' + planRemaining.toLocaleString() + ' 股没卖，这次最多卖这么多' };
+  var sold90 = 0, soldYear = 0, thisYear = capDate(day).getFullYear();
+  L.reductions.forEach(function (r) {
+    var age = day - r.day;
+    if (age >= 0 && age < 90
+        && (plan.method === 'block' ? r.method !== 'auction' : r.method !== 'block'))
+      sold90 += r.shares || 0;
+    if (capDate(r.day).getFullYear() === thisYear) soldYear += r.shares || 0;
+  });
+  var quotaPct = plan.method === 'block' ? CAP_LISTED_PARAMS.reduceBlock90dPct : CAP_LISTED_PARAMS.reduceAuction90dPct;
+  var quotaRemaining = Math.round(L.sharesTotal * quotaPct / 100) - sold90;
+  if (shares > quotaRemaining)
+    return { ok: false, reason: (plan.method === 'block' ? '大宗交易' : '集中竞价') + '任意连续90日最多减总股本 ' + quotaPct + '%，近90日已减 ' + sold90.toLocaleString() + ' 股，这次最多还能减 ' + Math.max(0, quotaRemaining).toLocaleString() + ' 股' };
+  var founderShares = _capListedFounderShares(st);
+  var annualRemaining = Math.floor((founderShares + soldYear) * CAP_LISTED_PARAMS.reduceExecAnnualPct / 100) - soldYear;
+  if (shares > annualRemaining)
+    return { ok: false, reason: '董监高任职期间每年转让不超过持股总数的 ' + CAP_LISTED_PARAMS.reduceExecAnnualPct + '%，今年已减 ' + soldYear.toLocaleString() + ' 股，这次最多还能减 ' + Math.max(0, annualRemaining).toLocaleString() + ' 股' };
+  var freeShares = founderShares - L.pledge.shares;
+  if (shares > freeShares)
+    return { ok: false, reason: '能卖的只有没押出去的股份，你现在没质押的持股是 ' + Math.max(0, freeShares).toLocaleString() + ' 股' };
+  if (L.pledge.shares > 0 && (founderShares - shares) * CAP_LISTED_PARAMS.pledgeMaxOfHoldingPct / 100 < L.pledge.shares)
+    return { ok: false, reason: '卖完之后质押股份会超过你剩余持股的一半，银行不答应；先还一部分质押融资解押，再减持' };
+  var lastPriceC = _capListedLastPriceC(st);
+  if (!(lastPriceC > 0)) return { ok: false, reason: '按当前股价算不出成交价，先等行情恢复' };
+  var discountPct = plan.method === 'block'
+    ? Math.min(8, 2 + shares / L.sharesTotal * 100 * 1.5) : 0;
+  var priceC = Math.max(1, Math.round(lastPriceC * (1 - discountPct / 100)));
+  var grossC = priceC * shares;
+  var rules = (typeof CAP_PARAMS !== 'undefined' && CAP_PARAMS.rulesA) || {};
+  var commissionC = Math.max(_capListedInt(rules.commissionMinC, 500),
+    Math.round(grossC * _capListedNum(rules.commissionRate, 0.00025)));
+  var stampC = Math.round(grossC * _capListedNum(rules.stampRate, 0.0005));
+  var transferC = Math.round(grossC * _capListedNum(rules.transferRate, 0.00001));
+  var feeC = commissionC + stampC + transferC;
+  var gainC = Math.max(0, grossC - shares * CAP_LISTED_PARAMS.reduceCostBasisC - feeC);
+  var taxC = Math.round(gainC * CAP_LISTED_PARAMS.reduceIncomeTaxRate);
+  var netC = grossC - feeC - taxC;
+  if (!(netC > 0)) return { ok: false, reason: '扣完税费到手不是正数，这笔先不卖' };
+
+  var pctBefore = _capListedNum(st.equityStruct.founderPct, 0);
+  var founderAfter = founderShares - shares;
+  var pctAfter = Math.round(founderAfter / L.sharesTotal * 1000000) / 10000;
+  st.equityStruct.founderPct = pctAfter;
+  st.equityStruct.publicPct = Math.round((_capListedNum(st.equityStruct.publicPct, 0)
+    + shares / L.sharesTotal * 100) * 10000) / 10000;
+  L.sharesFloat = Math.min(L.sharesTotal, L.sharesFloat + shares);
+  if (!Array.isArray(st.equityStruct.history)) st.equityStruct.history = [];
+  st.equityStruct.history.push({ day: day, kind: '减持成交',
+    note: (plan.method === 'block' ? '大宗交易' : '集中竞价') + '减持 ' + shares.toLocaleString()
+      + ' 股，创始人持股 ' + pctBefore + '%→' + pctAfter + '%' });
+  if (st.equityStruct.history.length > 200) st.equityStruct.history.splice(0, st.equityStruct.history.length - 200);
+  plan.soldShares = (plan.soldShares || 0) + shares;
+  var planDone = plan.soldShares >= plan.shares;
+  var planSoldTotal = plan.soldShares, planTotal = plan.shares;
+  L.reductions.push({ day: day, shares: shares, method: plan.method, priceC: priceC,
+    grossC: grossC, feeC: feeC, taxC: taxC, netC: netC });
+  if (L.reductions.length > 60) L.reductions.splice(0, L.reductions.length - 60);
+  st.accounts.founder.bankC += netC; // 所得进个人账户，不进公司
+  try { _capLedger(st, 'founderBank', '减持成交', netC,
+    (plan.method === 'block' ? '大宗交易' : '集中竞价') + '卖出 ' + shares.toLocaleString() + ' 股×'
+    + capPriceC(priceC) + ' 元，成交额 ' + capMoneyC(grossC) + '，扣佣金 ' + capMoneyC(commissionC)
+    + '、印花税 ' + capMoneyC(stampC) + '、过户费 ' + capMoneyC(transferC)
+    + ' 与限售股个税 ' + capMoneyC(taxC) + ' 后到账', L.code); } catch (e) {}
+  if (planDone) L.reducePlan = null;
+  var shock = -_capClamp(0.01 + shares / L.sharesTotal * 1.5, 0.01, 0.06)
+    * (plan.method === 'block' ? 0.5 : 1);
+  capListedDisclose('减持',
+    planDone ? '行无疆控股股东减持计划实施完毕公告' : '行无疆控股股东减持股份进展公告',
+    '创始人以' + (plan.method === 'block' ? '大宗交易' : '集中竞价') + '方式减持 '
+    + shares.toLocaleString() + ' 股，成交价 ' + capPriceC(priceC) + ' 元/股，成交额 '
+    + capMoneyC(grossC) + '；本轮计划累计减持 ' + planSoldTotal.toLocaleString() + '/'
+    + planTotal.toLocaleString() + ' 股' + (planDone ? '，计划实施完毕' : '')
+    + '。减持后创始人持股 ' + pctAfter + '%（减持前 ' + pctBefore + '%）。'
+    + (plan.method === 'block' ? '受让方自成交之日起 6 个月内不得转让所受让股份。' : ''),
+    { shock: shock });
+  capEmit('reduce-execute');
+  var controlNote = pctBefore >= 50 && pctAfter < 50 ? '；持股跌破 50%，绝对控股地位没了，重大事项表决要看其他股东脸色'
+    : pctBefore >= 30 && pctAfter < 30 ? '；持股跌破 30%，控制权明显松动' : '';
+  return { ok: true, shares: shares, method: plan.method, priceC: priceC,
+    discountPct: Math.round(discountPct * 100) / 100, grossC: grossC,
+    commissionC: commissionC, stampC: stampC, transferC: transferC, feeC: feeC,
+    taxC: taxC, netC: netC, founderSharesAfter: founderAfter,
+    founderPctBefore: pctBefore, founderPctAfter: pctAfter,
+    pledgePctOfHolding: founderAfter > 0 ? Math.round(L.pledge.shares / founderAfter * 10000) / 100 : 0,
+    planSoldShares: planSoldTotal, planRemainingShares: planTotal - planSoldTotal,
+    planDone: planDone, founderBankC: st.accounts.founder.bankC,
+    buyerLockDays: plan.method === 'block' ? CAP_LISTED_PARAMS.blockBuyerLockDays : 0,
+    reason: '成交了：卖出 ' + shares.toLocaleString() + ' 股×' + capPriceC(priceC) + ' 元，成交额 '
+      + capMoneyC(grossC) + '，扣佣金 ' + capMoneyC(commissionC) + '、印花税 ' + capMoneyC(stampC)
+      + '、过户费 ' + capMoneyC(transferC) + '、限售股个人所得税 ' + capMoneyC(taxC)
+      + '（转让所得 20%，原始成本按每股面值 1 元计），净额 ' + capMoneyC(netC)
+      + ' 已进个人账户；持股降到 ' + pctAfter + '%' + controlNote
+      + (plan.method === 'block' ? '；受让方 6 个月内不得转让' : '')
+      + '。进展公告一出，股价先承压' };
+}
+/* v2.94 授信提款接真单：批复额度内真正提款——可用额扣质押融资
+ * 与已提款、质押预警/平仓收紧照旧；利率按 LPR+信用等级加点，
+ * 每月付息、到期还本，利息真扣个人账户，逾期罚息并降信用等级。
+ * 还款先还逾期与利息、再还本金。拒绝零副作用。 */
+function capFounderCreditDraw(amountC, termMonths) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st)) return { ok: false, reason: '公司还没挂牌上市，股份没有市价，银行没法按股价授信' };
+  var day = capDay();
+  if (day < L.listDay) return { ok: false, reason: '还没到挂牌交易日（' + _capListedDateLabel(L.listDay) + '），股份没有市价，银行没法按股价授信' };
+  if (_capListedIsHalted(L, day)) return { ok: false, reason: '股票停牌中，银行先等复牌看清股价再放款' };
+  if (!L.creditApp || L.creditApp.expireDay < day)
+    return { ok: false, reason: '还没有生效的授信批复，先申请授信，批下来才能提款' };
+  amountC = Math.floor(_capListedNum(amountC, 0));
+  if (!(amountC > 0)) return { ok: false, reason: '先填这次打算提多少' };
+  termMonths = _capListedInt(termMonths, 12);
+  if (!(termMonths >= 1 && termMonths <= 24)) return { ok: false, reason: '提款期限要在 1–24 个月之间' };
+  var maturityDay = day + termMonths * 30;
+  if (maturityDay > L.creditApp.expireDay)
+    return { ok: false, reason: '这笔提款到期日（' + _capListedDateLabel(maturityDay) + '）晚于授信额度到期日（'
+      + _capListedDateLabel(L.creditApp.expireDay) + '），选短一点的期限，或等额度续批' };
+  var overdueC = (L.creditLoans || []).reduce(function (s, x) { return s + (x.dueC || 0); }, 0);
+  if (overdueC > 0)
+    return { ok: false, reason: '还有 ' + capMoneyC(overdueC) + ' 提款逾期没还，银行冻结新提款，先把逾期的还清' };
+  var mktC = _capListedFounderShares(st) * _capListedLastPriceC(st);
+  var limitC = Math.min(L.creditApp.limitC, Math.round(mktC * CAP_LISTED_PARAMS.creditLinePct / 100));
+  var usedC = L.pledge.loanC + _capListedCreditOutstanding(L);
+  var risk = _capListedPledgeRisk(st);
+  var factor = risk.level === 'liquid' ? 0 : risk.level === 'warn' ? 0.5 : 1;
+  var availableC = Math.floor(Math.max(0, limitC - usedC) * factor);
+  if (amountC > availableC)
+    return { ok: false, reason: factor === 0
+      ? '质押已跌破平仓线，银行把授信可用额冻结为零，眼下提不了款；补押或还款、股价回升后恢复'
+      : '可用额度只有 ' + capMoneyC(availableC) + '（额度 ' + capMoneyC(limitC)
+        + ' 扣质押融资与已提款 ' + capMoneyC(usedC)
+        + (factor < 1 ? '，质押跌破预警线再收紧一半' : '') + '），这次最多提这么多' };
+  var rate = _capListedCreditRate(st);
+  var loan = { id: 'CL' + (++L.seq), day: day, principalC: amountC, balanceC: amountC,
+    accruedC: 0, dueC: 0, paidC: 0, rateAnnual: rate.rateAnnual, grade: rate.grade,
+    termMonths: termMonths, maturityDay: maturityDay, nextInterestDay: day + 30,
+    lastAccrueDay: day, overdueSinceDay: 0, status: '正常' };
+  L.creditLoans.push(loan);
+  if (L.creditLoans.length > CAP_LISTED_PARAMS.creditLoansCap)
+    L.creditLoans.splice(0, L.creditLoans.length - CAP_LISTED_PARAMS.creditLoansCap);
+  st.accounts.founder.bankC += amountC; // 提款进个人账户，不进公司
+  try { _capLedger(st, 'founderBank', '授信提款', amountC,
+    '私人银行授信提款 ' + capMoneyC(amountC) + '，年利率 ' + rate.ratePct.toFixed(2)
+    + '%（' + rate.note + '），每月付息、' + _capListedDateLabel(maturityDay) + '到期还本', loan.id); } catch (e) {}
+  capEmit('credit-draw');
+  var monthlyInterestC = Math.round(amountC * rate.rateAnnual * 30 / 365);
+  return { ok: true, loanId: loan.id, amountC: amountC, termMonths: termMonths,
+    ratePct: rate.ratePct, lprPct: rate.lprPct, spreadPct: rate.spreadPct, grade: rate.grade,
+    monthlyInterestC: monthlyInterestC, maturityDay: maturityDay,
+    maturityDateLabel: _capListedDateLabel(maturityDay),
+    nextInterestDay: loan.nextInterestDay,
+    nextInterestDateLabel: _capListedDateLabel(loan.nextInterestDay),
+    availableAfterC: availableC - amountC, founderBankC: st.accounts.founder.bankC,
+    reason: '提款到账：' + capMoneyC(amountC) + ' 已进个人账户，年利率 ' + rate.ratePct.toFixed(2)
+      + '%（' + rate.note + '），每月付息约 ' + capMoneyC(monthlyInterestC)
+      + '、从个人账户真扣，' + _capListedDateLabel(maturityDay) + '到期还本；逾期罚息按原利率上浮 50%，信用等级会降' };
+}
+function capFounderCreditRepay(loanId, amountC) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st)) return { ok: false, reason: '公司还没挂牌上市，没有私人银行提款要还' };
+  var loan = null;
+  (L.creditLoans || []).forEach(function (x) {
+    if (loan) return;
+    if (loanId ? x.id === loanId : (x.balanceC + x.accruedC + x.dueC) > 0) loan = x;
+  });
+  if (!loan) return { ok: false, reason: loanId ? '找不到这笔提款' : '眼下没有没还清的提款' };
+  var owedC = loan.balanceC + loan.accruedC + loan.dueC;
+  if (!(owedC > 0)) return { ok: false, reason: '这笔提款已经还清了' };
+  amountC = amountC == null ? owedC : Math.floor(_capListedNum(amountC, 0));
+  if (!(amountC > 0)) return { ok: false, reason: '先填这次打算还多少' };
+  if (amountC > owedC)
+    return { ok: false, reason: '这笔提款连本带息还欠 ' + capMoneyC(owedC) + '，不用还这么多' };
+  if (amountC > st.accounts.founder.bankC)
+    return { ok: false, reason: '个人账户只有 ' + capMoneyC(Math.max(0, st.accounts.founder.bankC))
+      + '，不够还 ' + capMoneyC(amountC) + '；公司的钱不能直接拿来还，先走分红、薪酬这些正路' };
+  var left = amountC, parts = [];
+  [['dueC', '逾期款'], ['accruedC', '已计利息'], ['balanceC', '本金']].forEach(function (kv) {
+    var pay = Math.min(left, loan[kv[0]]);
+    if (pay > 0) { loan[kv[0]] -= pay; left -= pay; parts.push(kv[1] + ' ' + capMoneyC(pay)); }
+  });
+  st.accounts.founder.bankC -= amountC;
+  loan.paidC = (loan.paidC || 0) + amountC;
+  if (loan.dueC <= 0) loan.overdueSinceDay = 0;
+  loan.status = (loan.balanceC <= 0 && loan.dueC <= 0 && loan.accruedC <= 0) ? '已还清'
+    : loan.dueC > 0 ? '逾期' : '正常';
+  try { _capLedger(st, 'founderBank', '授信还款', -amountC,
+    '私人银行提款还款（' + parts.join('、') + '），从个人账户扣除', loan.id); } catch (e) {}
+  capEmit('credit-repay');
+  var remainC = loan.balanceC + loan.accruedC + loan.dueC;
+  return { ok: true, loanId: loan.id, amountC: amountC, remainC: remainC,
+    status: loan.status, founderBankC: st.accounts.founder.bankC,
+    reason: '还了 ' + capMoneyC(amountC) + '（' + parts.join('、') + '）'
+      + (remainC > 0 ? '，这笔还欠 ' + capMoneyC(remainC) : '，这笔提款还清了') };
 }
 
 /* ================= 注册入口（集成组拼接后自动生效，守卫式） ================= */
@@ -1267,6 +1668,11 @@ function capListedInstall() {
     if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderReducePreclose) {
       GAME.mut.capital.founderReducePreclose = capFounderReducePreclose;
       GAME.mut.capital.founderCreditApply = capFounderCreditApply;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderReduceExecute) {
+      GAME.mut.capital.founderReduceExecute = capFounderReduceExecute;
+      GAME.mut.capital.founderCreditDraw = capFounderCreditDraw;
+      GAME.mut.capital.founderCreditRepay = capFounderCreditRepay;
     }
     if (typeof GAME.on === 'function' && !GAME._capListedHook) {
       GAME._capListedHook = true;

@@ -915,6 +915,193 @@
     return true;
   }
 
+  /* ================= v2.94 地图渲染再靠一档（建模组+美术组） =================
+     向照片级 3D 鸟瞰参考图与 inZOI 云族裔画风（写实拟真、高饱和明快、
+     柔和光影）再靠一档，本批做实四项，均为纯演算编排、无随机、无副作用、
+     不写存档（存档格式仍为 1），五动态与经营联动口径一字不动：
+       ① 建筑立面窗格密度与反光 + 屋顶细节（女儿墙/水箱/空调机组/退台）
+       ② 道路标线与人行道（车道虚线/边线/斑马线/路缘铺装，夜间反光提亮）
+       ③ 江面波光与桥梁拉索（波光密度随日照与天气、拉索级数随跨长）
+       ④ 远景雾效与天空渐变 + 绿化层次 + 商业街招牌亮度（随街区繁荣度）
+     画面在 twin-repo/cityreal.js 与 landmarks.js（集成组持有，本文件不画图）：
+     集成组接线时按 mapRenderPlan 的返回值给既有图层上色/定密度即可——
+     facade/roof 喂 b3-* 与 crowns，road 喂标线/人行道层，river 喂 reflect/
+     bridges，atmo 喂 setSky 与 skyline/skyline-halo，green 喂 trees/
+     tree-canopy 与绿地，sign 喂 b3-sign/street-sign。示意体量图例
+     （crBlockNote）保留原文，不贴实景图，离线图不接高德。
+     性能预算不放宽：detailBudget 给出硬上限，缩放拉远或门店多（68 店
+     快进）时 detailScale 只降不升，窗格/波光/树冠实例数都有封顶。 */
+  function hash01(id, salt) {
+    var h = 2166136261 >>> 0, s = String(id == null ? 0 : id) + ':' + (salt || '');
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    h ^= h >> 13; h = Math.imul(h, 2654435761) >>> 0; h ^= h >> 16;
+    return (h >>> 0) / 4294967296;
+  }
+  function r3(v) { return +clamp(v, -9, 9).toFixed(3); }
+  /* 细节预算：zoom 越远、门店越多，细节越省；上限写死，任何输入都不超。 */
+  var DETAIL_CAPS = { windowInstances: 9000, roofUnits: 1400, sparklePoints: 900, canopyBlobs: 2600, cableSegments: 480 };
+  function detailBudget(o) {
+    o = o || {};
+    var zoom = clamp(num(o.zoom, 14), 10, 18);
+    var stores = clamp(Math.round(num(o.stores, 8)), 0, 400);
+    var byZoom = zoom >= 15 ? 1 : zoom >= 14 ? 0.82 : zoom >= 13 ? 0.58 : zoom >= 12 ? 0.36 : 0.2;
+    var byStores = stores <= 24 ? 1 : stores <= 48 ? 0.88 : stores <= 80 ? 0.76 : 0.62;
+    var scale = r3(Math.min(byZoom, byStores));
+    return { zoom: zoom, stores: stores, detailScale: scale,
+      caps: { windowInstances: Math.floor(DETAIL_CAPS.windowInstances * scale),
+        roofUnits: Math.floor(DETAIL_CAPS.roofUnits * scale),
+        sparklePoints: Math.floor(DETAIL_CAPS.sparklePoints * scale),
+        canopyBlobs: Math.floor(DETAIL_CAPS.canopyBlobs * scale),
+        cableSegments: Math.floor(DETAIL_CAPS.cableSegments * scale) },
+      hardCaps: Object.assign({}, DETAIL_CAPS) };
+  }
+  /* ① 立面：层高约 3.1m 一层窗带；写字楼/酒店玻璃面密、住宅阳台窗疏一档；
+     白天蓝灰反光随高度与朝向散列分档，夜间亮窗率随繁荣度（有人气才亮）。 */
+  function facadePlan(o) {
+    o = o || {};
+    var height = clamp(num(o.height, 18), 3, 320);
+    var kind = o.kind || 'resi';
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var glass = kind === 'office' || kind === 'hotel' || kind === 'landmark' || height >= 90;
+    var floors = Math.max(1, Math.round(height / 3.1));
+    var colsPer10m = glass ? 3.2 : 2.1;
+    var reflect = clamp((glass ? 0.62 : 0.34) + hash01(o.id, 'refl') * 0.22 + Math.min(0.12, height / 900) - dark * 0.38, 0.04, 0.92);
+    var prosperity = clamp(num(o.prosperity, 50), 0, 100) / 100;
+    return { kind: kind, height: height, floors: floors, glass: glass,
+      windowRows: Math.max(1, Math.round(floors * scale)),
+      colsPer10m: r3(colsPer10m * (0.7 + 0.3 * scale)),
+      mullionSpacingM: r3(10 / colsPer10m),
+      reflect: r3(reflect),
+      glassTone: glass ? (dark > 0.5 ? '#2E4A63' : '#7FA8C4') : (dark > 0.5 ? '#33465C' : '#A8BCC9'),
+      frameTone: dark > 0.5 ? '#1E2A38' : '#E8E6DE',
+      litRatio: r3(dark * clamp(0.18 + prosperity * 0.5 + hash01(o.id, 'lit') * 0.14, 0, 0.85)),
+      podiumBand: height >= 35 };
+  }
+  /* ① 屋顶：女儿墙一圈收边；水箱/空调机组按楼高与散列定有无与个数，
+     低层多水箱、高层多机组；屋面灰调四档轮换，与 v2.92 屋顶盖同口径。 */
+  function roofPlan(o) {
+    o = o || {};
+    var height = clamp(num(o.height, 18), 3, 320);
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var tones = dark > 0.5 ? ['#39434F', '#313A46', '#424C58', '#2C343F'] : ['#B8BCBE', '#A9ADB0', '#C4C7C5', '#9FA5A8'];
+    var toneIdx = Math.floor(hash01(o.id, 'roof') * 4) % 4;
+    var ac = height < 12 ? 0 : Math.round(clamp(height / 28, 1, 6) * scale * (0.6 + hash01(o.id, 'ac') * 0.7));
+    return { parapetM: height >= 35 ? 1.1 : 0.7,
+      roofTone: tones[toneIdx], toneIdx: toneIdx,
+      waterTank: height >= 12 && height < 70 && hash01(o.id, 'tank') > 0.45,
+      acUnits: clamp(ac, 0, 6),
+      setback: height >= 90,
+      unitTone: dark > 0.5 ? '#46525F' : '#C9CDCE' };
+  }
+  /* ② 道路：主干道车道虚线+双边线+斑马线，支路只边线；人行道浅铺装
+     与路缘石分开两档；夜间标线靠反光提亮，拥堵不压暗标线（看得清）。 */
+  function roadDetailPlan(o) {
+    o = o || {};
+    var kind = o.kind || 'major';
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var zoom = clamp(num(o.zoom, 14), 10, 18);
+    var near = clamp((zoom - 12.8) / 2.2, 0, 1);
+    var major = kind === 'major' || kind === 'highway';
+    return { kind: kind,
+      asphaltTone: dark > 0.5 ? '#2B3138' : (major ? '#8B9096' : '#A8ADB2'),
+      laneDash: major, dashLenM: 3, dashGapM: 4.5,
+      markingOpacity: r3(clamp((0.35 + 0.6 * near) * (1 + dark * 0.12), 0, 0.98)),
+      markingTone: dark > 0.5 ? '#F2E9C8' : '#FFFFFF',
+      edgeLine: true, crosswalk: major && zoom >= 13.6,
+      sidewalkTone: dark > 0.5 ? '#3A434D' : '#D8D2C4',
+      curbTone: dark > 0.5 ? '#2E3742' : '#B9B2A2',
+      sidewalkWidthM: major ? 4.5 : 2.6 };
+  }
+  /* ③ 江面与桥梁：波光随日照强、阴雨雾弱，夜间转两岸灯倒影；
+     拉索级数随跨长（4–9 级台阶逼近斜线，与 v2.34 桥梁同做法）。 */
+  function riverPlan(o) {
+    o = o || {};
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22 }[wx];
+    var span = clamp(num(o.spanM, 220), 40, 900);
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    return { waterTone: dark > 0.5 ? '#0F2C47' : '#478FB5',
+      sparkle: r3(clamp((1 - dark) * wxMul, 0, 1)),
+      sparklePoints: Math.floor(DETAIL_CAPS.sparklePoints * scale * clamp((1 - dark) * wxMul, 0, 1)),
+      reflection: r3(clamp(0.25 + dark * 0.55 + (wx === 'rain' || wx === 'storm' ? 0.12 : 0), 0, 0.95)),
+      cableTiers: clamp(Math.round(span / 55) + 2, 4, 9),
+      cableTone: dark > 0.5 ? '#E8C98A' : '#EDEFF0',
+      cableGlow: r3(dark * 0.7),
+      towerHeightM: Math.round(clamp(span * 0.22, 26, 120)) };
+  }
+  /* ④ 天空与远景雾：清晨/黄昏暖一档、正午通透蓝、夜间深蓝；
+     雨雾天雾更浓、远景楼群更淡，晴天只留一层薄雾托天际线。 */
+  function atmospherePlan(o) {
+    o = o || {};
+    var hour = ((num(o.hour, 12) % 24) + 24) % 24;
+    var dark = o.dark != null ? clamp(num(o.dark, 0), 0, 1)
+      : (hour >= 19 || hour < 5.5 ? 1 : hour >= 17.5 || hour < 7 ? 0.45 : 0);
+    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var warm = (hour >= 6 && hour < 8.5) || (hour >= 16.5 && hour < 19) ? 1 : 0;
+    var fogBase = { sun: 0.32, cloud: 0.45, rain: 0.62, storm: 0.72, snow: 0.58, fog: 0.92 }[wx];
+    return { hour: r3(hour), dark: dark, warm: warm, weather: wx,
+      skyTone: dark > 0.6 ? '#0B1626' : warm ? '#7FB2DE' : '#5FA8E6',
+      horizonTone: dark > 0.6 ? '#16283E' : warm ? '#F0D3A8' : '#D9E8F2',
+      fogTone: dark > 0.6 ? '#132238' : warm ? '#EBC9A0' : '#D3E2EC',
+      fogStrength: r3(clamp(fogBase * (1 - dark * 0.25), 0.1, 0.95)),
+      skylineOpacity: r3(clamp(0.46 - fogBase * 0.22, 0.14, 0.46)),
+      atmosphereBlend: r3(clamp(0.62 - dark * 0.3 - (wx === 'fog' ? 0.18 : 0), 0.15, 0.7)) };
+  }
+  /* ④ 绿化层次：林地深、草坪亮、行道树冠三档体积色，季节微调；
+     街区越红火行道树越密（与街区繁荣度同源，不另造绿化账）。 */
+  function greenPlan(o) {
+    o = o || {};
+    var season = o.season || '夏';
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var prosperity = clamp(num(o.prosperity, 50), 0, 100) / 100;
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var seasonMul = { '春': 1.05, '夏': 1, '秋': 0.88, '冬': 0.74 }[season] || 1;
+    return { season: season,
+      woodlandTone: dark > 0.5 ? '#1B2B22' : '#4E7D3A',
+      lawnTone: dark > 0.5 ? '#1D3020' : '#7FB069',
+      canopyTones: dark > 0.5 ? ['#22402A', '#2A4D30', '#1C3624'] : ['#5C9450', '#6FAE56', '#4E8547'],
+      canopyDensity: r3(clamp((0.45 + prosperity * 0.45) * seasonMul * scale, 0.08, 1)),
+      canopyBlobs: Math.floor(DETAIL_CAPS.canopyBlobs * scale * clamp((0.45 + prosperity * 0.45) * seasonMul, 0, 1)) };
+  }
+  /* ④ 招牌亮度：白天靠底色、入夜随繁荣度提亮加辉光，节日染庆典色；
+     封顶不刺眼，冷清街区招牌自然暗（与 streetProsperity.sign 同源）。 */
+  function signPlan(o) {
+    o = o || {};
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var prosperity = clamp(num(o.prosperity, 50), 0, 100);
+    var sign = streetProsperity({ own: prosperity / 12, flow: 1, vacant: 1 - prosperity / 100 }).sign;
+    var fest = !!o.festival;
+    return { prosperity: prosperity,
+      brightness: r3(clamp(0.35 + sign * 0.4 + dark * sign * 0.35 + (fest ? 0.08 : 0), 0.2, 1)),
+      glow: r3(clamp(dark * sign * (fest ? 0.95 : 0.7), 0, 0.95)),
+      palette: fest ? ['#D8433A', '#E8A33D', '#F2C14E'] : ['#3A7BD5', '#E4572E', '#2FA36B', '#E8A33D', '#7A5FA8'] };
+  }
+  /* 总编排：一处取齐四项，输入全是游戏世界已有口径（时段/天气/繁荣度/
+     缩放/门店数），集成组每帧或每档变化时读一次即可，不新增请求。 */
+  function mapRenderPlan(o) {
+    o = o || {};
+    var budget = detailBudget(o);
+    var atmo = atmospherePlan(o);
+    var dark = atmo.dark;
+    var prosperity = clamp(num(o.prosperity, 50), 0, 100);
+    var fest = o.festival !== undefined ? o.festival : festivalOf(Math.round(num(o.day, nowDay())));
+    return { budget: budget, atmosphere: atmo,
+      facade: { office: facadePlan({ id: 'office', kind: 'office', height: 110, dark: dark, prosperity: prosperity, detailScale: budget.detailScale }),
+        resi: facadePlan({ id: 'resi', kind: 'resi', height: 54, dark: dark, prosperity: prosperity, detailScale: budget.detailScale }),
+        low: facadePlan({ id: 'low', kind: 'resi', height: 15, dark: dark, prosperity: prosperity, detailScale: budget.detailScale }) },
+      roof: { high: roofPlan({ id: 'high', height: 110, dark: dark, detailScale: budget.detailScale }),
+        mid: roofPlan({ id: 'mid', height: 45, dark: dark, detailScale: budget.detailScale }) },
+      road: { major: roadDetailPlan({ kind: 'major', dark: dark, zoom: budget.zoom }),
+        minor: roadDetailPlan({ kind: 'minor', dark: dark, zoom: budget.zoom }) },
+      river: riverPlan({ dark: dark, weather: atmo.weather, spanM: o.spanM, detailScale: budget.detailScale }),
+      green: greenPlan({ season: o.season, dark: dark, prosperity: prosperity, detailScale: budget.detailScale }),
+      sign: signPlan({ dark: dark, prosperity: prosperity, festival: !!fest }),
+      festival: fest ? fest.name : null };
+  }
+
   var api = { hourCurve: hourCurve, pedLevel: pedLevel, riderDemand: riderDemand, riderSpeedFactor: riderSpeedFactor, streetProsperity: streetProsperity, envFactors: envFactors,
     congestionIndex: congestionIndex, carSpeedFactor: carSpeedFactor, detourShare: detourShare,
     deliveryTimeFactor: deliveryTimeFactor, congestionLabel: congestionLabel,
@@ -930,7 +1117,10 @@
     festDecorBuy: festDecorBuy, festFlowFactor: festFlowFactor,
     lightShowPlan: lightShowPlan, lightMode: lightMode, lightSetMode: lightSetMode,
     lightOnTonight: lightOnTonight, lightSettle: lightSettle, lightFlowFactor: lightFlowFactor,
-    dynOverview: dynOverview, overviewHTML: overviewHTML };
+    dynOverview: dynOverview, overviewHTML: overviewHTML,
+    detailBudget: detailBudget, facadePlan: facadePlan, roofPlan: roofPlan,
+    roadDetailPlan: roadDetailPlan, riverPlan: riverPlan, atmospherePlan: atmospherePlan,
+    greenPlan: greenPlan, signPlan: signPlan, mapRenderPlan: mapRenderPlan };
   root.DynCity = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   /* 日推进自订阅（与其它系统同一通道）；GAME 不在场时只留纯演算。 */

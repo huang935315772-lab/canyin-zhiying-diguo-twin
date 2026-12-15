@@ -12,9 +12,9 @@
  *   capListedMA / capListedMACD / capListedTopHolders / capListedDisclosures /
  *   capListedBlockTrades / capListedFundFlow / capListedCalendar /
  *   capFounderBank / capFounderPledge。金额均为分（C 后缀），占比均为百分点。
- * 减持预披露与申请授信暂无办理入口：按钮先 confirm 把规则说清，再守卫试调
- *   capFounderReducePreclose / capFounderCreditApply（系统组若另起名，改这两处即可），
- *   入口不存在时明说通道还没开通，绝不假装办成。
+ * 减持预披露/成交与授信申请/提款/还款都有办理入口：按钮先 confirm 把
+ *   规则与税费说清，再守卫试调对应入口，入口不存在时明说通道还没开通，
+ *   绝不假装办成。
  * 交互更新（本版一项）：K 线十字光标悬停读数——鼠标/手指在图上移动，竖线跟随，
  *   图上方读数行实时显示该根的日期、开高低收、涨跌与成交量，均线与 MACD 读数同步；
  *   只改画面不落存档、不动任何数字；无动画，偏好减少动态时同样静止。
@@ -991,12 +991,24 @@ function _lstReduceHtml(bank) {
     (w.reason ? '<div style="font-size:12.5px;line-height:1.8">' + _lstEsc(w.reason) + '</div>' : '') +
     (quota != null ? _lstKv('集中竞价90日最多能减', _lstShares(quota)) : '') +
     (_lstNum(w.blockQuotaShares) != null ? _lstKv('大宗交易90日最多能减', _lstShares(w.blockQuotaShares)) : '') +
-    (w.plan ? _lstKv('已预披露的计划', _lstShares(w.plan.shares) + '，' +
+    (_lstNum(w.annualRemainingShares) != null
+      ? _lstKv('今年董监高额度还剩', _lstShares(w.annualRemainingShares) + '（每年不超过持股 25%）') : '') +
+    (w.plan ? _lstKv('已预披露的计划', _lstShares(w.plan.shares) + '（'
+      + (w.plan.method === 'block' ? '大宗交易' : '集中竞价') + '），已卖 '
+      + _lstShares(w.plan.soldShares || 0) + '、还剩 ' + _lstShares(w.plan.remainingShares) + '，' +
       (w.plan.canSellNow ? '已经可以开始卖' : w.plan.sellFromDateLabel + '起可以开始卖')
       + (w.plan.expireDateLabel ? '，计划到' + w.plan.expireDateLabel + '结束' : '')) : '') +
     '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">' +
     '减持要提前 15 个交易日公开披露计划，披露了才能卖；卖多少、什么价卖，' +
-    '市场都看着，减得急了股价先跌给你看。</div>' +
+    '市场都看着，减得急了股价先跌给你看。成交按当日股价，扣佣金、印花税、' +
+    '过户费，限售股转让所得按 20% 缴个人所得税，净额进个人账户；' +
+    '大宗交易受让方 6 个月内不得转让。</div>' +
+    (w.plan ? '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+      '<label style="font-size:12.5px;font-weight:700">这次卖 ' +
+      '<input id="lstSellShares" type="number" min="0" step="1000" placeholder="股数" ' +
+      'style="width:110px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+      'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 股</label>' +
+      '<button class="actBtn" id="lstSellBtn" style="min-height:44px">卖出成交</button></div>' : '') +
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
     '<label style="font-size:12.5px;font-weight:700">打算减 ' +
     '<input id="lstReduceShares" type="number" min="0" step="1000" placeholder="股数" ' +
@@ -1047,9 +1059,40 @@ function _lstCreditHtml(bank) {
     (_prBadge ? '<div style="margin:2px 0 8px">' + _prBadge + '</div>' : '');
   if (limit != null && credit.approved) {
     h += _lstKv('私人银行授信额度', _lstMoneyC(limit)) +
-      _lstKv('质押融资占用', _lstMoneyC(used || 0)) +
+      _lstKv('质押融资占用', _lstMoneyC(_lstNum(credit.pledgeUsedC) != null ? credit.pledgeUsedC : (used || 0))) +
+      (_lstNum(credit.drawnC) ? _lstKv('已提款占用', _lstMoneyC(credit.drawnC)) : '') +
       _lstKv('还能用', _lstMoneyC(_lstNum(credit.creditLineC) != null ? credit.creditLineC : Math.max(0, limit - (used || 0)))) +
-      (credit.expireDateLabel ? _lstKv('额度用到', credit.expireDateLabel) : '');
+      (credit.rateQuote ? _lstKv('提款年利率', credit.rateQuote.ratePct.toFixed(2) + '%（一年期 LPR '
+        + credit.rateQuote.lprPct.toFixed(2) + '% + 信用等级 ' + credit.rateQuote.grade
+        + ' 加点 ' + credit.rateQuote.spreadPct.toFixed(2) + ' 个百分点）') : '') +
+      (_lstNum(credit.marginCallC) ? '<div style="font-size:12.5px;line-height:1.8;color:#FF9D9D">' +
+        '占用已超过随市值浮动的额度，银行要求追加担保或提前还款 ' + _lstMoneyC(credit.marginCallC) + '。</div>' : '') +
+      (_lstNum(credit.overdueC) ? '<div style="font-size:12.5px;line-height:1.8;color:#FF9D9D">' +
+        '有 ' + _lstMoneyC(credit.overdueC) + ' 已逾期，罚息按原利率上浮 50% 计，信用等级已降到 D 级，新提款冻结。</div>' : '') +
+      (Array.isArray(credit.loans) ? credit.loans.filter(function (x) { return x && x.status !== '已还清'; })
+        .map(function (x) {
+          return '<div style="font-size:12.5px;line-height:1.8;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.06)">' +
+            '提款 ' + _lstMoneyC(x.principalC) + '，年利率 ' + _lstNum(x.ratePct).toFixed(2) + '%，每月付息约 ' +
+            _lstMoneyC(x.monthlyInterestC) + '，' + _lstEsc(x.maturityDateLabel || '') + '到期还本；还欠 ' +
+            _lstMoneyC(x.owedC) + (x.status === '逾期' ? '，<b style="color:#FF9D9D">已逾期</b>' : '') + '</div>';
+        }).join('') : '') +
+      (credit.expireDateLabel ? _lstKv('额度用到', credit.expireDateLabel) : '') +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+      '<label style="font-size:12.5px;font-weight:700">提款 ' +
+      '<input id="lstDrawWan" type="number" min="0" step="10" placeholder="万元" ' +
+      'style="width:96px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+      'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 万元</label>' +
+      '<select id="lstDrawTerm" style="min-height:40px;background:rgba(255,255,255,.08);color:var(--ink);' +
+      'border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:0 6px">' +
+      '<option value="3">3个月</option><option value="6">6个月</option>' +
+      '<option value="12" selected>12个月</option></select>' +
+      '<button class="actBtn blue" id="lstDrawBtn" style="min-height:44px">提款到个人账户</button></div>' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
+      '<label style="font-size:12.5px;font-weight:700">还款 ' +
+      '<input id="lstRepayWan" type="number" min="0" step="10" placeholder="万元" ' +
+      'style="width:96px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+      'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 万元</label>' +
+      '<button class="actBtn" id="lstRepayBtn" style="min-height:44px">还最先到期的一笔</button></div>';
   } else {
     h += _lstEmpty('私人银行还没给你批授信额度，申请之后银行会看你的持股与身家再定。' +
       (credit.note ? '<br>' + _lstEsc(credit.note) : ''));
@@ -1169,6 +1212,85 @@ function capRenderFounderBank(body, st, el, B, d) {
       var reason = hasEntry
         ? ((r && r.reason) || '预披露没办成，稍后再试')
         : '预披露的通道还没开通，先把计划想清楚：减多少、为什么减，公告里都要写明。';
+      if (msg) { msg.textContent = reason; msg.style.color = '#F5C86B'; }
+      _lstToast(reason);
+    });
+  }
+  var sellBtn = _lstQ(body, '#lstSellBtn');
+  if (sellBtn && sellBtn.addEventListener) {
+    sellBtn.addEventListener('click', function () {
+      var inp = _lstQ(body, '#lstSellShares');
+      var shares = inp ? parseFloat(inp.value) : NaN;
+      var msg0 = _lstQ(body, '#lstReduceMsg');
+      if (!isFinite(shares) || shares <= 0) {
+        if (msg0) { msg0.textContent = '先填这次打算卖多少股。'; msg0.style.color = '#FF9D9D'; }
+        return;
+      }
+      if (!_lstConfirm('卖出 ' + _lstShares(shares) + '？\n成交按当日股价，扣佣金、印花税、过户费与限售股个税后进个人账户；' +
+        '进展公告一出，股价先承压。')) return;
+      var r = null;
+      if (typeof capFounderReduceExecute === 'function') {
+        try { r = capFounderReduceExecute(shares); } catch (e) { r = null; }
+      }
+      var msg = _lstQ(body, '#lstReduceMsg');
+      if (r && r.ok) {
+        _lstToast(r.reason || '成交了，净额已进个人账户');
+        capRenderFounderBank(body, st, el, B, d);
+        return;
+      }
+      var reason = (r && r.reason) || '成交没办成，稍后再试';
+      if (msg) { msg.textContent = reason; msg.style.color = '#F5C86B'; }
+      _lstToast(reason);
+    });
+  }
+  var drawBtn = _lstQ(body, '#lstDrawBtn');
+  if (drawBtn && drawBtn.addEventListener) {
+    drawBtn.addEventListener('click', function () {
+      var inp = _lstQ(body, '#lstDrawWan'), termInp = _lstQ(body, '#lstDrawTerm');
+      var wan = inp ? parseFloat(inp.value) : NaN;
+      var msg0 = _lstQ(body, '#lstCreditMsg');
+      if (!isFinite(wan) || wan <= 0) {
+        if (msg0) { msg0.textContent = '先填这次打算提多少万元。'; msg0.style.color = '#FF9D9D'; }
+        return;
+      }
+      if (!_lstConfirm('提款 ' + wan + ' 万元到个人账户？\n每月付息从个人账户真扣，到期还本；逾期罚息上浮 50%，信用等级会降。')) return;
+      var r = null;
+      if (typeof capFounderCreditDraw === 'function') {
+        try { r = capFounderCreditDraw(Math.round(wan * 1000000), termInp ? parseInt(termInp.value, 10) : 12); } catch (e) { r = null; }
+      }
+      var msg = _lstQ(body, '#lstCreditMsg');
+      if (r && r.ok) {
+        _lstToast(r.reason || '提款到账了');
+        capRenderFounderBank(body, st, el, B, d);
+        return;
+      }
+      var reason = (r && r.reason) || '提款没办成，稍后再试';
+      if (msg) { msg.textContent = reason; msg.style.color = '#F5C86B'; }
+      _lstToast(reason);
+    });
+  }
+  var repayBtn = _lstQ(body, '#lstRepayBtn');
+  if (repayBtn && repayBtn.addEventListener) {
+    repayBtn.addEventListener('click', function () {
+      var inp = _lstQ(body, '#lstRepayWan');
+      var wan = inp ? parseFloat(inp.value) : NaN;
+      var msg0 = _lstQ(body, '#lstCreditMsg');
+      if (!isFinite(wan) || wan <= 0) {
+        if (msg0) { msg0.textContent = '先填这次打算还多少万元。'; msg0.style.color = '#FF9D9D'; }
+        return;
+      }
+      if (!_lstConfirm('从个人账户还款 ' + wan + ' 万元？\n先还逾期款与利息，再还本金。')) return;
+      var r = null;
+      if (typeof capFounderCreditRepay === 'function') {
+        try { r = capFounderCreditRepay(null, Math.round(wan * 1000000)); } catch (e) { r = null; }
+      }
+      var msg = _lstQ(body, '#lstCreditMsg');
+      if (r && r.ok) {
+        _lstToast(r.reason || '还款办好了');
+        capRenderFounderBank(body, st, el, B, d);
+        return;
+      }
+      var reason = (r && r.reason) || '还款没办成，稍后再试';
       if (msg) { msg.textContent = reason; msg.style.color = '#F5C86B'; }
       _lstToast(reason);
     });

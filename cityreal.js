@@ -571,6 +571,26 @@
     const reflC = lerpC(lerpC('#BFD9EA', '#F2B25C', warmSun * 0.85), '#8A6A3A', dk);
     set('reflect', 'fill-color', reflC);
     set('reflect', 'fill-opacity', ['*', ['get', 'o'], +(0.3 + warmSun * 0.34 * (1 - dk) + dk * 0.16).toFixed(3)]);
+    /* v2.94 地图渲染再靠一档：读 DynCity.mapRenderPlan 编排（窗格反光/屋顶/
+       标线/江面波光/雾效/绿化/招牌）给既有图层定色与强度，细节预算封顶
+       只降不升；编排缺席时保持上面既有口径。 */
+    try {
+      if (typeof DynCity !== 'undefined' && DynCity.mapRenderPlan) {
+        const rp = DynCity.mapRenderPlan({ hour: dh, day: day, zoom: map.getZoom ? map.getZoom() : 14, stores: 68, prosperity: 62, weather: WXS[wxIdx] && WXS[wxIdx].k });
+        set('b3-sign', 'line-opacity', Math.min(0.98, 0.25 + rp.sign.brightness * 0.73));
+        set('b3-sign', 'line-blur', rp.sign.glow * 1.7 * glowF);
+        set('road-lane', 'line-opacity', rp.road.major.markingOpacity);
+        set('road-lane', 'line-color', rp.road.major.markingTone);
+        set('road-crossing', 'line-opacity', rp.road.major.crosswalk ? rp.road.major.markingOpacity * 0.85 : 0);
+        set('road-sidewalk', 'line-color', rp.road.major.sidewalkTone);
+        set('reflect', 'fill-opacity', ['*', ['get', 'o'], +(0.18 + rp.river.sparkle * 0.42 + rp.river.reflection * 0.3).toFixed(3)]);
+        set('water-shine', 'line-opacity', 0.1 + rp.river.sparkle * 0.3);
+        set('tree-canopy', 'fill-extrusion-opacity', 0.55 + rp.green.canopyDensity * 0.4);
+        set('trees', 'circle-opacity', (0.5 + rp.green.canopyDensity * 0.42) * (1 - dk * 0.4));
+        set('skyline', 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 11.8, 0, 12.4, rp.atmosphere.skylineOpacity, 13.8, rp.atmosphere.skylineOpacity * 0.9, 14.95, 0]);
+        if (map.setSky) map.setSky({ 'sky-color': rp.atmosphere.skyTone, 'horizon-color': rp.atmosphere.horizonTone, 'fog-color': rp.atmosphere.fogTone, 'fog-ground-blend': 0.2 + rp.atmosphere.fogStrength * 0.35, 'horizon-fog-blend': 0.35 + rp.atmosphere.fogStrength * 0.3, 'atmosphere-blend': rp.atmosphere.atmosphereBlend });
+      }
+    } catch (e) {}
     // 地名/徽章文字夜间多一圈柔光描边，与灯光同开同关
     for (const id of ['labels-places', 'labels-pois', 'labels-civic']) set(id, 'text-halo-blur', dk2 * 1.1 * glowF);
     for (const [id, c] of [['labels-roads', P.lbRoad], ['labels-places', P.lbPlace], ['labels-pois', P.lbPoi], ['labels-water', P.lbWater], ['labels-civic', P.lbCivic]]) {
