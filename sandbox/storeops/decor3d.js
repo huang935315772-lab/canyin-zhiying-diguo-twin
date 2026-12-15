@@ -85,6 +85,12 @@ var DECOR3D_PARAMS = {
   /* 翻台率加成：动线越顺、座位疏密越接近每格 0.34 座，翻台越快。 */
   turnFlowBase: 62, turnFlowK: 0.0042, turnDensityIdeal: 0.34, turnDensityK: 0.18,
   turnMin: -0.05, turnMax: 0.20,
+  /* 后厨出餐进翻台（v3.13 因果）：灶台/明档/烤箱/切配的出餐
+   * 能力与座位相称程度只进翻台率这一个出口，再顺翻台进
+   * 来客意愿与日客流上限，不另开通道、不双计。每档默认
+   * 摆法正相称（kitchenRatio=1、增量 0，开局零变化）；
+   * 增量封顶 ±3 个百分点，灶台摆满也加不到天上去。 */
+  kitchenTurnK: 0.03, kitchenTurnCap: 0.03,
   /* 环境舒适度：空店 3 分，软装绿植灯光越到位越往 5 分靠，边际递减。 */
   comfortBase: 3, comfortSpan: 2, comfortScale: 1.15,
   /* 日客流上限：每座每天约 5.8 人次，翻台快慢再乘一截。 */
@@ -118,26 +124,42 @@ var DECOR3D_TIERS = [
   { id: 'small', name: '小店', areaMin: 40, areaMax: 119, areaRep: 80,
     cols: 10, rows: 8, seatsRep: 25, kitchenRows: 2, frontRows: 1,
     privateZone: null, styleMul: 0.55, signMul: 0.75,
-    baseFlow: 87, baseComfort: 4.22, baseTurn: 0.1000,
+    baseFlow: 87, baseComfort: 4.22, baseTurn: 0.1000, baseKitchen: 1.8,
     desc: '店面紧凑，后厨出品占的地方多，堂食摆得精巧，等位就在门边' },
   { id: 'standard', name: '标准店', areaMin: 120, areaMax: 199, areaRep: 160,
     cols: 14, rows: 10, seatsRep: 49, kitchenRows: 2, frontRows: 2,
     privateZone: null, styleMul: 1, signMul: 1,
-    baseFlow: 87, baseComfort: 4.68, baseTurn: 0.1032,
+    baseFlow: 87, baseComfort: 4.68, baseTurn: 0.1032, baseKitchen: 1.7,
     desc: '后厨出品靠后墙，堂食分区摆开，收银与等位挨着店门' },
   { id: 'large', name: '大店', areaMin: 200, areaMax: 319, areaRep: 260,
     cols: 18, rows: 12, seatsRep: 80, kitchenRows: 2, frontRows: 2,
     privateZone: { x: 13, z: 7, w: 5, d: 2 }, styleMul: 1.55, signMul: 1.3,
-    baseFlow: 85, baseComfort: 4.90, baseTurn: 0.0911,
+    baseFlow: 85, baseComfort: 4.90, baseTurn: 0.0911, baseKitchen: 2.5,
     desc: '堂食宽敞，右侧隔出包间，临街有橱窗，等位区坐得开' },
   { id: 'flagship', name: '旗舰店', areaMin: 320, areaMax: Infinity, areaRep: 360,
     cols: 22, rows: 14, seatsRep: 110, kitchenRows: 2, frontRows: 3,
     privateZone: { x: 18, z: 7, w: 4, d: 2 }, styleMul: 2.15, signMul: 1.55,
-    baseFlow: 91, baseComfort: 4.97, baseTurn: 0.1187,
+    baseFlow: 91, baseComfort: 4.97, baseTurn: 0.1187, baseKitchen: 3.5,
     desc: '后厨双灶台出品，堂食、包间、儿童角与临街外摆各成一区' },
 ];
 var _d3TierById = Object.create(null);
 DECOR3D_TIERS.forEach(function (t) { _d3TierById[t.id] = t; });
+/* 后厨出餐口权重（v3.13）：灶台是主力出餐口，明档现切现做
+ * 次之，烤箱与切配是帮手；与营业高峰后厨忙碌同一套相对
+ * 口径（26/14/12/6 归一），两处说的是一回事。 */
+var DECOR3D_KITCHEN_W = { stove: 1, mingdang: 0.55, oven: 0.45, prep: 0.25 };
+/* 清洗一份后厨工位读数：只认四种出餐口，坏数回 0、封顶 64，
+ * 原型键之类的杂字段不带进来。 */
+function _d3KitchenStationsClean(raw) {
+  var out = { stove: 0, oven: 0, mingdang: 0, prep: 0 };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  Object.keys(out).forEach(function (k) {
+    var v = raw[k];
+    out[k] = (typeof v === 'number' && isFinite(v) && v > 0)
+      ? Math.min(64, Math.floor(v)) : 0;
+  });
+  return out;
+}
 
 /* 家具与设备库：cat 六类 seats 桌椅卡座 / kitchen 后厨设备 /
  * counter 收银吧台 / green 软装绿植 / light 灯光墙面 /
@@ -533,14 +555,13 @@ function decor3dPeakOf(items, store, opts) {
     arrivals / Math.max(8, orderRate) * 4 - 1.2, 0, DECOR3D_PEAK.orderingCap));
   /* 后厨忙碌度：灶台烤箱明档越多出餐越快，动线差时端菜
    * 的人在出品口前挤成一团，忙碌与拥堵一起往上走。 */
-  var stations = { stove: 0, oven: 0, mingdang: 0, prep: 0 };
-  (Array.isArray(items) ? items.slice(0, 400) : []).forEach(function (it) {
-    if (it && stations[it.id] != null &&
-        typeof it.x === 'number' && Math.floor(it.x) === it.x &&
-        typeof it.z === 'number' && Math.floor(it.z) === it.z) {
-      stations[it.id] += 1;
-    }
-  });
+  /* 工位只认测算认下的家具（v3.13 深查 C）：重叠/越界/朝向
+   * 不对的坏件与造价、座位同一口径剔除，不许坏档把出餐口
+   * 算宽裕。界面预览传进来的测算自带工位就直接用（清洗
+   * 封顶）；手传测算没带工位才按摆法现算一份。 */
+  var stations = (m && m.kitchenStations)
+    ? _d3KitchenStationsClean(m.kitchenStations)
+    : decor3dMetrics(items, store).kitchenStations;
   var kitchenRate = (16 + stations.stove * 26 + stations.oven * 12 +
     stations.mingdang * 14 + stations.prep * 6) * (0.55 + 0.45 * flow / 100);
   var kitchenLoad = arrivals / Math.max(8, kitchenRate);
@@ -581,6 +602,12 @@ function decor3dPeakOf(items, store, opts) {
   }
   if (occupancy >= 0.92 && seats > 0) {
     reasons.push('高峰时段来的客人比座位周转得快，座位坐满了就得取号等位。');
+  }
+  var kitchenDelta = _d3Num(m.kitchenTurnDelta, 0);
+  if (kitchenDelta <= -0.008 && seats > 0) {
+    reasons.push('后厨出餐口跟不上座位，菜上得慢、翻台被拖住，添一处灶台或明档能缓过来。');
+  } else if (kitchenDelta >= 0.008 && seats > 0) {
+    reasons.push('后厨出餐口比座位还宽裕，菜上得快，翻台跟着快一截。');
   }
   if (kitchenBusy >= 0.85) {
     reasons.push('后厨出餐口忙得转不开，灶台与明档再添一处，菜上得更快。');
@@ -828,6 +855,7 @@ function decor3dPlanOf(store) {
     styleMul: tier.styleMul, signMul: tier.signMul,
     baseFlow: base.baseFlow, baseComfort: base.baseComfort,
     baseTurn: base.baseTurn,
+    baseKitchen: base.baseKitchen, baseSeats: base.seatsRep,
     doorX: [cols / 2 - 1, cols / 2], doorZ: rows - 1,
   };
   plan.zones = _d3ZonesOf(plan);
@@ -892,6 +920,7 @@ function _d3PlanFromArg(arg) {
       styleMul: tier.styleMul, signMul: tier.signMul,
       baseFlow: tier.baseFlow, baseComfort: tier.baseComfort,
       baseTurn: tier.baseTurn,
+      baseKitchen: tier.baseKitchen, baseSeats: tier.seatsRep,
       doorX: [cols / 2 - 1, cols / 2], doorZ: rows - 1,
     };
     plan.zones = _d3ZonesOf(plan);
@@ -1100,6 +1129,7 @@ function decor3dMetrics(items, store, style, sign, planOverride) {
   /* 临街面样子（v3.03）：橱窗几处、外摆几件几座，只供底部
    * 报给老板看；数值仍只走座位与环境舒适度，不另开通道。 */
   var windowCount = 0, outdoorCount = 0, outdoorSeats = 0;
+  var kitchenStations = { stove: 0, oven: 0, mingdang: 0, prep: 0 };
   var occ = [], x, z, i;
   for (z = 0; z < plan.rows; z++) { occ.push([]); for (x = 0; x < plan.cols; x++) occ[z].push(false); }
   var occCells = 0;
@@ -1126,6 +1156,7 @@ function decor3dMetrics(items, store, style, sign, planOverride) {
     cost += c.price;
     seats += c.seats;
     comfortSum += c.comfort;
+    if (kitchenStations[it.id] != null) kitchenStations[it.id] += 1;
     if (c.zone === 'window') windowCount += 1;
     else if (c.zone === 'outdoor') { outdoorCount += 1; outdoorSeats += c.seats; }
     for (var dz = 0; dz < f.d; dz++) {
@@ -1193,11 +1224,36 @@ function decor3dMetrics(items, store, style, sign, planOverride) {
     flow = Math.round(_d3Clamp(flow, 0, 100));
   }
 
+  /* 后厨出餐与座位相称程度（v3.13 因果）：出餐能力按每座
+   * 摊，与本档默认摆法比；正相称增量 0（开局零变化），
+   * 出餐宽裕翻台快一截、座位多过出餐口翻台被拖住，增量
+   * 封顶 ±3 个百分点。只进翻台率这一个出口，来客意愿与
+   * 日客流上限顺翻台走，不另开通道。没座位不翻台。 */
+  var kitchenPoints = 0;
+  Object.keys(DECOR3D_KITCHEN_W).forEach(function (k) {
+    kitchenPoints += kitchenStations[k] * DECOR3D_KITCHEN_W[k];
+  });
+  var basePerSeat = (plan.baseKitchen > 0 && plan.baseSeats > 0)
+    ? plan.baseKitchen / plan.baseSeats : 0;
+  var kitchenRatio = (seats > 0 && basePerSeat > 0)
+    ? (kitchenPoints / seats) / basePerSeat : 0;
+  var kitchenTurnDelta = seats > 0
+    ? _d3Clamp((kitchenRatio - 1) * P.kitchenTurnK,
+        -P.kitchenTurnCap, P.kitchenTurnCap)
+    : 0;
+  var kitchenReason = seats <= 0
+    ? '还没摆出座位，后厨出餐再快也翻不了台。'
+    : kitchenTurnDelta <= -0.008
+      ? '座位比后厨出餐口多得多，菜上得慢，翻台被拖住，添灶台或明档能缓过来。'
+      : kitchenTurnDelta >= 0.008
+        ? '后厨出餐口比座位还宽裕，菜上得快，翻台跟着快一截。'
+        : '后厨出餐与座位正相称，翻台照常。';
   var turnover = 0;
   if (seats > 0) {
     var density = seats / totalCells;
     turnover = _d3Clamp(
-      (flow - P.turnFlowBase) * P.turnFlowK - Math.abs(density - P.turnDensityIdeal) * P.turnDensityK,
+      (flow - P.turnFlowBase) * P.turnFlowK - Math.abs(density - P.turnDensityIdeal) * P.turnDensityK
+        + kitchenTurnDelta,
       P.turnMin, P.turnMax);
   }
   var comfort = _d3Clamp(
@@ -1229,6 +1285,12 @@ function decor3dMetrics(items, store, style, sign, planOverride) {
     turnover: _d3R4(turnover),
     comfort: _d3R2(comfort),
     dailyCap: dailyCap,
+    /* 后厨出餐读数（v3.13）：只供界面与高峰现算，不进存档快照 */
+    kitchenStations: kitchenStations,
+    kitchenPoints: _d3R2(kitchenPoints),
+    kitchenRatio: _d3R4(kitchenRatio),
+    kitchenTurnDelta: _d3R4(kitchenTurnDelta),
+    kitchenReason: kitchenReason,
     budgetLimit: _d3BudgetLimit(store),
     trafficFactor: _d3R4(trafficFactor),
     /* 本店大小与分区（v3.04），界面照着报；不进存档快照 */
@@ -2506,6 +2568,11 @@ function openDecor3D(store) {
       '<span>临街面 <b>橱窗' + m.windowCount + '处 · 外摆' + m.outdoorSeats + '座</b></span>' +
       '<span>动线通畅度 <b>' + m.flow + '（' + flowWord + '）</b></span>' +
       '<span>预计翻台率加成 <b>' + turnTxt + '</b></span>' +
+      '<span title="' + _d3Esc(m.kitchenReason) + '">后厨出餐 <b>' +
+        (m.kitchenTurnDelta <= -0.008 ? '跟不上座位'
+          : m.kitchenTurnDelta >= 0.008 ? '比座位宽裕' : '与座位正相称') +
+        '</b> 翻台' + (m.kitchenTurnDelta >= 0 ? '+' : '') +
+        Math.round(m.kitchenTurnDelta * 1000) / 10 + '%</span>' +
       '<span>环境舒适度 <b>' + m.comfort.toFixed(1) + ' ★</b></span>' +
       '<span>来客意愿 <b>' + trafficTxt + '</b></span>' +
       '<span>日均客流上限 <b>' + m.dailyCap + '人/日</b></span>' +

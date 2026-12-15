@@ -5279,15 +5279,30 @@ function membLayerClean(st) {
       return _membIsObj(r) && MEMB_TIERS.indexOf(r.tier) >= 0 &&
         (c.kind !== 'wake' || MEMB_SEGS.indexOf(r.seg) >= 0);
     });
+    /* v3.13 深查：同一批人只留一行，行合计不许超过活动总额——
+     * 坏档塞二十行同等级，结算也不能把核销人数放大二十倍。 */
+    var seenRow = {};
+    c.rows = c.rows.filter(function (r) {
+      var key = c.kind === 'wake' ? r.seg + '|' + r.tier : r.tier;
+      if (seenRow[key]) return false;
+      seenRow[key] = true;
+      return true;
+    });
+    var leftTargeted = c.targeted, leftReturned = c.returned;
     c.rows.forEach(function (r) {
       if (c.kind === 'wake') r.batchId = r.seg + '|' + r.tier; else delete r.batchId;
       if (c.kind !== 'wake') delete r.seg;
-      r.targeted = Math.min(cap, Math.floor(_membNonNeg(r.targeted, 0)));
+      r.targeted = Math.min(cap, leftTargeted, Math.floor(_membNonNeg(r.targeted, 0)));
+      leftTargeted -= r.targeted;
       if (c.kind === 'wake') r.pool = Math.min(total, Math.max(r.targeted, Math.floor(_membNonNeg(r.pool, r.targeted))));
       else delete r.pool;
-      r.returned = Math.min(Math.ceil(r.targeted * (rateCap[c.kind] || 0.2)),
+      r.returned = Math.min(leftReturned, Math.ceil(r.targeted * (rateCap[c.kind] || 0.2)),
         Math.floor(_membNonNeg(r.returned, 0)));
-      r.couponEach = Math.min(60, _membNonNeg(r.couponEach, 0));
+      leftReturned -= r.returned;
+      var couponCap = c.kind === 'birthday' ? (P.birthdayCoupon[r.tier] || 10)
+        : c.kind === 'wake' ? Math.round((P.recallCoupon[r.tier] || 10) * 1.5)
+        : (P.recallCoupon[r.tier] || 10);
+      r.couponEach = Math.min(couponCap, _membNonNeg(r.couponEach, 0));
       r.spend = Math.min(r.returned * (P.recallTicket[r.tier] || 42), _membNonNeg(r.spend, 0));
     });
     ['actualReturned', 'actualSpend', 'actualCoupon', 'actualFood'].forEach(function (k) {
@@ -5769,10 +5784,13 @@ function membLayerSettleCampaign(st, camp, day) {
     }
     returned += back; spend += rowSpend; coupon += rowCoupon; food += rowFood;
   });
-  if (spend > 0) membDeepEarn(spend, camp.kind === 'wake' ? '唤醒回来的老会员消费'
-    : (camp.kind === 'birthday' ? '生日礼核销消费' : '升级礼核销消费'));
-  if (coupon + food > 0) membDeepPay(coupon + food, camp.kind === 'wake' ? '唤醒回店券与食材'
-    : (camp.kind === 'birthday' ? '生日礼券与食材' : '升级礼券与食材'));
+  /* v3.13：消费进账与券/食材出账同日净额落现金——现金见底时
+   * 不许只进消费、不出券钱，账面净现金与真实现金一分不差。 */
+  var netSettle = spend - coupon - food;
+  var settleLabel = camp.kind === 'wake' ? '唤醒回来的老会员消费'
+    : (camp.kind === 'birthday' ? '生日礼核销消费' : '升级礼核销消费');
+  if (netSettle > 0) membDeepEarn(netSettle, settleLabel + '（扣券与食材后）');
+  else if (netSettle < 0) membDeepPay(-netSettle, settleLabel + '券与食材超出消费那一截');
   camp.actualReturned = returned;
   camp.actualSpend = spend;
   camp.actualCoupon = coupon;

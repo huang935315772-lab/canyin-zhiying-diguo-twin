@@ -984,9 +984,14 @@ function abBrandTrafficFactor(store, day) {
     _abBrandActive(b.media, day).forEach(function (x) { bonus += x.traffic || 0; });
     _abBrandActive(b.launches, day).forEach(function (x) { if (x.held) bonus += x.traffic || 0; });
     _abBrandActive(b.endorsers, day).forEach(function (x) { if (!(x.scandal && !x.scandalResolved)) bonus += x.traffic || 0; });
-    /* v3.12 立项活动同乘这一处来客入口，封顶仍是 factorCap，不另开系数 */
+    /* v3.12 立项活动同乘这一处来客入口，封顶仍是 factorCap，不另开系数。
+     * v3.13：外卖曝光渠道增量八成走平台曝光那一处
+     * （abMktDeliveryFactor），两成是顺路到店的客人进堂食，
+     * 同一批客人只算一遍、总量不放大。 */
     if (b.plan && Array.isArray(b.plan.campaigns)) {
-      _abBrandActive(b.plan.campaigns, day).forEach(function (x) { bonus += x.traffic || 0; });
+      _abBrandActive(b.plan.campaigns, day).forEach(function (x) {
+        bonus += (x.traffic || 0) * (x.mktChannel === 'delivery' ? 0.2 : 1);
+      });
     }
     /* 风波已传开还大张旗鼓：客人看着别扭，推广效果先打对折，
      * 议论放大那一截在 crisis 侧 heat 里算（crisisHeatDailyDelta）。 */
@@ -1126,11 +1131,14 @@ function abBrandCancelPromo(id) {
   var item = _abBrandFind(b.promos, id);
   if (!item || item.status !== '进行中') return { ok: false, reason: '这一场促销已经不在排期里了。' };
   if (abDay() >= item.startDay) return { ok: false, reason: '这一场已经开办了，预算都花出去了，停不下来。' };
-  item.status = '已取消';
-  /* 还没开办就取消：预算退回八成，海报物料的定金两成不退 */
+  /* 还没开办就取消：预算退回八成，海报物料的定金两成不退。
+   * 退款真到账才改状态，到不了账整笔不动。 */
   var refund = Math.round(item.cost * 0.8);
+  if (refund > 0 && !abBrandEarn(refund, '取消促销「' + item.name + '」退回预算（定金两成不退）')) {
+    return { ok: false, reason: '退款没到账，这一场先不取消。' };
+  }
+  item.status = '已取消';
   item.refund = refund;
-  if (refund > 0) abBrandEarn(refund, '取消促销「' + item.name + '」退回预算（定金两成不退）');
   abBrandLog(b, abDay(), '取消了「' + item.name + '」，预算退回 ' + abMoney(refund) + '。');
   abBrandEmit('promoCancel');
   return { ok: true, promo: item, refund: refund };
@@ -1726,10 +1734,12 @@ function abBrandCancelLaunch(id) {
   if (!item || item.status !== '进行中' || item.held) {
     return { ok: false, reason: '这一场发布会已经办了或不在排期里，取消不了。' };
   }
-  item.status = '已取消';
   var refund = Math.round(item.cost * (1 - AB_BRAND_PARAMS.launchCancelKeepRate));
+  if (refund > 0 && !abBrandEarn(refund, '取消「' + item.dishName + '」发布会退回费用（场地定金三成不退）')) {
+    return { ok: false, reason: '退款没到账，这一场发布会先不取消。' };
+  }
+  item.status = '已取消';
   item.refund = refund;
-  if (refund > 0) abBrandEarn(refund, '取消「' + item.dishName + '」发布会退回费用（场地定金三成不退）');
   abBrandLog(b, abDay(), '取消了「' + item.dishName + '」发布会，退回 ' + abMoney(refund) + '。');
   abBrandEmit('launchCancel');
   return { ok: true, launch: item, refund: refund };
@@ -2402,8 +2412,8 @@ abBrandInstall();
  *     回来几成），素材送审过不了夸大说法（全城第一/最好吃/包治
  *     等）就驳回改文案，过审才能排期付钱开投；开投后多来的客人
  *     只乘进 abBrandTrafficFactor 这一处既有来客入口、仍受总封顶，
- *     口碑只走既有 addImpulse。外卖曝光渠道也走这一处，不去平台
- *     那边再叠一层曝光，免得同一批客人算两遍。
+ *     口碑只走既有 addImpulse。外卖曝光渠道增量八成走平台曝光
+ *     （abMktDeliveryFactor）、两成顺路到店，同一批客人只算一遍。
  *   · 复盘增量只算一遍：期间门店实账比立项前账面多卖的那一截，
  *     按同一天各活动招客的份量分摊给各活动；同一天会员在发券、
  *     外卖在做活动时先给它们留一份份额，不把它们带来的客人算到
@@ -2581,6 +2591,21 @@ function abMktCampaigns() {
   var plan = abMktPeekPlan();
   return plan ? plan.campaigns : [];
 }
+/* v3.13 外卖曝光渠道的增量出口：平台曝光系数读这里，把店在
+ * 外卖平台上推到前面多来的单算进平台单量（增量八成，另两成
+ * 顺路到店进堂食来客）。没投/暂停/风波传开时与堂食口径一致。 */
+function abMktDeliveryFactor(day) {
+  if (!abBrandHasState()) return 1;
+  var b = abBrandPeek();
+  if (!b || b.pausedAll || !b.plan || !Array.isArray(b.plan.campaigns)) return 1;
+  if (typeof day !== 'number' || !isFinite(day)) day = abDay();
+  var bonus = 0;
+  _abBrandActive(b.plan.campaigns, day).forEach(function (x) {
+    if (x.mktChannel === 'delivery') bonus += Math.max(0, +x.traffic || 0);
+  });
+  if (bonus > 0 && abBrandCrisisLevel() >= AB_BRAND_PARAMS.crisisBonusHalveLevel) bonus *= 0.5;
+  return 1 + Math.min(AB_MKT_PARAMS.trafficCapEach, bonus * 0.8);
+}
 
 /* —— 渠道已花：从既有活动账现算，不另记流水 —— */
 function _abMktItemNetCost(x) {
@@ -2591,7 +2616,9 @@ function abMktChannelSpent(fromDay, toDay) {
   AB_MKT_PARAMS.channelOrder.forEach(function (k) { spent[k] = 0; });
   var b = abBrandPeek();
   function add(channel, item) {
-    if (!item || item.status === '已取消') return;
+    /* v3.13：取消退八成、不退的两成是真花掉的钱，预算已花要认，
+     * 不许取消后份额全额释放、同一份钱反复占。净额在下面扣退款。 */
+    if (!item) return;
     var d = +item.startDay || 0;
     if (d < fromDay || d > toDay) return;
     spent[channel] += _abMktItemNetCost(item);
@@ -2902,9 +2929,11 @@ function abMktCancelCampaign(id) {
     return { ok: false, reason: '这一场已经开投了，预算都花出去了，停不下来。' };
   }
   var refund = item.cost > 0 ? Math.round(item.cost * AB_MKT_PARAMS.cancelRefundRate) : 0;
+  if (refund > 0 && !abBrandEarn(refund, '取消「' + item.name + '」退回预算（物料定金两成不退）')) {
+    return { ok: false, reason: '退款没到账，这一场投放先不取消。' };
+  }
   item.status = '已取消';
   item.refund = refund;
-  if (refund > 0) abBrandEarn(refund, '取消「' + item.name + '」退回预算（物料定金两成不退）');
   var b = abBrandState();
   abBrandLog(b, abDay(), '取消了「' + item.name + '」' + (refund ? '，预算退回 ' + abMoney(refund) + '。' : '，还没花钱。'));
   abBrandEmit('mktCancel');

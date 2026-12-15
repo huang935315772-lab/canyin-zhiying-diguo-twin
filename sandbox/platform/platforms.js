@@ -176,7 +176,8 @@ function platNow() {
   return { day: 214, min: 630 };
 }
 function platDay() { return platNow().day; }
-function platClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function platClamp(v, lo, hi) { v = +v; if (!isFinite(v)) return lo; return Math.max(lo, Math.min(hi, v)); }
+function platNum(v, fallback) { return (typeof v === 'number' && isFinite(v)) ? v : fallback; }
 function platMoney(n) { try { if (typeof fmt === 'function') return fmt(n); } catch (e) {} return '¥' + Math.round(n || 0).toLocaleString(); }
 function platFmtDate(day) {
   try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
@@ -245,17 +246,37 @@ function platformState() {
     if (typeof f.onTimeRate !== 'number') f.onTimeRate = null;
     if (typeof f.badReviewCount !== 'number') f.badReviewCount = 0;
   });
+  st.campaigns = st.campaigns.filter(function (c) {
+    return c && typeof c === 'object' && !Array.isArray(c) &&
+      PLAT_IDS.indexOf(c.platformId) >= 0 &&
+      Object.prototype.hasOwnProperty.call(PLAT_PARAMS.campaigns, c.kind);
+  });
   st.campaigns.forEach(function (c) {
+    var def = PLAT_PARAMS.campaigns[c.kind];
     if (PLAT_PARAMS.subsidyShares.indexOf(c.merchantSharePct) < 0) c.merchantSharePct = 100;
-    if (typeof c.orders !== 'number') c.orders = 0;
-    if (typeof c.totalOrders !== 'number') c.totalOrders = c.orders || 0;
-    if (typeof c.newGuests !== 'number') c.newGuests = 0;
-    if (typeof c.subsidyMerchantTotal !== 'number') c.subsidyMerchantTotal = 0;
-    if (typeof c.subsidyPlatformTotal !== 'number') c.subsidyPlatformTotal = 0;
-    /* v3.11 活动复盘账：旧活动没记的补 0，坏数收回界内。 */
-    ['revenueTotal', 'netTotal', 'foodTotal', 'baselineDailyOrders'].forEach(function (k) {
-      c[k] = (typeof c[k] === 'number' && isFinite(c[k])) ? platClamp(c[k], 0, 1e12) : 0;
-    });
+    if (['进行中', '已结束'].indexOf(c.status) < 0) c.status = '已结束';
+    c.days = platClamp(Math.round(platNum(c.days, def.days)), 1, def.days);
+    c.startDay = Math.max(0, Math.floor(platNum(c.startDay, 0)));
+    c.endDay = Math.floor(platNum(c.endDay, c.startDay + c.days - 1));
+    if (c.endDay - c.startDay > def.days - 1) {
+      c.endDay = c.startDay + c.days - 1;
+    }
+    /* 已过期的活动读档即收尾，不许把结束日往后挪续命。 */
+    if (c.endDay < platDay()) c.status = '已结束';
+    /* v3.13：曝光增幅只认活动本身那一档（含分摊加成上限），
+     * 坏档写 999 倍也不能把平台单量与复盘利润放大。 */
+    c.boost = platClamp(platNum(c.boost, def.boost), 1, def.boost * 1.09);
+    c.cost = platClamp(Math.round(platNum(c.cost, 0)), 0, 1e8);
+    c.totalOrders = platClamp(Math.floor(platNum(c.totalOrders, platNum(c.orders, 0))), 0, 1e7);
+    c.orders = platClamp(Math.floor(platNum(c.orders, 0)), 0, c.totalOrders);
+    c.newGuests = platClamp(Math.floor(platNum(c.newGuests, 0)), 0, c.totalOrders);
+    c.subsidyMerchantTotal = platClamp(platNum(c.subsidyMerchantTotal, 0), 0, c.orders * def.subsidyPerOrder);
+    c.subsidyPlatformTotal = platClamp(platNum(c.subsidyPlatformTotal, 0), 0, c.orders * def.subsidyPerOrder);
+    /* v3.11 活动复盘账：旧活动没记的补 0，坏数按单量收回界内。 */
+    c.revenueTotal = platClamp(platNum(c.revenueTotal, 0), 0, c.totalOrders * 1100);
+    c.netTotal = platClamp(platNum(c.netTotal, 0), 0, c.revenueTotal);
+    c.foodTotal = platClamp(platNum(c.foodTotal, 0), 0, c.totalOrders * 1100 * PLAT_PARAMS.foodRate);
+    c.baselineDailyOrders = platClamp(platNum(c.baselineDailyOrders, 0), 0, 1e6);
   });
   platCleanShopOps(st);
   st.bids.forEach(function (b) {
@@ -282,7 +303,12 @@ function platCleanShopOps(st) {
       untilDay: (typeof s.untilDay === 'number' && isFinite(s.untilDay)) ? platClamp(Math.floor(s.untilDay), 0, day + 365) : null,
       paidTotal: (typeof s.paidTotal === 'number' && isFinite(s.paidTotal)) ? platClamp(Math.round(s.paidTotal), 0, 1e9) : 0,
     };
-    if (seals[pid].status === '生效' && seals[pid].untilDay == null) seals[pid].status = '已停';
+    /* v3.13：还没到贴的那天、或一贴贴超过一期天数的坏账，不生效 */
+    if (seals[pid].status === '生效' && (seals[pid].untilDay == null || seals[pid].startDay == null ||
+        seals[pid].startDay > day || seals[pid].untilDay < seals[pid].startDay ||
+        seals[pid].untilDay - seals[pid].startDay > PLAT_PARAMS.foodSeal.days - 1)) {
+      seals[pid].status = '已停';
+    }
   });
   ops.seals = seals;
   ops.replies = (typeof ops.replies === 'number' && isFinite(ops.replies)) ? platClamp(Math.floor(ops.replies), 0, 1e9) : 0;
@@ -1134,7 +1160,9 @@ function platReplyReview(reviewId) {
   var f = platStorefront(review.storeId, review.platformId);
   if (f) {
     f._hist.forEach(function (h) {
-      if (h.orderId === review.orderId && typeof h.rating === 'number') h.rating = Math.min(3, h.rating + 1);
+      if (h.orderId === review.orderId && typeof h.rating === 'number' && h.rating < 3) {
+        h.rating = Math.min(3, h.rating + 1);
+      }
     });
     f.score = platComputeScore(f, day); f.fulfill = f.score;
     platStorefrontStats(f, day);
@@ -1667,9 +1695,18 @@ function platExposureFactor(storeId) {
   var oc = platOwnChannel();
   var promo = PLAT_PARAMS.ownChannel.promoTiers[oc.promoTier] || PLAT_PARAMS.ownChannel.promoTiers.none;
   var ownBoost = oc.status === '营业中' ? 1 + promo.demandBoost : 1;
-  if (!fs.length) return platClamp(ownBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
+  /* v3.13：营销中心外卖曝光渠道的增量从这里进平台单量，与自家
+   * 入口推广同乘同一注入口、同一钳制；没投时恒 1，零变化。 */
+  var mktBoost = 1;
+  try {
+    if (typeof abMktDeliveryFactor === 'function') {
+      var mf = abMktDeliveryFactor(platDay());
+      if (typeof mf === 'number' && isFinite(mf) && mf > 0) mktBoost = platClamp(mf, 1, 1.15);
+    }
+  } catch (e) { mktBoost = 1; }
+  if (!fs.length) return platClamp(ownBoost * mktBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
   var v = fs.reduce(function (n, f) { return n + (f.exposure || 1); }, 0) / fs.length;
-  return platClamp(v * ownBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
+  return platClamp(v * ownBoost * mktBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
 }
 /* 注入口分项②：对手平台促销（点都德促销期 0.92）。唯一来源 = rivals 域
  * rivalDelivFactor(day)（COMPETITION §6.2 原口径迁入此处记账）；除本函数与
@@ -1766,7 +1803,9 @@ function platRecordOrder(storeId, platformId, opts) {
   if (!c || !f || f.status !== '营业中') return null;
   var day = platDay();
   st.seq++;
-  var rawBase = (typeof opts.amount === 'number') ? Math.max(1, Math.round(opts.amount)) : PLAT_PARAMS.baseTicket + ((st.seq * 7) % 17) - 8;
+  var rawBase = (typeof opts.amount === 'number' && isFinite(opts.amount))
+    ? platClamp(Math.round(opts.amount), 1, 1000)
+    : PLAT_PARAMS.baseTicket + ((st.seq * 7) % 17) - 8;
   /* 定位客单（v2.39）：平台单均与堂食同一口径——门店设计定位抬高/压低
    * 每桌花费，外卖一单的花费跟着走（storeDesignTicketFactor，与 sim
    * 堂食结账乘的是同一个系数）。没设计过的店系数恒 1，单均照旧。
@@ -1787,7 +1826,8 @@ function platRecordOrder(storeId, platformId, opts) {
    * 基数；食材成本仍按堂食价算（菜还是那道菜），差额就是双价多赚的毛利。 */
   var dualPct = platDualPricePct(platformId);
   var amount = Math.round(baseAmount * (1 + dualPct / 100));
-  var distKm = (typeof opts.distKm === 'number') ? opts.distKm : Math.round((1 + ((st.seq * 13) % 30) / 10) * 10) / 10;
+  var distKm = (typeof opts.distKm === 'number' && isFinite(opts.distKm))
+    ? platClamp(opts.distKm, 0, 50) : Math.round((1 + ((st.seq * 13) % 30) / 10) * 10) / 10;
   var mode = opts.fulfillMode || f.fulfillMode || 'platform';
   /* v2.29 活动补贴分摊：活动期内每单满减额按锁定比例拆。顾客少付整额，
    * 平台那份补进商家应收，商家那份就是结算里真实少收的钱；投放预算是
@@ -1815,15 +1855,15 @@ function platRecordOrder(storeId, platformId, opts) {
   var dispatchTier = platDispatchTier(platformId);
   var dispatch = PLAT_PARAMS.dispatchTiers[dispatchTier];
   var dispatchFee = dispatch ? dispatch.feePerOrder : 0;
-  var cookMin0 = (typeof opts.cookMin === 'number') ? opts.cookMin : null;
+  var cookMin0 = (typeof opts.cookMin === 'number' && isFinite(opts.cookMin)) ? platClamp(opts.cookMin, 0, 120) : null;
   var onTimeRate = platOnTimeRateFor(platformId, distKm, cookMin0);
   var roll = ((st.seq * 53 + 17) % 1000) / 1000;
   var onTime = (typeof opts.onTime === 'boolean') ? opts.onTime : roll < onTimeRate;
   var badRoll = ((st.seq * 37 + 11) % 1000) / 1000;
   var badChance = (dispatch ? dispatch.badBase : 0.03) + (!onTime ? 0.30 : 0) + (cookMin0 != null && cookMin0 >= 15 ? 0.04 : 0);
   if (platFoodSealActive(platformId)) badChance *= PLAT_PARAMS.foodSeal.badChanceFactor; // 封签在身，客人更放心，差评更少
-  var bad = !!opts.bad || (typeof opts.rating === 'number' && opts.rating <= 2) || badRoll < badChance;
-  var rating = (typeof opts.rating === 'number') ? opts.rating
+  var bad = !!opts.bad || (typeof opts.rating === 'number' && isFinite(opts.rating) && opts.rating <= 2) || badRoll < badChance;
+  var rating = (typeof opts.rating === 'number' && isFinite(opts.rating)) ? platClamp(Math.round(opts.rating * 10) / 10, 1, 5)
     : bad ? (onTime ? 2 : 1) : (!onTime ? 3 : (st.seq % 5 === 0 ? 5 : null));
   var netReceivable = merchantReceivable - techFee - fulfillFee - dispatchFee;
   var o = {
@@ -1838,7 +1878,7 @@ function platRecordOrder(storeId, platformId, opts) {
     status: '待结', settleId: null, deliveryOrderId: null, rating: rating, badReviewId: null, reviewRemoved: false,
   };
   /* 履约统计样本（履约分数据源之一）：确定性序列，不掷骰。 */
-  var cookMin = (typeof opts.cookMin === 'number') ? opts.cookMin : null;
+  var cookMin = cookMin0;
   if (mode === 'self') {
     /* 自有骑手：回落 delivery 订单池，标渠道来源；食物成本由 delivery 签收链累计，
      * 本域不重复记（防双算③）。delivery 侧现金防双结补丁见 SPLICE。 */

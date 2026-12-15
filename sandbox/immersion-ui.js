@@ -1650,6 +1650,161 @@ function uiInstallLayer309() {
 }
 try { uiInstallLayer309(); } catch (e) {}
 
+/* ---------- v3.13 界面深优：柔光一档，字与数各就其位 ----------
+ * 在 v3.05 一套样子、v3.09 层级之上再提质感：深蓝底不变，
+ * 卡面顶边多一道暖白柔光（像店里吊灯落在桌面上），墨绿
+ * 只在安稳处垫底，黄铜金只点题与指路。字分四档（大题、
+ * 卡题、正文、注脚），注脚提亮一档读得清；长名字两行
+ * 截断、长账目不断行乱跑，数字一律等宽对齐。悬停只在
+ * 真有鼠标时亮，按压沉半步，禁用明说不可点，键盘焦点
+ * 双圈金边，选中态不只靠颜色（另加内描边与字重）。
+ * 动效只走位移与透明；系统开了「减少动态」就静止。
+ * 顶栏、左栏、地图与城市面板、底卡、总部各中心、部门
+ * 工作台、门店与装修、行情、私人银行、创始人、房产、
+ * 设置、弹窗待办来信逐屏对齐。纯样式：不改字、不改数、
+ * 不绑新动作、不落存档键。放在 v3.09 块之后、v2.89
+ * 块之前，注入顺序在后，同等分量时这一档说了算。 */
+var UI_LAYER313_CSS = [
+  ':root{--ui313-ink:#F2F7FF;--ui313-mut:#B7CBE2;--ui313-faint:#97AEC9;--ui313-gold:#F0A832;--ui313-gold2:#FFDF9E;--ui313-jade:#35C79A;--ui313-jade-deep:#0E3B2E;--ui313-sheen:inset 0 1px 0 rgba(255,247,230,.16);--ui313-sheen-soft:inset 0 1px 0 rgba(255,247,230,.09);--ui313-ring:0 0 0 2px rgba(6,18,38,.9),0 0 0 4px var(--ui313-gold2);--ui313-t-big:20px;--ui313-t-title:15px;--ui313-t-body:13px;--ui313-t-note:11.5px;--ui313-lh:1.6;--ui313-dur:.18s;--ui313-ease:cubic-bezier(.22,.61,.21,1)}',
+  'body{color:var(--ui313-ink);line-height:var(--ui313-lh)}',
+  'input,select,textarea{caret-color:var(--ui313-gold2);accent-color:var(--ui313-gold)}',
+  'input[type="checkbox"],input[type="radio"]{accent-color:var(--ui313-gold)}',
+  'button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid transparent;outline-offset:2px;box-shadow:var(--ui313-ring)}',
+  'button[aria-current="true"],button[aria-selected="true"],button[aria-pressed="true"]{color:#FFF3D6;font-weight:900;box-shadow:inset 0 0 0 1px rgba(245,200,107,.55)}',
+  '#rail button:disabled,.wbNav button:disabled,#sheetTabs button:disabled,#districts button:disabled,#mapTools button:disabled,.spd button:disabled,.d3-btn:disabled,.hd3-btn:disabled,.d3-tab:disabled,.hd3-tab:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.kbCol,.cap-table-wrap,.d3-panel,.hd3-panel{scrollbar-width:thin;scrollbar-color:rgba(245,200,107,.42) rgba(10,20,36,.35)}',
+  '.kbCol::-webkit-scrollbar,.cap-table-wrap::-webkit-scrollbar{width:9px;height:9px}',
+  '.kbCol::-webkit-scrollbar-thumb,.cap-table-wrap::-webkit-scrollbar-thumb{background:linear-gradient(180deg,rgba(245,200,107,.52),rgba(240,154,31,.34));border-radius:99px;border:2px solid rgba(8,17,32,.85)}',
+  /* 顶栏与左栏：柔光顶边，大数暖白，注脚提亮 */
+  '#top{box-shadow:var(--ui313-sheen-soft),0 12px 30px rgba(1,4,10,.42)}',
+  '.tstat{box-shadow:var(--ui313-sheen-soft),var(--ui309-e1);min-width:0}',
+  '.tstat .v{color:#FFF9EC;white-space:nowrap;font-size:clamp(14px,1.35vw,16px)}',
+  '.tstat .l{color:var(--ui313-faint);font-size:var(--ui313-t-note)}',
+  '.tbtn{min-height:34px}',
+  '.spd button{min-height:30px;font-variant-numeric:tabular-nums}',
+  '#rail{box-shadow:var(--ui313-sheen-soft),var(--ui309-e2)}',
+  '#rail button{min-height:44px;overflow-wrap:break-word}',
+  '#rail button.on{box-shadow:inset 3px 0 0 var(--ui313-gold),var(--ui313-sheen-soft),0 8px 18px rgba(1,4,10,.34)}',
+  '#ticker{font-size:var(--ui313-t-body);color:var(--ui313-mut)}',
+  /* 地图与城市面板：商圈牌、工具钮够得着，行名截干净 */
+  '#districts button{min-height:36px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '#mapTools{box-shadow:var(--ui313-sheen-soft),var(--ui309-e2)}',
+  '#mapTools button{min-height:32px}',
+  '#tradeCard{box-shadow:var(--ui313-sheen),var(--ui309-e3)}',
+  '#tradeCard .tn{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}',
+  '#tradeCard .tr>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ui313-mut)}',
+  '#tradeCard .tr b{font-variant-numeric:tabular-nums;white-space:nowrap}',
+  '#cityPanel{box-shadow:var(--ui313-sheen-soft),var(--ui309-e2)}',
+  '.cityHead .cn{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}',
+  '.cpRow b{white-space:nowrap}',
+  '.cpNote{color:var(--ui313-mut);font-size:var(--ui313-t-note)}',
+  '.cpCap{font-size:var(--ui313-t-note)}',
+  /* 底卡：题、排行、待办、机会同一道柔光 */
+  '.bcard{box-shadow:var(--ui313-sheen-soft),var(--ui309-e2);min-width:0}',
+  '.bcard h3,#cityPanel h3{font-size:var(--ui313-t-title);color:#FFF6E0}',
+  '.kpi3{box-shadow:var(--ui313-sheen-soft)}',
+  '.kpi3 .v{white-space:nowrap;font-size:clamp(15px,1.5vw,17px)}',
+  '.rankRow .rn,.todoRow .tg{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;overflow-wrap:break-word}',
+  '.todoRow{min-height:34px}',
+  '#oppCard{box-shadow:var(--ui313-sheen),var(--ui309-e2)}',
+  '#oppCard .ot{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}',
+  /* 大页与总部各中心：标题压阵，卡题两行封顶 */
+  '#sheet{box-shadow:var(--ui313-sheen-soft),var(--ui309-e3)}',
+  '#sheet .sh .st{font-size:19px;color:#FFF9EC}',
+  '#sheet .sh .ss{color:var(--ui313-mut);font-size:var(--ui313-t-body);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.crumb{color:var(--ui313-faint);font-size:var(--ui313-t-note)}',
+  '#sheetTabs button{min-height:38px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '#sheetBody{font-size:var(--ui313-t-body)}',
+  '#sheetBody h3{font-size:var(--ui313-t-title);color:#FFF6E0}',
+  '.miniCard{box-shadow:var(--ui313-sheen-soft),0 8px 20px rgba(1,4,10,.32);min-width:0;overflow-wrap:break-word}',
+  '.miniCard h4{font-size:var(--ui313-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.kpiS{box-shadow:var(--ui313-sheen-soft),var(--ui309-e1)}',
+  '.kpiS .v{font-size:clamp(17px,1.8vw,var(--ui313-t-big));white-space:nowrap}',
+  '.kpiS .l,.kpiS .d{color:var(--ui313-faint)}',
+  '.kvR>span{overflow-wrap:break-word}',
+  '.kvR b{white-space:nowrap;flex:none}',
+  '.dept,.camp,.revCard{box-shadow:var(--ui313-sheen-soft),var(--ui309-e1);min-width:0;overflow-wrap:break-word}',
+  '.orgNode{min-width:0;overflow-wrap:break-word}',
+  '.orgNode.gold{box-shadow:var(--ui313-sheen),var(--ui309-e1)}',
+  /* 部门工作台：导航够高，看板卡长题截断 */
+  '.wbNav button{min-height:40px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}',
+  '.wbNav button.on{font-weight:900;color:#FFF3D6}',
+  '.kbCol{box-shadow:var(--ui313-sheen-soft)}',
+  '.kbCard{box-shadow:var(--ui313-sheen-soft),var(--ui309-e1);overflow-wrap:break-word}',
+  '.kbCard .sn,.kbCard .rc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.pipeNode,.apprLv{overflow-wrap:break-word}',
+  '.staffBar{box-shadow:inset 0 1px 3px rgba(1,4,10,.45)}',
+  /* 按钮、徽标、提醒：按压沉半步，禁用不装能点 */
+  '.actBtn{min-height:36px;box-shadow:var(--ui313-sheen-soft)}',
+  '.actBtn:active:not(:disabled){transform:translateY(1px) scale(.98)}',
+  '.pill{font-size:var(--ui313-t-note);font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}',
+  '.alertChip{min-height:32px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  /* 门店与装修：工具与页签够得着，底条数字等宽 */
+  '.d3-btn,.hd3-btn{min-height:36px;box-shadow:var(--ui313-sheen-soft)}',
+  '.d3-tab,.hd3-tab{min-height:32px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.d3-card,.d3-tpl{box-shadow:var(--ui313-sheen-soft),var(--ui309-e1);overflow-wrap:break-word}',
+  '.d3-swatch,.hd3-swatch{min-width:28px;min-height:28px}',
+  '.d3-stats,.hd3-stats{font-size:var(--ui313-t-body)}',
+  '.d3-bottom,.hd3-bottom{box-shadow:var(--ui313-sheen-soft),0 -12px 28px rgba(1,4,10,.44)}',
+  '.d3-hint,.hd3-hint{font-size:var(--ui313-t-note)}',
+  '.d3-title,.hd3-title{font-size:var(--ui313-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.d3-selbar,.hd3-selbar{box-shadow:var(--ui313-sheen),var(--ui309-e2)}',
+  /* 行情、私人银行、创始人、房产：账表数字成列，长名不断 */
+  '.cap-table-wrap{box-shadow:var(--ui313-sheen-soft)}',
+  'table.pl,table.tbl{font-size:var(--ui313-t-body)}',
+  'table.pl td,table.tbl td{overflow-wrap:break-word}',
+  'table.pl td.r,table.tbl td.r{white-space:nowrap}',
+  'table.pl caption,table.tbl caption{text-align:left;font-size:var(--ui313-t-title);color:#FFF6E0;padding:8px 10px;text-wrap:balance}',
+  'table.pl tfoot td,table.tbl tfoot td{border-top:1px solid rgba(245,200,107,.45);color:#FFF3D6;font-variant-numeric:tabular-nums}',
+  '.glass{box-shadow:var(--ui313-sheen-soft),var(--ui309-e1)}',
+  '.bar2,.progWrap{box-shadow:inset 0 1px 3px rgba(1,4,10,.45)}',
+  /* 设置与填数：标签退后但读得清，开关够大 */
+  '.setRow{min-height:48px}',
+  '.setRow .sd{color:var(--ui313-mut);font-size:var(--ui313-t-note);overflow-wrap:break-word}',
+  '.tgl{min-width:44px;min-height:26px}',
+  '.toolbar input,.toolRow input,.formGrid input{min-height:38px}',
+  '.toolbar select,.toolRow select,.formGrid select{min-height:38px}',
+  '.formGrid label{font-size:var(--ui313-t-note)}',
+  /* 弹窗、待办、来信、轻提示：遮罩沉，信纸暖，空态体面 */
+  '.imm-overlay{overscroll-behavior:contain}',
+  '.imm-dialog{box-shadow:var(--ui313-sheen),var(--ui309-e3)}',
+  '.imm-title{font-size:19px;color:#FFF9EC}',
+  '.imm-body-p{color:var(--ui313-ink);overflow-wrap:break-word}',
+  '.imm-sp-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.imm-sp-role{color:var(--ui313-faint);font-size:var(--ui313-t-note)}',
+  '.imm-opt{min-height:48px;box-shadow:var(--ui313-sheen-soft)}',
+  '.imm-opt-hint{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.imm-qrow,.imm-pay-row,.imm-mrow{min-height:40px;min-width:0}',
+  '.imm-empty{min-height:72px;display:flex;align-items:center;justify-content:center;text-wrap:pretty}',
+  '.imm-letter{box-shadow:var(--ui313-sheen),var(--ui309-e2)}',
+  '.imm-letter-body p{overflow-wrap:break-word}',
+  '#toast{max-width:min(560px,92vw);overflow-wrap:break-word;text-align:center}',
+  '#evPanel{box-shadow:var(--ui313-sheen-soft),var(--ui309-e3)}',
+  '#evPanel .ev{min-height:38px;overflow-wrap:break-word}',
+  /* 悬停只给真鼠标，按压人人有份；动效只走位移与透明 */
+  '@media (hover:hover){.tstat:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.d3-card:hover,.d3-tpl:hover{transform:translateY(-1px)}}',
+  '@media (hover:none){.tstat:hover,.tbtn:hover,#districts button:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.actBtn:hover:not(:disabled),.alertChip:hover,.imm-opt:hover:not(:disabled),.d3-card:hover,.d3-tpl:hover,.d3-swatch:hover,.hd3-swatch:hover{transform:none}}',
+  '@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.tstat:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.d3-card:hover,.d3-tpl:hover,.actBtn:active:not(:disabled),.tbtn:active,#rail button:active,.wbNav button:active,.d3-btn:active,.hd3-btn:active,.imm-opt:active:not(:disabled){transform:none}.tstat,.tbtn,#rail button,#districts button,#mapTools button,.miniCard,.dept,.camp,.revCard,.kbCard,.actBtn,.alertChip,.imm-opt,.d3-btn,.hd3-btn,.d3-tab,.hd3-tab,.d3-card,.d3-tpl,.d3-swatch,.hd3-swatch,#toast{transition:none;animation:none}}'
+].join('\n');
+var _uiLayer313Installed = false;
+function uiInstallLayer313() {
+  if (_uiLayer313Installed) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiDeep3Style')) {
+      _uiLayer313Installed = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiDeep3Style';
+    style.textContent = UI_LAYER313_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiLayer313Installed = true;
+  return true;
+}
+try { uiInstallLayer313(); } catch (e) {}
+
 /* ---------- v2.89 界面手感：账表十字对数格 ----------
  * 纯样式层，只上色、不改字不改数、不绑按键、不落存档键：
  * 钉住一行、只看一列（或按一列排顺序）一起用时，行与列

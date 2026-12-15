@@ -84,10 +84,10 @@ function deptWorkbench(B, d, navIx, targetSp) {
   $('#sheetTitle').textContent = d.name;
   $('#sheetCrumb').textContent = '行无疆总部 › ' + d.name;
   $('#sheetSub').textContent = (DEPT_MISSION[d.id] || (d.lead + ' · 编制 ' + d.hc + ' 人'));
-  B.innerHTML = '<button class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
+  B.innerHTML = '<button type="button" class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + portraitImg(leadName(d), 44) + ' ' + leadRole(d) + ' ' + leadName(d) + ' · ' + portraitImg(x.vp, 32) + ' ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
     '<div class="kpiRow">' + kpisShow.map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
-    '<div class="wbWrap"><div class="wbNav">' + WBNAV.map((n, i) => '<button data-wb="' + i + '"' + (i === wbNav ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div><div class="wbBody" id="wbBody"></div></div>';
+    '<div class="wbWrap"><div class="wbNav">' + WBNAV.map((n, i) => '<button type="button" data-wb="' + i + '"' + (i === wbNav ? ' class="on" aria-current="true"' : '') + '>' + n + '</button>').join('') + '</div><div class="wbBody" id="wbBody"></div></div>';
   $('#bkHub').addEventListener('click', () => { curDept = null; renderSection('hq', '总部总览'); });
   B.querySelectorAll('[data-wb]').forEach(b => b.addEventListener('click', () => { wbNav = +b.dataset.wb; deptWorkbench(B, d, wbNav); }));
   renderWb($('#wbBody'), B, d, x);
@@ -130,9 +130,9 @@ function wbHome(el, B, d) {
   if (d.id === 'dlv' && typeof dlvCenterHome === 'function') return dlvCenterHome(el, B, d);
   const mod = d.mods[wbMod] || d.mods[0];
   seedAppr(); const myAppr = APPR.filter(a => a.dept === d.name && a.status === '待审批' && !a.acqDealId);
-  el.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + d.mods.map((m, i) => '<button class="actBtn' + (i === wbMod ? '' : ' blue') + '" data-mod="' + i + '">' + m.t + '</button>').join('') + '</div>' +
+  el.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + d.mods.map((m, i) => '<button type="button" class="actBtn' + (i === wbMod ? '' : ' blue') + '" data-mod="' + i + '"' + (i === wbMod ? ' aria-current="true"' : '') + '>' + m.t + '</button>').join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="modBody"></div>' +
-    '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + myAppr.length + '）</h4><div id="dAppr">' + (myAppr.length ? myAppr.map(a => '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + fmt(a.amount) : '') + ' · 当前：' + (curLevel(a) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><button class="actBtn" data-dap="' + a.id + '">批准</button></div>').join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批 · 可到审批中心发起</div>') + '</div></div>' +
+    '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + myAppr.length + '）</h4><div id="dAppr">' + (myAppr.length ? myAppr.map(a => '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + fmt(a.amount) : '') + ' · 当前：' + (curLevel(a) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><button class="actBtn" data-dap="' + a.id + '">批准</button></div>').join('') : '<div class="imm-empty">暂无待审批 · 可到审批中心发起</div>') + '</div></div>' +
     '<div class="miniCard glass"><h4>本部门项目</h4>' + d.proj.map(p => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">' + p[0] + ' · ' + p[1] + '%</div><div class="bar2 blue"><i style="width:' + p[1] + '%"></i></div>').join('') + '</div></div></div>';
   el.querySelectorAll('[data-mod]').forEach(b => b.addEventListener('click', () => { wbMod = +b.dataset.mod; renderWb(el, B, d, deptX(d)); }));
   el.querySelectorAll('[data-dap]').forEach(b => b.addEventListener('click', () => { apprAct(+b.dataset.dap, 'approve', '同意'); deptWorkbench(B, d, 0); }));
@@ -254,7 +254,7 @@ function wbProjects(el, B, d) {
 function wbApprovals(el, B, d) {
   seedAppr(); const myA = APPR.filter(a => a.dept === d.name && !a.acqDealId);
   el.innerHTML = kvCard('审批管理', [['待审批', myA.filter(a => a.status === '待审批').length + ' 件'], ['已批准', myA.filter(a => ['已批准', '已执行', '已付款'].includes(a.status)).length + ' 件'], ['已驳回', myA.filter(a => a.status === '已驳回').length + ' 件'], ['预算占用', fmt(BUDGET_HELD[d.id] || 0)]]) +
-    '<div class="miniCard glass"><h4>待审批事项</h4>' + (myA.filter(a => a.status === '待审批').length ? myA.filter(a => a.status === '待审批').map(a => '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + fmt(a.amount) : '') + '</small></span><button class="actBtn" data-ap2="' + a.id + '">批准</button></div>').join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批</div>') + '</div>';
+    '<div class="miniCard glass"><h4>待审批事项</h4>' + (myA.filter(a => a.status === '待审批').length ? myA.filter(a => a.status === '待审批').map(a => '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + fmt(a.amount) : '') + '</small></span><button class="actBtn" data-ap2="' + a.id + '">批准</button></div>').join('') : '<div class="imm-empty">暂无待审批</div>') + '</div>';
   el.querySelectorAll('[data-ap2]').forEach(b => b.addEventListener('click', () => { apprAct(+b.dataset.ap2, 'approve', '同意'); deptWorkbench(B, d, 5); }));
   wbLawLegalCard(el, B, d);
 }
@@ -1346,13 +1346,26 @@ function _opsPatCleanItems(items) {
 function _opsPatNorm(st) {
   var out = _opsPatDefault();
   if (!st || typeof st !== 'object' || Array.isArray(st)) return out;
+  var today = _opsPatDay();
   out.seq = Math.max(0, Math.floor(_opsPatNum(st.seq) || 0));
+  /* 编号不回退：seq 至少抬到现有 patrol-/opsfix- 最大号，
+   * 免得新单撞号；重复编号只留第一张，催办复查才命中对的。 */
+  var bumpSeq = function (id) {
+    var m = /-(\d+)$/.exec(id);
+    if (m) out.seq = Math.max(out.seq, Math.floor(+m[1]) || 0);
+  };
+  var seenRec = {}, seenFix = {};
   out.records = (Array.isArray(st.records) ? st.records : [])
     .filter(function (r) {
-      return r && typeof r === 'object' && typeof r.id === 'string' && r.id
-        && r.storeId != null && _opsPatNum(r.day) != null;
+      if (!(r && typeof r === 'object' && typeof r.id === 'string' && r.id
+        && r.storeId != null && _opsPatNum(r.day) != null)) return false;
+      var id = r.id.slice(0, 40);
+      if (seenRec[id]) return false;
+      seenRec[id] = true; bumpSeq(id);
+      return true;
     }).slice(0, 200).map(function (r) {
-      return { id: r.id.slice(0, 40), day: Math.max(0, Math.floor(r.day)),
+      return { id: r.id.slice(0, 40),
+        day: Math.min(today, Math.max(0, Math.floor(r.day))),
         storeId: r.storeId, storeName: String(r.storeName || '门店').slice(0, 60),
         supervisor: String(r.supervisor || '').slice(0, 40),
         total: Math.round(_opsPatClamp(_opsPatNum(r.total) || 0, 0, 100)),
@@ -1364,12 +1377,16 @@ function _opsPatNorm(st) {
     });
   out.fixes = (Array.isArray(st.fixes) ? st.fixes : [])
     .filter(function (x) {
-      return x && typeof x === 'object' && typeof x.id === 'string' && x.id
+      if (!(x && typeof x === 'object' && typeof x.id === 'string' && x.id
         && x.storeId != null && OPS_PATROL_ITEMS.indexOf(x.item) >= 0
         && ['一般', '严重'].indexOf(x.level) >= 0
-        && ['待整改', '整改中', '待复查', '已销项'].indexOf(x.status) >= 0;
+        && ['待整改', '整改中', '待复查', '已销项'].indexOf(x.status) >= 0)) return false;
+      var id = x.id.slice(0, 40);
+      if (seenFix[id]) return false;
+      seenFix[id] = true; bumpSeq(id);
+      return true;
     }).slice(0, 200).map(function (x) {
-      var openDay = Math.max(0, Math.floor(_opsPatNum(x.openDay) || 0));
+      var openDay = Math.min(today, Math.max(0, Math.floor(_opsPatNum(x.openDay) || 0)));
       return { id: x.id.slice(0, 40), storeId: x.storeId,
         storeName: String(x.storeName || '门店').slice(0, 60),
         item: x.item, level: x.level, status: x.status,
@@ -1382,13 +1399,13 @@ function _opsPatNorm(st) {
         fixDueDay: (_opsPatNum(x.fixDueDay) != null && x.fixDueDay >= 0)
           ? Math.floor(x.fixDueDay) : null,
         closedDay: (_opsPatNum(x.closedDay) != null && x.closedDay >= 0)
-          ? Math.floor(x.closedDay) : null,
+          ? Math.min(today, Math.floor(x.closedDay)) : null,
         escalated: x.escalated === true,
         escDue: (_opsPatNum(x.escDue) != null && x.escDue >= 0) ? Math.floor(x.escDue) : null,
         escHealth: Math.round(_opsPatClamp(_opsPatNum(x.escHealth) || 0,
           0, OPS_PATROL_ESC_HEALTH_CAP)),
         urgeDay: (_opsPatNum(x.urgeDay) != null && x.urgeDay >= 0)
-          ? Math.floor(x.urgeDay) : null,
+          ? Math.min(today, Math.floor(x.urgeDay)) : null,
         recheckFails: Math.max(0, Math.floor(_opsPatNum(x.recheckFails) || 0)) };
     });
   return out;
@@ -1503,9 +1520,13 @@ function opsPatrolTick(day) {
   var st = opsPatrolState(true);
   st.fixes.forEach(function (x) {
     if (x.status === '已销项') return;
-    var overdue = (x.status === '待整改' && today > x.dueDay)
-      || (x.status === '待复查' && x.fixDueDay != null && today > x.fixDueDay + 2);
-    if (!overdue || x.escDue === x.dueDay) return;
+    /* 两个阶段各有自己的期限：待整改看 dueDay，待复查看
+     * fixDueDay+2；同一期限只升级一次，换了阶段拖过新期限
+     * 要再升级（escDue 记的是上次结的那个期限）。 */
+    var deadline = x.status === '待复查'
+      ? (x.fixDueDay != null ? x.fixDueDay + 2 : null) : x.dueDay;
+    var overdue = deadline != null && today > deadline;
+    if (!overdue || x.escDue === deadline) return;
     var store = _opsPatStore(x.storeId);
     var qaOpen = _opsPatQaOpen(x.storeId);
     var cut = 0;
@@ -1527,9 +1548,9 @@ function opsPatrolTick(day) {
         x.escHealth += cut;
       }
     }
-    x.escDue = x.dueDay;
+    x.escDue = deadline;
     x.escalated = true;
-    var text = x.storeName + '的「' + x.item + '」整改逾期了：限' + _opsPatDate(x.dueDay)
+    var text = x.storeName + '的「' + x.item + '」整改逾期了：限' + _opsPatDate(deadline)
       + '前改完，到今天还没' + (x.status === '待复查' ? '报复查' : '开改')
       + '。运营管理中心已交区域经理盯办，责任人' + x.owner + '要在两天内拿出整改安排'
       + (cut > 0 ? '；这家店的健康分扣了 ' + cut + ' 分（现 ' + Math.round(store.health) + ' 分）'
@@ -1757,17 +1778,22 @@ function opsPatrolDispatchDue(opts) {
   }
   var done = [], blocked = null;
   for (var i = 0; i < due.length && done.length < info.leftToday; i++) {
-    var r = opsPatrolDispatch(due[i].storeId, opts);
+    /* 每家店一份确认凭据：大事门的确认/凭据不许一家用掉
+     * 或一份覆盖多笔，下一家要老板拍板就停下来交回界面。 */
+    var r = opsPatrolDispatch(due[i].storeId, Object.assign({}, opts));
     if (!r.ok) { blocked = r; break; }
     done.push(r);
   }
   if (!done.length) return blocked || { ok: false, reason: 'none' };
   var cost = done.reduce(function (n, r) { return n + r.cost; }, 0);
-  return { ok: true, dispatched: done.length, cost: cost, results: done,
+  var out = { ok: !blocked, dispatched: done.length, cost: cost, results: done,
     blocked: blocked,
     text: '按排期派了 ' + done.length + ' 家店的督导巡店，差旅一共花了 '
       + _opsPatMoney(cost) + '。'
       + (blocked ? '下一家没派成：' + (blocked.text || blocked.reason || '') : '') };
+  if (blocked && blocked.needFounderConfirm) out.needFounderConfirm = true;
+  if (blocked && blocked.reason) out.reason = blocked.reason;
+  return out;
 }
 function _opsPatFindFix(fixId) {
   return opsPatrolState(false).fixes.find(function (x) { return x.id === fixId; }) || null;

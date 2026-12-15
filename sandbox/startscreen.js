@@ -863,6 +863,29 @@ function startScreenCSS() {
     'box-shadow:0 0 14px rgba(245,200,107,.9);animation:ss-lantern 1.5s ease-in-out infinite}',
     '#twin-start-cover .ss-cover-dots i:nth-child(2){animation-delay:.25s}',
     '#twin-start-cover .ss-cover-dots i:nth-child(3){animation-delay:.5s}',
+    /* v3.13 提质感：字距与行长收住，长账目不断行乱跑，
+       焦点双圈、禁用明说、勾选行整行好点，数字等宽对齐 */
+    '#twin-start-screen ::selection{background:rgba(232,184,92,.42);color:#fff8e2}',
+    '#twin-start-screen .ss-line{max-width:32em;text-wrap:pretty}',
+    '#twin-start-screen .ss-company{white-space:nowrap}',
+    '#twin-start-screen .ss-moment{max-width:88vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:top}',
+    '#twin-start-screen button.ss-btn{min-height:64px;box-sizing:border-box}',
+    '#twin-start-screen button.ss-btn .ss-btn-label,#twin-start-screen button.ss-btn .ss-btn-sub{overflow-wrap:break-word}',
+    '#twin-start-screen button.ss-btn:disabled{opacity:.5;cursor:not-allowed;transform:none;filter:saturate(.6)}',
+    '#twin-start-screen button.ss-btn:focus-visible{outline:2px solid #ffe1a1;outline-offset:3px;box-shadow:0 0 0 6px rgba(232,184,92,.30),0 16px 42px rgba(3,8,24,.5)}',
+    '#twin-start-screen .ss-ledger{font-variant-numeric:tabular-nums}',
+    '#twin-start-screen .ss-saveinfo,#twin-start-screen .ss-glance{overflow-wrap:break-word}',
+    '#twin-start-screen .ss-notice{text-wrap:pretty;overflow-wrap:break-word}',
+    '#twin-start-screen .ss-confirm p{text-wrap:pretty;overflow-wrap:break-word}',
+    '#twin-start-screen .ss-skip{min-height:38px;padding:6px 10px 6px 4px;margin-left:-2px;border-radius:4px;box-sizing:border-box}',
+    '#twin-start-screen .ss-skip:hover{color:#e9dfc9}',
+    '#twin-start-screen .ss-skip:focus-within{outline:2px solid #ffe1a1;outline-offset:2px}',
+    '#twin-start-screen .ss-skip input{flex:none}',
+    '#twin-start-screen .ss-foot{font-variant-numeric:tabular-nums}',
+    '#twin-start-screen .ss-foot .ss-ver{white-space:nowrap}',
+    '#twin-start-cover .ss-cover-line{max-width:88vw;text-wrap:balance;line-height:1.7}',
+    '#twin-start-cover .ss-cover-company{white-space:nowrap}',
+    '@media (hover:none){#twin-start-screen button.ss-primary:hover,#twin-start-screen button.ss-ghost:hover{transform:none}}',
     '@media (prefers-reduced-motion:reduce){#twin-start-screen{transition:none}',
     '#twin-start-screen button.ss-btn{transition:none}',
     '#twin-start-screen .ss-main>*{animation:none}',
@@ -897,9 +920,12 @@ function startScreenHTML(info, version, moment) {
     h += '<p class="ss-notice" data-ss="broken">上次的经营记录读不出来了，可能是保存时出了岔子。' +
       '重新开始的话，会从头开一家新的。</p>';
   } else if (info && info.state === 'none') {
-    h += '<p class="ss-notice" data-ss="fresh">第一家店的灯还没亮起来——今晚，就从这里开始。</p>';
+    h += '<p class="ss-notice" data-ss="fresh">' +
+      ((mo.phase === 'dusk' || mo.phase === 'night')
+        ? '第一家店的灯还没亮起来——今晚，就从这里开始。'
+        : '第一家店的招牌还没挂起来——今天，就从这里开始。') + '</p>';
   }
-  h += '<p class="ss-notice" data-ss="notice" hidden></p>';
+  h += '<p class="ss-notice" data-ss="notice" role="status" aria-live="polite" hidden></p>';
   if (plan.showContinue) {
     h += '<button type="button" class="ss-btn ss-primary" data-ss="continue">' +
       '<span class="ss-btn-label">继续经营</span>' +

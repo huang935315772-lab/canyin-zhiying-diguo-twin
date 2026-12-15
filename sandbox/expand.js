@@ -69,6 +69,16 @@ function createPlan(city, count, brandId) {
     return { ...s, base, effDays: Math.max(0.5, +(base * fc.f * paceMul).toFixed(1)), factor: fc, status: 'wait', remain: 0, note: '' };
   });
   const firstArea = (typeof cityPreferredArea === 'function') ? cityPreferredArea(city) : null;
+  /* v3.13：批量计划与一家一家筹开不许同城同商圈双开。立项前
+   * 按拟用编号预演落点商圈，撞上已筹开/已开的筹开项目就整笔
+   * 不立（不占编号、不花钱），换个时点或先把那家了结再说。 */
+  const prepConflict = _expPrepBlockingProjects().find(pr =>
+    pr.city === city && planAreas({ id: planSeq + 1, city, count, firstArea: firstArea || null }).indexOf(pr.area) >= 0);
+  if (prepConflict) {
+    firePlanToast('🏪', city + '·' + prepConflict.area + '已经在筹开了',
+      '这批计划有一家会落在同一商圈，两条路开同一家店会重名重账，先把筹开那家开出来或放下再立项');
+    return null;
+  }
   const p = { id: ++planSeq, city, count, cost, perStore, pace, firstArea: firstArea || null, status: 'active', cur: 0, stages, createdDay: gDay, spent: 0, brandId: brandId || 'main' };
   PLANS.unshift(p);
   try { if (typeof histRecord === 'function') histRecord('扩张', city + '新开 ' + count + ' 家直营店立项', '总投资 ¥' + cost.toLocaleString() + '，预计 ' + p.stages.reduce((n, s) => n + s.effDays, 0).toFixed(1) + ' 天走完开业流程', cost); } catch (e) {}
@@ -269,9 +279,15 @@ function completePlan(p) {
   const mgrPool = ['赵明轩', '何丽娜', '马俊杰', '朱晓燕', '胡文斌', '郭雪梅', '林志鹏', '罗美玲'];
   const newStores = [];
   const chosenAreas = planAreas(p);
+  const prepAreas = new Set(_expPrepBlockingProjects()
+    .filter(pr => pr.city === p.city).map(pr => pr.area));
+  let prepSkipped = 0;
   for (let i = 0; i < p.count; i++) {
     if (region.refused.has(i)) continue;
     const area = chosenAreas[i];
+    /* 立项后状态变了也兜底：同商圈已有筹开项目/筹开开出的店，
+     * 这家不再重复开。 */
+    if (prepAreas.has(area)) { prepSkipped++; continue; }
     const kind = STORE_KINDS[(p.id * 3 + i) % STORE_KINDS.length];
     const coord = cityCoord(p.city, p.id * 3 + i);
     const _pb = (p.brandId && p.brandId !== 'main' && typeof GAME !== 'undefined' && GAME.sel && GAME.sel.brandById) ? GAME.sel.brandById(p.brandId) : null;
@@ -283,7 +299,8 @@ function completePlan(p) {
    * custSeedNewStores）：此前要等次日界才补种，首日口碑按公式现算；
    * customers.js 未加载时 typeof 守卫静默跳过，次日界仍会补种。 */
   try { if (typeof custSeedNewStores === 'function') custSeedNewStores(); } catch (e) {}
-  firePlanToast('🏪', p.city + ' ' + newStores.length + ' 家新店正式营业！', '已经开门迎客，开始有订单、营收与利润 · 全国门店 ' + GAME_STORES + ' 家' + (region.refused.size ? ' · 另有 ' + region.refused.size + ' 家按区域保护协商不开' : ''));
+  if (!newStores.length) p.status = 'cancelled';
+  firePlanToast('🏪', p.city + ' ' + newStores.length + ' 家新店正式营业！', '已经开门迎客，开始有订单、营收与利润 · 全国门店 ' + GAME_STORES + ' 家' + (region.refused.size ? ' · 另有 ' + region.refused.size + ' 家按区域保护协商不开' : '') + (prepSkipped ? ' · 另有 ' + prepSkipped + ' 家同商圈已在筹开，不重复开' : ''));
   refreshPlansUI();
 }
 function ffDays(n) {
@@ -918,7 +935,9 @@ try {
  * 板亲手拍板，被拦整笔不动，付款失败撤凭据）；没立过筹开
  * 项目之前只看页面不落账、不扣钱；项目账随存档走，写坏的
  * 读时清洗。批量扩张计划（上面八站）照旧走它自己的账，这
- * 里是一家店一家店细算的筹开账，两边不重复扣同一笔钱。 */
+ * 里是一家店一家店细算的筹开账，两边不重复扣同一笔钱；同
+ * 城同商圈两条路互斥，谁先占了另一条不许再开。租约满周年
+ * 递增：开业后日租金已扣基础月租，只按天补递增差额。 */
 var EXP_PREP_PARAMS = {
   rentPerSqm: 120,        /* 月租口径与城市进退同一数 ¥/㎡ */
   buildPerSqm: 720,       /* 装修预算 ¥/㎡（120㎡ 约 ¥86,000，与单店投资装修那份对齐） */
@@ -952,6 +971,28 @@ function _expPrepEsc(t) {
   return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
+function _expPrepNumOr(v, fallback) { var n = _expPrepNum(v); return n == null ? fallback : n; }
+/* 筹开占着的商圈（已放弃的除外）：批量扩张立项/开业都避开 */
+function _expPrepBlockingProjects() {
+  if (!_expPrepHasState()) return [];
+  return expPrepState(false).projects.filter(function (pr) { return pr.stage !== '已放弃'; });
+}
+/* 租约递增：起租满一年涨一档，封顶到租期最后一年。开业后门店
+ * 日租金已经按基础月租天天扣，这里只补递增那一截，不双计。 */
+function _expPrepBaseRent(p) {
+  return (p.lease && _expPrepNum(p.lease.baseRentMonthly) > 0)
+    ? p.lease.baseRentMonthly : p.rentMonthly;
+}
+function _expPrepRentYears(p, day) {
+  if (!p.lease) return 0;
+  var years = Math.floor((day - p.lease.rentStartDay) / 365);
+  return _expPrepClamp(years, 0, Math.max(0, p.lease.termYears - 1));
+}
+function _expPrepRentAt(p, day) {
+  if (!p.lease) return p.rentMonthly;
+  var base = _expPrepBaseRent(p);
+  return Math.round(base * Math.pow(1 + p.lease.escalatePct / 100, _expPrepRentYears(p, day)));
+}
 function _expPrepFeed(text) {
   try { if (typeof feedAdd === 'function') feedAdd('拓展建设中心', '郑强', text, '经营'); } catch (e) {}
 }
@@ -962,25 +1003,35 @@ function _expPrepNormProject(p) {
   if (!PLAN_CITIES[p.city] || PLAN_CITIES[p.city].indexOf(p.area) < 0) return null;
   if (STORE_KINDS.indexOf(p.kind) < 0) return null;
   if (EXP_PREP_STAGES.indexOf(p.stage) < 0) return null;
-  var areaSqm = Math.round(_expPrepClamp(_expPrepNum(p.areaSqm) || 120, 20, 600));
-  var rentMonthly = Math.round(_expPrepClamp(_expPrepNum(p.rentMonthly) || areaSqm * EXP_PREP_PARAMS.rentPerSqm, 0, 1000000));
+  var areaSqm = Math.round(_expPrepClamp(_expPrepNumOr(p.areaSqm, 120), 20, 600));
+  /* 月租不低于面积口径：坏档把月租改小/改 0 也不能白签铺子 */
+  var rentFloor = areaSqm * EXP_PREP_PARAMS.rentPerSqm;
+  var rentMonthly = Math.round(_expPrepClamp(_expPrepNumOr(p.rentMonthly, rentFloor), rentFloor, 1000000));
   var lease = null;
   if (p.lease && typeof p.lease === 'object' && _expPrepNum(p.lease.signedDay) != null) {
     var signedDay = Math.max(0, Math.floor(p.lease.signedDay));
-    var freeDays = Math.round(_expPrepClamp(_expPrepNum(p.lease.freeDays) || 45, 0, 180));
+    /* 合法的 0（无免租/无押金/不递增）是谈下来的条款，不改写 */
+    var freeDays = Math.round(_expPrepClamp(_expPrepNumOr(p.lease.freeDays, 45), 0, 180));
+    var termYears = [3, 5].indexOf(p.lease.termYears) >= 0 ? p.lease.termYears : 5;
     lease = { signedDay: signedDay, freeDays: freeDays,
-      termYears: [3, 5].indexOf(p.lease.termYears) >= 0 ? p.lease.termYears : 5,
-      escalatePct: Math.round(_expPrepClamp(_expPrepNum(p.lease.escalatePct) || 4, 0, 15) * 10) / 10,
-      depositMonths: Math.round(_expPrepClamp(_expPrepNum(p.lease.depositMonths) || 2, 0, 6)),
+      termYears: termYears,
+      escalatePct: Math.round(_expPrepClamp(_expPrepNumOr(p.lease.escalatePct, 4), 0, 15) * 10) / 10,
+      depositMonths: Math.round(_expPrepClamp(_expPrepNumOr(p.lease.depositMonths, 2), 0, 6)),
+      baseRentMonthly: Math.round(_expPrepClamp(_expPrepNumOr(p.lease.baseRentMonthly, rentMonthly), rentFloor, 1000000)),
+      escSettledThroughDay: _expPrepNum(p.lease.escSettledThroughDay) != null
+        ? Math.floor(p.lease.escSettledThroughDay) : null,
+      escBlockedDay: _expPrepNum(p.lease.escBlockedDay) != null
+        ? Math.floor(p.lease.escBlockedDay) : null,
       rentStartDay: signedDay + freeDays,
       prepaidThroughDay: signedDay + freeDays + 30,
-      endDay: signedDay + ([3, 5].indexOf(p.lease.termYears) >= 0 ? p.lease.termYears : 5) * 365 };
+      endDay: signedDay + termYears * 365 };
   }
   var build = { budget: Math.round(areaSqm * EXP_PREP_PARAMS.buildPerSqm / 100) * 100,
     days: Math.round(_expPrepClamp(18 + areaSqm / 8, 25, 45)),
     startDay: null, paid: [false, false, false] };
   if (p.build && typeof p.build === 'object') {
-    if (_expPrepNum(p.build.budget) != null) build.budget = Math.round(_expPrepClamp(p.build.budget, 0, 5000000));
+    /* 装修预算不低于面积口径，坏档改 0 也不能免费装修 */
+    if (_expPrepNum(p.build.budget) != null) build.budget = Math.round(_expPrepClamp(p.build.budget, build.budget, 5000000));
     if (_expPrepNum(p.build.days) != null) build.days = Math.round(_expPrepClamp(p.build.days, 5, 120));
     if (_expPrepNum(p.build.startDay) != null) build.startDay = Math.max(0, Math.floor(p.build.startDay));
     if (Array.isArray(p.build.paid)) build.paid = [p.build.paid[0] === true, p.build.paid[1] === true, p.build.paid[2] === true];
@@ -1034,9 +1085,20 @@ function _expPrepNormProject(p) {
 function _expPrepNorm(st) {
   var out = _expPrepDefault();
   if (!st || typeof st !== 'object' || Array.isArray(st)) return out;
-  out.seq = Math.max(0, Math.floor(_expPrepNum(st.seq) || 0));
+  out.seq = Math.max(0, Math.floor(_expPrepNumOr(st.seq, 0)));
+  var seenId = {};
   out.projects = (Array.isArray(st.projects) ? st.projects : [])
-    .map(_expPrepNormProject).filter(Boolean).slice(0, 60);
+    .map(_expPrepNormProject).filter(Boolean)
+    .filter(function (pr) {
+      if (seenId[pr.id]) return false; /* 重号项目只留一本账 */
+      seenId[pr.id] = true;
+      return true;
+    }).slice(0, 60);
+  /* 项目号不许回退：新项目/新门店编号不与旧账撞号 */
+  out.projects.forEach(function (pr) {
+    var m = /^prep-(\d+)$/.exec(pr.id);
+    if (m) out.seq = Math.max(out.seq, +m[1]);
+  });
   return out;
 }
 function _expPrepHasState() {
@@ -1208,6 +1270,12 @@ function _expPrepLeaseTerms(score, termYears) {
 function expPrepStart(city, area, kind) {
   var ev = expPrepScore(city, area, kind);
   if (!ev.ok) return ev;
+  /* v3.13：批量扩张计划已经占了这个商圈，筹开不再同商圈双开，
+   * 被拦不落筹开账。 */
+  var bulk = (typeof PLANS !== 'undefined' ? PLANS : []).find(function (pl) {
+    return pl && pl.status === 'active' && pl.city === city && planAreas(pl).indexOf(area) >= 0;
+  });
+  if (bulk) return { ok: false, reason: city + '·' + area + '已经在批量扩张计划里了，同一商圈不开两家。等那批开完或计划取消再筹开。' };
   var st = expPrepState(true);
   var dup = st.projects.find(function (p) {
     return p.city === city && p.area === area && ['已复盘', '已放弃'].indexOf(p.stage) < 0;
@@ -1264,42 +1332,142 @@ function _expPrepCertView(p, today) {
         ? '装修进度到 ' + c.needProgress + '% 才受理（现在 ' + prog + '%）' : '' };
   });
 }
-/* 空转租金：免租期加预付首月用完还没开业，按天欠租 */
+/* 空转租金：免租期加预付首月用完还没开业，按天欠租；拖过
+ * 起租周年，空转那几天按递增后的月租算（整租，不是增量）。 */
+function _expPrepIdleAmount(p, fromDay, days) {
+  var total = 0, left = days, day = fromDay;
+  while (left > 0) {
+    var years = _expPrepRentYears(p, day);
+    var segEnd = p.lease ? p.lease.rentStartDay + (years + 1) * 365 : day + left;
+    var seg = Math.min(left, Math.max(1, segEnd - day));
+    total += seg * Math.round(_expPrepRentAt(p, day) / 30);
+    day += seg; left -= seg;
+  }
+  return total;
+}
 function _expPrepIdle(p, today) {
-  var daily = Math.round(p.rentMonthly / 30);
+  var daily = Math.round(_expPrepRentAt(p, today) / 30);
   if (!p.lease || ['装修工程', '开业筹备'].indexOf(p.stage) < 0) {
     return { daily: daily, dueDays: 0, due: 0 };
   }
   var elapsed = Math.max(0, today - p.lease.prepaidThroughDay);
   var dueDays = Math.max(0, elapsed - p.paidIdleDays);
-  return { daily: daily, dueDays: dueDays, due: dueDays * daily };
+  var due = dueDays ? _expPrepIdleAmount(p, p.lease.prepaidThroughDay + p.paidIdleDays, dueDays) : 0;
+  return { daily: daily, dueDays: dueDays, due: due };
 }
-/* 懒结算：打开这页或办下一件事时，欠着的空转租金按天真扣
- * （现金够几天的先扣几天）；大事聚合满线被拦就先欠着，账
- * 摆在卡上，老板确认后一笔结清。同一天被拦不反复敲门。 */
+/* 开业后递增差额：日租金已按基础月租扣，满周年后每天只补
+ * (当年月租 - 基础月租)/30。逐日打开与快进一次算清同一笔；
+ * 现金不够先补够得着的天数，被大事门拦下就欠着摆在卡上。 */
+function _expPrepEscDue(p, today) {
+  var none = { dueDays: 0, due: 0, fromDay: null, throughDay: null };
+  if (!p.lease || !(p.lease.escalatePct > 0)) return none;
+  if (['爬坡跟踪', '已复盘'].indexOf(p.stage) < 0) return none;
+  var startDay = Math.max(p.openDay || p.lease.rentStartDay, p.lease.rentStartDay + 365);
+  var settled = p.lease.escSettledThroughDay;
+  if (settled == null) settled = Math.max(startDay, today - 365) - 1; /* 旧账最多回补一年 */
+  var throughDay = today - 1;
+  if (throughDay <= settled) return none;
+  var fromDay = Math.max(settled + 1, startDay);
+  if (throughDay < fromDay) return { dueDays: 0, due: 0, fromDay: fromDay, throughDay: throughDay };
+  var base = _expPrepBaseRent(p), total = 0, day = fromDay;
+  while (day <= throughDay) {
+    var years = _expPrepRentYears(p, day);
+    var segEnd = Math.min(throughDay, p.lease.rentStartDay + (years + 1) * 365 - 1);
+    total += (segEnd - day + 1) * (_expPrepRentAt(p, day) - base) / 30;
+    day = segEnd + 1;
+  }
+  return { dueDays: throughDay - fromDay + 1, due: Math.round(total),
+    fromDay: fromDay, throughDay: throughDay };
+}
+function _expPrepEscAmountForDays(p, fromDay, days) {
+  var base = _expPrepBaseRent(p), total = 0, left = days, day = fromDay;
+  while (left > 0) {
+    var years = _expPrepRentYears(p, day);
+    var segEnd = p.lease.rentStartDay + (years + 1) * 365;
+    var seg = Math.min(left, Math.max(1, segEnd - day));
+    total += seg * (_expPrepRentAt(p, day) - base) / 30;
+    day += seg; left -= seg;
+  }
+  return Math.round(total);
+}
+/* 懒结算：打开这页或办下一件事时，欠着的空转租金与开业后
+ * 递增差额按天真扣（现金够几天的先扣几天）；大事聚合满线被
+ * 拦就先欠着，账摆在卡上，老板确认后一笔结清。同一天被拦
+ * 不反复敲门。 */
 function expPrepTick(day) {
   var out = { charged: [] };
   if (!_expPrepHasState()) return out;
   var today = day == null ? _expPrepDay() : Math.floor(+day);
+  if (!isFinite(today)) today = _expPrepDay();
   var st = expPrepState(true);
   st.projects.forEach(function (p) {
-    var idle = _expPrepIdle(p, today);
-    if (!idle.due || p.idleBlockedDay === today) return;
+    if (p.lease && p.stage !== '已放弃') {
+      p.rentMonthly = _expPrepRentAt(p, today);
+      if (p.storeId != null) {
+        try {
+          var store = ((GAME.state.stores && GAME.state.stores.list) || [])
+            .find(function (x) { return x && String(x.id) === String(p.storeId); });
+          if (store && store.status !== '已关店') store.rentMonthly = p.rentMonthly;
+        } catch (e) {}
+      }
+    }
     var cash = 0;
     try { cash = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
-    var payDays = Math.min(idle.dueDays, Math.floor(cash / idle.daily));
-    if (payDays <= 0) return;
-    var pay = _expPrepPay(payDays * idle.daily,
-      p.city + '·' + p.area + '新店空转租金', {});
-    if (!pay.ok) { p.idleBlockedDay = today; return; }
-    p.paidIdleDays += payDays;
-    p.spent += pay.cost;
-    out.charged.push({ id: p.id, days: payDays, cost: pay.cost });
-    _expPrepFeed(p.city + '·' + p.area + '的铺子还没开业，免租期和预付租金已经用完，'
-      + '空转 ' + payDays + ' 天的租金 ' + _expPrepMoney(pay.cost) + ' 已经扣了。拖一天，多扣 '
-      + _expPrepMoney(idle.daily) + '。');
+    var idle = _expPrepIdle(p, today);
+    if (idle.due && p.idleBlockedDay !== today) {
+      var payDays = idle.dueDays;
+      while (payDays > 0 && _expPrepIdleAmount(p, p.lease.prepaidThroughDay + p.paidIdleDays, payDays) > cash) payDays--;
+      if (payDays > 0) {
+        var idleCost = _expPrepIdleAmount(p, p.lease.prepaidThroughDay + p.paidIdleDays, payDays);
+        var pay = _expPrepPay(idleCost, p.city + '·' + p.area + '新店空转租金', {});
+        if (!pay.ok) { p.idleBlockedDay = today; }
+        else {
+          p.paidIdleDays += payDays;
+          p.spent += pay.cost;
+          out.charged.push({ id: p.id, days: payDays, cost: pay.cost });
+          _expPrepFeed(p.city + '·' + p.area + '的铺子还没开业，免租期和预付租金已经用完，'
+            + '空转 ' + payDays + ' 天的租金 ' + _expPrepMoney(pay.cost) + ' 已经扣了。拖一天，多扣 '
+            + _expPrepMoney(idle.daily) + '。');
+        }
+      }
+    }
+    var esc = _expPrepEscDue(p, today);
+    if (esc.due > 0 && p.lease.escBlockedDay !== today) {
+      try { cash = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
+      var escDays = esc.dueDays;
+      while (escDays > 0 && _expPrepEscAmountForDays(p, esc.fromDay, escDays) > cash) escDays--;
+      if (escDays > 0) {
+        var escCost = _expPrepEscAmountForDays(p, esc.fromDay, escDays);
+        var escPay = _expPrepPay(escCost,
+          p.city + '·' + p.area + '店租金递增差额', {});
+        if (!escPay.ok) { p.lease.escBlockedDay = today; }
+        else {
+          p.lease.escSettledThroughDay = esc.fromDay + escDays - 1;
+          p.spent += escPay.cost;
+          out.charged.push({ id: p.id, days: escDays, cost: escPay.cost, escalation: true });
+          _expPrepFeed(p.city + '·' + p.area + '店的租约满一年递增了，现在月租 '
+            + _expPrepMoney(p.rentMonthly) + '。日租金照旧扣基础那份，递增的差额 '
+            + escDays + ' 天共 ' + _expPrepMoney(escPay.cost) + ' 已经补扣。');
+        }
+      }
+    }
   });
   return out;
+}
+function expPrepPayEscalation(id, opts) {
+  opts = opts || {};
+  var p = _expPrepFindLive(id);
+  if (!p) return { ok: false, reason: '没找到这个筹开项目，先刷新再看。' };
+  var today = _expPrepDay();
+  if (!opts.founderConfirmed) expPrepTick(today);
+  var esc = _expPrepEscDue(p, today);
+  if (!esc.due) return { ok: false, reason: '眼下没有欠着的租金递增差额。' };
+  var pay = _expPrepPay(esc.due, p.city + '·' + p.area + '店租金递增差额', opts);
+  if (!pay.ok) return pay;
+  p.lease.escSettledThroughDay = esc.throughDay;
+  p.lease.escBlockedDay = null;
+  p.spent += pay.cost;
+  return { ok: true, cost: pay.cost, days: esc.dueDays, project: _expPrepView(p, today) };
 }
 function _expPrepNextStep(p, today) {
   if (p.stage === '选址评估') return { act: 'sign', label: '跟房东签约', text: '租约谈妥就签，签约付押金和首月租金' };
@@ -1343,7 +1511,7 @@ function _expPrepView(p, today) {
   var countdown = p.plannedOpenDay != null ? p.plannedOpenDay - today : null;
   return { id: p.id, city: p.city, area: p.area, kind: p.kind,
     name: p.storeName || ('行无疆·' + p.area + '店'),
-    areaSqm: p.areaSqm, rentMonthly: p.rentMonthly, score: p.score,
+    areaSqm: p.areaSqm, rentMonthly: _expPrepRentAt(p, today), score: p.score,
     grade: p.grade, partial: p.partial, parts: p.parts, risks: p.risks,
     stage: p.stage, createdText: _expPrepDate(p.createdDay),
     lease: p.lease ? { signedText: _expPrepDate(p.lease.signedDay),
@@ -1351,7 +1519,10 @@ function _expPrepView(p, today) {
       escalatePct: p.lease.escalatePct, depositMonths: p.lease.depositMonths,
       rentStartText: _expPrepDate(p.lease.rentStartDay),
       prepaidThroughText: _expPrepDate(p.lease.prepaidThroughDay),
-      endText: _expPrepDate(p.lease.endDay), depositPaid: p.depositPaid } : null,
+      endText: _expPrepDate(p.lease.endDay), depositPaid: p.depositPaid,
+      baseRentMonthly: _expPrepBaseRent(p),
+      escalationDue: _expPrepEscDue(p, today).due,
+      escalationDueDays: _expPrepEscDue(p, today).dueDays } : null,
     leasePreview: p.lease ? null : { freeDays: terms.freeDays,
       termYears: terms.termYears, escalatePct: terms.escalatePct,
       depositMonths: terms.depositMonths,
@@ -1401,6 +1572,7 @@ function expPrepSign(id, opts) {
   p.lease = { signedDay: today, freeDays: terms.freeDays,
     termYears: terms.termYears, escalatePct: terms.escalatePct,
     depositMonths: terms.depositMonths,
+    baseRentMonthly: p.rentMonthly, escSettledThroughDay: null, escBlockedDay: null,
     rentStartDay: today + terms.freeDays,
     prepaidThroughDay: today + terms.freeDays + 30,
     endDay: today + terms.termYears * 365 };
@@ -1489,12 +1661,13 @@ function expPrepPayIdle(id, opts) {
   if (!idle.due) return { ok: false, reason: '眼下没有欠着的空转租金。' };
   var cash = 0;
   try { cash = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
-  var payDays = Math.min(idle.dueDays, Math.floor(cash / idle.daily));
+  var payDays = idle.dueDays;
+  while (payDays > 0 && _expPrepIdleAmount(p, p.lease.prepaidThroughDay + p.paidIdleDays, payDays) > cash) payDays--;
   if (payDays <= 0) {
     return { ok: false, reason: 'cash', cost: idle.due,
       text: '账上现金不够结清空转租金（欠 ' + _expPrepMoney(idle.due) + '），什么都没动。' };
   }
-  var pay = _expPrepPay(payDays * idle.daily,
+  var pay = _expPrepPay(_expPrepIdleAmount(p, p.lease.prepaidThroughDay + p.paidIdleDays, payDays),
     p.city + '·' + p.area + '新店空转租金', opts);
   if (!pay.ok) return pay;
   p.paidIdleDays += payDays;
@@ -1524,12 +1697,26 @@ function expPrepOpen(id, opts) {
     return { ok: false, reason: '还欠 ' + idle.dueDays + ' 天空转租金 '
       + _expPrepMoney(idle.due) + '，结清了再开门。' };
   }
+  /* 开业兜底：批量计划/已开门店同城同商圈同名，不重复开 */
+  var bulkOpen = (typeof PLANS !== 'undefined' ? PLANS : []).find(function (pl) {
+    return pl && pl.status === 'active' && pl.city === p.city && planAreas(pl).indexOf(p.area) >= 0;
+  });
+  if (bulkOpen) return { ok: false, reason: p.city + '·' + p.area + '已经在批量扩张计划里了，同一商圈不开两家。' };
+  var storeName = (typeof BRAND !== 'undefined' ? BRAND : '行无疆') + '·' + p.area + '店';
+  var dupStore = (((typeof GAME !== 'undefined' && GAME.state.stores && GAME.state.stores.list) || []))
+    .find(function (x) { return x && x.city === p.city && x.zone === p.area && x.name === storeName && x.status !== '已关店'; });
+  if (dupStore) return { ok: false, reason: storeName + '已经开着了，同一商圈不开同名的第二家。' };
   var st = expPrepState(true);
   var mgrPool = ['赵明轩', '何丽娜', '马俊杰', '朱晓燕', '胡文斌', '郭雪梅', '林志鹏', '罗美玲'];
   var coord = cityCoord(p.city, st.seq * 11 + 5);
   var target = Math.round(4500 + p.score * 30);
-  var store = { id: 900000 + st.seq,
-    name: (typeof BRAND !== 'undefined' ? BRAND : '行无疆') + '·' + p.area + '店',
+  var storeId = 900000 + st.seq;
+  var existingIds = {};
+  (((typeof GAME !== 'undefined' && GAME.state.stores && GAME.state.stores.list) || []))
+    .forEach(function (x) { if (x) existingIds[String(x.id)] = true; });
+  while (existingIds[String(storeId)]) { st.seq++; storeId = 900000 + st.seq; }
+  var store = { id: storeId,
+    name: storeName,
     city: p.city, zone: p.area, kind: p.kind, brandId: 'main',
     revenue: target, profit: Math.round(target * 0.09), rating: 4.3,
     staff: 12, status: '营业中', lat: coord[0], lng: coord[1],
@@ -1537,10 +1724,12 @@ function expPrepOpen(id, opts) {
     seats: Math.max(16, Math.round(p.areaSqm / 3)),
     open: gameDateStr(), openDay: today,
     lease: _expPrepDate(p.lease.endDay) + '到期',
-    rentMonthly: p.rentMonthly, health: 88, cert: '齐全' };
+    rentMonthly: _expPrepRentAt(p, today), health: 88, cert: '齐全' };
   GAME.mut.stores.addMany([store]);
   try { if (typeof custSeedNewStores === 'function') custSeedNewStores(); } catch (e) {}
   p.stage = '爬坡跟踪';
+  if (p.lease && p.lease.escSettledThroughDay == null) p.lease.escSettledThroughDay = today - 1;
+  p.rentMonthly = store.rentMonthly;
   p.storeId = store.id;
   p.storeName = store.name;
   p.openDay = today;
@@ -1595,7 +1784,7 @@ function expPrepAbandon(id, opts) {
   if (p.lease) {
     expPrepTick(today);
     var idle = _expPrepIdle(p, today);
-    cost = p.rentMonthly * EXP_PREP_PARAMS.penaltyMonths + idle.due;
+    cost = _expPrepRentAt(p, today) * EXP_PREP_PARAMS.penaltyMonths + idle.due;
     var pay = _expPrepPay(cost, p.city + '·' + p.area + '新店退租违约金与空转租金', opts);
     if (!pay.ok) return pay;
     p.spent += pay.cost;
@@ -1673,6 +1862,10 @@ function expPrepHTML(info) {
       }).join('');
       s += row('设备', p.equipPaid ? '已进场' : '还没进场（' + _expPrepMoney(p.equipCost) + '）');
     }
+    if (p.lease && p.lease.escalationDue > 0) {
+      s += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">租约递增后现在月租 '
+        + _expPrepMoney(p.rentMonthly) + '，还欠递增差额 ' + _expPrepMoney(p.lease.escalationDue) + '。</div>';
+    }
     if (p.idle.due > 0) {
       s += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">铺子空转欠租 '
         + p.idle.dueDays + ' 天、' + _expPrepMoney(p.idle.due) + '，再拖一天多扣 ' + _expPrepMoney(p.idle.daily) + '。</div>';
@@ -1696,6 +1889,9 @@ function expPrepHTML(info) {
         s += '<button class="actBtn blue" data-exp-prep-act="cert" data-id="' + p.id + '" data-arg="' + c.key + '">办' + c.name + ' ' + _expPrepMoney(c.fee) + '</button>';
       }
     });
+    if (p.lease && p.lease.escalationDue > 0) {
+      s += '<button class="actBtn blue" data-exp-prep-act="escrent" data-id="' + p.id + '">结清递增差额 ' + _expPrepMoney(p.lease.escalationDue) + '</button>';
+    }
     if (p.idle.due > 0 && ns.act !== 'idle') {
       s += '<button class="actBtn blue" data-exp-prep-act="idle" data-id="' + p.id + '">结清空转租金 ' + _expPrepMoney(p.idle.due) + '</button>';
     }
@@ -1732,6 +1928,7 @@ function expPrepBind(el, redraw) {
         if (act === 'cert') return expPrepCertApply(id, arg, opts);
         if (act === 'equip') return expPrepEquip(id, opts);
         if (act === 'idle') return expPrepPayIdle(id, opts);
+        if (act === 'escrent') return expPrepPayEscalation(id, opts);
         if (act === 'open') return expPrepOpen(id, opts);
         if (act === 'review') return expPrepReview(id);
         if (act === 'abandon') {
@@ -1792,7 +1989,7 @@ try {
   if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.expPrep = {
     score: expPrepScore, start: expPrepStart, info: expPrepInfo,
     sign: expPrepSign, buildPay: expPrepBuildPay, certApply: expPrepCertApply,
-    equip: expPrepEquip, payIdle: expPrepPayIdle, open: expPrepOpen,
+    equip: expPrepEquip, payIdle: expPrepPayIdle, payEscalation: expPrepPayEscalation, open: expPrepOpen,
     review: expPrepReview, abandon: expPrepAbandon, tick: expPrepTick,
   };
 } catch (e) {}

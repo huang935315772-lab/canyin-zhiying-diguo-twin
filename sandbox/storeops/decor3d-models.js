@@ -3024,6 +3024,15 @@ var Decor3DModels = (function () {
       ? Math.max(0, Math.min(1, scale)) : 1;
     return Math.max(0, Math.min(cap, Math.floor(Math.min(cap, n) * s)));
   }
+  /* 点位数组先截断再清洗（v3.13 深查 C）：坏档塞十万个点位
+   * 也不许扫完整条才摆几件；只认前面四倍上限内的点位，
+   * 正常调用方给的点位本就不到上限，样子不变。 */
+  function cleanPoints(arr, kind, scale) {
+    if (!Array.isArray(arr)) return [];
+    var bound = (DETAIL_CAPS[kind] || 0) * 4;
+    return arr.slice(0, bound).map(cleanPoint).filter(Boolean)
+      .slice(0, detailCapOf(kind, arr.length, scale));
+  }
   function cleanPoint(p) {
     if (!p || typeof p !== 'object') return null;
     function num(v, dft) {
@@ -3071,10 +3080,7 @@ var Decor3DModels = (function () {
     var anim = { steam: [], flames: [], movers: [], counts: {} };
 
     /* 桌面餐具摆台：盘、菜、杯、餐具补到桌上，热闹又整齐。 */
-    var settings = (Array.isArray(opts.settings) ? opts.settings : [])
-      .map(cleanPoint).filter(Boolean)
-      .slice(0, detailCapOf('settings',
-        Array.isArray(opts.settings) ? opts.settings.length : 0, scale));
+    var settings = cleanPoints(opts.settings, 'settings', scale);
     settings.forEach(function (p) {
       /* 轻量摆台四件：餐盘、菜品、茶杯、筷子，件数压着走 */
       var s = new THREE.Group();
@@ -3089,10 +3095,7 @@ var Decor3DModels = (function () {
     anim.counts.settings = settings.length;
 
     /* 菜单立牌：木框 A 字牌，牌面是店里菜单的样子。 */
-    var stands = (Array.isArray(opts.menuStands) ? opts.menuStands : [])
-      .map(cleanPoint).filter(Boolean)
-      .slice(0, detailCapOf('menuStands',
-        Array.isArray(opts.menuStands) ? opts.menuStands.length : 0, scale));
+    var stands = cleanPoints(opts.menuStands, 'menuStands', scale);
     var mTex = stands.length ? menuTexture(THREE) : null;
     stands.forEach(function (p) {
       var s = new THREE.Group();
@@ -3147,10 +3150,7 @@ var Decor3DModels = (function () {
     }
 
     /* 后厨蒸汽：柔光小团往上冒，出餐越忙冒得越多。 */
-    var steamPts = (Array.isArray(opts.steam) ? opts.steam : [])
-      .map(cleanPoint).filter(Boolean)
-      .slice(0, detailCapOf('steam',
-        Array.isArray(opts.steam) ? opts.steam.length : 0, scale));
+    var steamPts = cleanPoints(opts.steam, 'steam', scale);
     var sTex = steamPts.length ? glowTexture(THREE) : null;
     steamPts.forEach(function (p, i) {
       var puff;
@@ -3177,10 +3177,7 @@ var Decor3DModels = (function () {
     anim.counts.steam = steamPts.length;
 
     /* 灶火：蓝芯外包橙焰，火苗轻轻跳。 */
-    var flamePts = (Array.isArray(opts.flames) ? opts.flames : [])
-      .map(cleanPoint).filter(Boolean)
-      .slice(0, detailCapOf('flames',
-        Array.isArray(opts.flames) ? opts.flames.length : 0, scale));
+    var flamePts = cleanPoints(opts.flames, 'flames', scale);
     flamePts.forEach(function (p, i) {
       var fMat = new THREE.MeshStandardMaterial({
         color: 0xff8a3a, emissive: 0xe85e12, emissiveIntensity: 1.6,

@@ -264,7 +264,10 @@ var DISH_RD2_ELIM_RATIO = 0.45;        // 不到菜单平均 45% 且垫底
 var DISH_RD2_ELIM_COOLDOWN = 14;       // 评审决定保留后 14 天不再提
 
 /* ---- 小工具（与 delivery.js 同风格） ---- */
-function _dishClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _dishClamp(v, lo, hi) { v = +v; if (!isFinite(v)) return lo; return Math.max(lo, Math.min(hi, v)); }
+/* v3.13 深查：外部传参只认真数字，字符串/NaN/天文数一律回退
+ * 默认或钳回界内——假类型不许把 NaN 塞进价格/天数/配方绕拦截。 */
+function _dishNum(v, fallback) { return (typeof v === 'number' && isFinite(v)) ? v : fallback; }
 function _dishHash(s) { s = String(s == null ? '' : s); var h = 7; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
 function _dishRound2(v) { return Math.round(v * 100) / 100; }
 function dishNowDay() {
@@ -923,13 +926,15 @@ function dishTryProjCreate(st, dish) {
 var DISH_LOCAL_TASKS = ['配方调试', '成本核算', '食安送审', '试卖准备']; // 稿 §3② 任务模板（降级路径用）
 /* ①+② 立项并开始研发：opts {name, cat, mainInv, recipe, priceBand/price, difficulty(1-3), budgetTier, leaderId, topic} */
 function dishStartResearch(opts) {
-  opts = opts || {};
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
   var st = dishState(), day = dishNowDay();
-  if (!opts.name) return null;
+  if (typeof opts.name !== 'string' || !opts.name.trim()) return null;
+  opts = Object.assign({}, opts, { name: opts.name.trim().slice(0, 40) });
   var leader = opts.leaderId ? _dishEmpById(opts.leaderId) : _dishTeamEmp(st, '组长');
   if (!leader) return null; // 研发组还没组起来（EMP 未就绪）时不立项
-  var tier = DISH_BUDGET_TIERS[opts.budgetTier] ? opts.budgetTier : 'standard';
-  var diff = _dishClamp(Math.round(opts.difficulty || 2), 1, 3);
+  var tier = (typeof opts.budgetTier === 'string' &&
+    Object.prototype.hasOwnProperty.call(DISH_BUDGET_TIERS, opts.budgetTier)) ? opts.budgetTier : 'standard';
+  var diff = _dishClamp(Math.round(_dishNum(opts.difficulty, 2)), 1, 3);
   var bonus = dishTopicBonus(opts, day);
   /* 周期：难度与组长能力定（能力越高越短），钳制 6–12 天 */
   var cycle = Math.round(13 - (leader.ability || 60) * 0.06 + (diff - 2) * 1.5) + DISH_BUDGET_TIERS[tier].cycleMod;
@@ -938,13 +943,15 @@ function dishStartResearch(opts) {
   budget = _dishClamp(budget, DISH_BUDGET_MIN, DISH_BUDGET_MAX);
   /* 配方：只许引用现有 10 种食材；主料缺省进配方第一位 */
   var invNames = {}; dishInvRows().forEach(function (r) { invNames[r[0]] = true; });
-  var recipe = (Array.isArray(opts.recipe) ? opts.recipe : []).filter(function (r) { return r && invNames[r.inv] && r.qty > 0; });
+  var recipe = (Array.isArray(opts.recipe) ? opts.recipe : [])
+    .filter(function (r) { return r && invNames[r.inv] && _dishNum(r.qty, 0) > 0; })
+    .map(function (r) { return { inv: r.inv, qty: Math.round(_dishClamp(r.qty, 0.001, 5) * 1000) / 1000 }; });
   if (opts.mainInv && invNames[opts.mainInv] && !recipe.some(function (r) { return r.inv === opts.mainInv; })) recipe.unshift({ inv: opts.mainInv, qty: 0.25 });
   if (!recipe.length) return null;
   st.seq++;
   var dish = {
     id: 'dish' + st.seq, name: opts.name, cat: DISH_CATS.indexOf(opts.cat) >= 0 ? opts.cat : '热菜',
-    price: Math.max(1, Math.round(opts.price || 32)), recipe: recipe, costRate: 0,
+    price: _dishClamp(Math.round(_dishNum(opts.price, 32)), 1, 10000), recipe: recipe, costRate: 0,
     stage: '研发中', quality: 0, rating: 0, ratingCnt: 0, soldTotal: 0, soldToday: 0,
     onDay: null, hotDay: null, projectId: null, brandId: opts.brandId || 'main', source: opts.source === '跟学' ? '跟学' : '自研',
     imitatedDay: null, limited: false, hist: [], priceChanges: [], _hotStreak: 0, _lowStreak: 0, _decayDays: 0, _earlySum: 0, _earlyCnt: 0,
@@ -1096,8 +1103,8 @@ function dishStartTrial(id, opts) {
     try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.sel.storeById(sid)) storeIds.push(sid); } catch (e) {}
   });
   if (!storeIds.length) return null;
-  var days = _dishClamp(Math.round(opts.days || 4), DISH_TRIAL_DAYS_MIN, DISH_TRIAL_DAYS_MAX);
-  var trialPrice = Math.max(1, Math.round(opts.trialPrice || dish.price));
+  var days = _dishClamp(Math.round(_dishNum(opts.days, 4)), DISH_TRIAL_DAYS_MIN, DISH_TRIAL_DAYS_MAX);
+  var trialPrice = _dishClamp(Math.round(_dishNum(opts.trialPrice, dish.price)), 1, 10000);
   /* v2.39 全流程菜：先试吃拿到反馈，才进店试卖；进店先付试卖补贴（真钱，
    * 付不出就不开，零副作用）。没走全流程的菜照旧，不受影响。
    * v3.10 试点规矩：只选 1–2 家试点店；内部试吃评审没过线、
@@ -1199,7 +1206,7 @@ function dishTrialDecide(id, action, opts) {
   if (action === 'extend') {
     tr.extended = (tr.extended || 0) + 1;
     tr.status = '进行中'; tr.daysPlanned += DISH_TRIAL_EXTEND_DAYS;
-    if (opts.trialPrice) tr.trialPrice = Math.max(1, Math.round(opts.trialPrice));
+    if (_dishNum(opts.trialPrice, 0) > 0) tr.trialPrice = _dishClamp(Math.round(opts.trialPrice), 1, 10000);
     dish.stage = '试卖中';
     if (dish.rd && dish.rd.flow) dish.rd.flow.phase = '试卖';
     return true;
@@ -1211,8 +1218,12 @@ function dishTrialDecide(id, action, opts) {
     return true;
   }
   if (action === 'launch') {
+    /* v3.13：先真上架、成了才改试点状态——菜位满被拦时试点仍
+     * 待裁决，腾出位子还能上市或淘汰，不留半截状态。 */
+    var launched = dishLaunch(id, opts);
+    if (!launched) return false;
     tr.status = '已上架';
-    return !!dishLaunch(id, opts);
+    return true;
   }
   return false;
 }
@@ -1907,8 +1918,8 @@ function _dishResolveRecipe(dish, opts) {
   dishInvRows().forEach(function (r) { invNames[r[0]] = true; });
   var recipe = null;
   if (Array.isArray(opts.recipe)) {
-    recipe = opts.recipe.filter(function (r) { return r && invNames[r.inv] && r.qty > 0; })
-      .map(function (r) { return { inv: r.inv, qty: Math.round(r.qty * 1000) / 1000 }; });
+    recipe = opts.recipe.filter(function (r) { return r && invNames[r.inv] && _dishNum(r.qty, 0) > 0; })
+      .map(function (r) { return { inv: r.inv, qty: Math.round(_dishClamp(r.qty, 0.001, 5) * 1000) / 1000 }; });
   } else {
     var scale = {};
     if (opts.scale && typeof opts.scale === 'object') scale = opts.scale;
@@ -2115,7 +2126,11 @@ function dishDeepTasting(id, opts) {
     return { ok: false, reason: '成品出来了才能请客人试吃' };
   var flow = _dishDeepFlowOf(dish);
   if (flow.tasting && !flow.tasting.doneDay) return { ok: false, reason: '已经在试吃了，明天出反馈' };
-  var servings = _dishClamp(Math.round(opts.servings || DISH_DEEP_TASTING_SERVINGS), 20, 200);
+  /* v3.13：评审已出且配方没改，不许反复请人试吃重掷口味分；
+   * 改配方/回炉会作废旧评审，那时才重新试吃。 */
+  if (flow.tastingDone && flow.review && !flow.review.stale)
+    return { ok: false, reason: '内部试吃评审已经出来了，改了配方或回炉后再重新试吃' };
+  var servings = _dishClamp(Math.round(_dishNum(opts.servings, DISH_DEEP_TASTING_SERVINGS)), 20, 200);
   var fee = Math.round(DISH_DEEP_TASTING_FEE + servings * dishUnitCost(dish, day));
   var tasteGate = _dishMajorGate(opts, fee, '请客人试吃「' + dish.name + '」');
   if (tasteGate) return tasteGate;
@@ -2179,9 +2194,8 @@ function dishRdRecheck(id, opts) {
   var review = dish.rd.flow.review;
   if (review.stale) return { ok: false, reason: '配方改过了，旧评审不算数，重新请客人试吃再打分' };
   if (opts.price != null) {
-    var price = Math.round(+opts.price || 0);
-    if (!(price > 0)) return { ok: false, reason: '售价得是个正数' };
-    dishSetPrice(id, price);
+    if (!(_dishNum(opts.price, 0) > 0) || opts.price > 10000) return { ok: false, reason: '售价得是个正数' };
+    dishSetPrice(id, Math.round(opts.price));
   }
   var fresh = _dishRdReviewCalc(st, dish, { ratingAvg: review.taste * 5 / 100 });
   fresh.taste = review.taste; fresh.stability = review.stability;
@@ -2316,6 +2330,16 @@ function _dishHealRd(st) {
       if (!tr || typeof tr !== 'object' || Array.isArray(tr)) { delete st.trials[did]; return; }
       if (!Array.isArray(tr.storeIds)) tr.storeIds = [];
       if (!Array.isArray(tr.days)) tr.days = [];
+      tr.days = tr.days.filter(function (d) { return d && typeof d === 'object' && !Array.isArray(d); })
+        .slice(-30);
+      tr.days.forEach(function (d) {
+        d.day = Math.max(0, Math.floor(_dishNum(d.day, 0)));
+        ['sold', 'revenue', 'ratingSum', 'ratingCnt'].forEach(function (k) {
+          if (k in d) d[k] = _dishClamp(_dishNum(d[k], 0), 0, 1e7);
+        });
+      });
+      tr.daysPlanned = _dishClamp(Math.round(_dishNum(tr.daysPlanned, 4)), 1, 30);
+      tr.trialPrice = _dishClamp(Math.round(_dishNum(tr.trialPrice, 1)), 1, 10000);
       if (!tr.byStore || typeof tr.byStore !== 'object' || Array.isArray(tr.byStore)) tr.byStore = {};
       Object.keys(tr.byStore).forEach(function (sid) {
         var b = tr.byStore[sid];
@@ -2347,7 +2371,9 @@ function _dishHealRd(st) {
         rv.fails = rv.fails.filter(function (x) { return typeof x === 'string'; }).slice(0, 4);
         rv.pass = !!rv.pass && !rv.fails.length && !rv.stale &&
           rv.taste >= DISH_RD2_REVIEW_TASTE_PASS && rv.stability >= DISH_RD2_REVIEW_STABLE_PASS &&
-          rv.total >= DISH_RD2_REVIEW_TOTAL_PASS && !(rv.redline > 0 && rv.costRate > rv.redline);
+          rv.total >= DISH_RD2_REVIEW_TOTAL_PASS &&
+          rv.redline >= DISH_DEEP_COST_TARGET_LO && rv.redline <= DISH_DEEP_COST_TARGET_HI &&
+          rv.costRate <= rv.redline;
         rv.stale = !!rv.stale;
         if (typeof rv.day !== 'number') rv.day = 0;
       }
