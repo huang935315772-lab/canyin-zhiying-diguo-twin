@@ -1407,6 +1407,14 @@ function storeOpsTrafficFactor(storeOrId, day) {
   /* v3.16 排班定档：精简出餐慢、充足招呼跟得上，周末差别更
    * 明显，只乘这一次并封顶封底；没定过档（标准档）恒 1。 */
   f *= _soRosterTrafficFactor(store, d);
+  /* v3.23 高峰跨店支援：受援多招呼、抽调店人手紧，只乘这一次；
+   * 与排班档共用封顶已在支援模块内算好，这里不另叠封顶。 */
+  try {
+    if (typeof peakOpsTrafficFactor === 'function') {
+      var _pkF = peakOpsTrafficFactor(store, d);
+      if (typeof _pkF === 'number' && isFinite(_pkF) && _pkF > 0) f *= _pkF;
+    }
+  } catch (e) {}
   /* v3.22 工伤休养人手紧：真有人在家休养时招呼慢一截，只乘
    * 这一次并封顶；排班算松紧选择、这里算真缺人，不双扣。 */
   try {

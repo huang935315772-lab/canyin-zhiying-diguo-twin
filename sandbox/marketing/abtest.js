@@ -981,6 +981,8 @@ function abBrandTrafficFactor(store, day) {
    * 总封顶；品牌那摊没动过、只开了团时也照常算，没开团恒 0。 */
   var gbBonus = 0;
   try { if (typeof groupbuyTrafficBonus === 'function') gbBonus = Math.max(0, +groupbuyTrafficBonus(day) || 0); } catch (e) {}
+  /* v3.23 临期特价菜招客同乘这一处来客入口，共用总封顶；没上特价恒 0。 */
+  try { if (typeof expiryOpsTrafficBonus === 'function') gbBonus += Math.max(0, +expiryOpsTrafficBonus(store ? store.id : null, day) || 0); } catch (e) {}
   if (!abBrandHasState()) return Math.min(AB_BRAND_PARAMS.factorCap, 1 + gbBonus);
   var b = abBrandPeek();
   var bonus = gbBonus;
