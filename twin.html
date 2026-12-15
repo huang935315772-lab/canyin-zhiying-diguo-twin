@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.15）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.16）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -35376,8 +35376,8 @@ const DEPTS = [
     appr: [['华东大区区域经理任命', '运营管理中心'], ['秋季校招计划（30 人）', '招聘部']],
     proj: [['人才梯队与继任计划', 53], ['岗位技能认证体系', 66]] },
   { id: 'it', icon: '💻', name: '信息技术中心', lead: '陈工 · 技术总监', hc: 9, budget: 118, used: 66, eff: 87,
-    kpis: [['系统可用性', '99.95%'], ['门店在线率', '100%'], ['待处理工单', '7 单'], ['安全事件', '本月 0 起']],
-    mods: [{ t: '7×24 运行监控', sp: 'monitor' }, { t: '系统与资产', rows: [['核心业务系统', '收银/供应链/会员 · 运行中', ''], ['服务器与云资源', '23 台 · 利用率 61%', ''], ['数据备份', '今日已完成 · 异地双份', ''], ['软件版本', '门店端 v1.2.1', 'mid']] }],
+    kpis: [['门店系统巡检', '见运维卡'], ['隐患整改', '逐店销项'], ['备份恢复演练', '一季一次'], ['离职账号回收', '清查办结']],
+    mods: [{ t: '门店系统运维', sp: 'monitor' }, { t: '系统与资产', rows: [['核心业务系统', '收银/供应链/会员', ''], ['门店设备', '收银机/打印机/店里网络', ''], ['数据备份', '恢复演练在运维卡里办', 'mid'], ['离职账号', '清查回收在运维卡里办', 'mid']] }],
     appr: [['门店收银系统 v24 推送', '产品部'], ['新服务器采购 ¥36,000', '运维部']],
     proj: [['数据中台建设', 41], ['灾备演练（季度）', 80]] },
   { id: 'exp', icon: '🏗', name: '拓展建设中心', lead: '刘志强 · 拓展总监', hc: 12, budget: 310, used: 58, eff: 90,
@@ -36148,6 +36148,7 @@ function wbHome(el, B, d) {
   }
   wbLawLegalCard(el, B, d);
   if (typeof legalCenterMount === 'function') legalCenterMount(el, d);
+  if (typeof itOpsMount === 'function') itOpsMount(el, d);
   wb280MemberCard(el, d);
   wb280RiskCard(el, d);
   wbQaInspCard(el, d);
@@ -40621,12 +40622,7 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'monitor') {
-    const fixed = !!el.dataset.itFixed;
-    const backed = el.dataset.itBackupDay == gDay;
-    el.innerHTML = '<h4>7×24 运行监控</h4>' + [['核心业务系统（收银/点单）', '正常 · 可用性 99.95%', ''], ['门店网络（' + (typeof GAME_STORES !== 'undefined' ? GAME_STORES : 68) + ' 店）', '全部在线', ''], ['数据库与备份', backed ? '刚刚完成异地双活备份' : '正常 · 今日备份待执行', backed ? '' : 'mid'], ['云资源（23 台）', '利用率 61%', ''], ['安全监控', '本月拦截异常登录 14 次', 'mid'], ['故障工单', fixed ? '已远程修复 · 打印机恢复在线' : '行无疆·天河城店打印机离线 · 待处理', fixed ? '' : 'mid']].map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] ? ' style="color:#F5C86B"' : ' style="color:#7BC98F"') + '>' + r[1] + '</b></div>').join('') +
-      '<div style="display:flex;gap:8px;margin-top:10px"><button class="actBtn" id="itFixBtn"' + (fixed ? ' disabled' : '') + '>' + (fixed ? '设备已恢复' : '远程修复故障设备') + '</button><button class="actBtn blue" id="itBakBtn">立即容灾备份</button><span id="itMsg" style="font-size:12px;color:#7BC98F;font-weight:800;align-self:center"></span></div>';
-    $('#itFixBtn').addEventListener('click', () => { el.dataset.itFixed = '1'; if (typeof SIM !== 'undefined' && SIM.log) SIM.log('运维', '信息技术中心远程修复天河城店收银打印机故障'); renderMod(el, d, mod); $('#itMsg').textContent = '✔ 故障工单已闭环'; });
-    $('#itBakBtn').addEventListener('click', () => { el.dataset.itBackupDay = String(gDay); if (typeof SIM !== 'undefined' && SIM.log) SIM.log('运维', '信息技术中心完成全库异地容灾备份'); renderMod(el, d, mod); $('#itMsg').textContent = '✔ 异地双份备份完成'; });
+    el.innerHTML = '<h4>门店系统运维</h4><div style="font-size:13px;color:var(--mut);font-weight:700;line-height:1.8">巡检、隐患整改、备份恢复演练、离职账号回收都在本页上方的运维卡里办：逐店看收银机、打印机和店里网络，查出隐患花钱整改销项，拖过两周不修收银结账天天卡顿。</div>';
     return;
   }
   if (mod.sp === 'veto') {
@@ -58155,7 +58151,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.15</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.16</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -63008,6 +63004,571 @@ try {
     GAME.sel.org248Health = healthView;
   }
 } catch (e) {}
+/* ================= 信息技术中心 · 门店系统运维校准（sandbox/it-ops.js）v3.16 =================
+ * 原来的运行监控是写死的假数（可用性 99.95%、天河城店打印机离线），
+ * 点一下免费修好、刷新就没。本文件按真实餐饮公司的信息技术活儿
+ * 补三条闭环，全部玩家亲手开启、真扣钱、真等天数：
+ *   ① 门店系统巡检与隐患整改：陈工带人逐店看收银机、打印机和店里
+ *      网络，按店收费、要跑几天；巡完按各店当下样子记隐患（店况
+ *      差的店设备线路更容易出毛病），隐患逐店或整批花钱整改、
+ *      等工期，整改完销项。隐患查出来拖过两周不修，收银结账
+ *      天天卡顿，只经门店健康一处传导，每店每天最多掉 1 分；
+ *   ② 备份恢复演练：把账目和会员资料的备份真恢复一遍验能不能用，
+ *      花钱等三天，演练一次管一个季度，到期提醒，拖过一个月
+ *      账目安稳分往下掉（只从 itOpsEffect 一处读，封顶）；
+ *   ③ 离职账号回收清查：人走了账号还留着是真风险。待回收数读
+ *      人员变动记录里上次清查之后真离职的人数，清查花钱等五天，
+ *      办完这些账号一并关掉；没有待回收的就不花这笔钱。
+ * 状态挂 GAME.state.cross.itops（随全量克隆进存档，格式仍为 1），
+ * 懒种子：只看不落键、开局零变化；旧档没有这一格照常打开。
+ * 文案只写游戏世界里的事（哪家店、什么设备、哪天办完）。
+ * 集成（集成组）：本文件排在 cross.js 之后拼入；信息技术页挂
+ * itOpsMount(el, d) 一行；日界调 itOpsTick(day) 一行（不调也不
+ * 丢账，打开信息技术页会懒结算）；读档后调 itOpsRestore(存档里的
+ * cross.itops，旧档传 undefined)。 */
+var ITO_PARAMS = {
+  inspectPerStore: 600,   // 巡检每店（元）：工程师上门看收银/打印/网络
+  inspectStoresPerDay: 4, // 一天跑四家店
+  fixPerHazard: 4500,     // 隐患整改每项（元）：换件、重拉线路
+  fixDays: 3,             // 整改工期（天）
+  hazardGraceDays: 14,    // 隐患查出后两周内整改不伤店况
+  healthDragPerDay: 1,    // 逾期隐患每店每天健康最多掉 1 分（单一出口封顶）
+  drillCost: 16000,       // 备份恢复演练一次（元）
+  drillDays: 3,
+  drillValidDays: 90,     // 演练一次管一个季度
+  drillGraceDays: 30,     // 过期一个月内补演练不扣安稳分
+  acctCost: 8000,         // 离职账号清查一次（元）
+  acctDays: 5,
+  acctCap: 50,            // 一次清查最多关的账号数
+  jobCap: 40, logCap: 40,
+};
+var itoMsg = '';
+function _itoNum(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _itoBadId(id) {
+  return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
+}
+function _itoDay() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; } catch (e) { return 214; }
+}
+function _itoDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  return '';
+}
+function _itoMoney(n) {
+  return '¥' + Math.round(n || 0).toLocaleString('zh-CN');
+}
+function _itoEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _itoCash() {
+  try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; }
+}
+function _itoStores() {
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores) ? GAME.state.stores.list : null;
+    return Array.isArray(list) ? list.filter(function (s) { return s && !_itoBadId(s.id); }) : [];
+  } catch (e) { return []; }
+}
+function _itoStoreName(s) { return (s && s.name) ? String(s.name) : '未命名门店'; }
+function _itoHasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.itops && typeof GAME.state.cross.itops === 'object' && !Array.isArray(GAME.state.cross.itops)); } catch (e) { return false; }
+}
+function _itoBlank() {
+  return { v: 1, seq: 0, jobs: [], hazards: {}, drill: { lastDay: null }, acct: { lastCleanDay: null, cleanedTotal: 0, cleanDayCount: 0 },
+    causal: { day: 0, byStore: {} }, log: [] };
+}
+/* 坏档清洗：原型键、天文数、重复单子收回界内。create=false 时
+ * 只清洗已有状态、不给旧档添新格（只看不落键）。 */
+function _itoClean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  st.v = 1;
+  st.seq = Math.round(_itoNum(st.seq, 0, 1000000, 0));
+  var seen = {}, jobs = [];
+  (Array.isArray(st.jobs) ? st.jobs : []).forEach(function (j) {
+    if (!j || typeof j !== 'object' || Array.isArray(j) || _itoBadId(j.id) || seen[j.id]) return;
+    if (['inspect', 'fix', 'drill', 'acct'].indexOf(j.kind) < 0) return;
+    seen[j.id] = 1;
+    jobs.push({
+      id: String(j.id), kind: j.kind,
+      storeIds: (Array.isArray(j.storeIds) ? j.storeIds : []).filter(function (x) { return !_itoBadId(x); }).slice(0, 200),
+      hazardCount: Math.round(_itoNum(j.hazardCount, 0, 600, 0)),
+      acctCount: Math.round(_itoNum(j.acctCount, 0, ITO_PARAMS.acctCap, 0)),
+      startDay: Math.round(_itoNum(j.startDay, 0, 100000, 0)),
+      dueDay: Math.round(_itoNum(j.dueDay, 0, 100000, 0)),
+      cost: Math.round(_itoNum(j.cost, 0, 10000000, 0)),
+    });
+  });
+  st.jobs = jobs.slice(0, ITO_PARAMS.jobCap);
+  var hazards = {};
+  var rawHz = (st.hazards && typeof st.hazards === 'object' && !Array.isArray(st.hazards)) ? st.hazards : {};
+  Object.keys(rawHz).slice(0, 200).forEach(function (k) {
+    if (_itoBadId(k) || !/^-?\d+$/.test(String(k))) return;
+    var v = rawHz[k];
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return;
+    var count = Math.round(_itoNum(v.count, 0, 3, 0));
+    if (!count) return;
+    hazards[k] = { count: count, foundDay: Math.round(_itoNum(v.foundDay, 0, 100000, 0)) };
+  });
+  st.hazards = hazards;
+  var drill = (st.drill && typeof st.drill === 'object' && !Array.isArray(st.drill)) ? st.drill : {};
+  st.drill = { lastDay: drill.lastDay == null ? null : Math.round(_itoNum(drill.lastDay, 0, 100000, 0)) };
+  var acct = (st.acct && typeof st.acct === 'object' && !Array.isArray(st.acct)) ? st.acct : {};
+  st.acct = {
+    lastCleanDay: acct.lastCleanDay == null ? null : Math.round(_itoNum(acct.lastCleanDay, 0, 100000, 0)),
+    cleanedTotal: Math.round(_itoNum(acct.cleanedTotal, 0, 100000, 0)),
+    cleanDayCount: Math.round(_itoNum(acct.cleanDayCount, 0, 1000, 0)),
+  };
+  var causal = { day: 0, byStore: {} };
+  if (st.causal && typeof st.causal === 'object' && !Array.isArray(st.causal)) {
+    causal.day = Math.round(_itoNum(st.causal.day, 0, 100000, 0));
+    var bs = (st.causal.byStore && typeof st.causal.byStore === 'object' && !Array.isArray(st.causal.byStore)) ? st.causal.byStore : {};
+    Object.keys(bs).forEach(function (k) {
+      if (_itoBadId(k) || !/^-?\d+$/.test(String(k))) return;
+      causal.byStore[k] = Math.round(_itoNum(bs[k], -ITO_PARAMS.healthDragPerDay, 0, 0));
+    });
+  }
+  st.causal = causal;
+  st.log = (Array.isArray(st.log) ? st.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
+    .slice(0, ITO_PARAMS.logCap).map(function (x) { return { day: Math.round(_itoNum(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 160) }; });
+  return st;
+}
+function _itoPeek() {
+  if (!_itoHasState()) return null;
+  try { return _itoClean(GAME.state.cross.itops); } catch (e) { return null; }
+}
+function _itoEnsure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_itoHasState()) GAME.state.cross.itops = _itoBlank();
+  return _itoClean(GAME.state.cross.itops);
+}
+/* 读档后以存档为准：传存档里的 itops，旧档传 undefined 删掉残留。 */
+function itOpsRestore(saved) {
+  if (arguments.length === 0) return _itoPeek();
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.itops = _itoClean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.itops;
+  }
+  return _itoPeek();
+}
+function _itoLog(st, today, text) {
+  st.log.unshift({ day: today, text: text });
+  if (st.log.length > ITO_PARAMS.logCap) st.log.length = ITO_PARAMS.logCap;
+  try { if (typeof feedAdd === 'function') feedAdd('信息技术中心', '陈工', text, '运维'); } catch (e) {}
+}
+function _itoSpend(amount, why) {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.spend === 'function' &&
+      GAME.mut.money.spend(amount, why, { acct: 'misc', bizRef: { type: 'itops', id: '' }, memo: why }));
+  } catch (e) { return false; }
+}
+/* 大额聚合门：与其它部门同一道门。被拦返回结果，没拦返回 null。 */
+function _itoGate(fee, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try { gate = governanceMajorExecuteGate('invest', fee, opts, { boardCheck: true, boardConsume: true }); }
+  catch (e) {
+    return { ok: false, reason: 'gate', cost: fee, msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，钱一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: fee,
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要花 ' + _itoMoney(fee) + '，没确认之前一分钱不动。',
+  };
+}
+function _itoGateRollback(opts) {
+  try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+}
+function _itoOpts(opts) {
+  return (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+}
+/* 待回收账号：上次清查之后真离职的人（读人员变动记录，不编数）。 */
+function _itoPendingAccounts(st) {
+  var since = (st && st.acct && st.acct.lastCleanDay != null) ? st.acct.lastCleanDay : -1;
+  var flows = [];
+  try { flows = (typeof GAME !== 'undefined' && GAME.state && GAME.state.employees && Array.isArray(GAME.state.employees.flows)) ? GAME.state.employees.flows : []; } catch (e) { flows = []; }
+  var n = 0, sameDay = 0;
+  flows.forEach(function (f) {
+    if (!f || f.kind !== '离职' || typeof f.day !== 'number') return;
+    if (f.day > since) n++;
+    else if (f.day === since) sameDay++;
+  });
+  /* 清查办结当天之后又离职的也要算：同日已关掉的数记在 cleanDayCount */
+  n += Math.max(0, sameDay - ((st && st.acct && st.acct.cleanDayCount) || 0));
+  return Math.min(n, ITO_PARAMS.acctCap);
+}
+function _itoJobOf(st, kind) {
+  if (!st) return null;
+  for (var i = 0; i < st.jobs.length; i++) if (st.jobs[i].kind === kind) return st.jobs[i];
+  return null;
+}
+function _itoFixingStoreIds(st) {
+  var out = {};
+  if (!st) return out;
+  st.jobs.forEach(function (j) {
+    if (j.kind !== 'fix') return;
+    j.storeIds.forEach(function (id) { out[String(id)] = 1; });
+  });
+  return out;
+}
+/* 一屏读数（只读）：巡检/隐患/演练/账号的当下样子。不落键、不扣钱。 */
+function itOpsView() {
+  var today = _itoDay();
+  var st = _itoPeek();
+  var stores = _itoStores();
+  var fixing = _itoFixingStoreIds(st);
+  var hazardRows = [];
+  if (st) {
+    Object.keys(st.hazards).forEach(function (k) {
+      var hz = st.hazards[k];
+      var store = null;
+      stores.forEach(function (s) { if (String(s.id) === k) store = s; });
+      hazardRows.push({
+        storeId: store ? store.id : k,
+        storeName: store ? _itoStoreName(store) : '已不在册的门店',
+        count: hz.count, foundDay: hz.foundDay, foundTxt: _itoDate(hz.foundDay),
+        ageDays: Math.max(0, today - hz.foundDay),
+        overdue: today - hz.foundDay > ITO_PARAMS.hazardGraceDays,
+        fixing: !!fixing[k],
+        fixCost: hz.count * ITO_PARAMS.fixPerHazard,
+      });
+    });
+    hazardRows.sort(function (a, b) { return b.ageDays - a.ageDays; });
+  }
+  var openHazards = hazardRows.filter(function (r) { return !r.fixing; });
+  var drillLast = st ? st.drill.lastDay : null;
+  var drillDue = drillLast == null ? null : drillLast + ITO_PARAMS.drillValidDays;
+  return {
+    today: today, dateTxt: _itoDate(today),
+    engaged: !!st,
+    storeCount: stores.length,
+    inspectCost: stores.length * ITO_PARAMS.inspectPerStore,
+    inspectDays: Math.max(1, Math.ceil(stores.length / ITO_PARAMS.inspectStoresPerDay)),
+    inspecting: _itoJobOf(st, 'inspect'),
+    hazards: hazardRows,
+    hazardTotal: hazardRows.reduce(function (n, r) { return n + r.count; }, 0),
+    overdueHazards: hazardRows.filter(function (r) { return r.overdue && !r.fixing; }),
+    batchFixCost: openHazards.reduce(function (n, r) { return n + r.fixCost; }, 0),
+    batchFixCount: openHazards.reduce(function (n, r) { return n + r.count; }, 0),
+    drill: {
+      lastDay: drillLast, lastTxt: drillLast == null ? '' : _itoDate(drillLast),
+      dueDay: drillDue, dueTxt: drillDue == null ? '' : _itoDate(drillDue),
+      valid: drillDue != null && today <= drillDue,
+      overdueDays: drillDue == null ? null : Math.max(0, today - drillDue),
+      running: _itoJobOf(st, 'drill'),
+      cost: ITO_PARAMS.drillCost, days: ITO_PARAMS.drillDays,
+    },
+    acct: {
+      pending: _itoPendingAccounts(st),
+      lastCleanDay: st ? st.acct.lastCleanDay : null,
+      lastCleanTxt: (st && st.acct.lastCleanDay != null) ? _itoDate(st.acct.lastCleanDay) : '',
+      cleanedTotal: st ? st.acct.cleanedTotal : 0,
+      running: _itoJobOf(st, 'acct'),
+      cost: ITO_PARAMS.acctCost, days: ITO_PARAMS.acctDays,
+    },
+    log: st ? st.log.slice(0, 6) : [],
+  };
+}
+/* 因果单一出口：账目安稳分与逾期隐患只从这里读，封顶。
+ * 没动过信息技术这摊事时 engaged=false、分数为 null，不扰动任何人。 */
+function itOpsEffect() {
+  var v = itOpsView();
+  if (!v.engaged) {
+    return { engaged: false, securityScore: null, hazardTotal: 0, overdueStores: [], drillValid: false, pendingAccounts: v.acct.pending };
+  }
+  var score = 100;
+  score -= Math.min(30, v.hazardTotal * 4);
+  score -= Math.min(20, v.overdueHazards.length * 6);
+  if (v.drill.lastDay == null) score -= 10;
+  else if (v.drill.overdueDays > ITO_PARAMS.drillGraceDays) score -= Math.min(25, 10 + Math.floor((v.drill.overdueDays - ITO_PARAMS.drillGraceDays) / 10));
+  score -= Math.min(20, v.acct.pending * 2);
+  return {
+    engaged: true,
+    securityScore: Math.max(20, Math.min(100, score)),
+    hazardTotal: v.hazardTotal,
+    overdueStores: v.overdueHazards.map(function (r) { return r.storeId; }),
+    drillValid: v.drill.valid,
+    pendingAccounts: v.acct.pending,
+  };
+}
+/* 巡检完成时按各店当下样子记隐患：店况越差，设备线路毛病越多。
+ * 复巡不刷新已查出隐患的起算日，免得拖着拖着把逾期洗掉。 */
+function _itoRecordHazards(st, storeIds, today) {
+  var found = 0;
+  storeIds.forEach(function (id) {
+    var store = null;
+    _itoStores().forEach(function (s) { if (String(s.id) === String(id)) store = s; });
+    if (!store) return;
+    var health = (typeof store.health === 'number') ? store.health : 90;
+    var rating = (typeof store.rating === 'number') ? store.rating : 4.5;
+    var count = 0;
+    if (health < 70) count = 2;
+    else if (health < 80 || rating < 4.0) count = 1;
+    var key = String(store.id);
+    if (!count) { delete st.hazards[key]; return; }
+    var old = st.hazards[key];
+    st.hazards[key] = { count: count, foundDay: old ? Math.min(old.foundDay, today) : today };
+    found += count;
+  });
+  return found;
+}
+/* 日界/懒结算：到期的巡检、整改、演练、清查逐项办结；
+ * 逾期隐患只经门店健康一处传导，每店每天封顶，重复调用不重复扣。 */
+function itOpsTick(day) {
+  var out = { done: [], hazardsFound: 0, healthDelta: 0 };
+  if (!_itoHasState()) return out;
+  var today = (day == null) ? _itoDay() : Math.round(_itoNum(day, 0, 100000, _itoDay()));
+  var st = _itoEnsure();
+  if (!st) return out;
+  var remain = [];
+  st.jobs.forEach(function (j) {
+    if (j.dueDay > today) { remain.push(j); return; }
+    if (j.kind === 'inspect') {
+      var found = _itoRecordHazards(st, j.storeIds, today);
+      out.hazardsFound += found;
+      _itoLog(st, today, '门店系统巡检跑完了 ' + j.storeIds.length + ' 家店，' +
+        (found ? '查出 ' + found + ' 项隐患（收银机、打印机、店里网络），两周内整改不伤店况，拖久了结账天天卡。'
+               : '各店收银打印和网络都稳当，没查出隐患。'));
+    } else if (j.kind === 'fix') {
+      j.storeIds.forEach(function (id) { delete st.hazards[String(id)]; });
+      _itoLog(st, today, '隐患整改办结了 ' + j.hazardCount + ' 项，涉及门店的收银结账恢复顺畅，陈工把单子销了。');
+    } else if (j.kind === 'drill') {
+      st.drill.lastDay = today;
+      _itoLog(st, today, '备份恢复演练做完了：账目和会员资料真恢复了一遍，能用。这一趟管到 ' + _itoDate(today + ITO_PARAMS.drillValidDays) + '，到期前再演练一次。');
+    } else if (j.kind === 'acct') {
+      st.acct.lastCleanDay = today;
+      st.acct.cleanedTotal += j.acctCount;
+      st.acct.cleanDayCount = 0;
+      try {
+        (GAME.state.employees.flows || []).forEach(function (f) {
+          if (f && f.kind === '离职' && f.day === today) st.acct.cleanDayCount++;
+        });
+      } catch (e) {}
+      _itoLog(st, today, '离职账号清查办结：' + j.acctCount + ' 个离职同事的账号一并关掉了，人走了，门也锁上了。');
+    }
+    out.done.push(j.id);
+  });
+  st.jobs = remain;
+  /* 逾期隐患传导：单一出口、每店每天封顶、健康不跌破 40 */
+  var fixing = _itoFixingStoreIds(st);
+  Object.keys(st.hazards).forEach(function (k) {
+    var hz = st.hazards[k];
+    if (fixing[k] || today - hz.foundDay <= ITO_PARAMS.hazardGraceDays) return;
+    var doneToday = (st.causal.day === today ? st.causal.byStore[k] : 0) || 0;
+    if (doneToday <= -ITO_PARAMS.healthDragPerDay) return;
+    var store = null;
+    _itoStores().forEach(function (s) { if (String(s.id) === k) store = s; });
+    if (!store || typeof store.health !== 'number') return;
+    var next = Math.max(40, store.health - ITO_PARAMS.healthDragPerDay);
+    var real = next - store.health;
+    if (!real) return;
+    try {
+      if (GAME.mut && GAME.mut.stores && typeof GAME.mut.stores.setHealth === 'function') GAME.mut.stores.setHealth(store.id, next);
+      else store.health = next;
+    } catch (e) { store.health = next; }
+    if (st.causal.day !== today) st.causal = { day: today, byStore: {} };
+    st.causal.byStore[k] = doneToday + real;
+    out.healthDelta += real;
+    _itoLog(st, today, _itoStoreName(store) + '的系统隐患拖过两周还没整改，收银结账天天卡顿，店况掉了一截，赶紧派人去修。');
+  });
+  return out;
+}
+/* 通用开工：先校验、看现金、过大额门，全过了才落键真扣钱。
+ * 拒绝时不落键、一分不动。 */
+function _itoStart(kind, fee, days, extra, opts, what, startMsg) {
+  var cash = _itoCash();
+  if (cash != null && cash < fee) {
+    return { ok: false, reason: 'cash', cost: fee, cash: cash, msg: '账上现金只有 ' + _itoMoney(cash) + '，' + what + '要 ' + _itoMoney(fee) + '，先把现金腾出来再办，一分没动。' };
+  }
+  var blocked = _itoGate(fee, opts, what);
+  if (blocked) return blocked;
+  if (!_itoSpend(fee, what)) {
+    _itoGateRollback(opts);
+    return { ok: false, reason: 'cash', cost: fee, msg: what + '没办成，钱一分没动，稍后再办。' };
+  }
+  var st = _itoEnsure();
+  var today = _itoDay();
+  var job = {
+    id: 'ito-' + (++st.seq), kind: kind,
+    storeIds: extra.storeIds || [], hazardCount: extra.hazardCount || 0, acctCount: extra.acctCount || 0,
+    startDay: today, dueDay: today + days, cost: fee,
+  };
+  st.jobs.push(job);
+  _itoLog(st, today, startMsg);
+  return { ok: true, id: job.id, cost: fee, days: days, dueDay: job.dueDay, dueTxt: _itoDate(job.dueDay), msg: '✔ ' + startMsg };
+}
+function itOpsInspect(opts) {
+  opts = _itoOpts(opts);
+  itOpsTick();
+  var v = itOpsView();
+  if (!v.storeCount) return { ok: false, reason: 'none', msg: '眼下还没有详细门店，巡检无从跑起。' };
+  if (v.inspecting) return { ok: false, reason: 'active', msg: '巡检正在路上，' + _itoDate(v.inspecting.dueDay) + ' 跑完，先等这一轮结果。' };
+  var ids = _itoStores().map(function (s) { return s.id; });
+  return _itoStart('inspect', v.inspectCost, v.inspectDays, { storeIds: ids }, opts,
+    '给 ' + v.storeCount + ' 家店做系统巡检',
+    '陈工带人出发巡检 ' + v.storeCount + ' 家店的收银、打印和网络，花了 ' + _itoMoney(v.inspectCost) + '，' + _itoDate(v.today + v.inspectDays) + ' 跑完出结果。');
+}
+function itOpsFixStore(storeId, opts) {
+  opts = _itoOpts(opts);
+  if (_itoBadId(storeId)) return { ok: false, reason: 'none', msg: '没找到这家店的隐患，先看巡检结果再办。' };
+  itOpsTick();
+  var v = itOpsView();
+  var row = null;
+  v.hazards.forEach(function (r) { if (String(r.storeId) === String(storeId)) row = r; });
+  if (!row) return { ok: false, reason: 'none', msg: '这家店眼下没有待整改的隐患，不用花这笔钱。' };
+  if (row.fixing) return { ok: false, reason: 'active', msg: row.storeName + '的隐患正在整改，办结了陈工会销项。' };
+  return _itoStart('fix', row.fixCost, ITO_PARAMS.fixDays, { storeIds: [row.storeId], hazardCount: row.count }, opts,
+    '整改' + row.storeName + '的 ' + row.count + ' 项系统隐患',
+    row.storeName + '的 ' + row.count + ' 项隐患已派人整改，花了 ' + _itoMoney(row.fixCost) + '，' + _itoDate(v.today + ITO_PARAMS.fixDays) + ' 前修好销项。');
+}
+function itOpsFixBatch(opts) {
+  opts = _itoOpts(opts);
+  itOpsTick();
+  var v = itOpsView();
+  var open = v.hazards.filter(function (r) { return !r.fixing; });
+  if (!open.length) return { ok: false, reason: 'none', msg: '眼下没有待整改的隐患，各店收银结账都顺畅，不用花这笔钱。' };
+  return _itoStart('fix', v.batchFixCost, ITO_PARAMS.fixDays,
+    { storeIds: open.map(function (r) { return r.storeId; }), hazardCount: v.batchFixCount }, opts,
+    '把 ' + open.length + ' 家店的 ' + v.batchFixCount + ' 项系统隐患一并整改',
+    open.length + ' 家店共 ' + v.batchFixCount + ' 项隐患已一并派人整改，花了 ' + _itoMoney(v.batchFixCost) + '，' + _itoDate(v.today + ITO_PARAMS.fixDays) + ' 前修好销项。');
+}
+function itOpsDrill(opts) {
+  opts = _itoOpts(opts);
+  itOpsTick();
+  var v = itOpsView();
+  if (v.drill.running) return { ok: false, reason: 'active', msg: '备份恢复演练正在做，' + _itoDate(v.drill.running.dueDay) + ' 出结果，先等这一轮。' };
+  return _itoStart('drill', ITO_PARAMS.drillCost, ITO_PARAMS.drillDays, {}, opts,
+    '做一次备份恢复演练',
+    '备份恢复演练开工了：把账目和会员资料的备份真恢复一遍验能不能用，花了 ' + _itoMoney(ITO_PARAMS.drillCost) + '，' + _itoDate(v.today + ITO_PARAMS.drillDays) + ' 出结果。');
+}
+function itOpsAcctClean(opts) {
+  opts = _itoOpts(opts);
+  itOpsTick();
+  var v = itOpsView();
+  if (v.acct.running) return { ok: false, reason: 'active', msg: '离职账号清查正在办，' + _itoDate(v.acct.running.dueDay) + ' 办结，先等这一轮。' };
+  if (!v.acct.pending) return { ok: false, reason: 'none', msg: '上次清查之后没有人离职，账号都关干净了，不用花这笔钱。' };
+  return _itoStart('acct', ITO_PARAMS.acctCost, ITO_PARAMS.acctDays, { acctCount: v.acct.pending }, opts,
+    '清查回收 ' + v.acct.pending + ' 个离职账号',
+    '离职账号清查开工了：' + v.acct.pending + ' 个离职同事的账号逐个核对关闭，花了 ' + _itoMoney(ITO_PARAMS.acctCost) + '，' + _itoDate(v.today + ITO_PARAMS.acctDays) + ' 办结。');
+}
+/* 信息技术运维卡：巡检隐患、演练到期、待回收账号摆在眼前。
+ * 打开时先懒结算，与日界同一套账；没动过这摊事时只看不落键。 */
+function itOpsHTML() {
+  itOpsTick();
+  var v = itOpsView();
+  var eff = itOpsEffect();
+  var msg = itoMsg;
+  itoMsg = '';
+  var kpi = function (label, val, sub) {
+    return '<div style="flex:1;min-width:120px"><div style="font-size:11.5px;color:var(--mut);font-weight:700">' + label + '</div>' +
+      '<div style="font-size:17px;font-weight:800">' + val + '</div>' +
+      '<div style="font-size:11px;color:var(--mut);font-weight:700">' + sub + '</div></div>';
+  };
+  var hazardRows = v.hazards.map(function (r) {
+    var state = r.fixing ? '正在整改，等修好销项'
+      : (r.overdue ? '<b style="color:#FF9D9D">' + r.foundTxt + ' 查出，已拖 ' + r.ageDays + ' 天，结账天天卡</b>'
+                   : r.foundTxt + ' 查出，两周内整改不伤店况');
+    var btn = r.fixing
+      ? '<span style="color:var(--mut);font-size:11.5px;font-weight:700">等销项</span>'
+      : '<button class="actBtn" data-ito-fix="' + _itoEsc(r.storeId) + '">整改 · ' + _itoMoney(r.fixCost) + '</button>';
+    return '<div class="kvR"><span>' + _itoEsc(r.storeName) + ' · ' + r.count + ' 项隐患<br><small style="color:var(--mut)">' + state + '</small></span><span>' + btn + '</span></div>';
+  }).join('');
+  var drillState = v.drill.running ? '演练正在做，' + _itoDate(v.drill.running.dueDay) + ' 出结果'
+    : (v.drill.lastDay == null ? '还没真恢复验过，备份能不能用没人敢打包票'
+      : (v.drill.valid ? '上次演练 ' + v.drill.lastTxt + '，管到 ' + v.drill.dueTxt
+                       : '<b style="color:#F5C86B">演练已过期 ' + v.drill.overdueDays + ' 天（管到 ' + v.drill.dueTxt + '），拖过一个月账目安稳分往下掉</b>'));
+  var acctState = v.acct.running ? '清查正在办，' + _itoDate(v.acct.running.dueDay) + ' 办结'
+    : (v.acct.pending ? '有 ' + v.acct.pending + ' 个离职同事的账号还没关，人走了门还开着'
+                      : '离职账号都关干净了' + (v.acct.cleanedTotal ? '（累计关掉 ' + v.acct.cleanedTotal + ' 个）' : ''));
+  return '<div class="miniCard glass" id="itoCard" style="margin-bottom:12px"><h4>门店系统运维 · 巡检隐患与账目安稳</h4>' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:6px 0">' +
+    kpi('在册门店', v.storeCount + ' 家', v.dateTxt) +
+    kpi('待整改隐患', v.hazardTotal + ' 项', v.overdueHazards.length ? v.overdueHazards.length + ' 家店已拖过两周' : '查出来两周内修不伤店况') +
+    kpi('账目安稳分', eff.engaged ? eff.securityScore + ' 分' : '还没摸过底', eff.engaged ? '隐患、演练、账号三样一起看' : '先跑一轮巡检再说') +
+    kpi('待回收账号', v.acct.pending + ' 个', v.acct.lastCleanTxt ? '上次清查 ' + v.acct.lastCleanTxt : '还没清查过') +
+    '</div>' +
+    '<div class="cpNote" style="margin:6px 0">陈工带人逐店看收银机、打印机和店里网络，店况差的店更容易查出毛病；隐患整改要花钱也要等几天，拖过两周结账天天卡、店况往下掉。备份要真恢复一遍才算数，演练一次管一个季度；人离职了账号要关掉，留着就是给外人留门。</div>' +
+    '<div class="toolRow">' +
+    (v.inspecting
+      ? '<span class="cnt">巡检正在路上，' + _itoDate(v.inspecting.dueDay) + ' 跑完</span>'
+      : '<button class="actBtn" data-ito-inspect="1">全门店系统巡检 · ' + v.storeCount + ' 家 · ' + _itoMoney(v.inspectCost) + '</button>') +
+    (v.batchFixCount ? '<button class="actBtn" data-ito-batch="1">隐患一并整改 · ' + v.batchFixCount + ' 项 · ' + _itoMoney(v.batchFixCost) + '</button>' : '') +
+    '<span class="cnt itoMsg">' + _itoEsc(msg) + '</span></div>' +
+    (hazardRows || '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">' +
+      (v.engaged ? '眼下没有待整改的隐患，各店收银结账都顺畅。' : '还没巡检过，各店收银打印和网络到底稳不稳，跑一轮才知道。') + '</div>') +
+    '<div class="kvR"><span>备份恢复演练<br><small style="color:var(--mut)">' + drillState + '</small></span><span>' +
+    (v.drill.running ? '<span style="color:var(--mut);font-size:11.5px;font-weight:700">等结果</span>'
+                     : '<button class="actBtn" data-ito-drill="1">做演练 · ' + _itoMoney(v.drill.cost) + '</button>') + '</span></div>' +
+    '<div class="kvR"><span>离职账号回收清查<br><small style="color:var(--mut)">' + acctState + '</small></span><span>' +
+    (v.acct.running ? '<span style="color:var(--mut);font-size:11.5px;font-weight:700">等办结</span>'
+      : (v.acct.pending ? '<button class="actBtn" data-ito-acct="1">清查回收 · ' + _itoMoney(v.acct.cost) + '</button>'
+                        : '<span style="color:var(--mut);font-size:11.5px;font-weight:700">不用花钱</span>')) + '</span></div>' +
+    (v.log.length ? '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">' +
+      v.log.slice(0, 3).map(function (x) { return _itoEsc(_itoDate(x.day) + ' · ' + x.text); }).join('<br>') + '</div>' : '') +
+    '</div>';
+}
+function _itoConfirm(text) {
+  try { return typeof confirm === 'function' ? !!confirm(text) : false; } catch (e) { return false; }
+}
+function itOpsBind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    itoMsg = m || '';
+    if (typeof rerender === 'function') rerender();
+  };
+  var run = function (fn, confirmText) {
+    var r = fn({});
+    if (r && r.needFounderConfirm && _itoConfirm(r.msg + '\n' + confirmText)) r = fn({ founderConfirmed: true });
+    done(r && r.msg);
+  };
+  root.querySelectorAll('[data-ito-inspect]').forEach(function (b) {
+    b.addEventListener('click', function () { run(function (opts) { return itOpsInspect(opts); }, '确认要跑巡检吗？'); });
+  });
+  root.querySelectorAll('[data-ito-fix]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = b.dataset.itoFix;
+      run(function (opts) { return itOpsFixStore(id, opts); }, '确认要整改吗？');
+    });
+  });
+  root.querySelectorAll('[data-ito-batch]').forEach(function (b) {
+    b.addEventListener('click', function () { run(function (opts) { return itOpsFixBatch(opts); }, '确认要一并整改吗？'); });
+  });
+  root.querySelectorAll('[data-ito-drill]').forEach(function (b) {
+    b.addEventListener('click', function () { run(function (opts) { return itOpsDrill(opts); }, '确认要做演练吗？'); });
+  });
+  root.querySelectorAll('[data-ito-acct]').forEach(function (b) {
+    b.addEventListener('click', function () { run(function (opts) { return itOpsAcctClean(opts); }, '确认要清查回收吗？'); });
+  });
+}
+/* 信息技术页挂载：把运维卡摆到信息技术中心眼前，按钮点完重画。 */
+function itOpsMount(el, d) {
+  if (!el || !d || d.id !== 'it' || typeof document === 'undefined' || !document.createElement) return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div id="itoBox"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#itoBox');
+  var draw = function () {
+    box.innerHTML = itOpsHTML();
+    itOpsBind(box, draw);
+  };
+  draw();
+}
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -73623,7 +74184,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.15';
+var TWIN_GAME_VERSION = 'v3.16';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -160470,6 +161031,10 @@ PLATFORM_READY = true;
  * 抽查——派人花钱抽若干家，查出过期/缺证真罚款真补办，覆盖率
  * 与没查过的城市摆在明处；详细门店仍走法务证照日历，不双计。
  * 日界入口 legacyV248Tick(day) 幂等结算补办办结。
+ * v3.16 单店排班定档（Gemini 顾问方向一调整落地）：精简/标准/
+ * 充足三档，工时差额按天真进真出、来客只乘一处（周末差别更
+ * 明显）、心气疲劳真落人头、排满两周结评分账；没定过档的店
+ * 就是标准档，开局零变化。细节见参数区与排班一节注释。
  * 就绪旗 STOREOPS_READY：函数声明会提升、var 初始化不会，守卫只认它。
  * 参数区位置：本文件头注释之后即 STOREOPS_PARAMS 参数区，定案数值集中于此。
  */
@@ -160762,6 +161327,38 @@ var STOREOPS_PARAMS = {
   tasteSatMin: 5, tasteSatMax: 98, // 与店员满意度同一钳制口径
   tasteWeakSatLine: 55,           // 店员平均满意度低于此线，招呼街坊不过来（v2.89 因果链）
   tasteWeakGainMul: 0.5,          // 心气低时来客增益只兑现一半，承压照旧
+  /* ===== v3.16 单店排班定档（Gemini 顾问方向一，调整落地）=====
+   * 老板给一家店定排班松紧：精简/标准/充足三档，明天起生效，
+   * 一直排到改档为止。钱按天真进真出（相对标准档的差额）：
+   * 精简少排兼职工时、每天省一笔，充足多排兼职、每天多花
+   * 一笔，都走公司总账 labor 科目；来客只乘
+   * storeOpsTrafficFactor 一处，周末人多、松紧的差别更明显。
+   * 店里人的心气与疲劳按天真落到人头上（5–98 分同一口径）；
+   * 一档排满 14 天结一次账：充足排得客人顺心评分好一点，
+   * 精简排得客人等得久评分受一点影响，店况硬撑得住的除外。
+   * 没定过档的店就是标准档：不花钱、不省钱、来客恒 1，
+   * 开局逐位不变。改档至少隔 7 天，防只挑周末临时加人；
+   * 充足档的钱哪天发不出来，当天自动回标准档并明说，
+   * 不欠着店员的工时钱。 */
+  rosterModes: {
+    lean:     { name: '精简排班', desc: '少排兼职工时，高峰人手紧一些、出餐慢一点',
+      perSeatDay: -4, trafficWeekday: 0.97, trafficWeekend: 0.95,
+      satPerDay: -0.15, fatiguePerDay: 1 },
+    standard: { name: '标准排班', desc: '照平常的排法，早晚两班人手刚好',
+      perSeatDay: 0, trafficWeekday: 1, trafficWeekend: 1,
+      satPerDay: 0, fatiguePerDay: 0 },
+    full:     { name: '充足排班', desc: '高峰多排兼职，出餐和招呼都跟得上',
+      perSeatDay: 5, trafficWeekday: 1.03, trafficWeekend: 1.05,
+      satPerDay: 0.1, fatiguePerDay: -1 },
+  },
+  rosterChangeCooldownDays: 7,    // 同一家店改档至少隔 7 天
+  rosterReviewDays: 14,           // 一档排满 14 天结一次评分账
+  rosterRatingDelta: 0.1,         // 结账评分 ±0.1（2.5–5 分封顶封底）
+  rosterTrafficMin: 0.95, rosterTrafficMax: 1.05, // 来客封顶封底，只乘一次
+  rosterSatMin: 5, rosterSatMax: 98, // 与店员满意度同一钳制口径
+  rosterWeakSatLine: 55,          // 店员平均满意度低于此线，再精简要出事
+  rosterLeanHoldHealth: 85, rosterLeanHoldSat: 70, // 店况与心气都硬，精简也撑得住
+  rosterHistoryCap: 60,           // 改档记录至多留 60 条
 };
 
 /* ================= 工具 ================= */
@@ -160896,6 +161493,9 @@ function _soNightTier(tier) { return (tier === 'late' || tier === 'night') ? tie
 function _soThanksTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
 function _soKinTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
 function _soTasteTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
+function _soRosterMode(mode) {
+  return (mode === 'lean' || mode === 'standard' || mode === 'full') ? mode : null;
+}
 /* 参与金额计算的座位封顶到设计上限，座位写坏不放大报价（v2.81 A6） */
 function _soSeatsCapped(store) {
   return _soClamp(Math.floor(_soNum(store && store.seats, 0)), 0, STOREOPS_PARAMS.designSeatsMax);
@@ -161013,6 +161613,7 @@ function storeOpsRestore() {
   if (st.thanks) _soThanksClean(true); // v2.86：旧档没办过答谢周就不建，有则洗净坏字段、防串档
   if (st.kin) _soKinClean(true); // v2.87：旧档没办过家属日就不建，有则洗净坏字段、防串档
   if (st.taste) _soTasteClean(true); // v2.88：旧档没办过试吃日就不建，有则洗净坏字段、防串档
+  if (st.roster) _soRosterClean(true); // v3.16：旧档没定过排班就不建，有则洗净坏字段、防串档
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -161817,6 +162418,9 @@ function storeOpsTrafficFactor(storeOrId, day) {
    * 多一截，只乘这一次并封顶；没办试吃日恒 1。口碑办完
    * 才结，不在这里另算。 */
   f *= _soTasteTrafficFactor(store, d);
+  /* v3.16 排班定档：精简出餐慢、充足招呼跟得上，周末差别更
+   * 明显，只乘这一次并封顶封底；没定过档（标准档）恒 1。 */
+  f *= _soRosterTrafficFactor(store, d);
   /* v2.90 3D装修布局：应用过的摆法按动线/座位/舒适度进来到客里，
    * 只乘这一次并封顶（decor3d.js 未拼入或没应用过恒 1，默认摆法
    * 校准约 1.00 不扰动开局）。 */
@@ -161912,8 +162516,10 @@ function storeOpsDayTick(day) {
   try { kinDone = _soKinTick(d); } catch (e) {}
   var tasteDone = [];
   try { tasteDone = _soTasteTick(d); } catch (e) {}
+  var rosterDone = [];
+  try { rosterDone = _soRosterTick(d); } catch (e) {}
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone, nightDone: nightDone, thanksDone: thanksDone, kinDone: kinDone, tasteDone: tasteDone };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone, nightDone: nightDone, thanksDone: thanksDone, kinDone: kinDone, tasteDone: tasteDone, rosterDone: rosterDone };
 }
 
 
@@ -163506,6 +164112,411 @@ function _soNightHTML(store, day) {
   return html;
 }
 
+/* ================= 单店排班定档（v3.16） =================
+ * Gemini 顾问给了三个方向（排班人效/突击巡检/菜单毛利工程），
+ * 巡检食安与菜单分级店里已有现成的，排班只有概览没人能定，
+ * 所以采纳排班这条并按店里实情调整：不做逐时段手动排班
+ * （老板定松紧、店长排班次），不压榨到违法的档位，精简只
+ * 少排兼职工时。状态挂 GAME.state.storeops.roster（懒种子）：
+ * 没定过档就没有这个字段，看详情/算来客/预检都不替它建档，
+ * 开局数字逐位不变；旧档缺字段自愈，坏记录洗掉，记录有界。 */
+function _soRosterPeek() {
+  var st = _soPeekState();
+  return (st && st.roster && typeof st.roster === 'object' && !Array.isArray(st.roster))
+    ? st.roster : null;
+}
+function _soRosterRecOk(rec) {
+  return !!(_soIsObj(rec) && rec.storeId != null && _soRosterMode(rec.mode) &&
+    typeof rec.sinceDay === 'number' && isFinite(rec.sinceDay) &&
+    typeof rec.lastSettleDay === 'number' && isFinite(rec.lastSettleDay));
+}
+function _soRosterClean(prune) {
+  var P = STOREOPS_PARAMS;
+  var st = storeOpsState();
+  if (!_soIsObj(st.roster)) st.roster = { seq: 0, byStore: {}, history: [] };
+  var r = st.roster;
+  r.seq = _soSeqClean(r.seq);
+  if (!_soIsObj(r.byStore)) r.byStore = {};
+  if (!Array.isArray(r.history)) r.history = [];
+  var known = _soKnownStores(prune);
+  r.byStore = _soBoundKeys(r.byStore, known);
+  Object.keys(r.byStore).forEach(function (k) {
+    var rec = r.byStore[k];
+    if (!_soRosterRecOk(rec) || String(rec.storeId) !== String(k) ||
+        (known && !known[k]) || rec.sinceDay < 0 ||
+        rec.sinceDay > storeOpsDay()) { /* 定档日在将来是串档 */
+      delete r.byStore[k]; return;
+    }
+    rec.sinceDay = Math.floor(rec.sinceDay);
+    /* 已结算日不许跑到将来、也不许早于定档日太多，免得补结
+     * 一大笔没排过的日子；至多回补一年。 */
+    rec.lastSettleDay = _soClamp(Math.floor(rec.lastSettleDay),
+      Math.max(rec.sinceDay, storeOpsDay() - 366), storeOpsDay());
+    rec.settledDays = _soClamp(Math.floor(_soNum(rec.settledDays, 0)), 0, 3660);
+    rec.reviewed = rec.reviewed === true;
+    r.byStore[k] = _soPickRec(rec,
+      ['storeId', 'mode', 'sinceDay', 'lastSettleDay', 'settledDays', 'reviewed']);
+  });
+  r.history = r.history.slice(-P.rosterHistoryCap).filter(function (h) {
+    return _soIsObj(h) && _soRosterMode(h.fromMode) && _soRosterMode(h.toMode) &&
+      typeof h.day === 'number' && isFinite(h.day) && h.day >= 0 &&
+      h.day <= storeOpsDay() + 3660;
+  }).map(function (h) {
+    return { storeId: h.storeId, fromMode: h.fromMode, toMode: h.toMode,
+      day: Math.floor(h.day) };
+  });
+  return r;
+}
+function _soRosterState() { return _soRosterClean(false); }
+/* 只读当前档（不建档）：没定过就是标准档。 */
+function _soRosterRecOf(storeId) {
+  var r = _soRosterPeek();
+  if (!r || !_soIsObj(r.byStore)) return null;
+  var rec = r.byStore[String(storeId)];
+  return _soRosterRecOk(rec) ? rec : null;
+}
+function _soRosterDailyDelta(store, mode) {
+  if (!_soRosterMode(mode)) return 0;
+  return STOREOPS_PARAMS.rosterModes[mode].perSeatDay * _soSeatsCapped(store);
+}
+/* 第 1 天是周一（2026 年 5 月 4 日），周六周日算周末。 */
+function _soRosterIsWeekend(day) {
+  var d = Math.floor(_soNum(day, storeOpsDay()));
+  return ((d - 1) % 7 + 7) % 7 >= 5;
+}
+function _soRosterTrafficFactor(store, day) {
+  var P = STOREOPS_PARAMS;
+  if (!store || _soStatus(store) !== '营业中') return 1;
+  var rec = _soRosterRecOf(store.id);
+  if (!rec || rec.mode === 'standard') return 1;
+  var d = (typeof day === 'number' && isFinite(day)) ? Math.floor(day) : storeOpsDay();
+  if (d <= rec.sinceDay) return 1; /* 定档明天起生效，今天照旧排 */
+  var t = P.rosterModes[rec.mode];
+  return _soClamp(_soRosterIsWeekend(d) ? t.trafficWeekend : t.trafficWeekday,
+    P.rosterTrafficMin, P.rosterTrafficMax);
+}
+function storeRosterOf(storeOrId) {
+  var store = _soResolveListedStore(storeOrId);
+  if (!store) return null;
+  var rec = _soRosterRecOf(store.id);
+  var mode = rec ? rec.mode : 'standard';
+  var t = STOREOPS_PARAMS.rosterModes[mode];
+  return { storeId: store.id, mode: mode, modeName: t.name, modeDesc: t.desc,
+    sinceDay: rec ? rec.sinceDay : null,
+    effectiveDay: rec ? rec.sinceDay + 1 : null,
+    settledDays: rec ? _soClamp(Math.floor(_soNum(rec.settledDays, 0)), 0, 3660) : 0,
+    dailyDelta: _soRosterDailyDelta(store, mode) };
+}
+/* 定档预检（纯读，不动钱不动店不建档）：每天多花/省多少、平日
+ * 与周末来客差多少、按眼下日营收粗算值不值、店里人心气如何，
+ * 一次算清，界面与真定档共用。 */
+function storeRosterPlan(storeOrId, mode) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveListedStore(storeOrId);
+  var day = storeOpsDay();
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, mode: mode || '' };
+  if (!_soRosterMode(mode)) {
+    return { ok: false, reason: '先定个排法：精简、标准，还是充足。', day: day,
+      storeId: store.id, storeName: store.name || '', mode: mode || '' };
+  }
+  var cur = storeRosterOf(store);
+  var t = P.rosterModes[mode];
+  var dailyDelta = _soRosterDailyDelta(store, mode);
+  var revenue = Math.max(0, _soNum(store.revenue, 0));
+  var seats = _soSeatsCapped(store);
+  var avgSat = _soNightAvgSat(store.id);
+  var plan = {
+    ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
+    mode: mode, modeName: t.name, modeDesc: t.desc,
+    currentMode: cur.mode, currentModeName: cur.modeName, sinceDay: cur.sinceDay,
+    effectiveDay: day + 1, seats: seats, dailyDelta: dailyDelta,
+    weeklyDelta: dailyDelta * 7,
+    trafficWeekday: t.trafficWeekday, trafficWeekend: t.trafficWeekend,
+    trafficWeekdayPct: Math.round((t.trafficWeekday - 1) * 100),
+    trafficWeekendPct: Math.round((t.trafficWeekend - 1) * 100),
+    satPerDay: t.satPerDay, revenue: revenue,
+    revenuePerSeat: seats > 0 ? Math.round(revenue / seats) : 0,
+    /* 按眼下日营收粗算：来客差带来的营收差，减去工时差。
+     * 是营收不是利润，界面明说粗算，不冒充净赚。 */
+    estRevWeekday: Math.round(revenue * (t.trafficWeekday - 1)),
+    estRevWeekend: Math.round(revenue * (t.trafficWeekend - 1)),
+    crewCount: _soAnnivCrew(store.id).length, avgSat: avgSat,
+    weak: avgSat != null && avgSat < P.rosterWeakSatLine,
+    health: _soNum(store.health, 0), rating: _soNum(store.rating, 0),
+    cash: _soCash(), cooldownLeft: 0,
+    commitment14: Math.max(0, dailyDelta) * P.rosterReviewDays,
+  };
+  plan.estNetWeekday = plan.estRevWeekday - dailyDelta;
+  plan.estNetWeekend = plan.estRevWeekend - dailyDelta;
+  if (mode === cur.mode) {
+    plan.ok = false;
+    plan.reason = '这家店眼下就是' + cur.modeName + '，不用重复定。';
+    return plan;
+  }
+  if (_soRenoing(store) || store.designProject) {
+    plan.ok = false;
+    plan.reason = '这家店正施工，客人进不来，等重新开业稳下来再定排班。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先恢复营业、稳下来，再定排班。';
+    return plan;
+  }
+  if (cur.sinceDay != null && day - cur.sinceDay < P.rosterChangeCooldownDays) {
+    plan.cooldownLeft = P.rosterChangeCooldownDays - (day - cur.sinceDay);
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(cur.sinceDay) + '刚改过排班，店长刚把班次排顺，' +
+      '再过 ' + plan.cooldownLeft + ' 天（满 ' + P.rosterChangeCooldownDays +
+      ' 天）再改，免得班表天天变、店员没法安排日子。';
+    return plan;
+  }
+  return plan;
+}
+/* 定档：预检通过才落档，明天起生效。充足档先过大事那道门
+ * （按排满 14 天的工时钱算承诺），被拦整笔不动：不落档、
+ * 不动钱。定档当天不扣不省，钱从生效那天起按天真走。 */
+function storeRosterSet(storeOrId, mode, opts) {
+  var plan = storeRosterPlan(storeOrId, mode);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  if (plan.commitment14 > 0) {
+    var gate = _soActivityMajorGate(opts, plan.commitment14,
+      '给' + plan.storeName + '定充足排班');
+    if (gate) {
+      return { ok: false, reason: gate.reason, plan: plan,
+        needFounderConfirm: !!gate.needFounderConfirm,
+        blockedBy: gate.blockedBy, majorKind: gate.majorKind,
+        amountYuan: gate.amountYuan };
+    }
+  }
+  var store = _soResolveListedStore(storeOrId);
+  var r = _soRosterState();
+  r.seq++;
+  var rec = { storeId: store.id, mode: mode, sinceDay: plan.day,
+    lastSettleDay: plan.day, settledDays: 0, reviewed: false };
+  _soSetKey(r.byStore, String(store.id), rec);
+  r.history.push({ storeId: store.id, fromMode: plan.currentMode,
+    toMode: mode, day: plan.day });
+  if (r.history.length > STOREOPS_PARAMS.rosterHistoryCap) {
+    r.history.splice(0, r.history.length - STOREOPS_PARAMS.rosterHistoryCap);
+  }
+  var moneyText = plan.dailyDelta > 0
+    ? '每天多花 ' + _soMoney(plan.dailyDelta) + ' 兼职工时钱'
+    : plan.dailyDelta < 0
+      ? '每天省 ' + _soMoney(-plan.dailyDelta) + ' 兼职工时钱'
+      : '工时钱照旧';
+  var note = (store.name || '门店') + '排班改成' + plan.modeName + '了（' +
+    plan.modeDesc + '），' + _soDate(plan.effectiveDay) + '起生效，' + moneyText +
+    '；平日来客预计' + (plan.trafficWeekdayPct === 0 ? '照旧'
+      : (plan.trafficWeekdayPct > 0 ? '多约 ' : '少约 ') +
+        Math.abs(plan.trafficWeekdayPct) + '%') +
+    '，周末' + (plan.trafficWeekendPct === 0 ? '照旧'
+      : (plan.trafficWeekendPct > 0 ? '多约 ' : '少约 ') +
+        Math.abs(plan.trafficWeekendPct) + '%') + '。';
+  _soLog('rosterSet', store, note);
+  _soFeed(note);
+  _soEmit('rosterSet', store);
+  return { ok: true, plan: plan, roster: rec, note: note };
+}
+/* 店里人的心气与疲劳按天真落（充足人手足、大家松一口气；
+ * 精简高峰紧、大家累一些），同一口径封顶封底。 */
+function _soRosterApplyCrew(storeId, days, mode) {
+  var P = STOREOPS_PARAMS, t = P.rosterModes[mode];
+  if (!t || !(days > 0) || (t.satPerDay === 0 && t.fatiguePerDay === 0)) return 0;
+  var crew = _soAnnivCrew(storeId);
+  crew.forEach(function (e) {
+    e.satisfaction = _soClamp(
+      Math.round((e.satisfaction + t.satPerDay * days) * 10) / 10,
+      P.rosterSatMin, P.rosterSatMax);
+    if (typeof e.fatigue === 'number' && isFinite(e.fatigue)) {
+      e.fatigue = _soClamp(Math.round((e.fatigue + t.fatiguePerDay * days) * 10) / 10, 0, 100);
+    }
+  });
+  return crew.length;
+}
+function _soRosterMoney(amount, memo) {
+  /* amount>0 多花（真扣），amount<0 省下（真回账）；扣不动返回 false */
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.mut || !GAME.mut.money) return false;
+    if (amount > 0) {
+      return !!GAME.mut.money.spend(amount, memo,
+        { acct: 'labor', bizRef: { type: 'storeops' } });
+    }
+    if (amount < 0) {
+      return !!GAME.mut.money.earn(-amount, memo,
+        { acct: 'labor', bizRef: { type: 'storeops' } });
+    }
+  } catch (e) { return false; }
+  return true;
+}
+/* 日推进结算排班：生效后每过一天，工时差额真进真出、心气
+ * 疲劳真落；跳天逐天补齐（至多回补一年），重复 tick 靠
+ * lastSettleDay 不重复结。充足档哪天钱发不出来，当天自动
+ * 回标准档并明说，那天起不再多花。店没营业的日子不排班、
+ * 不结钱，日子照常走过，复业不补扣停业那截。一档排满
+ * 14 天结一次评分账，只结一次。 */
+function _soRosterTick(day) {
+  var P = STOREOPS_PARAMS;
+  var done = [];
+  if (!_soRosterPeek()) return done;
+  var r = _soRosterState();
+  Object.keys(r.byStore).forEach(function (k) {
+    var rec = r.byStore[k];
+    var store = _soStoreById(rec.storeId);
+    if (!store) return;
+    var from = Math.max(rec.lastSettleDay, rec.sinceDay);
+    if (day <= from) return;
+    var to = Math.min(day, from + 366);
+    var open = _soStatus(store) === '营业中' && !_soRenoing(store);
+    var settled = 0, downgraded = false;
+    if (open && rec.mode !== 'standard') {
+      var daily = _soRosterDailyDelta(store, rec.mode);
+      for (var d = from + 1; d <= to; d++) {
+        var memo = (store.name || '门店') + P.rosterModes[rec.mode].name +
+          (daily > 0 ? '多排的兼职工时钱' : '少排兼职工时省下的钱');
+        if (!_soRosterMoney(daily, memo)) {
+          /* 工时钱发不出来：回标准档，明说，不欠店员的钱 */
+          var backNote = (store.name || '门店') + '账上现金不够付充足排班的' +
+            '兼职工时钱，排班先回标准档，店员的工时钱不欠着；' +
+            '等现金宽裕了再加人手。';
+          rec.mode = 'standard';
+          rec.sinceDay = d - 1;
+          rec.settledDays = 0;
+          rec.reviewed = false;
+          downgraded = true;
+          _soLog('rosterBack', store, backNote, d);
+          _soFeed(backNote);
+          _soEmit('rosterBack', store);
+          break;
+        }
+        settled++;
+      }
+      if (settled > 0) _soRosterApplyCrew(rec.storeId, settled, rec.mode);
+    } else if (open) {
+      settled = to - from;
+    }
+    rec.settledDays = downgraded ? 0 : _soClamp(
+      Math.floor(_soNum(rec.settledDays, 0)) + settled, 0, 3660);
+    rec.lastSettleDay = to;
+    /* 排满 14 天结评分账：只结一次，跳天也落在排满那天 */
+    if (!rec.reviewed && rec.mode !== 'standard' &&
+        rec.settledDays >= P.rosterReviewDays && open) {
+      rec.reviewed = true;
+      var avgSat = _soNightAvgSat(rec.storeId);
+      var health = _soNum(store.health, 0);
+      var delta = 0;
+      if (rec.mode === 'full' && (avgSat == null || avgSat >= 50)) {
+        delta = P.rosterRatingDelta;
+      } else if (rec.mode === 'lean' &&
+          !(health >= P.rosterLeanHoldHealth &&
+            (avgSat == null || avgSat >= P.rosterLeanHoldSat))) {
+        delta = -P.rosterRatingDelta;
+      }
+      if (delta !== 0) {
+        store.rating = _soClamp(_soR2(_soNum(store.rating, 0) + delta), 2.5, 5);
+      }
+      var reviewDay = rec.sinceDay + P.rosterReviewDays;
+      var note = (store.name || '门店') + P.rosterModes[rec.mode].name +
+        '排满两周了。' + (delta > 0
+          ? '高峰有人手招呼，客人等得少、吃得顺心，评分好了一点。'
+          : delta < 0
+            ? '高峰人手紧，客人等得久了些，评分受了一点影响；' +
+              '省下的工时钱和丢掉的客人，哪头划算得掂量。'
+            : '店里人硬是撑住了，客人没觉得慢，评分照旧。');
+      _soLog('rosterReview', store, note, reviewDay);
+      _soFeed(note);
+      _soEmit('rosterReview', store);
+      done.push(rec.storeId);
+    }
+  });
+  return done;
+}
+/* 单店详情里的排班一节：三档分段选择 + 选中档的人效账预览。
+ * 点档位先看账（每天钱、平日/周末来客、粗算净差），再点
+ * 定档才真改；眼下这档标明，改不了的原因摆明处。 */
+function _soRosterHTML(store, day) {
+  var P = STOREOPS_PARAMS;
+  var cur = storeRosterOf(store);
+  var plans = {
+    lean: storeRosterPlan(store, 'lean'),
+    standard: storeRosterPlan(store, 'standard'),
+    full: storeRosterPlan(store, 'full'),
+  };
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">这家店的排班松紧</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">眼下是<b>' +
+    cur.modeName + '</b>' +
+    (cur.sinceDay != null ? '（' + _soDate(cur.sinceDay + 1) + '起，已排 ' +
+      cur.settledDays + ' 天）' : '，照平常的排法') +
+    '。定档明天起生效，一直排到改档为止；改档至少隔 ' +
+    P.rosterChangeCooldownDays + ' 天。</div>';
+  html += '<div role="group" aria-label="排班档位" style="margin-top:8px;display:flex;' +
+    'gap:0;flex-wrap:wrap;border:1px solid rgba(255,255,255,.18);border-radius:10px;' +
+    'overflow:hidden;max-width:560px">';
+  ['lean', 'standard', 'full'].forEach(function (mode, i) {
+    var t = P.rosterModes[mode];
+    var isCur = mode === cur.mode;
+    html += '<button type="button" id="sdRoster' +
+      (mode === 'lean' ? 'Lean' : mode === 'full' ? 'Full' : 'Standard') +
+      'Btn" aria-pressed="' + (isCur ? 'true' : 'false') + '" ' +
+      'style="flex:1 1 150px;min-height:52px;padding:8px 10px;cursor:pointer;' +
+      'border:0;' + (i > 0 ? 'border-left:1px solid rgba(255,255,255,.14);' : '') +
+      'background:' + (isCur ? 'rgba(201,162,75,.28)' : 'rgba(255,255,255,.04)') + ';' +
+      'color:inherit;font:inherit;text-align:left">' +
+      '<span style="display:block;font-size:13px;font-weight:900">' + t.name +
+      (isCur ? ' · 眼下' : '') + '</span>' +
+      '<span style="display:block;font-size:11.5px;opacity:.78;line-height:1.5">' +
+      _soEsc(t.desc) + '</span></button>';
+  });
+  html += '</div>';
+  html += '<div id="sdRosterPreview" aria-live="polite" style="margin-top:8px;' +
+    'font-size:12.5px;line-height:1.8">' +
+    _soRosterPreviewText(store, plans[cur.mode === 'standard' ? 'full' : cur.mode]) +
+    '</div>';
+  html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+    '<button type="button" id="sdRosterSetBtn" class="actBtn" style="min-height:44px">' +
+    '就按预览这档排 · 明天起生效</button>' +
+    '<span style="font-size:11.5px;opacity:.75">先点档位看账，定档才真改；' +
+    '充足档排满两周的工时钱满了大事那条线，会先请老板拍板。</span></div>';
+  return html;
+}
+function _soRosterPreviewText(store, plan) {
+  if (!plan) return '';
+  var moneyText = plan.dailyDelta > 0
+    ? '每天多花 ' + _soMoney(plan.dailyDelta)
+    : plan.dailyDelta < 0
+      ? '每天省 ' + _soMoney(-plan.dailyDelta)
+      : '工时钱照旧';
+  function pctText(p) {
+    return p === 0 ? '照旧' : (p > 0 ? '多约 ' : '少约 ') + Math.abs(p) + '%';
+  }
+  function netText(n) {
+    return (n >= 0 ? '约多 ' : '约少 ') + _soMoney(Math.abs(n));
+  }
+  var text = '<b>' + plan.modeName + '</b>：' + moneyText +
+    '（一周 ' + (plan.weeklyDelta === 0 ? '照旧'
+      : (plan.weeklyDelta > 0 ? '多花 ' : '省 ') +
+        _soMoney(Math.abs(plan.weeklyDelta))) + '），平日来客' +
+    pctText(plan.trafficWeekdayPct) + '、周末来客' +
+    pctText(plan.trafficWeekendPct) + '。按眼下日营收 ' +
+    _soMoney(plan.revenue) + ' 粗算，平日营收差减工时差' +
+    netText(plan.estNetWeekday) + '、周末' + netText(plan.estNetWeekend) +
+    '（营收不是利润，只作掂量）。';
+  if (plan.mode === 'lean') {
+    text += '店里人高峰更累，心气慢慢往下走；排满两周客人等得久，评分要受一点影响' +
+      (plan.weak ? '。眼下店里人平均满意度只有 ' + plan.avgSat +
+        ' 分，再精简怕是有人要走' : '') + '。';
+  } else if (plan.mode === 'full') {
+    text += '店里人松一口气，心气慢慢往上走；排满两周客人吃得顺心，评分会好一点。' +
+      (plan.revenuePerSeat > 0 && plan.revenuePerSeat < 70
+        ? '这家店每个座位一天营收约 ' + _soMoney(plan.revenuePerSeat) +
+          '，不算高，加人手未必划算。' : '');
+  } else {
+    text += '回到平常排法，不多花也不省，客人照旧。';
+  }
+  if (!plan.ok && plan.reason) text += '<br>' + _soEsc(plan.reason);
+  return text;
+}
+
 /* 三活动开办现金进大事聚合口径（v2.91，补 v2.89 遗留）：
  * 老客答谢周（v2.86）/员工家属日（v2.87）/社区试吃日
  * （v2.88）都是老板亲手拍板的投入，与品牌现金出口
@@ -164898,6 +165909,9 @@ function storeOpsDetailHTML(storeOrId) {
   /* --- v2.88 单店社区试吃日 --- */
   html += _soTasteHTML(store, day);
 
+  /* --- v3.16 排班定档 --- */
+  html += _soRosterHTML(store, day);
+
   /* --- 换店长 --- */
   html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谁来接' + name + '？</div>';
   html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
@@ -165255,6 +166269,71 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
       refresh();
     });
   });
+  /* v3.16 排班定档：点档位先看人效账预览，定档按钮才真改；
+   * 选中态同步 aria-pressed 与底色，预览区 aria-live 播报。 */
+  var rosterPick = (function () {
+    var cur = storeRosterOf(store);
+    return cur && cur.mode !== 'standard' ? cur.mode : 'full';
+  })();
+  [['#sdRosterLeanBtn', 'lean'], ['#sdRosterStandardBtn', 'standard'],
+   ['#sdRosterFullBtn', 'full']].forEach(function (pair) {
+    var btn = _soFind(root, pair[0]);
+    if (!btn || typeof btn.addEventListener !== 'function') return;
+    btn.addEventListener('click', function () {
+      rosterPick = pair[1];
+      [['#sdRosterLeanBtn', 'lean'], ['#sdRosterStandardBtn', 'standard'],
+       ['#sdRosterFullBtn', 'full']].forEach(function (p2) {
+        var b2 = _soFind(root, p2[0]);
+        if (!b2) return;
+        var on = p2[1] === rosterPick;
+        if (typeof b2.setAttribute === 'function') {
+          b2.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        if (b2.style) {
+          b2.style.background = on ? 'rgba(201,162,75,.28)' : 'rgba(255,255,255,.04)';
+        }
+      });
+      var prev = _soFind(root, '#sdRosterPreview');
+      if (prev) prev.innerHTML = _soRosterPreviewText(store, storeRosterPlan(store, rosterPick));
+    });
+  });
+  var rosterSetBtn = _soFind(root, '#sdRosterSetBtn');
+  if (rosterSetBtn && typeof rosterSetBtn.addEventListener === 'function') {
+    rosterSetBtn.addEventListener('click', function () {
+      var plan = storeRosterPlan(store, rosterPick);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var sure = _soConfirm(
+        '把' + (store.name || '这家店') + '的排班定成' + plan.modeName + '？\n' +
+        plan.modeDesc + '，' + _soDate(plan.effectiveDay) + '起生效，一直排到改档为止' +
+        '（改档至少隔 ' + STOREOPS_PARAMS.rosterChangeCooldownDays + ' 天）。\n' +
+        (plan.dailyDelta > 0
+          ? '每天多花 ' + _soMoney(plan.dailyDelta) + ' 兼职工时钱，从现金里按天扣' +
+            '（账上现金 ' + _soMoney(plan.cash) + '）；哪天发不出来，排班自动回标准档，不欠店员的钱。\n'
+          : plan.dailyDelta < 0
+            ? '每天省 ' + _soMoney(-plan.dailyDelta) + ' 兼职工时钱，按天回账。\n'
+            : '工时钱照旧。\n') +
+        '平日来客预计' + (plan.trafficWeekdayPct === 0 ? '照旧'
+          : (plan.trafficWeekdayPct > 0 ? '多约 ' : '少约 ') +
+            Math.abs(plan.trafficWeekdayPct) + '%') +
+        '，周末' + (plan.trafficWeekendPct === 0 ? '照旧'
+          : (plan.trafficWeekendPct > 0 ? '多约 ' : '少约 ') +
+            Math.abs(plan.trafficWeekendPct) + '%') + '。\n' +
+        (plan.mode === 'lean'
+          ? '店里人高峰更累、心气慢慢往下走；排满两周客人等得久，评分要受一点影响。'
+          : plan.mode === 'full'
+            ? '店里人松一口气、心气慢慢往上走；排满两周客人吃得顺心，评分会好一点。'
+            : '回到平常排法，店里人和客人照旧。'));
+      if (!sure) return;
+      var r = storeRosterSet(store.id, rosterPick);
+      if (r && !r.ok && r.needFounderConfirm &&
+          _soConfirm(r.reason + '\n\n你确认亲手拍板定这个排班吗？')) {
+        r = storeRosterSet(store.id, rosterPick, { founderConfirmed: true });
+      }
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, r.note);
+      refresh();
+    });
+  }
   var mgrBtn = _soFind(root, '#sdMgrBtn');
   if (mgrBtn && typeof mgrBtn.addEventListener === 'function') {
     mgrBtn.addEventListener('click', function () {
@@ -166215,6 +167294,11 @@ try {
       aggLicenseView: aggLicenseView,
       inspectAggLicense: aggLicenseInspect,
       legacyV248Tick: legacyV248Tick,
+      rosterOf: storeRosterOf,
+      rosterPlan: storeRosterPlan,
+      rosterSet: storeRosterSet,
+      rosterTrafficFactor: _soRosterTrafficFactor,
+      rosterTick: _soRosterTick,
     };
     GAME.sel.aggLicenseView = function () { return aggLicenseView(); };
     GAME.sel.opsDeepOverview = function () { return opsDeepOverview(); };
@@ -166223,6 +167307,8 @@ try {
     GAME.sel.storeThanksPlan = function (id, tier) { return storeThanksPlan(id, tier); };
     GAME.sel.storeKinPlan = function (id, tier) { return storeKinPlan(id, tier); };
     GAME.sel.storeTastePlan = function (id, tier) { return storeTastePlan(id, tier); };
+    GAME.sel.storeRosterOf = function (id) { return storeRosterOf(id); };
+    GAME.sel.storeRosterPlan = function (id, mode) { return storeRosterPlan(id, mode); };
   }
 } catch (e) {}
 /* 日推进订阅：time 事件在推进天数/分钟时都会发，storeOpsDayTick 幂等自跑。 */
@@ -174434,7 +175520,7 @@ function hqDecorPeoplePlan(items, plan, shiftInput) {
           hold: (k % 3 === 1) ? 'phone' : null,
           activity: 'walking', activityName: label,
           zone: toZone, fromZone: fromZone, route: route,
-          speed: _d3R4(0.72 + (seed % 5) * 0.055),
+          speed: _d3R4(0.78 + (seed % 5) * 0.04),
         });
       }
     });
@@ -174507,10 +175593,20 @@ function hqDecorPeoplePlan(items, plan, shiftInput) {
 }
 
 /* ================= 总部家具建模与场景 =================
- * 程序化真模型：原木桌面、暖白柜体、黄铜灯具，墨绿只压在
- * 品牌形象墙、前台与后墙品牌带上（v3.07 色调校准：椅子改
- * 暖灰、绿植改明快黄绿、地板墙面提亮，画面不再整片发绿，
- * 品牌样子不变）。原点在占地中心，地面 y=0，+z 为正面。 */
+ * 程序化真模型：原木桌面、暖白柜体、黄铜灯具。墨绿只压在
+ * 品牌形象墙与后墙品牌带上，地面墙面家具走暖白、原木与
+ * 浅灰（v3.16 质感一档：工位桌面收窄留出走道呼吸感、隔板
+ * 改矮的磨砂玻璃、幕墙更透、后墙玻璃带抬高、光影更柔；
+ * 只改样子，摆法造价工位动线一分不动）。原点在占地中心，
+ * 地面 y=0，+z 为正面。 */
+var _hqVisual = {
+  deskW: 1.66, desk2W: 0.84, deskDepth: 0.76, dividerH: 0.16,
+  meetW: 3.45, meetSmallW: 2.5, meetDepth: 1.5,
+  glassOpacity: 0.1, partitionOpacity: 0.18, sheenOpacity: 0.08,
+  partitionH: 2.05, backWallH: 1.5,
+  sun: 2.0, hemi: 1.32, fill: 0.55, exposure: 1.1,
+  shadowRadius: 6, pixelCap: 1.5,
+};
 function _hqPalette(THREE) {
   var cache = Object.create(null);
   function mat(color, rough, metal, extra) {
@@ -174524,18 +175620,21 @@ function _hqPalette(THREE) {
   }
   return {
     mat: mat,
-    wood: mat(0xd8ab6e, 0.54, 0, { envMapIntensity: 0.55 }),
-    woodLight: mat(0xf0c48c, 0.5, 0, { envMapIntensity: 0.6 }),
-    woodDark: mat(0x9a683c, 0.6), woodDeep: mat(0x74492a, 0.65),
-    green: mat(0x22785a, 0.78), greenSoft: mat(0x3cb179, 0.8),
+    wood: mat(0xd9b47e, 0.52, 0, { envMapIntensity: 0.55 }),
+    woodLight: mat(0xf2d3a2, 0.46, 0, { envMapIntensity: 0.62 }),
+    woodDark: mat(0xa67c50, 0.58), woodDeep: mat(0x7d5a38, 0.62),
     greenDeep: mat(0x155c3d, 0.8), cream: mat(0xfaf3e6, 0.88),
-    wallWarm: mat(0xf8f0e0, 0.94), white: mat(0xfdfbf7, 0.42, 0, { envMapIntensity: 0.7 }),
-    stone: mat(0xf2ebdd, 0.2, 0, { envMapIntensity: 0.95 }),
-    black: mat(0x2b2f33, 0.45, 0.4), steel: mat(0xc3ccd3, 0.22, 0.9, { envMapIntensity: 1.1 }),
-    steelDark: mat(0x85919b, 0.32, 0.85, { envMapIntensity: 0.9 }),
+    wallWarm: mat(0xf9f2e4, 0.94), white: mat(0xfdfbf7, 0.42, 0, { envMapIntensity: 0.7 }),
+    stone: mat(0xf2ebdd, 0.16, 0, { envMapIntensity: 1.0 }),
+    black: mat(0x2b2f33, 0.45, 0.4), steel: mat(0xc9d2d8, 0.2, 0.9, { envMapIntensity: 1.1 }),
+    steelDark: mat(0x939ea6, 0.3, 0.85, { envMapIntensity: 0.9 }),
     brass: mat(0xd4ab52, 0.2, 0.95, { envMapIntensity: 1.2 }),
-    leaf1: mat(0x4da35e, 0.9), leaf2: mat(0x74c476, 0.9),
-    terra: mat(0xc06a4a, 0.85), fabricGrey: mat(0xb8b0a4, 0.95),
+    leaf1: mat(0x6da86b, 0.9), leaf2: mat(0x93c47d, 0.9),
+    terra: mat(0xc06a4a, 0.85), fabricGrey: mat(0xcabfae, 0.95),
+    fabricSofa: mat(0xded2bd, 0.96), leather: mat(0xb98a68, 0.62, 0,
+      { envMapIntensity: 0.5 }),
+    frost: mat(0xdceef4, 0.12, 0.1, { transparent: true, opacity: 0.45,
+      depthWrite: false, envMapIntensity: 1.3 }),
     screen: mat(0x14202c, 0.25, 0.2, { emissive: 0x2a6d8c, emissiveIntensity: 0.55 }),
     paper: mat(0xffffff, 0.9),
     glass: null,
@@ -174574,8 +175673,8 @@ function _hqChair(g, THREE, P, x, z, ry, mSeat) {
 function _hqMonitor(g, THREE, P, x, y, z, ry) {
   var m = new THREE.Group();
   m.position.set(x, y, z); m.rotation.y = ry || 0;
-  _hqBox(m, THREE, P.black, 0.54, 0.34, 0.03, 0, 0.24, 0);
-  _hqBox(m, THREE, P.screen, 0.5, 0.3, 0.012, 0, 0.24, 0.02);
+  _hqBox(m, THREE, P.black, 0.5, 0.31, 0.025, 0, 0.23, 0);
+  _hqBox(m, THREE, P.screen, 0.46, 0.27, 0.012, 0, 0.23, 0.018);
   _hqBox(m, THREE, P.steelDark, 0.05, 0.16, 0.04, 0, 0.02, -0.02);
   _hqBox(m, THREE, P.black, 0.4, 0.02, 0.15, 0, -0.06, 0.18);
   g.add(m);
@@ -174585,9 +175684,9 @@ function _hqPlantAt(g, THREE, P, x, z, s) {
   s = s || 1;
   _hqCyl(g, THREE, P.terra, 0.2 * s, 0.15 * s, 0.34 * s, x, 0.17 * s, z, 12);
   _hqCyl(g, THREE, P.woodDeep, 0.025 * s, 0.035 * s, 0.5 * s, x, 0.55 * s, z, 8);
-  for (var i = 0; i < 5; i++) {
-    var a = i * 1.7;
-    var leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24 * s, 0),
+  for (var i = 0; i < 4; i++) {
+    var a = i * 1.9;
+    var leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.21 * s, 0),
       i % 2 ? P.leaf2 : P.leaf1);
     leaf.position.set(x + Math.sin(a) * 0.16 * s, (0.85 + (i % 3) * 0.16) * s,
       z + Math.cos(a) * 0.16 * s);
@@ -174689,11 +175788,16 @@ function _hqBuildPiece(THREE, catItem) {
   var i, x;
   switch (id) {
     case 'hqDesk4': case 'hqDesk2': case 'hqDeskExec': {
-      var w = id === 'hqDesk2' ? 0.92 : 1.82;
-      _hqBox(g, THREE, P.woodLight, w, 0.06, 0.88, 0, 0.74, 0);
-      _hqBox(g, THREE, P.white, w * 0.96, 0.27, 0.05, 0, 0.91, 0);
-      [-w / 2 + 0.06, w / 2 - 0.06].forEach(function (lx) {
-        _hqBox(g, THREE, P.steelDark, 0.06, 0.72, 0.8, lx, 0.37, 0);
+      /* 桌面收窄、隔板改矮磨砂玻璃：同占地里留出走道与
+       * 视线，工位簇之间不再连成一堵桌墙 */
+      var w = id === 'hqDesk2' ? _hqVisual.desk2W : _hqVisual.deskW;
+      _hqBox(g, THREE, P.woodLight, w, 0.055, _hqVisual.deskDepth, 0, 0.74, 0);
+      _hqBox(g, THREE, P.brass, w, 0.018, 0.02, 0, 0.715, _hqVisual.deskDepth / 2);
+      var divider = _hqBox(g, THREE, P.frost, w * 0.92, _hqVisual.dividerH,
+        0.03, 0, 0.74 + _hqVisual.dividerH / 2, 0);
+      divider.castShadow = false;
+      [-w / 2 + 0.07, w / 2 - 0.07].forEach(function (lx) {
+        _hqBox(g, THREE, P.steel, 0.05, 0.72, 0.62, lx, 0.37, 0);
       });
       if (id === 'hqDesk4') {
         [-0.5, 0.5].forEach(function (mx) {
@@ -174710,7 +175814,7 @@ function _hqBuildPiece(THREE, catItem) {
       } else {
         _hqMonitor(g, THREE, P, -0.35, 0.83, -0.15, 0.15);
         _hqBox(g, THREE, P.woodDark, 0.6, 0.68, 0.8, 0.6, 0.36, 0);
-        _hqChair(g, THREE, P, -0.2, -0.78, 0, P.greenDeep);
+        _hqChair(g, THREE, P, -0.2, -0.78, 0, P.leather);
         _hqChair(g, THREE, P, 0.45, 0.78, Math.PI, P.fabricGrey);
       }
       break;
@@ -174722,15 +175826,15 @@ function _hqBuildPiece(THREE, catItem) {
       _hqBox(g, THREE, P.brass, 2.7, 0.04, 0.04, 0, 0.7, 0.76);
       _hqMonitor(g, THREE, P, -0.55, 0.87, -0.3, 0.2);
       _hqBox(g, THREE, P.paper, 0.42, 0.02, 0.3, 0.35, 0.82, 0.1, 0.2);
-      _hqCyl(g, THREE, P.greenDeep, 0.07, 0.09, 0.12, 0.85, 0.87, -0.35, 10);
-      _hqChair(g, THREE, P, 0, -1.2, 0, P.greenDeep);
+      _hqCyl(g, THREE, P.terra, 0.07, 0.09, 0.12, 0.85, 0.87, -0.35, 10);
+      _hqChair(g, THREE, P, 0, -1.2, 0, P.leather);
       _hqChair(g, THREE, P, -0.6, 1.25, Math.PI, P.fabricGrey);
       _hqChair(g, THREE, P, 0.6, 1.25, Math.PI, P.fabricGrey);
       break;
     }
     case 'hqMeetTable': case 'hqMeetSmall': case 'hqTrainTable': {
-      var mw = id === 'hqMeetTable' ? 3.7 : 2.7;
-      var md = id === 'hqMeetSmall' ? 0.95 : 1.7;
+      var mw = id === 'hqMeetTable' ? _hqVisual.meetW : _hqVisual.meetSmallW;
+      var md = id === 'hqMeetSmall' ? 0.88 : _hqVisual.meetDepth;
       _hqBox(g, THREE, P.wood, mw, 0.08, md, 0, 0.75, 0);
       _hqBox(g, THREE, P.woodDeep, mw - 0.5, 0.68, 0.5, 0, 0.36, 0);
       _hqBox(g, THREE, P.black, 0.5, 0.04, 0.3, 0, 0.81, 0);
@@ -174792,21 +175896,21 @@ function _hqBuildPiece(THREE, catItem) {
       [-1.2, 0, 1.2].forEach(function (mx) {
         _hqMonitor(g, THREE, P, mx, 0.84, 0.92, 0);
         _hqBox(g, THREE, P.black, 0.42, 0.02, 0.16, mx, 0.79, 1.14);
-        _hqChair(g, THREE, P, mx, 1.52, Math.PI, P.greenDeep);
+        _hqChair(g, THREE, P, mx, 1.52, Math.PI, P.leather);
       });
       break;
     }
     case 'hqWhiteboard': {
       _hqBox(g, THREE, P.white, 1.85, 1.25, 0.05, 0, 1.35, 0);
       _hqBox(g, THREE, P.steel, 1.9, 0.05, 0.08, 0, 2.0, 0);
-      _hqBox(g, THREE, P.greenSoft, 0.7, 0.05, 0.02, -0.4, 1.6, 0.04);
+      _hqBox(g, THREE, P.brass, 0.7, 0.05, 0.02, -0.4, 1.6, 0.04);
       _hqBox(g, THREE, P.mat(0xe09a1f, 0.7), 0.5, 0.05, 0.02, -0.5, 1.35, 0.04);
       _hqBox(g, THREE, P.steelDark, 0.06, 0.75, 0.06, -0.8, 0.38, 0);
       _hqBox(g, THREE, P.steelDark, 0.06, 0.75, 0.06, 0.8, 0.38, 0);
       break;
     }
     case 'hqFrontDesk': {
-      _hqBox(g, THREE, P.greenDeep, 3.8, 1.05, 0.85, 0, 0.53, 0);
+      _hqBox(g, THREE, P.woodDark, 3.8, 1.05, 0.85, 0, 0.53, 0);
       _hqBox(g, THREE, P.stone, 3.95, 0.07, 0.98, 0, 1.09, 0);
       _hqBox(g, THREE, P.brass, 3.8, 0.05, 0.03, 0, 0.88, 0.44);
       var sign = _hqTextPlane(THREE, '行无疆', 1.7, 0.42, '#155c3d', '#f6efe3', 150);
@@ -174828,13 +175932,14 @@ function _hqBuildPiece(THREE, catItem) {
       break;
     }
     case 'hqSofa': {
-      _hqBox(g, THREE, P.green, 2.7, 0.42, 0.92, 0, 0.32, 0);
-      _hqBox(g, THREE, P.green, 2.7, 0.62, 0.24, 0, 0.78, -0.36);
-      _hqBox(g, THREE, P.greenDeep, 0.26, 0.62, 0.92, -1.34, 0.52, 0);
-      _hqBox(g, THREE, P.greenDeep, 0.26, 0.62, 0.92, 1.34, 0.52, 0);
+      _hqBox(g, THREE, P.fabricSofa, 2.7, 0.42, 0.92, 0, 0.32, 0);
+      _hqBox(g, THREE, P.fabricSofa, 2.7, 0.62, 0.24, 0, 0.78, -0.36);
+      _hqBox(g, THREE, P.fabricGrey, 0.26, 0.62, 0.92, -1.34, 0.52, 0);
+      _hqBox(g, THREE, P.fabricGrey, 0.26, 0.62, 0.92, 1.34, 0.52, 0);
       [-0.66, 0.66].forEach(function (cx) {
         _hqBox(g, THREE, P.cream, 1.22, 0.14, 0.78, cx, 0.58, 0.05);
-        _hqBox(g, THREE, P.greenSoft, 0.42, 0.42, 0.13, cx * 1.45, 0.82, -0.2, cx * 0.2);
+        _hqBox(g, THREE, cx < 0 ? P.terra : P.brass, 0.42, 0.42, 0.13,
+          cx * 1.45, 0.82, -0.2, cx * 0.2);
       });
       _hqBox(g, THREE, P.wood, 1.5, 0.05, 0.6, 0, 0.42, 0.85);
       _hqBox(g, THREE, P.woodDeep, 0.06, 0.4, 0.5, -0.66, 0.2, 0.85);
@@ -174861,7 +175966,7 @@ function _hqBuildPiece(THREE, catItem) {
       _hqBox(g, THREE, P.steel, 0.4, 0.1, 0.36, -0.95, 1.52, 0);
       _hqCyl(g, THREE, P.steel, 0.11, 0.11, 0.34, -0.25, 1.15, 0.1, 12);
       [0.35, 0.62, 0.89].forEach(function (cx, ci) {
-        _hqCyl(g, THREE, ci === 1 ? P.greenSoft : P.white, 0.055, 0.04, 0.1,
+        _hqCyl(g, THREE, ci === 1 ? P.terra : P.white, 0.055, 0.04, 0.1,
           cx, 1.03, 0.18, 10);
       });
       _hqBox(g, THREE, P.steel, 0.62, 1.5, 0.7, 1.15, 0.75, -0.05);
@@ -174895,7 +176000,7 @@ function _hqBuildPiece(THREE, catItem) {
         _hqBox(g, THREE, isBook ? P.woodDark : P.steel, 1.78, 0.04, 0.04, 0, sy, 0.25);
         if (isBook) {
           for (var b = 0; b < 7; b++) {
-            var cols2 = [0x1e7350, 0xe09a1f, 0x8a4b3a, 0x3a5a7d, 0xf2e7d5];
+            var cols2 = [0x3a5a7d, 0xe09a1f, 0x8a4b3a, 0x7d8a96, 0xf2e7d5];
             _hqBox(g, THREE, P.mat(cols2[(b + i) % cols2.length], 0.85),
               0.09, 0.3 + (b % 3) * 0.04, 0.26, -0.75 + b * 0.24, sy + 0.19, 0.08);
           }
@@ -174936,12 +176041,12 @@ function _hqBuildPiece(THREE, catItem) {
       break;
     }
     case 'hqPlantWall': {
-      _hqBox(g, THREE, P.woodDark, 2.9, 2.1, 0.3, 0, 1.05, 0);
+      _hqBox(g, THREE, P.wood, 2.9, 2.1, 0.3, 0, 1.05, 0);
       /* 叶团疏一点，原木底板露出来，绿墙不糊成一整片 */
-      for (i = 0; i < 18; i++) {
-        var lx2 = -1.25 + (i % 6) * 0.5 + ((i * 37) % 10) / 60;
-        var ly2 = 0.42 + Math.floor(i / 6) * 0.62;
-        var blob = new THREE.Mesh(new THREE.IcosahedronGeometry(0.19, 0),
+      for (i = 0; i < 12; i++) {
+        var lx2 = -1.2 + (i % 4) * 0.8 + ((i * 37) % 10) / 60;
+        var ly2 = 0.45 + Math.floor(i / 4) * 0.65;
+        var blob = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 0),
           i % 2 ? P.leaf2 : P.leaf1);
         blob.position.set(lx2, ly2, 0.2);
         blob.castShadow = true;
@@ -174963,7 +176068,7 @@ function _hqBuildPiece(THREE, catItem) {
     }
     case 'hqArtWall': {
       _hqBox(g, THREE, P.cream, 2.9, 1.9, 0.12, 0, 1.25, 0);
-      var tones = [0x2f9e68, 0xe09a1f, 0x3a7dc9, 0xb56545, 0x1e7350, 0xd4ab52];
+      var tones = [0xe09a1f, 0x3a7dc9, 0xb56545, 0xd4ab52, 0x7d8a96, 0xc9a86a];
       for (i = 0; i < 6; i++) {
         var fx = -0.95 + (i % 3) * 0.95, fy = 1.68 - Math.floor(i / 3) * 0.85;
         _hqBox(g, THREE, P.woodDeep, 0.78, 0.68, 0.04, fx, fy, 0.07);
@@ -174986,14 +176091,22 @@ function _hqCityTexture(THREE, seed) {
     c.width = 128; c.height = 256;
     var ctx = c.getContext && c.getContext('2d');
     if (!ctx) return null;
-    ctx.fillStyle = '#7d94a8'; ctx.fillRect(0, 0, 128, 256);
+    var facade = ctx.createLinearGradient(0, 0, 128, 256);
+    facade.addColorStop(0, ['#9db4c4', '#b3bfc6', '#a8b2b0'][seed % 3]);
+    facade.addColorStop(1, ['#7d94a8', '#8b9aa4', '#87979c'][seed % 3]);
+    ctx.fillStyle = facade; ctx.fillRect(0, 0, 128, 256);
     for (var y = 0; y < 16; y++) {
       for (var x = 0; x < 6; x++) {
-        var lit = ((x * 31 + y * 17 + seed * 13) % 5) !== 0;
-        ctx.fillStyle = lit ? 'rgba(214,236,248,.92)' : 'rgba(70,96,118,.9)';
+        var kind = (x * 31 + y * 17 + seed * 13) % 7;
+        ctx.fillStyle = kind === 0 ? 'rgba(246,227,178,.95)'
+          : kind === 3 ? 'rgba(70,96,118,.88)' : 'rgba(220,240,250,.94)';
         ctx.fillRect(6 + x * 21, 6 + y * 16, 15, 10);
+        ctx.fillStyle = 'rgba(255,255,255,.35)';
+        ctx.fillRect(6 + x * 21, 6 + y * 16, 15, 3);
       }
     }
+    ctx.fillStyle = 'rgba(90,110,124,.5)';
+    for (var mx = 0; mx <= 6; mx++) ctx.fillRect(mx * 21, 0, 2, 256);
     var tex = new THREE.CanvasTexture(c);
     if (THREE.SRGBColorSpace && 'colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
@@ -175008,8 +176121,8 @@ function _hqSkyTexture(THREE) {
     var ctx = c.getContext && c.getContext('2d');
     if (!ctx) return null;
     var grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, '#6fb3e8');
-    grad.addColorStop(0.55, '#a8d4f2');
+    grad.addColorStop(0, '#7fb8e6');
+    grad.addColorStop(0.55, '#bcdcf2');
     grad.addColorStop(1, '#f6e3c2');
     ctx.fillStyle = grad; ctx.fillRect(0, 0, 512, 256);
     var sun = ctx.createRadialGradient(128, 62, 4, 128, 62, 120);
@@ -175037,18 +176150,18 @@ function _hqFloorTexture(THREE) {
     c.width = 256; c.height = 256;
     var ctx = c.getContext && c.getContext('2d');
     if (!ctx) return null;
-    ctx.fillStyle = '#e6c294'; ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#ecd9b8'; ctx.fillRect(0, 0, 256, 256);
     for (var row = 0; row < 4; row++) {
       var y = row * 64;
-      ctx.fillStyle = row % 2 ? 'rgba(214,172,116,.55)' : 'rgba(240,205,156,.55)';
+      ctx.fillStyle = row % 2 ? 'rgba(222,192,148,.5)' : 'rgba(246,228,196,.55)';
       ctx.fillRect(0, y, 256, 64);
-      ctx.strokeStyle = 'rgba(160,118,72,.8)'; ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(178,144,100,.65)'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y); ctx.stroke();
       var joint = (row * 97) % 256;
       ctx.beginPath(); ctx.moveTo(joint, y); ctx.lineTo(joint, y + 64); ctx.stroke();
-      ctx.strokeStyle = 'rgba(190,146,92,.4)'; ctx.lineWidth = 1;
-      for (var i = 0; i < 7; i++) {
-        var gy = y + 8 + i * 8;
+      ctx.strokeStyle = 'rgba(196,160,110,.34)'; ctx.lineWidth = 1;
+      for (var i = 0; i < 9; i++) {
+        var gy = y + 6 + i * 7;
         ctx.beginPath();
         ctx.moveTo(0, gy);
         ctx.bezierCurveTo(70, gy + 3, 180, gy - 3, 256, gy + 2);
@@ -175073,7 +176186,7 @@ function _hqStreetTexture(THREE) {
     ctx.fillStyle = '#8fa3ae'; ctx.fillRect(0, 0, 512, 512);
     for (var by = 0; by < 4; by++) {
       for (var bx = 0; bx < 4; bx++) {
-        ctx.fillStyle = ['#a8b4ac', '#b4ac9c', '#9db0ba', '#aeb8a4'][(bx + by) % 4];
+        ctx.fillStyle = ['#b8b4a8', '#c0b6a4', '#aeb8bc', '#bab2a4'][(bx + by) % 4];
         ctx.fillRect(bx * 128 + 14, by * 128 + 14, 100, 100);
         ctx.fillStyle = 'rgba(90,110,124,.55)';
         ctx.fillRect(bx * 128 + 30, by * 128 + 30, 68, 68);
@@ -175107,9 +176220,9 @@ function _hqBuildRoom(THREE, plan) {
   var cols = plan.cols, rows = plan.rows;
   var floorTex = _hqFloorTexture(THREE);
   var floorMat = floorTex
-    ? new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.55,
-        envMapIntensity: 0.5 })
-    : P.mat(0xe6c294, 0.72);
+    ? new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.42,
+        envMapIntensity: 0.65 })
+    : P.mat(0xecd9b8, 0.6);
   if (floorTex) floorTex.repeat.set(cols / 4, rows / 4);
   var floor = _hqBox(g, THREE, floorMat, cols, 0.3, rows, 0, -0.15, 0);
   floor.castShadow = false;
@@ -175117,28 +176230,41 @@ function _hqBuildRoom(THREE, plan) {
   var zoneColors = {
     boss: 0x9a7a56, command: 0x1d5a8c, meeting: 0x4a86a8,
     training: 0x9484c2, open: 0xd4ab52,
-    tea: 0xe8a83e, archive: 0x9aa5ad, reception: 0x22785a,
+    tea: 0xe8a83e, archive: 0x9aa5ad, reception: 0xd4ab52,
   };
   plan.zones.forEach(function (zn) {
     var inlay = new THREE.Mesh(new THREE.PlaneGeometry(zn.w - 0.12, zn.d - 0.12),
       new THREE.MeshStandardMaterial({ color: zoneColors[zn.id] || 0x999999,
         roughness: 0.9, transparent: true,
-        opacity: zn.id === 'open' ? 0.05 : zn.id === 'command' ? 0.18 : 0.1 }));
+        opacity: zn.id === 'open' ? 0.03 : zn.id === 'command' ? 0.14 : 0.06 }));
     inlay.rotation.x = -Math.PI / 2;
     inlay.position.set(zn.x + zn.w / 2 - cols / 2, 0.012, zn.z + zn.d / 2 - rows / 2);
     inlay.receiveShadow = true;
     g.add(inlay);
   });
+  /* 工区走道毯：排与排之间的空行铺浅灰毯面，眼睛先认出
+   * 走道，工位簇自然分开；只贴地面，不占摆法格子。 */
+  var runnerM = new THREE.MeshStandardMaterial({ color: 0xe9e0cf,
+    roughness: 0.96, transparent: true, opacity: 0.55 });
+  for (var rz = 5; rz < rows - 4; rz += 2) {
+    var runner = new THREE.Mesh(
+      new THREE.PlaneGeometry(Math.max(4, cols - 11), 0.82), runnerM);
+    runner.rotation.x = -Math.PI / 2;
+    runner.position.set(-4.5, 0.018, rz + 0.5 - rows / 2);
+    runner.receiveShadow = true;
+    g.add(runner);
+  }
   /* 玻璃幕墙：左墙整面落地玻璃、后墙上段玻璃带，窗外
    * 看得见城市楼群；后墙下段暖白墙压墨绿品牌带。 */
-  var curtainM = new THREE.MeshStandardMaterial({ color: 0xcfe9f7,
-    roughness: 0.05, metalness: 0.35, transparent: true, opacity: 0.15,
-    depthWrite: false, emissive: 0x9fd3ee, emissiveIntensity: 0.14,
-    envMapIntensity: 1.6 });
+  var curtainM = new THREE.MeshStandardMaterial({ color: 0xd8eef8,
+    roughness: 0.04, metalness: 0.3, transparent: true,
+    opacity: _hqVisual.glassOpacity,
+    depthWrite: false, emissive: 0x9fd3ee, emissiveIntensity: 0.06,
+    envMapIntensity: 1.7 });
   var sheenM = new THREE.MeshBasicMaterial({ color: 0xffffff,
-    transparent: true, opacity: 0.13, depthWrite: false,
+    transparent: true, opacity: _hqVisual.sheenOpacity, depthWrite: false,
     side: THREE.DoubleSide });
-  var mullionM = P.mat(0x5d6d78, 0.3, 0.8, { envMapIntensity: 1.0 });
+  var mullionM = P.mat(0x7d8a94, 0.28, 0.85, { envMapIntensity: 1.05 });
   function curtain(x, z, w, h, y, ry) {
     var pane = _hqBox(g, THREE, curtainM, w, h, 0.05, x, y, z, ry);
     pane.castShadow = false; pane.receiveShadow = false;
@@ -175156,21 +176282,24 @@ function _hqBuildRoom(THREE, plan) {
     for (var i = 0; i <= n; i++) {
       var off = -w / 2 + (w / n) * i;
       var mx = x + (ry ? 0 : off), mz = z + (ry ? off : 0);
-      _hqBox(g, THREE, mullionM, ry ? 0.09 : 0.07, h, ry ? 0.07 : 0.09,
+      _hqBox(g, THREE, mullionM, ry ? 0.07 : 0.05, h, ry ? 0.05 : 0.07,
         mx, y, mz);
     }
     [y - h / 2, y, y + h / 2].forEach(function (ry2) {
-      _hqBox(g, THREE, mullionM, ry ? 0.09 : w, 0.07, ry ? w : 0.09,
+      _hqBox(g, THREE, mullionM, ry ? 0.07 : w, 0.05, ry ? w : 0.07,
         x, ry2, z);
     });
   }
   curtain(-cols / 2 - 0.1, 0, rows, 3.4, 1.7, Math.PI / 2);
-  _hqBox(g, THREE, P.wallWarm, cols, 2.15, 0.25, 0, 1.07, -rows / 2 - 0.12);
-  curtain(0, -rows / 2 - 0.1, cols, 1.25, 2.77, 0);
-  _hqBox(g, THREE, P.greenDeep, cols, 0.62, 0.06, 0, 1.82, -rows / 2 + 0.02);
-  var brand = _hqTextPlane(THREE, '行无疆餐饮管理有限公司', 7.5, 0.54,
+  /* 后墙实墙只到腰高往上一点，上面整段玻璃带看楼群；
+   * 墨绿品牌带压在实墙上，是整层唯一的整面绿。 */
+  _hqBox(g, THREE, P.wallWarm, cols, _hqVisual.backWallH, 0.25,
+    0, _hqVisual.backWallH / 2, -rows / 2 - 0.12);
+  curtain(0, -rows / 2 - 0.1, cols, 1.9, 2.45, 0);
+  _hqBox(g, THREE, P.greenDeep, cols, 0.5, 0.06, 0, 1.18, -rows / 2 + 0.02);
+  var brand = _hqTextPlane(THREE, '行无疆餐饮管理有限公司', 7.5, 0.44,
     '#155c3d', '#f2d492', 110);
-  if (brand) { brand.position.set(0, 1.82, -rows / 2 + 0.07); g.add(brand); }
+  if (brand) { brand.position.set(0, 1.18, -rows / 2 + 0.07); g.add(brand); }
   /* 窗外城市：左、后两面楼群，高低错落，窗格透亮。
    * 位置写死成确定样子，同一间总部每次看出去一样。 */
   var cityMats = [0, 1, 2].map(function (seed) {
@@ -175202,19 +176331,19 @@ function _hqBuildRoom(THREE, plan) {
   var ti;
   /* 三层楼群：远层淡而高、中层错落、近层带屋顶细节，
    * 窗外才有城市纵深，不是一排纸片楼。 */
-  for (ti = 0; ti < 11; ti++) {
+  for (ti = 0; ti < 9; ti++) {
     tower(-cols / 2 - 30 - (ti % 3) * 7, -rows / 2 - 6 + ti * (rows / 7.5),
       5 + (ti % 3) * 1.6, 5, 17 + ((ti * 41) % 13), ti, true);
     tower(-cols / 2 - 8 + ti * (cols / 7.5), -rows / 2 - 30 - (ti % 2) * 8,
       5.4, 5 + (ti % 3) * 1.4, 18 + ((ti * 59) % 12), ti + 5, true);
   }
-  for (ti = 0; ti < 9; ti++) {
+  for (ti = 0; ti < 8; ti++) {
     tower(-cols / 2 - 16 - (ti % 3) * 5, -rows / 2 + ti * (rows / 8),
       3.6 + (ti % 3), 3.6, 11 + ((ti * 43) % 10), ti + 2, false);
     tower(-cols / 2 + ti * (cols / 8), -rows / 2 - 17 - (ti % 2) * 5,
       3.8, 3.4 + (ti % 3), 12 + ((ti * 61) % 10), ti + 6, false);
   }
-  for (ti = 0; ti < 7; ti++) {
+  for (ti = 0; ti < 6; ti++) {
     tower(-cols / 2 - 8.5 - (ti % 2) * 3.5, -rows / 2 + 1 + ti * (rows / 6),
       2.8 + (ti % 3) * 0.7, 3, 7 + ((ti * 37) % 8), ti, false);
     tower(-cols / 2 + 1 + ti * (cols / 6), -rows / 2 - 8.5 - (ti % 2) * 3.5,
@@ -175250,12 +176379,14 @@ function _hqBuildRoom(THREE, plan) {
   var facadeR = _hqBox(g, THREE, cityMats[2], 0.18, 3.2, rows, cols / 2 + 0.12, -2.25, 0);
   facadeR.castShadow = false; facadeR.receiveShadow = false;
   /* 玻璃隔断：老板办公室、会议室、培训室临工区一面 */
-  var glassM = new THREE.MeshStandardMaterial({ color: 0xbfe3ff, roughness: 0.08,
-    metalness: 0.1, transparent: true, opacity: 0.3, depthWrite: false });
+  var glassM = new THREE.MeshStandardMaterial({ color: 0xcfeaf6, roughness: 0.06,
+    metalness: 0.12, transparent: true, opacity: _hqVisual.partitionOpacity,
+    depthWrite: false, envMapIntensity: 1.4 });
   function glassWall(x, z, w, ry) {
-    var wall = _hqBox(g, THREE, glassM, w, 2.3, 0.05, x, 1.15, z, ry);
+    var wall = _hqBox(g, THREE, glassM, w, _hqVisual.partitionH, 0.05,
+      x, _hqVisual.partitionH / 2, z, ry);
     wall.castShadow = false;
-    _hqBox(g, THREE, P.brass, w, 0.06, 0.07, x, 2.32, z, ry);
+    _hqBox(g, THREE, P.brass, w, 0.05, 0.07, x, _hqVisual.partitionH + 0.02, z, ry);
   }
   glassWall(3.5 - cols / 2, 4 - rows / 2, 7, 0);
   glassWall(cols / 2 - 4.5, 4 - rows / 2, 9, 0);
@@ -175279,19 +176410,21 @@ function _hqBuildRoom(THREE, plan) {
   /* 木格栅隔断：茶水区与接待之间、培训室临工区一角，
    * 透光不透人影，把休息区从工区里轻轻分出来。 */
   function woodSlats(x, z, w, ry) {
-    var n = Math.floor(w / 0.22);
+    var n = Math.floor(w / 0.34);
     for (var i = 0; i < n; i++) {
-      var off = -w / 2 + 0.11 + i * 0.22;
-      _hqBox(g, THREE, P.wood, ry ? 0.05 : 0.09, 2.3, ry ? 0.09 : 0.05,
-        x + (ry ? 0 : off), 1.15, z + (ry ? off : 0));
+      var off = -w / 2 + 0.17 + i * 0.34;
+      _hqBox(g, THREE, P.wood, ry ? 0.05 : 0.09, _hqVisual.partitionH,
+        ry ? 0.09 : 0.05, x + (ry ? 0 : off), _hqVisual.partitionH / 2,
+        z + (ry ? off : 0));
     }
-    _hqBox(g, THREE, P.woodDark, ry ? 0.08 : w, 0.08, ry ? w : 0.08, x, 2.34, z);
+    _hqBox(g, THREE, P.woodDark, ry ? 0.08 : w, 0.08, ry ? w : 0.08,
+      x, _hqVisual.partitionH + 0.04, z);
   }
   /* 格栅贴着已有家具的边立，不横在员工走动的路上 */
   woodSlats(8 - cols / 2, rows / 2 - 2.1, 1.8, Math.PI / 2);
   woodSlats(cols / 2 - 8, rows / 2 - 2.1, 1.8, Math.PI / 2);
   /* 大门地垫 */
-  var mat1 = _hqBox(g, THREE, P.greenDeep, 2.2, 0.03, 1.1, 0, 0.015, rows / 2 - 0.55);
+  var mat1 = _hqBox(g, THREE, P.fabricGrey, 2.2, 0.03, 1.1, 0, 0.015, rows / 2 - 0.55);
   mat1.castShadow = false;
   return g;
 }
@@ -175301,7 +176434,7 @@ function _hqBuildScene(THREE, stage, S, hooks) {
   var plan = S.plan;
   var renderer = new THREE.WebGLRenderer({ antialias: true });
   /* 清晰度封顶，画不动时只往下调、不再往回升，不抢机器 */
-  var pixelCap = Math.min(window.devicePixelRatio || 1, 1.75);
+  var pixelCap = Math.min(window.devicePixelRatio || 1, _hqVisual.pixelCap);
   var pixelNow = pixelCap;
   renderer.setPixelRatio(pixelNow);
   renderer.shadowMap.enabled = true;
@@ -175311,14 +176444,14 @@ function _hqBuildScene(THREE, stage, S, hooks) {
   }
   if (THREE.ACESFilmicToneMapping != null) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.22;
+    renderer.toneMappingExposure = _hqVisual.exposure;
   }
   stage.appendChild(renderer.domElement);
   var el = renderer.domElement;
   el.style.position = 'absolute'; el.style.inset = '0';
   var scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xa8d4f2);
-  scene.fog = new THREE.Fog(0xc4e0f2, 70, 170);
+  scene.background = new THREE.Color(0xbcdcf2);
+  scene.fog = new THREE.Fog(0xd4e8f4, 85, 190);
   var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 160);
   var camRadius = Math.max(plan.cols, plan.rows) * 0.92;
   var cam = { theta: 0.55, phi: 0.9, radius: camRadius, tx: 0, tz: 0.5 };
@@ -175330,8 +176463,8 @@ function _hqBuildScene(THREE, stage, S, hooks) {
       cam.tz + cam.radius * sp * Math.cos(cam.theta));
     camera.lookAt(cam.tx, 0, cam.tz);
   }
-  scene.add(new THREE.HemisphereLight(0xeaf6ff, 0xb08a5e, 1.18));
-  var sun = new THREE.DirectionalLight(0xfff1d6, 2.35);
+  scene.add(new THREE.HemisphereLight(0xf2f8ff, 0xc4a87e, _hqVisual.hemi));
+  var sun = new THREE.DirectionalLight(0xfff3da, _hqVisual.sun);
   sun.position.set(-14, 20, 10);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -175339,19 +176472,19 @@ function _hqBuildScene(THREE, stage, S, hooks) {
   sun.shadow.camera.left = -half; sun.shadow.camera.right = half;
   sun.shadow.camera.top = half; sun.shadow.camera.bottom = -half;
   sun.shadow.camera.near = 4; sun.shadow.camera.far = 60;
-  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.025;
-  if ('radius' in sun.shadow) sun.shadow.radius = 4;
+  sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.04;
+  if ('radius' in sun.shadow) sun.shadow.radius = _hqVisual.shadowRadius;
   scene.add(sun);
-  var fill = new THREE.DirectionalLight(0xcfe9ff, 0.7);
+  var fill = new THREE.DirectionalLight(0xd8ecfa, _hqVisual.fill);
   fill.position.set(12, 12, -8);
   scene.add(fill);
   [[-plan.cols / 4, 0], [plan.cols / 4, -plan.rows / 5]].forEach(function (p) {
-    var warm = new THREE.PointLight(0xffd9a0, 18, 16, 2);
+    var warm = new THREE.PointLight(0xffd9a0, 12, 16, 2);
     warm.position.set(p[0], 2.9, p[1]);
     scene.add(warm);
   });
   /* 数据墙的冷光洒在调度席位上，指挥区夜里也认得出来 */
-  var cmdGlow = new THREE.PointLight(0x53b7f5, 12, 11, 2);
+  var cmdGlow = new THREE.PointLight(0x53b7f5, 8, 11, 2);
   cmdGlow.position.set(plan.cols / 2 - 4.5, 2.2, 1.2 - plan.rows / 2);
   scene.add(cmdGlow);
   var room = _hqBuildRoom(THREE, plan);
@@ -175463,7 +176596,13 @@ function _hqBuildScene(THREE, stage, S, hooks) {
     a.g.position.z = p0.z + (p1.z - p0.z) * f;
     var dx = (p1.x - p0.x) * (back ? -1 : 1);
     var dz = (p1.z - p0.z) * (back ? -1 : 1);
-    if (dx || dz) a.g.rotation.y = Math.atan2(dx, dz);
+    if (dx || dz) {
+      /* 转弯慢慢带过去，不在拐角猛地扭身子 */
+      var want = Math.atan2(dx, dz);
+      var diff = Math.atan2(Math.sin(want - a.g.rotation.y),
+        Math.cos(want - a.g.rotation.y));
+      a.g.rotation.y += diff * 0.16;
+    }
     var moving = (d < a.routeTotal) ||
       (d >= a.routeTotal + pause && d < a.routeTotal * 2 + pause);
     a.walkPhase = moving ? t * 7 * a.speed + a.phase : 0;
@@ -175475,21 +176614,21 @@ function _hqBuildScene(THREE, stage, S, hooks) {
       var breathe = Math.sin(t * 1.6 + a.phase);
       var walking = a.route ? hqWalkAlong(a, t) : false;
       a.g.position.y = walking
-        ? Math.abs(Math.sin(a.walkPhase)) * 0.035
+        ? Math.abs(Math.sin(a.walkPhase)) * 0.025
         : breathe * (a.pose === 'sit' ? 0.004 : 0.009);
       if (!pt) continue;
       if (pt.head) {
         pt.head.rotation.y = walking ? 0
-          : Math.sin(t * 0.45 + a.phase * 1.7) * 0.2;
+          : Math.sin(t * 0.45 + a.phase * 1.7) * 0.14;
         pt.head.rotation.x = Math.sin(t * 0.8 + a.phase) * 0.04 +
           (a.pose === 'sit' ? 0.06 : 0);
       }
       if (pt.armL) pt.armL.rotation.x = pt.armLx + (walking
-        ? Math.sin(a.walkPhase) * 0.32
+        ? Math.sin(a.walkPhase) * 0.26
         : Math.sin(t * 1.1 + a.phase) * 0.035);
       if (pt.armR) pt.armR.rotation.x = pt.armRx + (walking &&
           a.hold !== 'phone'
-        ? Math.sin(a.walkPhase + Math.PI) * 0.32
+        ? Math.sin(a.walkPhase + Math.PI) * 0.26
         : Math.sin(t * 1.1 + a.phase + 1.3) * 0.035);
       if (pt.foreL) pt.foreL.rotation.x = pt.foreLx +
         Math.sin(t * 1.4 + a.phase + 0.6) * (a.pose === 'sit' ? 0.07 : 0.04);
@@ -175568,8 +176707,8 @@ function _hqBuildScene(THREE, stage, S, hooks) {
     if (!thumbQueue.length) return;
     thumbBusy = true;
     var tScene = new THREE.Scene();
-    tScene.background = new THREE.Color(0x2a4f73);
-    tScene.add(new THREE.HemisphereLight(0xdff2ff, 0x8a6d4f, 1.1));
+    tScene.background = new THREE.Color(0xe9e0cf);
+    tScene.add(new THREE.HemisphereLight(0xf2f8ff, 0xc4a87e, 1.25));
     var tSun = new THREE.DirectionalLight(0xfff1d6, 2);
     tSun.position.set(4, 7, 5);
     tScene.add(tSun);
@@ -175810,7 +176949,7 @@ function _hqBuildScene(THREE, stage, S, hooks) {
  * 副样子。编辑中的摆法是副本，点「应用装修」之前总部里
  * 一分一毫不动。左键拖动转视角、滚轮缩放、右键拖动挪视角；
  * 点家具卡再点地面放下，点已摆的家具浮出旋转/拆除。 */
-var _hqCatColor = { work: '#2e8b6e', meet: '#2e6d8c', receive: '#b07a3f',
+var _hqCatColor = { work: '#b07a3f', meet: '#2e6d8c', receive: '#c06a4a',
   storage: '#7a8699', green: '#4c9a4c' };
 function openHqDecor3D() {
   if (typeof document === 'undefined' || !document.body) return false;

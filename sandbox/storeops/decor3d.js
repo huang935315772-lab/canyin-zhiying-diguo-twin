@@ -4922,7 +4922,7 @@ function hqDecorPeoplePlan(items, plan, shiftInput) {
           hold: (k % 3 === 1) ? 'phone' : null,
           activity: 'walking', activityName: label,
           zone: toZone, fromZone: fromZone, route: route,
-          speed: _d3R4(0.72 + (seed % 5) * 0.055),
+          speed: _d3R4(0.78 + (seed % 5) * 0.04),
         });
       }
     });
@@ -4995,10 +4995,20 @@ function hqDecorPeoplePlan(items, plan, shiftInput) {
 }
 
 /* ================= 总部家具建模与场景 =================
- * 程序化真模型：原木桌面、暖白柜体、黄铜灯具，墨绿只压在
- * 品牌形象墙、前台与后墙品牌带上（v3.07 色调校准：椅子改
- * 暖灰、绿植改明快黄绿、地板墙面提亮，画面不再整片发绿，
- * 品牌样子不变）。原点在占地中心，地面 y=0，+z 为正面。 */
+ * 程序化真模型：原木桌面、暖白柜体、黄铜灯具。墨绿只压在
+ * 品牌形象墙与后墙品牌带上，地面墙面家具走暖白、原木与
+ * 浅灰（v3.16 质感一档：工位桌面收窄留出走道呼吸感、隔板
+ * 改矮的磨砂玻璃、幕墙更透、后墙玻璃带抬高、光影更柔；
+ * 只改样子，摆法造价工位动线一分不动）。原点在占地中心，
+ * 地面 y=0，+z 为正面。 */
+var _hqVisual = {
+  deskW: 1.66, desk2W: 0.84, deskDepth: 0.76, dividerH: 0.16,
+  meetW: 3.45, meetSmallW: 2.5, meetDepth: 1.5,
+  glassOpacity: 0.1, partitionOpacity: 0.18, sheenOpacity: 0.08,
+  partitionH: 2.05, backWallH: 1.5,
+  sun: 2.0, hemi: 1.32, fill: 0.55, exposure: 1.1,
+  shadowRadius: 6, pixelCap: 1.5,
+};
 function _hqPalette(THREE) {
   var cache = Object.create(null);
   function mat(color, rough, metal, extra) {
@@ -5012,18 +5022,21 @@ function _hqPalette(THREE) {
   }
   return {
     mat: mat,
-    wood: mat(0xd8ab6e, 0.54, 0, { envMapIntensity: 0.55 }),
-    woodLight: mat(0xf0c48c, 0.5, 0, { envMapIntensity: 0.6 }),
-    woodDark: mat(0x9a683c, 0.6), woodDeep: mat(0x74492a, 0.65),
-    green: mat(0x22785a, 0.78), greenSoft: mat(0x3cb179, 0.8),
+    wood: mat(0xd9b47e, 0.52, 0, { envMapIntensity: 0.55 }),
+    woodLight: mat(0xf2d3a2, 0.46, 0, { envMapIntensity: 0.62 }),
+    woodDark: mat(0xa67c50, 0.58), woodDeep: mat(0x7d5a38, 0.62),
     greenDeep: mat(0x155c3d, 0.8), cream: mat(0xfaf3e6, 0.88),
-    wallWarm: mat(0xf8f0e0, 0.94), white: mat(0xfdfbf7, 0.42, 0, { envMapIntensity: 0.7 }),
-    stone: mat(0xf2ebdd, 0.2, 0, { envMapIntensity: 0.95 }),
-    black: mat(0x2b2f33, 0.45, 0.4), steel: mat(0xc3ccd3, 0.22, 0.9, { envMapIntensity: 1.1 }),
-    steelDark: mat(0x85919b, 0.32, 0.85, { envMapIntensity: 0.9 }),
+    wallWarm: mat(0xf9f2e4, 0.94), white: mat(0xfdfbf7, 0.42, 0, { envMapIntensity: 0.7 }),
+    stone: mat(0xf2ebdd, 0.16, 0, { envMapIntensity: 1.0 }),
+    black: mat(0x2b2f33, 0.45, 0.4), steel: mat(0xc9d2d8, 0.2, 0.9, { envMapIntensity: 1.1 }),
+    steelDark: mat(0x939ea6, 0.3, 0.85, { envMapIntensity: 0.9 }),
     brass: mat(0xd4ab52, 0.2, 0.95, { envMapIntensity: 1.2 }),
-    leaf1: mat(0x4da35e, 0.9), leaf2: mat(0x74c476, 0.9),
-    terra: mat(0xc06a4a, 0.85), fabricGrey: mat(0xb8b0a4, 0.95),
+    leaf1: mat(0x6da86b, 0.9), leaf2: mat(0x93c47d, 0.9),
+    terra: mat(0xc06a4a, 0.85), fabricGrey: mat(0xcabfae, 0.95),
+    fabricSofa: mat(0xded2bd, 0.96), leather: mat(0xb98a68, 0.62, 0,
+      { envMapIntensity: 0.5 }),
+    frost: mat(0xdceef4, 0.12, 0.1, { transparent: true, opacity: 0.45,
+      depthWrite: false, envMapIntensity: 1.3 }),
     screen: mat(0x14202c, 0.25, 0.2, { emissive: 0x2a6d8c, emissiveIntensity: 0.55 }),
     paper: mat(0xffffff, 0.9),
     glass: null,
@@ -5062,8 +5075,8 @@ function _hqChair(g, THREE, P, x, z, ry, mSeat) {
 function _hqMonitor(g, THREE, P, x, y, z, ry) {
   var m = new THREE.Group();
   m.position.set(x, y, z); m.rotation.y = ry || 0;
-  _hqBox(m, THREE, P.black, 0.54, 0.34, 0.03, 0, 0.24, 0);
-  _hqBox(m, THREE, P.screen, 0.5, 0.3, 0.012, 0, 0.24, 0.02);
+  _hqBox(m, THREE, P.black, 0.5, 0.31, 0.025, 0, 0.23, 0);
+  _hqBox(m, THREE, P.screen, 0.46, 0.27, 0.012, 0, 0.23, 0.018);
   _hqBox(m, THREE, P.steelDark, 0.05, 0.16, 0.04, 0, 0.02, -0.02);
   _hqBox(m, THREE, P.black, 0.4, 0.02, 0.15, 0, -0.06, 0.18);
   g.add(m);
@@ -5073,9 +5086,9 @@ function _hqPlantAt(g, THREE, P, x, z, s) {
   s = s || 1;
   _hqCyl(g, THREE, P.terra, 0.2 * s, 0.15 * s, 0.34 * s, x, 0.17 * s, z, 12);
   _hqCyl(g, THREE, P.woodDeep, 0.025 * s, 0.035 * s, 0.5 * s, x, 0.55 * s, z, 8);
-  for (var i = 0; i < 5; i++) {
-    var a = i * 1.7;
-    var leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24 * s, 0),
+  for (var i = 0; i < 4; i++) {
+    var a = i * 1.9;
+    var leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.21 * s, 0),
       i % 2 ? P.leaf2 : P.leaf1);
     leaf.position.set(x + Math.sin(a) * 0.16 * s, (0.85 + (i % 3) * 0.16) * s,
       z + Math.cos(a) * 0.16 * s);
@@ -5177,11 +5190,16 @@ function _hqBuildPiece(THREE, catItem) {
   var i, x;
   switch (id) {
     case 'hqDesk4': case 'hqDesk2': case 'hqDeskExec': {
-      var w = id === 'hqDesk2' ? 0.92 : 1.82;
-      _hqBox(g, THREE, P.woodLight, w, 0.06, 0.88, 0, 0.74, 0);
-      _hqBox(g, THREE, P.white, w * 0.96, 0.27, 0.05, 0, 0.91, 0);
-      [-w / 2 + 0.06, w / 2 - 0.06].forEach(function (lx) {
-        _hqBox(g, THREE, P.steelDark, 0.06, 0.72, 0.8, lx, 0.37, 0);
+      /* 桌面收窄、隔板改矮磨砂玻璃：同占地里留出走道与
+       * 视线，工位簇之间不再连成一堵桌墙 */
+      var w = id === 'hqDesk2' ? _hqVisual.desk2W : _hqVisual.deskW;
+      _hqBox(g, THREE, P.woodLight, w, 0.055, _hqVisual.deskDepth, 0, 0.74, 0);
+      _hqBox(g, THREE, P.brass, w, 0.018, 0.02, 0, 0.715, _hqVisual.deskDepth / 2);
+      var divider = _hqBox(g, THREE, P.frost, w * 0.92, _hqVisual.dividerH,
+        0.03, 0, 0.74 + _hqVisual.dividerH / 2, 0);
+      divider.castShadow = false;
+      [-w / 2 + 0.07, w / 2 - 0.07].forEach(function (lx) {
+        _hqBox(g, THREE, P.steel, 0.05, 0.72, 0.62, lx, 0.37, 0);
       });
       if (id === 'hqDesk4') {
         [-0.5, 0.5].forEach(function (mx) {
@@ -5198,7 +5216,7 @@ function _hqBuildPiece(THREE, catItem) {
       } else {
         _hqMonitor(g, THREE, P, -0.35, 0.83, -0.15, 0.15);
         _hqBox(g, THREE, P.woodDark, 0.6, 0.68, 0.8, 0.6, 0.36, 0);
-        _hqChair(g, THREE, P, -0.2, -0.78, 0, P.greenDeep);
+        _hqChair(g, THREE, P, -0.2, -0.78, 0, P.leather);
         _hqChair(g, THREE, P, 0.45, 0.78, Math.PI, P.fabricGrey);
       }
       break;
@@ -5210,15 +5228,15 @@ function _hqBuildPiece(THREE, catItem) {
       _hqBox(g, THREE, P.brass, 2.7, 0.04, 0.04, 0, 0.7, 0.76);
       _hqMonitor(g, THREE, P, -0.55, 0.87, -0.3, 0.2);
       _hqBox(g, THREE, P.paper, 0.42, 0.02, 0.3, 0.35, 0.82, 0.1, 0.2);
-      _hqCyl(g, THREE, P.greenDeep, 0.07, 0.09, 0.12, 0.85, 0.87, -0.35, 10);
-      _hqChair(g, THREE, P, 0, -1.2, 0, P.greenDeep);
+      _hqCyl(g, THREE, P.terra, 0.07, 0.09, 0.12, 0.85, 0.87, -0.35, 10);
+      _hqChair(g, THREE, P, 0, -1.2, 0, P.leather);
       _hqChair(g, THREE, P, -0.6, 1.25, Math.PI, P.fabricGrey);
       _hqChair(g, THREE, P, 0.6, 1.25, Math.PI, P.fabricGrey);
       break;
     }
     case 'hqMeetTable': case 'hqMeetSmall': case 'hqTrainTable': {
-      var mw = id === 'hqMeetTable' ? 3.7 : 2.7;
-      var md = id === 'hqMeetSmall' ? 0.95 : 1.7;
+      var mw = id === 'hqMeetTable' ? _hqVisual.meetW : _hqVisual.meetSmallW;
+      var md = id === 'hqMeetSmall' ? 0.88 : _hqVisual.meetDepth;
       _hqBox(g, THREE, P.wood, mw, 0.08, md, 0, 0.75, 0);
       _hqBox(g, THREE, P.woodDeep, mw - 0.5, 0.68, 0.5, 0, 0.36, 0);
       _hqBox(g, THREE, P.black, 0.5, 0.04, 0.3, 0, 0.81, 0);
@@ -5280,21 +5298,21 @@ function _hqBuildPiece(THREE, catItem) {
       [-1.2, 0, 1.2].forEach(function (mx) {
         _hqMonitor(g, THREE, P, mx, 0.84, 0.92, 0);
         _hqBox(g, THREE, P.black, 0.42, 0.02, 0.16, mx, 0.79, 1.14);
-        _hqChair(g, THREE, P, mx, 1.52, Math.PI, P.greenDeep);
+        _hqChair(g, THREE, P, mx, 1.52, Math.PI, P.leather);
       });
       break;
     }
     case 'hqWhiteboard': {
       _hqBox(g, THREE, P.white, 1.85, 1.25, 0.05, 0, 1.35, 0);
       _hqBox(g, THREE, P.steel, 1.9, 0.05, 0.08, 0, 2.0, 0);
-      _hqBox(g, THREE, P.greenSoft, 0.7, 0.05, 0.02, -0.4, 1.6, 0.04);
+      _hqBox(g, THREE, P.brass, 0.7, 0.05, 0.02, -0.4, 1.6, 0.04);
       _hqBox(g, THREE, P.mat(0xe09a1f, 0.7), 0.5, 0.05, 0.02, -0.5, 1.35, 0.04);
       _hqBox(g, THREE, P.steelDark, 0.06, 0.75, 0.06, -0.8, 0.38, 0);
       _hqBox(g, THREE, P.steelDark, 0.06, 0.75, 0.06, 0.8, 0.38, 0);
       break;
     }
     case 'hqFrontDesk': {
-      _hqBox(g, THREE, P.greenDeep, 3.8, 1.05, 0.85, 0, 0.53, 0);
+      _hqBox(g, THREE, P.woodDark, 3.8, 1.05, 0.85, 0, 0.53, 0);
       _hqBox(g, THREE, P.stone, 3.95, 0.07, 0.98, 0, 1.09, 0);
       _hqBox(g, THREE, P.brass, 3.8, 0.05, 0.03, 0, 0.88, 0.44);
       var sign = _hqTextPlane(THREE, '行无疆', 1.7, 0.42, '#155c3d', '#f6efe3', 150);
@@ -5316,13 +5334,14 @@ function _hqBuildPiece(THREE, catItem) {
       break;
     }
     case 'hqSofa': {
-      _hqBox(g, THREE, P.green, 2.7, 0.42, 0.92, 0, 0.32, 0);
-      _hqBox(g, THREE, P.green, 2.7, 0.62, 0.24, 0, 0.78, -0.36);
-      _hqBox(g, THREE, P.greenDeep, 0.26, 0.62, 0.92, -1.34, 0.52, 0);
-      _hqBox(g, THREE, P.greenDeep, 0.26, 0.62, 0.92, 1.34, 0.52, 0);
+      _hqBox(g, THREE, P.fabricSofa, 2.7, 0.42, 0.92, 0, 0.32, 0);
+      _hqBox(g, THREE, P.fabricSofa, 2.7, 0.62, 0.24, 0, 0.78, -0.36);
+      _hqBox(g, THREE, P.fabricGrey, 0.26, 0.62, 0.92, -1.34, 0.52, 0);
+      _hqBox(g, THREE, P.fabricGrey, 0.26, 0.62, 0.92, 1.34, 0.52, 0);
       [-0.66, 0.66].forEach(function (cx) {
         _hqBox(g, THREE, P.cream, 1.22, 0.14, 0.78, cx, 0.58, 0.05);
-        _hqBox(g, THREE, P.greenSoft, 0.42, 0.42, 0.13, cx * 1.45, 0.82, -0.2, cx * 0.2);
+        _hqBox(g, THREE, cx < 0 ? P.terra : P.brass, 0.42, 0.42, 0.13,
+          cx * 1.45, 0.82, -0.2, cx * 0.2);
       });
       _hqBox(g, THREE, P.wood, 1.5, 0.05, 0.6, 0, 0.42, 0.85);
       _hqBox(g, THREE, P.woodDeep, 0.06, 0.4, 0.5, -0.66, 0.2, 0.85);
@@ -5349,7 +5368,7 @@ function _hqBuildPiece(THREE, catItem) {
       _hqBox(g, THREE, P.steel, 0.4, 0.1, 0.36, -0.95, 1.52, 0);
       _hqCyl(g, THREE, P.steel, 0.11, 0.11, 0.34, -0.25, 1.15, 0.1, 12);
       [0.35, 0.62, 0.89].forEach(function (cx, ci) {
-        _hqCyl(g, THREE, ci === 1 ? P.greenSoft : P.white, 0.055, 0.04, 0.1,
+        _hqCyl(g, THREE, ci === 1 ? P.terra : P.white, 0.055, 0.04, 0.1,
           cx, 1.03, 0.18, 10);
       });
       _hqBox(g, THREE, P.steel, 0.62, 1.5, 0.7, 1.15, 0.75, -0.05);
@@ -5383,7 +5402,7 @@ function _hqBuildPiece(THREE, catItem) {
         _hqBox(g, THREE, isBook ? P.woodDark : P.steel, 1.78, 0.04, 0.04, 0, sy, 0.25);
         if (isBook) {
           for (var b = 0; b < 7; b++) {
-            var cols2 = [0x1e7350, 0xe09a1f, 0x8a4b3a, 0x3a5a7d, 0xf2e7d5];
+            var cols2 = [0x3a5a7d, 0xe09a1f, 0x8a4b3a, 0x7d8a96, 0xf2e7d5];
             _hqBox(g, THREE, P.mat(cols2[(b + i) % cols2.length], 0.85),
               0.09, 0.3 + (b % 3) * 0.04, 0.26, -0.75 + b * 0.24, sy + 0.19, 0.08);
           }
@@ -5424,12 +5443,12 @@ function _hqBuildPiece(THREE, catItem) {
       break;
     }
     case 'hqPlantWall': {
-      _hqBox(g, THREE, P.woodDark, 2.9, 2.1, 0.3, 0, 1.05, 0);
+      _hqBox(g, THREE, P.wood, 2.9, 2.1, 0.3, 0, 1.05, 0);
       /* 叶团疏一点，原木底板露出来，绿墙不糊成一整片 */
-      for (i = 0; i < 18; i++) {
-        var lx2 = -1.25 + (i % 6) * 0.5 + ((i * 37) % 10) / 60;
-        var ly2 = 0.42 + Math.floor(i / 6) * 0.62;
-        var blob = new THREE.Mesh(new THREE.IcosahedronGeometry(0.19, 0),
+      for (i = 0; i < 12; i++) {
+        var lx2 = -1.2 + (i % 4) * 0.8 + ((i * 37) % 10) / 60;
+        var ly2 = 0.45 + Math.floor(i / 4) * 0.65;
+        var blob = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 0),
           i % 2 ? P.leaf2 : P.leaf1);
         blob.position.set(lx2, ly2, 0.2);
         blob.castShadow = true;
@@ -5451,7 +5470,7 @@ function _hqBuildPiece(THREE, catItem) {
     }
     case 'hqArtWall': {
       _hqBox(g, THREE, P.cream, 2.9, 1.9, 0.12, 0, 1.25, 0);
-      var tones = [0x2f9e68, 0xe09a1f, 0x3a7dc9, 0xb56545, 0x1e7350, 0xd4ab52];
+      var tones = [0xe09a1f, 0x3a7dc9, 0xb56545, 0xd4ab52, 0x7d8a96, 0xc9a86a];
       for (i = 0; i < 6; i++) {
         var fx = -0.95 + (i % 3) * 0.95, fy = 1.68 - Math.floor(i / 3) * 0.85;
         _hqBox(g, THREE, P.woodDeep, 0.78, 0.68, 0.04, fx, fy, 0.07);
@@ -5474,14 +5493,22 @@ function _hqCityTexture(THREE, seed) {
     c.width = 128; c.height = 256;
     var ctx = c.getContext && c.getContext('2d');
     if (!ctx) return null;
-    ctx.fillStyle = '#7d94a8'; ctx.fillRect(0, 0, 128, 256);
+    var facade = ctx.createLinearGradient(0, 0, 128, 256);
+    facade.addColorStop(0, ['#9db4c4', '#b3bfc6', '#a8b2b0'][seed % 3]);
+    facade.addColorStop(1, ['#7d94a8', '#8b9aa4', '#87979c'][seed % 3]);
+    ctx.fillStyle = facade; ctx.fillRect(0, 0, 128, 256);
     for (var y = 0; y < 16; y++) {
       for (var x = 0; x < 6; x++) {
-        var lit = ((x * 31 + y * 17 + seed * 13) % 5) !== 0;
-        ctx.fillStyle = lit ? 'rgba(214,236,248,.92)' : 'rgba(70,96,118,.9)';
+        var kind = (x * 31 + y * 17 + seed * 13) % 7;
+        ctx.fillStyle = kind === 0 ? 'rgba(246,227,178,.95)'
+          : kind === 3 ? 'rgba(70,96,118,.88)' : 'rgba(220,240,250,.94)';
         ctx.fillRect(6 + x * 21, 6 + y * 16, 15, 10);
+        ctx.fillStyle = 'rgba(255,255,255,.35)';
+        ctx.fillRect(6 + x * 21, 6 + y * 16, 15, 3);
       }
     }
+    ctx.fillStyle = 'rgba(90,110,124,.5)';
+    for (var mx = 0; mx <= 6; mx++) ctx.fillRect(mx * 21, 0, 2, 256);
     var tex = new THREE.CanvasTexture(c);
     if (THREE.SRGBColorSpace && 'colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
@@ -5496,8 +5523,8 @@ function _hqSkyTexture(THREE) {
     var ctx = c.getContext && c.getContext('2d');
     if (!ctx) return null;
     var grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, '#6fb3e8');
-    grad.addColorStop(0.55, '#a8d4f2');
+    grad.addColorStop(0, '#7fb8e6');
+    grad.addColorStop(0.55, '#bcdcf2');
     grad.addColorStop(1, '#f6e3c2');
     ctx.fillStyle = grad; ctx.fillRect(0, 0, 512, 256);
     var sun = ctx.createRadialGradient(128, 62, 4, 128, 62, 120);
@@ -5525,18 +5552,18 @@ function _hqFloorTexture(THREE) {
     c.width = 256; c.height = 256;
     var ctx = c.getContext && c.getContext('2d');
     if (!ctx) return null;
-    ctx.fillStyle = '#e6c294'; ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#ecd9b8'; ctx.fillRect(0, 0, 256, 256);
     for (var row = 0; row < 4; row++) {
       var y = row * 64;
-      ctx.fillStyle = row % 2 ? 'rgba(214,172,116,.55)' : 'rgba(240,205,156,.55)';
+      ctx.fillStyle = row % 2 ? 'rgba(222,192,148,.5)' : 'rgba(246,228,196,.55)';
       ctx.fillRect(0, y, 256, 64);
-      ctx.strokeStyle = 'rgba(160,118,72,.8)'; ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(178,144,100,.65)'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y); ctx.stroke();
       var joint = (row * 97) % 256;
       ctx.beginPath(); ctx.moveTo(joint, y); ctx.lineTo(joint, y + 64); ctx.stroke();
-      ctx.strokeStyle = 'rgba(190,146,92,.4)'; ctx.lineWidth = 1;
-      for (var i = 0; i < 7; i++) {
-        var gy = y + 8 + i * 8;
+      ctx.strokeStyle = 'rgba(196,160,110,.34)'; ctx.lineWidth = 1;
+      for (var i = 0; i < 9; i++) {
+        var gy = y + 6 + i * 7;
         ctx.beginPath();
         ctx.moveTo(0, gy);
         ctx.bezierCurveTo(70, gy + 3, 180, gy - 3, 256, gy + 2);
@@ -5561,7 +5588,7 @@ function _hqStreetTexture(THREE) {
     ctx.fillStyle = '#8fa3ae'; ctx.fillRect(0, 0, 512, 512);
     for (var by = 0; by < 4; by++) {
       for (var bx = 0; bx < 4; bx++) {
-        ctx.fillStyle = ['#a8b4ac', '#b4ac9c', '#9db0ba', '#aeb8a4'][(bx + by) % 4];
+        ctx.fillStyle = ['#b8b4a8', '#c0b6a4', '#aeb8bc', '#bab2a4'][(bx + by) % 4];
         ctx.fillRect(bx * 128 + 14, by * 128 + 14, 100, 100);
         ctx.fillStyle = 'rgba(90,110,124,.55)';
         ctx.fillRect(bx * 128 + 30, by * 128 + 30, 68, 68);
@@ -5595,9 +5622,9 @@ function _hqBuildRoom(THREE, plan) {
   var cols = plan.cols, rows = plan.rows;
   var floorTex = _hqFloorTexture(THREE);
   var floorMat = floorTex
-    ? new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.55,
-        envMapIntensity: 0.5 })
-    : P.mat(0xe6c294, 0.72);
+    ? new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.42,
+        envMapIntensity: 0.65 })
+    : P.mat(0xecd9b8, 0.6);
   if (floorTex) floorTex.repeat.set(cols / 4, rows / 4);
   var floor = _hqBox(g, THREE, floorMat, cols, 0.3, rows, 0, -0.15, 0);
   floor.castShadow = false;
@@ -5605,28 +5632,41 @@ function _hqBuildRoom(THREE, plan) {
   var zoneColors = {
     boss: 0x9a7a56, command: 0x1d5a8c, meeting: 0x4a86a8,
     training: 0x9484c2, open: 0xd4ab52,
-    tea: 0xe8a83e, archive: 0x9aa5ad, reception: 0x22785a,
+    tea: 0xe8a83e, archive: 0x9aa5ad, reception: 0xd4ab52,
   };
   plan.zones.forEach(function (zn) {
     var inlay = new THREE.Mesh(new THREE.PlaneGeometry(zn.w - 0.12, zn.d - 0.12),
       new THREE.MeshStandardMaterial({ color: zoneColors[zn.id] || 0x999999,
         roughness: 0.9, transparent: true,
-        opacity: zn.id === 'open' ? 0.05 : zn.id === 'command' ? 0.18 : 0.1 }));
+        opacity: zn.id === 'open' ? 0.03 : zn.id === 'command' ? 0.14 : 0.06 }));
     inlay.rotation.x = -Math.PI / 2;
     inlay.position.set(zn.x + zn.w / 2 - cols / 2, 0.012, zn.z + zn.d / 2 - rows / 2);
     inlay.receiveShadow = true;
     g.add(inlay);
   });
+  /* 工区走道毯：排与排之间的空行铺浅灰毯面，眼睛先认出
+   * 走道，工位簇自然分开；只贴地面，不占摆法格子。 */
+  var runnerM = new THREE.MeshStandardMaterial({ color: 0xe9e0cf,
+    roughness: 0.96, transparent: true, opacity: 0.55 });
+  for (var rz = 5; rz < rows - 4; rz += 2) {
+    var runner = new THREE.Mesh(
+      new THREE.PlaneGeometry(Math.max(4, cols - 11), 0.82), runnerM);
+    runner.rotation.x = -Math.PI / 2;
+    runner.position.set(-4.5, 0.018, rz + 0.5 - rows / 2);
+    runner.receiveShadow = true;
+    g.add(runner);
+  }
   /* 玻璃幕墙：左墙整面落地玻璃、后墙上段玻璃带，窗外
    * 看得见城市楼群；后墙下段暖白墙压墨绿品牌带。 */
-  var curtainM = new THREE.MeshStandardMaterial({ color: 0xcfe9f7,
-    roughness: 0.05, metalness: 0.35, transparent: true, opacity: 0.15,
-    depthWrite: false, emissive: 0x9fd3ee, emissiveIntensity: 0.14,
-    envMapIntensity: 1.6 });
+  var curtainM = new THREE.MeshStandardMaterial({ color: 0xd8eef8,
+    roughness: 0.04, metalness: 0.3, transparent: true,
+    opacity: _hqVisual.glassOpacity,
+    depthWrite: false, emissive: 0x9fd3ee, emissiveIntensity: 0.06,
+    envMapIntensity: 1.7 });
   var sheenM = new THREE.MeshBasicMaterial({ color: 0xffffff,
-    transparent: true, opacity: 0.13, depthWrite: false,
+    transparent: true, opacity: _hqVisual.sheenOpacity, depthWrite: false,
     side: THREE.DoubleSide });
-  var mullionM = P.mat(0x5d6d78, 0.3, 0.8, { envMapIntensity: 1.0 });
+  var mullionM = P.mat(0x7d8a94, 0.28, 0.85, { envMapIntensity: 1.05 });
   function curtain(x, z, w, h, y, ry) {
     var pane = _hqBox(g, THREE, curtainM, w, h, 0.05, x, y, z, ry);
     pane.castShadow = false; pane.receiveShadow = false;
@@ -5644,21 +5684,24 @@ function _hqBuildRoom(THREE, plan) {
     for (var i = 0; i <= n; i++) {
       var off = -w / 2 + (w / n) * i;
       var mx = x + (ry ? 0 : off), mz = z + (ry ? off : 0);
-      _hqBox(g, THREE, mullionM, ry ? 0.09 : 0.07, h, ry ? 0.07 : 0.09,
+      _hqBox(g, THREE, mullionM, ry ? 0.07 : 0.05, h, ry ? 0.05 : 0.07,
         mx, y, mz);
     }
     [y - h / 2, y, y + h / 2].forEach(function (ry2) {
-      _hqBox(g, THREE, mullionM, ry ? 0.09 : w, 0.07, ry ? w : 0.09,
+      _hqBox(g, THREE, mullionM, ry ? 0.07 : w, 0.05, ry ? w : 0.07,
         x, ry2, z);
     });
   }
   curtain(-cols / 2 - 0.1, 0, rows, 3.4, 1.7, Math.PI / 2);
-  _hqBox(g, THREE, P.wallWarm, cols, 2.15, 0.25, 0, 1.07, -rows / 2 - 0.12);
-  curtain(0, -rows / 2 - 0.1, cols, 1.25, 2.77, 0);
-  _hqBox(g, THREE, P.greenDeep, cols, 0.62, 0.06, 0, 1.82, -rows / 2 + 0.02);
-  var brand = _hqTextPlane(THREE, '行无疆餐饮管理有限公司', 7.5, 0.54,
+  /* 后墙实墙只到腰高往上一点，上面整段玻璃带看楼群；
+   * 墨绿品牌带压在实墙上，是整层唯一的整面绿。 */
+  _hqBox(g, THREE, P.wallWarm, cols, _hqVisual.backWallH, 0.25,
+    0, _hqVisual.backWallH / 2, -rows / 2 - 0.12);
+  curtain(0, -rows / 2 - 0.1, cols, 1.9, 2.45, 0);
+  _hqBox(g, THREE, P.greenDeep, cols, 0.5, 0.06, 0, 1.18, -rows / 2 + 0.02);
+  var brand = _hqTextPlane(THREE, '行无疆餐饮管理有限公司', 7.5, 0.44,
     '#155c3d', '#f2d492', 110);
-  if (brand) { brand.position.set(0, 1.82, -rows / 2 + 0.07); g.add(brand); }
+  if (brand) { brand.position.set(0, 1.18, -rows / 2 + 0.07); g.add(brand); }
   /* 窗外城市：左、后两面楼群，高低错落，窗格透亮。
    * 位置写死成确定样子，同一间总部每次看出去一样。 */
   var cityMats = [0, 1, 2].map(function (seed) {
@@ -5690,19 +5733,19 @@ function _hqBuildRoom(THREE, plan) {
   var ti;
   /* 三层楼群：远层淡而高、中层错落、近层带屋顶细节，
    * 窗外才有城市纵深，不是一排纸片楼。 */
-  for (ti = 0; ti < 11; ti++) {
+  for (ti = 0; ti < 9; ti++) {
     tower(-cols / 2 - 30 - (ti % 3) * 7, -rows / 2 - 6 + ti * (rows / 7.5),
       5 + (ti % 3) * 1.6, 5, 17 + ((ti * 41) % 13), ti, true);
     tower(-cols / 2 - 8 + ti * (cols / 7.5), -rows / 2 - 30 - (ti % 2) * 8,
       5.4, 5 + (ti % 3) * 1.4, 18 + ((ti * 59) % 12), ti + 5, true);
   }
-  for (ti = 0; ti < 9; ti++) {
+  for (ti = 0; ti < 8; ti++) {
     tower(-cols / 2 - 16 - (ti % 3) * 5, -rows / 2 + ti * (rows / 8),
       3.6 + (ti % 3), 3.6, 11 + ((ti * 43) % 10), ti + 2, false);
     tower(-cols / 2 + ti * (cols / 8), -rows / 2 - 17 - (ti % 2) * 5,
       3.8, 3.4 + (ti % 3), 12 + ((ti * 61) % 10), ti + 6, false);
   }
-  for (ti = 0; ti < 7; ti++) {
+  for (ti = 0; ti < 6; ti++) {
     tower(-cols / 2 - 8.5 - (ti % 2) * 3.5, -rows / 2 + 1 + ti * (rows / 6),
       2.8 + (ti % 3) * 0.7, 3, 7 + ((ti * 37) % 8), ti, false);
     tower(-cols / 2 + 1 + ti * (cols / 6), -rows / 2 - 8.5 - (ti % 2) * 3.5,
@@ -5738,12 +5781,14 @@ function _hqBuildRoom(THREE, plan) {
   var facadeR = _hqBox(g, THREE, cityMats[2], 0.18, 3.2, rows, cols / 2 + 0.12, -2.25, 0);
   facadeR.castShadow = false; facadeR.receiveShadow = false;
   /* 玻璃隔断：老板办公室、会议室、培训室临工区一面 */
-  var glassM = new THREE.MeshStandardMaterial({ color: 0xbfe3ff, roughness: 0.08,
-    metalness: 0.1, transparent: true, opacity: 0.3, depthWrite: false });
+  var glassM = new THREE.MeshStandardMaterial({ color: 0xcfeaf6, roughness: 0.06,
+    metalness: 0.12, transparent: true, opacity: _hqVisual.partitionOpacity,
+    depthWrite: false, envMapIntensity: 1.4 });
   function glassWall(x, z, w, ry) {
-    var wall = _hqBox(g, THREE, glassM, w, 2.3, 0.05, x, 1.15, z, ry);
+    var wall = _hqBox(g, THREE, glassM, w, _hqVisual.partitionH, 0.05,
+      x, _hqVisual.partitionH / 2, z, ry);
     wall.castShadow = false;
-    _hqBox(g, THREE, P.brass, w, 0.06, 0.07, x, 2.32, z, ry);
+    _hqBox(g, THREE, P.brass, w, 0.05, 0.07, x, _hqVisual.partitionH + 0.02, z, ry);
   }
   glassWall(3.5 - cols / 2, 4 - rows / 2, 7, 0);
   glassWall(cols / 2 - 4.5, 4 - rows / 2, 9, 0);
@@ -5767,19 +5812,21 @@ function _hqBuildRoom(THREE, plan) {
   /* 木格栅隔断：茶水区与接待之间、培训室临工区一角，
    * 透光不透人影，把休息区从工区里轻轻分出来。 */
   function woodSlats(x, z, w, ry) {
-    var n = Math.floor(w / 0.22);
+    var n = Math.floor(w / 0.34);
     for (var i = 0; i < n; i++) {
-      var off = -w / 2 + 0.11 + i * 0.22;
-      _hqBox(g, THREE, P.wood, ry ? 0.05 : 0.09, 2.3, ry ? 0.09 : 0.05,
-        x + (ry ? 0 : off), 1.15, z + (ry ? off : 0));
+      var off = -w / 2 + 0.17 + i * 0.34;
+      _hqBox(g, THREE, P.wood, ry ? 0.05 : 0.09, _hqVisual.partitionH,
+        ry ? 0.09 : 0.05, x + (ry ? 0 : off), _hqVisual.partitionH / 2,
+        z + (ry ? off : 0));
     }
-    _hqBox(g, THREE, P.woodDark, ry ? 0.08 : w, 0.08, ry ? w : 0.08, x, 2.34, z);
+    _hqBox(g, THREE, P.woodDark, ry ? 0.08 : w, 0.08, ry ? w : 0.08,
+      x, _hqVisual.partitionH + 0.04, z);
   }
   /* 格栅贴着已有家具的边立，不横在员工走动的路上 */
   woodSlats(8 - cols / 2, rows / 2 - 2.1, 1.8, Math.PI / 2);
   woodSlats(cols / 2 - 8, rows / 2 - 2.1, 1.8, Math.PI / 2);
   /* 大门地垫 */
-  var mat1 = _hqBox(g, THREE, P.greenDeep, 2.2, 0.03, 1.1, 0, 0.015, rows / 2 - 0.55);
+  var mat1 = _hqBox(g, THREE, P.fabricGrey, 2.2, 0.03, 1.1, 0, 0.015, rows / 2 - 0.55);
   mat1.castShadow = false;
   return g;
 }
@@ -5789,7 +5836,7 @@ function _hqBuildScene(THREE, stage, S, hooks) {
   var plan = S.plan;
   var renderer = new THREE.WebGLRenderer({ antialias: true });
   /* 清晰度封顶，画不动时只往下调、不再往回升，不抢机器 */
-  var pixelCap = Math.min(window.devicePixelRatio || 1, 1.75);
+  var pixelCap = Math.min(window.devicePixelRatio || 1, _hqVisual.pixelCap);
   var pixelNow = pixelCap;
   renderer.setPixelRatio(pixelNow);
   renderer.shadowMap.enabled = true;
@@ -5799,14 +5846,14 @@ function _hqBuildScene(THREE, stage, S, hooks) {
   }
   if (THREE.ACESFilmicToneMapping != null) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.22;
+    renderer.toneMappingExposure = _hqVisual.exposure;
   }
   stage.appendChild(renderer.domElement);
   var el = renderer.domElement;
   el.style.position = 'absolute'; el.style.inset = '0';
   var scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xa8d4f2);
-  scene.fog = new THREE.Fog(0xc4e0f2, 70, 170);
+  scene.background = new THREE.Color(0xbcdcf2);
+  scene.fog = new THREE.Fog(0xd4e8f4, 85, 190);
   var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 160);
   var camRadius = Math.max(plan.cols, plan.rows) * 0.92;
   var cam = { theta: 0.55, phi: 0.9, radius: camRadius, tx: 0, tz: 0.5 };
@@ -5818,8 +5865,8 @@ function _hqBuildScene(THREE, stage, S, hooks) {
       cam.tz + cam.radius * sp * Math.cos(cam.theta));
     camera.lookAt(cam.tx, 0, cam.tz);
   }
-  scene.add(new THREE.HemisphereLight(0xeaf6ff, 0xb08a5e, 1.18));
-  var sun = new THREE.DirectionalLight(0xfff1d6, 2.35);
+  scene.add(new THREE.HemisphereLight(0xf2f8ff, 0xc4a87e, _hqVisual.hemi));
+  var sun = new THREE.DirectionalLight(0xfff3da, _hqVisual.sun);
   sun.position.set(-14, 20, 10);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -5827,19 +5874,19 @@ function _hqBuildScene(THREE, stage, S, hooks) {
   sun.shadow.camera.left = -half; sun.shadow.camera.right = half;
   sun.shadow.camera.top = half; sun.shadow.camera.bottom = -half;
   sun.shadow.camera.near = 4; sun.shadow.camera.far = 60;
-  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.025;
-  if ('radius' in sun.shadow) sun.shadow.radius = 4;
+  sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.04;
+  if ('radius' in sun.shadow) sun.shadow.radius = _hqVisual.shadowRadius;
   scene.add(sun);
-  var fill = new THREE.DirectionalLight(0xcfe9ff, 0.7);
+  var fill = new THREE.DirectionalLight(0xd8ecfa, _hqVisual.fill);
   fill.position.set(12, 12, -8);
   scene.add(fill);
   [[-plan.cols / 4, 0], [plan.cols / 4, -plan.rows / 5]].forEach(function (p) {
-    var warm = new THREE.PointLight(0xffd9a0, 18, 16, 2);
+    var warm = new THREE.PointLight(0xffd9a0, 12, 16, 2);
     warm.position.set(p[0], 2.9, p[1]);
     scene.add(warm);
   });
   /* 数据墙的冷光洒在调度席位上，指挥区夜里也认得出来 */
-  var cmdGlow = new THREE.PointLight(0x53b7f5, 12, 11, 2);
+  var cmdGlow = new THREE.PointLight(0x53b7f5, 8, 11, 2);
   cmdGlow.position.set(plan.cols / 2 - 4.5, 2.2, 1.2 - plan.rows / 2);
   scene.add(cmdGlow);
   var room = _hqBuildRoom(THREE, plan);
@@ -5951,7 +5998,13 @@ function _hqBuildScene(THREE, stage, S, hooks) {
     a.g.position.z = p0.z + (p1.z - p0.z) * f;
     var dx = (p1.x - p0.x) * (back ? -1 : 1);
     var dz = (p1.z - p0.z) * (back ? -1 : 1);
-    if (dx || dz) a.g.rotation.y = Math.atan2(dx, dz);
+    if (dx || dz) {
+      /* 转弯慢慢带过去，不在拐角猛地扭身子 */
+      var want = Math.atan2(dx, dz);
+      var diff = Math.atan2(Math.sin(want - a.g.rotation.y),
+        Math.cos(want - a.g.rotation.y));
+      a.g.rotation.y += diff * 0.16;
+    }
     var moving = (d < a.routeTotal) ||
       (d >= a.routeTotal + pause && d < a.routeTotal * 2 + pause);
     a.walkPhase = moving ? t * 7 * a.speed + a.phase : 0;
@@ -5963,21 +6016,21 @@ function _hqBuildScene(THREE, stage, S, hooks) {
       var breathe = Math.sin(t * 1.6 + a.phase);
       var walking = a.route ? hqWalkAlong(a, t) : false;
       a.g.position.y = walking
-        ? Math.abs(Math.sin(a.walkPhase)) * 0.035
+        ? Math.abs(Math.sin(a.walkPhase)) * 0.025
         : breathe * (a.pose === 'sit' ? 0.004 : 0.009);
       if (!pt) continue;
       if (pt.head) {
         pt.head.rotation.y = walking ? 0
-          : Math.sin(t * 0.45 + a.phase * 1.7) * 0.2;
+          : Math.sin(t * 0.45 + a.phase * 1.7) * 0.14;
         pt.head.rotation.x = Math.sin(t * 0.8 + a.phase) * 0.04 +
           (a.pose === 'sit' ? 0.06 : 0);
       }
       if (pt.armL) pt.armL.rotation.x = pt.armLx + (walking
-        ? Math.sin(a.walkPhase) * 0.32
+        ? Math.sin(a.walkPhase) * 0.26
         : Math.sin(t * 1.1 + a.phase) * 0.035);
       if (pt.armR) pt.armR.rotation.x = pt.armRx + (walking &&
           a.hold !== 'phone'
-        ? Math.sin(a.walkPhase + Math.PI) * 0.32
+        ? Math.sin(a.walkPhase + Math.PI) * 0.26
         : Math.sin(t * 1.1 + a.phase + 1.3) * 0.035);
       if (pt.foreL) pt.foreL.rotation.x = pt.foreLx +
         Math.sin(t * 1.4 + a.phase + 0.6) * (a.pose === 'sit' ? 0.07 : 0.04);
@@ -6056,8 +6109,8 @@ function _hqBuildScene(THREE, stage, S, hooks) {
     if (!thumbQueue.length) return;
     thumbBusy = true;
     var tScene = new THREE.Scene();
-    tScene.background = new THREE.Color(0x2a4f73);
-    tScene.add(new THREE.HemisphereLight(0xdff2ff, 0x8a6d4f, 1.1));
+    tScene.background = new THREE.Color(0xe9e0cf);
+    tScene.add(new THREE.HemisphereLight(0xf2f8ff, 0xc4a87e, 1.25));
     var tSun = new THREE.DirectionalLight(0xfff1d6, 2);
     tSun.position.set(4, 7, 5);
     tScene.add(tSun);
@@ -6298,7 +6351,7 @@ function _hqBuildScene(THREE, stage, S, hooks) {
  * 副样子。编辑中的摆法是副本，点「应用装修」之前总部里
  * 一分一毫不动。左键拖动转视角、滚轮缩放、右键拖动挪视角；
  * 点家具卡再点地面放下，点已摆的家具浮出旋转/拆除。 */
-var _hqCatColor = { work: '#2e8b6e', meet: '#2e6d8c', receive: '#b07a3f',
+var _hqCatColor = { work: '#b07a3f', meet: '#2e6d8c', receive: '#c06a4a',
   storage: '#7a8699', green: '#4c9a4c' };
 function openHqDecor3D() {
   if (typeof document === 'undefined' || !document.body) return false;

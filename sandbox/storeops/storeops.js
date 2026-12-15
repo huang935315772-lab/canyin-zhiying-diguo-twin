@@ -17,6 +17,10 @@
  * 抽查——派人花钱抽若干家，查出过期/缺证真罚款真补办，覆盖率
  * 与没查过的城市摆在明处；详细门店仍走法务证照日历，不双计。
  * 日界入口 legacyV248Tick(day) 幂等结算补办办结。
+ * v3.16 单店排班定档（Gemini 顾问方向一调整落地）：精简/标准/
+ * 充足三档，工时差额按天真进真出、来客只乘一处（周末差别更
+ * 明显）、心气疲劳真落人头、排满两周结评分账；没定过档的店
+ * 就是标准档，开局零变化。细节见参数区与排班一节注释。
  * 就绪旗 STOREOPS_READY：函数声明会提升、var 初始化不会，守卫只认它。
  * 参数区位置：本文件头注释之后即 STOREOPS_PARAMS 参数区，定案数值集中于此。
  */
@@ -309,6 +313,38 @@ var STOREOPS_PARAMS = {
   tasteSatMin: 5, tasteSatMax: 98, // 与店员满意度同一钳制口径
   tasteWeakSatLine: 55,           // 店员平均满意度低于此线，招呼街坊不过来（v2.89 因果链）
   tasteWeakGainMul: 0.5,          // 心气低时来客增益只兑现一半，承压照旧
+  /* ===== v3.16 单店排班定档（Gemini 顾问方向一，调整落地）=====
+   * 老板给一家店定排班松紧：精简/标准/充足三档，明天起生效，
+   * 一直排到改档为止。钱按天真进真出（相对标准档的差额）：
+   * 精简少排兼职工时、每天省一笔，充足多排兼职、每天多花
+   * 一笔，都走公司总账 labor 科目；来客只乘
+   * storeOpsTrafficFactor 一处，周末人多、松紧的差别更明显。
+   * 店里人的心气与疲劳按天真落到人头上（5–98 分同一口径）；
+   * 一档排满 14 天结一次账：充足排得客人顺心评分好一点，
+   * 精简排得客人等得久评分受一点影响，店况硬撑得住的除外。
+   * 没定过档的店就是标准档：不花钱、不省钱、来客恒 1，
+   * 开局逐位不变。改档至少隔 7 天，防只挑周末临时加人；
+   * 充足档的钱哪天发不出来，当天自动回标准档并明说，
+   * 不欠着店员的工时钱。 */
+  rosterModes: {
+    lean:     { name: '精简排班', desc: '少排兼职工时，高峰人手紧一些、出餐慢一点',
+      perSeatDay: -4, trafficWeekday: 0.97, trafficWeekend: 0.95,
+      satPerDay: -0.15, fatiguePerDay: 1 },
+    standard: { name: '标准排班', desc: '照平常的排法，早晚两班人手刚好',
+      perSeatDay: 0, trafficWeekday: 1, trafficWeekend: 1,
+      satPerDay: 0, fatiguePerDay: 0 },
+    full:     { name: '充足排班', desc: '高峰多排兼职，出餐和招呼都跟得上',
+      perSeatDay: 5, trafficWeekday: 1.03, trafficWeekend: 1.05,
+      satPerDay: 0.1, fatiguePerDay: -1 },
+  },
+  rosterChangeCooldownDays: 7,    // 同一家店改档至少隔 7 天
+  rosterReviewDays: 14,           // 一档排满 14 天结一次评分账
+  rosterRatingDelta: 0.1,         // 结账评分 ±0.1（2.5–5 分封顶封底）
+  rosterTrafficMin: 0.95, rosterTrafficMax: 1.05, // 来客封顶封底，只乘一次
+  rosterSatMin: 5, rosterSatMax: 98, // 与店员满意度同一钳制口径
+  rosterWeakSatLine: 55,          // 店员平均满意度低于此线，再精简要出事
+  rosterLeanHoldHealth: 85, rosterLeanHoldSat: 70, // 店况与心气都硬，精简也撑得住
+  rosterHistoryCap: 60,           // 改档记录至多留 60 条
 };
 
 /* ================= 工具 ================= */
@@ -443,6 +479,9 @@ function _soNightTier(tier) { return (tier === 'late' || tier === 'night') ? tie
 function _soThanksTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
 function _soKinTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
 function _soTasteTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
+function _soRosterMode(mode) {
+  return (mode === 'lean' || mode === 'standard' || mode === 'full') ? mode : null;
+}
 /* 参与金额计算的座位封顶到设计上限，座位写坏不放大报价（v2.81 A6） */
 function _soSeatsCapped(store) {
   return _soClamp(Math.floor(_soNum(store && store.seats, 0)), 0, STOREOPS_PARAMS.designSeatsMax);
@@ -560,6 +599,7 @@ function storeOpsRestore() {
   if (st.thanks) _soThanksClean(true); // v2.86：旧档没办过答谢周就不建，有则洗净坏字段、防串档
   if (st.kin) _soKinClean(true); // v2.87：旧档没办过家属日就不建，有则洗净坏字段、防串档
   if (st.taste) _soTasteClean(true); // v2.88：旧档没办过试吃日就不建，有则洗净坏字段、防串档
+  if (st.roster) _soRosterClean(true); // v3.16：旧档没定过排班就不建，有则洗净坏字段、防串档
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -1364,6 +1404,9 @@ function storeOpsTrafficFactor(storeOrId, day) {
    * 多一截，只乘这一次并封顶；没办试吃日恒 1。口碑办完
    * 才结，不在这里另算。 */
   f *= _soTasteTrafficFactor(store, d);
+  /* v3.16 排班定档：精简出餐慢、充足招呼跟得上，周末差别更
+   * 明显，只乘这一次并封顶封底；没定过档（标准档）恒 1。 */
+  f *= _soRosterTrafficFactor(store, d);
   /* v2.90 3D装修布局：应用过的摆法按动线/座位/舒适度进来到客里，
    * 只乘这一次并封顶（decor3d.js 未拼入或没应用过恒 1，默认摆法
    * 校准约 1.00 不扰动开局）。 */
@@ -1459,8 +1502,10 @@ function storeOpsDayTick(day) {
   try { kinDone = _soKinTick(d); } catch (e) {}
   var tasteDone = [];
   try { tasteDone = _soTasteTick(d); } catch (e) {}
+  var rosterDone = [];
+  try { rosterDone = _soRosterTick(d); } catch (e) {}
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone, nightDone: nightDone, thanksDone: thanksDone, kinDone: kinDone, tasteDone: tasteDone };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone, nightDone: nightDone, thanksDone: thanksDone, kinDone: kinDone, tasteDone: tasteDone, rosterDone: rosterDone };
 }
 
 
@@ -3053,6 +3098,411 @@ function _soNightHTML(store, day) {
   return html;
 }
 
+/* ================= 单店排班定档（v3.16） =================
+ * Gemini 顾问给了三个方向（排班人效/突击巡检/菜单毛利工程），
+ * 巡检食安与菜单分级店里已有现成的，排班只有概览没人能定，
+ * 所以采纳排班这条并按店里实情调整：不做逐时段手动排班
+ * （老板定松紧、店长排班次），不压榨到违法的档位，精简只
+ * 少排兼职工时。状态挂 GAME.state.storeops.roster（懒种子）：
+ * 没定过档就没有这个字段，看详情/算来客/预检都不替它建档，
+ * 开局数字逐位不变；旧档缺字段自愈，坏记录洗掉，记录有界。 */
+function _soRosterPeek() {
+  var st = _soPeekState();
+  return (st && st.roster && typeof st.roster === 'object' && !Array.isArray(st.roster))
+    ? st.roster : null;
+}
+function _soRosterRecOk(rec) {
+  return !!(_soIsObj(rec) && rec.storeId != null && _soRosterMode(rec.mode) &&
+    typeof rec.sinceDay === 'number' && isFinite(rec.sinceDay) &&
+    typeof rec.lastSettleDay === 'number' && isFinite(rec.lastSettleDay));
+}
+function _soRosterClean(prune) {
+  var P = STOREOPS_PARAMS;
+  var st = storeOpsState();
+  if (!_soIsObj(st.roster)) st.roster = { seq: 0, byStore: {}, history: [] };
+  var r = st.roster;
+  r.seq = _soSeqClean(r.seq);
+  if (!_soIsObj(r.byStore)) r.byStore = {};
+  if (!Array.isArray(r.history)) r.history = [];
+  var known = _soKnownStores(prune);
+  r.byStore = _soBoundKeys(r.byStore, known);
+  Object.keys(r.byStore).forEach(function (k) {
+    var rec = r.byStore[k];
+    if (!_soRosterRecOk(rec) || String(rec.storeId) !== String(k) ||
+        (known && !known[k]) || rec.sinceDay < 0 ||
+        rec.sinceDay > storeOpsDay()) { /* 定档日在将来是串档 */
+      delete r.byStore[k]; return;
+    }
+    rec.sinceDay = Math.floor(rec.sinceDay);
+    /* 已结算日不许跑到将来、也不许早于定档日太多，免得补结
+     * 一大笔没排过的日子；至多回补一年。 */
+    rec.lastSettleDay = _soClamp(Math.floor(rec.lastSettleDay),
+      Math.max(rec.sinceDay, storeOpsDay() - 366), storeOpsDay());
+    rec.settledDays = _soClamp(Math.floor(_soNum(rec.settledDays, 0)), 0, 3660);
+    rec.reviewed = rec.reviewed === true;
+    r.byStore[k] = _soPickRec(rec,
+      ['storeId', 'mode', 'sinceDay', 'lastSettleDay', 'settledDays', 'reviewed']);
+  });
+  r.history = r.history.slice(-P.rosterHistoryCap).filter(function (h) {
+    return _soIsObj(h) && _soRosterMode(h.fromMode) && _soRosterMode(h.toMode) &&
+      typeof h.day === 'number' && isFinite(h.day) && h.day >= 0 &&
+      h.day <= storeOpsDay() + 3660;
+  }).map(function (h) {
+    return { storeId: h.storeId, fromMode: h.fromMode, toMode: h.toMode,
+      day: Math.floor(h.day) };
+  });
+  return r;
+}
+function _soRosterState() { return _soRosterClean(false); }
+/* 只读当前档（不建档）：没定过就是标准档。 */
+function _soRosterRecOf(storeId) {
+  var r = _soRosterPeek();
+  if (!r || !_soIsObj(r.byStore)) return null;
+  var rec = r.byStore[String(storeId)];
+  return _soRosterRecOk(rec) ? rec : null;
+}
+function _soRosterDailyDelta(store, mode) {
+  if (!_soRosterMode(mode)) return 0;
+  return STOREOPS_PARAMS.rosterModes[mode].perSeatDay * _soSeatsCapped(store);
+}
+/* 第 1 天是周一（2026 年 5 月 4 日），周六周日算周末。 */
+function _soRosterIsWeekend(day) {
+  var d = Math.floor(_soNum(day, storeOpsDay()));
+  return ((d - 1) % 7 + 7) % 7 >= 5;
+}
+function _soRosterTrafficFactor(store, day) {
+  var P = STOREOPS_PARAMS;
+  if (!store || _soStatus(store) !== '营业中') return 1;
+  var rec = _soRosterRecOf(store.id);
+  if (!rec || rec.mode === 'standard') return 1;
+  var d = (typeof day === 'number' && isFinite(day)) ? Math.floor(day) : storeOpsDay();
+  if (d <= rec.sinceDay) return 1; /* 定档明天起生效，今天照旧排 */
+  var t = P.rosterModes[rec.mode];
+  return _soClamp(_soRosterIsWeekend(d) ? t.trafficWeekend : t.trafficWeekday,
+    P.rosterTrafficMin, P.rosterTrafficMax);
+}
+function storeRosterOf(storeOrId) {
+  var store = _soResolveListedStore(storeOrId);
+  if (!store) return null;
+  var rec = _soRosterRecOf(store.id);
+  var mode = rec ? rec.mode : 'standard';
+  var t = STOREOPS_PARAMS.rosterModes[mode];
+  return { storeId: store.id, mode: mode, modeName: t.name, modeDesc: t.desc,
+    sinceDay: rec ? rec.sinceDay : null,
+    effectiveDay: rec ? rec.sinceDay + 1 : null,
+    settledDays: rec ? _soClamp(Math.floor(_soNum(rec.settledDays, 0)), 0, 3660) : 0,
+    dailyDelta: _soRosterDailyDelta(store, mode) };
+}
+/* 定档预检（纯读，不动钱不动店不建档）：每天多花/省多少、平日
+ * 与周末来客差多少、按眼下日营收粗算值不值、店里人心气如何，
+ * 一次算清，界面与真定档共用。 */
+function storeRosterPlan(storeOrId, mode) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveListedStore(storeOrId);
+  var day = storeOpsDay();
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, mode: mode || '' };
+  if (!_soRosterMode(mode)) {
+    return { ok: false, reason: '先定个排法：精简、标准，还是充足。', day: day,
+      storeId: store.id, storeName: store.name || '', mode: mode || '' };
+  }
+  var cur = storeRosterOf(store);
+  var t = P.rosterModes[mode];
+  var dailyDelta = _soRosterDailyDelta(store, mode);
+  var revenue = Math.max(0, _soNum(store.revenue, 0));
+  var seats = _soSeatsCapped(store);
+  var avgSat = _soNightAvgSat(store.id);
+  var plan = {
+    ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
+    mode: mode, modeName: t.name, modeDesc: t.desc,
+    currentMode: cur.mode, currentModeName: cur.modeName, sinceDay: cur.sinceDay,
+    effectiveDay: day + 1, seats: seats, dailyDelta: dailyDelta,
+    weeklyDelta: dailyDelta * 7,
+    trafficWeekday: t.trafficWeekday, trafficWeekend: t.trafficWeekend,
+    trafficWeekdayPct: Math.round((t.trafficWeekday - 1) * 100),
+    trafficWeekendPct: Math.round((t.trafficWeekend - 1) * 100),
+    satPerDay: t.satPerDay, revenue: revenue,
+    revenuePerSeat: seats > 0 ? Math.round(revenue / seats) : 0,
+    /* 按眼下日营收粗算：来客差带来的营收差，减去工时差。
+     * 是营收不是利润，界面明说粗算，不冒充净赚。 */
+    estRevWeekday: Math.round(revenue * (t.trafficWeekday - 1)),
+    estRevWeekend: Math.round(revenue * (t.trafficWeekend - 1)),
+    crewCount: _soAnnivCrew(store.id).length, avgSat: avgSat,
+    weak: avgSat != null && avgSat < P.rosterWeakSatLine,
+    health: _soNum(store.health, 0), rating: _soNum(store.rating, 0),
+    cash: _soCash(), cooldownLeft: 0,
+    commitment14: Math.max(0, dailyDelta) * P.rosterReviewDays,
+  };
+  plan.estNetWeekday = plan.estRevWeekday - dailyDelta;
+  plan.estNetWeekend = plan.estRevWeekend - dailyDelta;
+  if (mode === cur.mode) {
+    plan.ok = false;
+    plan.reason = '这家店眼下就是' + cur.modeName + '，不用重复定。';
+    return plan;
+  }
+  if (_soRenoing(store) || store.designProject) {
+    plan.ok = false;
+    plan.reason = '这家店正施工，客人进不来，等重新开业稳下来再定排班。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先恢复营业、稳下来，再定排班。';
+    return plan;
+  }
+  if (cur.sinceDay != null && day - cur.sinceDay < P.rosterChangeCooldownDays) {
+    plan.cooldownLeft = P.rosterChangeCooldownDays - (day - cur.sinceDay);
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(cur.sinceDay) + '刚改过排班，店长刚把班次排顺，' +
+      '再过 ' + plan.cooldownLeft + ' 天（满 ' + P.rosterChangeCooldownDays +
+      ' 天）再改，免得班表天天变、店员没法安排日子。';
+    return plan;
+  }
+  return plan;
+}
+/* 定档：预检通过才落档，明天起生效。充足档先过大事那道门
+ * （按排满 14 天的工时钱算承诺），被拦整笔不动：不落档、
+ * 不动钱。定档当天不扣不省，钱从生效那天起按天真走。 */
+function storeRosterSet(storeOrId, mode, opts) {
+  var plan = storeRosterPlan(storeOrId, mode);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  if (plan.commitment14 > 0) {
+    var gate = _soActivityMajorGate(opts, plan.commitment14,
+      '给' + plan.storeName + '定充足排班');
+    if (gate) {
+      return { ok: false, reason: gate.reason, plan: plan,
+        needFounderConfirm: !!gate.needFounderConfirm,
+        blockedBy: gate.blockedBy, majorKind: gate.majorKind,
+        amountYuan: gate.amountYuan };
+    }
+  }
+  var store = _soResolveListedStore(storeOrId);
+  var r = _soRosterState();
+  r.seq++;
+  var rec = { storeId: store.id, mode: mode, sinceDay: plan.day,
+    lastSettleDay: plan.day, settledDays: 0, reviewed: false };
+  _soSetKey(r.byStore, String(store.id), rec);
+  r.history.push({ storeId: store.id, fromMode: plan.currentMode,
+    toMode: mode, day: plan.day });
+  if (r.history.length > STOREOPS_PARAMS.rosterHistoryCap) {
+    r.history.splice(0, r.history.length - STOREOPS_PARAMS.rosterHistoryCap);
+  }
+  var moneyText = plan.dailyDelta > 0
+    ? '每天多花 ' + _soMoney(plan.dailyDelta) + ' 兼职工时钱'
+    : plan.dailyDelta < 0
+      ? '每天省 ' + _soMoney(-plan.dailyDelta) + ' 兼职工时钱'
+      : '工时钱照旧';
+  var note = (store.name || '门店') + '排班改成' + plan.modeName + '了（' +
+    plan.modeDesc + '），' + _soDate(plan.effectiveDay) + '起生效，' + moneyText +
+    '；平日来客预计' + (plan.trafficWeekdayPct === 0 ? '照旧'
+      : (plan.trafficWeekdayPct > 0 ? '多约 ' : '少约 ') +
+        Math.abs(plan.trafficWeekdayPct) + '%') +
+    '，周末' + (plan.trafficWeekendPct === 0 ? '照旧'
+      : (plan.trafficWeekendPct > 0 ? '多约 ' : '少约 ') +
+        Math.abs(plan.trafficWeekendPct) + '%') + '。';
+  _soLog('rosterSet', store, note);
+  _soFeed(note);
+  _soEmit('rosterSet', store);
+  return { ok: true, plan: plan, roster: rec, note: note };
+}
+/* 店里人的心气与疲劳按天真落（充足人手足、大家松一口气；
+ * 精简高峰紧、大家累一些），同一口径封顶封底。 */
+function _soRosterApplyCrew(storeId, days, mode) {
+  var P = STOREOPS_PARAMS, t = P.rosterModes[mode];
+  if (!t || !(days > 0) || (t.satPerDay === 0 && t.fatiguePerDay === 0)) return 0;
+  var crew = _soAnnivCrew(storeId);
+  crew.forEach(function (e) {
+    e.satisfaction = _soClamp(
+      Math.round((e.satisfaction + t.satPerDay * days) * 10) / 10,
+      P.rosterSatMin, P.rosterSatMax);
+    if (typeof e.fatigue === 'number' && isFinite(e.fatigue)) {
+      e.fatigue = _soClamp(Math.round((e.fatigue + t.fatiguePerDay * days) * 10) / 10, 0, 100);
+    }
+  });
+  return crew.length;
+}
+function _soRosterMoney(amount, memo) {
+  /* amount>0 多花（真扣），amount<0 省下（真回账）；扣不动返回 false */
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.mut || !GAME.mut.money) return false;
+    if (amount > 0) {
+      return !!GAME.mut.money.spend(amount, memo,
+        { acct: 'labor', bizRef: { type: 'storeops' } });
+    }
+    if (amount < 0) {
+      return !!GAME.mut.money.earn(-amount, memo,
+        { acct: 'labor', bizRef: { type: 'storeops' } });
+    }
+  } catch (e) { return false; }
+  return true;
+}
+/* 日推进结算排班：生效后每过一天，工时差额真进真出、心气
+ * 疲劳真落；跳天逐天补齐（至多回补一年），重复 tick 靠
+ * lastSettleDay 不重复结。充足档哪天钱发不出来，当天自动
+ * 回标准档并明说，那天起不再多花。店没营业的日子不排班、
+ * 不结钱，日子照常走过，复业不补扣停业那截。一档排满
+ * 14 天结一次评分账，只结一次。 */
+function _soRosterTick(day) {
+  var P = STOREOPS_PARAMS;
+  var done = [];
+  if (!_soRosterPeek()) return done;
+  var r = _soRosterState();
+  Object.keys(r.byStore).forEach(function (k) {
+    var rec = r.byStore[k];
+    var store = _soStoreById(rec.storeId);
+    if (!store) return;
+    var from = Math.max(rec.lastSettleDay, rec.sinceDay);
+    if (day <= from) return;
+    var to = Math.min(day, from + 366);
+    var open = _soStatus(store) === '营业中' && !_soRenoing(store);
+    var settled = 0, downgraded = false;
+    if (open && rec.mode !== 'standard') {
+      var daily = _soRosterDailyDelta(store, rec.mode);
+      for (var d = from + 1; d <= to; d++) {
+        var memo = (store.name || '门店') + P.rosterModes[rec.mode].name +
+          (daily > 0 ? '多排的兼职工时钱' : '少排兼职工时省下的钱');
+        if (!_soRosterMoney(daily, memo)) {
+          /* 工时钱发不出来：回标准档，明说，不欠店员的钱 */
+          var backNote = (store.name || '门店') + '账上现金不够付充足排班的' +
+            '兼职工时钱，排班先回标准档，店员的工时钱不欠着；' +
+            '等现金宽裕了再加人手。';
+          rec.mode = 'standard';
+          rec.sinceDay = d - 1;
+          rec.settledDays = 0;
+          rec.reviewed = false;
+          downgraded = true;
+          _soLog('rosterBack', store, backNote, d);
+          _soFeed(backNote);
+          _soEmit('rosterBack', store);
+          break;
+        }
+        settled++;
+      }
+      if (settled > 0) _soRosterApplyCrew(rec.storeId, settled, rec.mode);
+    } else if (open) {
+      settled = to - from;
+    }
+    rec.settledDays = downgraded ? 0 : _soClamp(
+      Math.floor(_soNum(rec.settledDays, 0)) + settled, 0, 3660);
+    rec.lastSettleDay = to;
+    /* 排满 14 天结评分账：只结一次，跳天也落在排满那天 */
+    if (!rec.reviewed && rec.mode !== 'standard' &&
+        rec.settledDays >= P.rosterReviewDays && open) {
+      rec.reviewed = true;
+      var avgSat = _soNightAvgSat(rec.storeId);
+      var health = _soNum(store.health, 0);
+      var delta = 0;
+      if (rec.mode === 'full' && (avgSat == null || avgSat >= 50)) {
+        delta = P.rosterRatingDelta;
+      } else if (rec.mode === 'lean' &&
+          !(health >= P.rosterLeanHoldHealth &&
+            (avgSat == null || avgSat >= P.rosterLeanHoldSat))) {
+        delta = -P.rosterRatingDelta;
+      }
+      if (delta !== 0) {
+        store.rating = _soClamp(_soR2(_soNum(store.rating, 0) + delta), 2.5, 5);
+      }
+      var reviewDay = rec.sinceDay + P.rosterReviewDays;
+      var note = (store.name || '门店') + P.rosterModes[rec.mode].name +
+        '排满两周了。' + (delta > 0
+          ? '高峰有人手招呼，客人等得少、吃得顺心，评分好了一点。'
+          : delta < 0
+            ? '高峰人手紧，客人等得久了些，评分受了一点影响；' +
+              '省下的工时钱和丢掉的客人，哪头划算得掂量。'
+            : '店里人硬是撑住了，客人没觉得慢，评分照旧。');
+      _soLog('rosterReview', store, note, reviewDay);
+      _soFeed(note);
+      _soEmit('rosterReview', store);
+      done.push(rec.storeId);
+    }
+  });
+  return done;
+}
+/* 单店详情里的排班一节：三档分段选择 + 选中档的人效账预览。
+ * 点档位先看账（每天钱、平日/周末来客、粗算净差），再点
+ * 定档才真改；眼下这档标明，改不了的原因摆明处。 */
+function _soRosterHTML(store, day) {
+  var P = STOREOPS_PARAMS;
+  var cur = storeRosterOf(store);
+  var plans = {
+    lean: storeRosterPlan(store, 'lean'),
+    standard: storeRosterPlan(store, 'standard'),
+    full: storeRosterPlan(store, 'full'),
+  };
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">这家店的排班松紧</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">眼下是<b>' +
+    cur.modeName + '</b>' +
+    (cur.sinceDay != null ? '（' + _soDate(cur.sinceDay + 1) + '起，已排 ' +
+      cur.settledDays + ' 天）' : '，照平常的排法') +
+    '。定档明天起生效，一直排到改档为止；改档至少隔 ' +
+    P.rosterChangeCooldownDays + ' 天。</div>';
+  html += '<div role="group" aria-label="排班档位" style="margin-top:8px;display:flex;' +
+    'gap:0;flex-wrap:wrap;border:1px solid rgba(255,255,255,.18);border-radius:10px;' +
+    'overflow:hidden;max-width:560px">';
+  ['lean', 'standard', 'full'].forEach(function (mode, i) {
+    var t = P.rosterModes[mode];
+    var isCur = mode === cur.mode;
+    html += '<button type="button" id="sdRoster' +
+      (mode === 'lean' ? 'Lean' : mode === 'full' ? 'Full' : 'Standard') +
+      'Btn" aria-pressed="' + (isCur ? 'true' : 'false') + '" ' +
+      'style="flex:1 1 150px;min-height:52px;padding:8px 10px;cursor:pointer;' +
+      'border:0;' + (i > 0 ? 'border-left:1px solid rgba(255,255,255,.14);' : '') +
+      'background:' + (isCur ? 'rgba(201,162,75,.28)' : 'rgba(255,255,255,.04)') + ';' +
+      'color:inherit;font:inherit;text-align:left">' +
+      '<span style="display:block;font-size:13px;font-weight:900">' + t.name +
+      (isCur ? ' · 眼下' : '') + '</span>' +
+      '<span style="display:block;font-size:11.5px;opacity:.78;line-height:1.5">' +
+      _soEsc(t.desc) + '</span></button>';
+  });
+  html += '</div>';
+  html += '<div id="sdRosterPreview" aria-live="polite" style="margin-top:8px;' +
+    'font-size:12.5px;line-height:1.8">' +
+    _soRosterPreviewText(store, plans[cur.mode === 'standard' ? 'full' : cur.mode]) +
+    '</div>';
+  html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+    '<button type="button" id="sdRosterSetBtn" class="actBtn" style="min-height:44px">' +
+    '就按预览这档排 · 明天起生效</button>' +
+    '<span style="font-size:11.5px;opacity:.75">先点档位看账，定档才真改；' +
+    '充足档排满两周的工时钱满了大事那条线，会先请老板拍板。</span></div>';
+  return html;
+}
+function _soRosterPreviewText(store, plan) {
+  if (!plan) return '';
+  var moneyText = plan.dailyDelta > 0
+    ? '每天多花 ' + _soMoney(plan.dailyDelta)
+    : plan.dailyDelta < 0
+      ? '每天省 ' + _soMoney(-plan.dailyDelta)
+      : '工时钱照旧';
+  function pctText(p) {
+    return p === 0 ? '照旧' : (p > 0 ? '多约 ' : '少约 ') + Math.abs(p) + '%';
+  }
+  function netText(n) {
+    return (n >= 0 ? '约多 ' : '约少 ') + _soMoney(Math.abs(n));
+  }
+  var text = '<b>' + plan.modeName + '</b>：' + moneyText +
+    '（一周 ' + (plan.weeklyDelta === 0 ? '照旧'
+      : (plan.weeklyDelta > 0 ? '多花 ' : '省 ') +
+        _soMoney(Math.abs(plan.weeklyDelta))) + '），平日来客' +
+    pctText(plan.trafficWeekdayPct) + '、周末来客' +
+    pctText(plan.trafficWeekendPct) + '。按眼下日营收 ' +
+    _soMoney(plan.revenue) + ' 粗算，平日营收差减工时差' +
+    netText(plan.estNetWeekday) + '、周末' + netText(plan.estNetWeekend) +
+    '（营收不是利润，只作掂量）。';
+  if (plan.mode === 'lean') {
+    text += '店里人高峰更累，心气慢慢往下走；排满两周客人等得久，评分要受一点影响' +
+      (plan.weak ? '。眼下店里人平均满意度只有 ' + plan.avgSat +
+        ' 分，再精简怕是有人要走' : '') + '。';
+  } else if (plan.mode === 'full') {
+    text += '店里人松一口气，心气慢慢往上走；排满两周客人吃得顺心，评分会好一点。' +
+      (plan.revenuePerSeat > 0 && plan.revenuePerSeat < 70
+        ? '这家店每个座位一天营收约 ' + _soMoney(plan.revenuePerSeat) +
+          '，不算高，加人手未必划算。' : '');
+  } else {
+    text += '回到平常排法，不多花也不省，客人照旧。';
+  }
+  if (!plan.ok && plan.reason) text += '<br>' + _soEsc(plan.reason);
+  return text;
+}
+
 /* 三活动开办现金进大事聚合口径（v2.91，补 v2.89 遗留）：
  * 老客答谢周（v2.86）/员工家属日（v2.87）/社区试吃日
  * （v2.88）都是老板亲手拍板的投入，与品牌现金出口
@@ -4445,6 +4895,9 @@ function storeOpsDetailHTML(storeOrId) {
   /* --- v2.88 单店社区试吃日 --- */
   html += _soTasteHTML(store, day);
 
+  /* --- v3.16 排班定档 --- */
+  html += _soRosterHTML(store, day);
+
   /* --- 换店长 --- */
   html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谁来接' + name + '？</div>';
   html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
@@ -4802,6 +5255,71 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
       refresh();
     });
   });
+  /* v3.16 排班定档：点档位先看人效账预览，定档按钮才真改；
+   * 选中态同步 aria-pressed 与底色，预览区 aria-live 播报。 */
+  var rosterPick = (function () {
+    var cur = storeRosterOf(store);
+    return cur && cur.mode !== 'standard' ? cur.mode : 'full';
+  })();
+  [['#sdRosterLeanBtn', 'lean'], ['#sdRosterStandardBtn', 'standard'],
+   ['#sdRosterFullBtn', 'full']].forEach(function (pair) {
+    var btn = _soFind(root, pair[0]);
+    if (!btn || typeof btn.addEventListener !== 'function') return;
+    btn.addEventListener('click', function () {
+      rosterPick = pair[1];
+      [['#sdRosterLeanBtn', 'lean'], ['#sdRosterStandardBtn', 'standard'],
+       ['#sdRosterFullBtn', 'full']].forEach(function (p2) {
+        var b2 = _soFind(root, p2[0]);
+        if (!b2) return;
+        var on = p2[1] === rosterPick;
+        if (typeof b2.setAttribute === 'function') {
+          b2.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        if (b2.style) {
+          b2.style.background = on ? 'rgba(201,162,75,.28)' : 'rgba(255,255,255,.04)';
+        }
+      });
+      var prev = _soFind(root, '#sdRosterPreview');
+      if (prev) prev.innerHTML = _soRosterPreviewText(store, storeRosterPlan(store, rosterPick));
+    });
+  });
+  var rosterSetBtn = _soFind(root, '#sdRosterSetBtn');
+  if (rosterSetBtn && typeof rosterSetBtn.addEventListener === 'function') {
+    rosterSetBtn.addEventListener('click', function () {
+      var plan = storeRosterPlan(store, rosterPick);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var sure = _soConfirm(
+        '把' + (store.name || '这家店') + '的排班定成' + plan.modeName + '？\n' +
+        plan.modeDesc + '，' + _soDate(plan.effectiveDay) + '起生效，一直排到改档为止' +
+        '（改档至少隔 ' + STOREOPS_PARAMS.rosterChangeCooldownDays + ' 天）。\n' +
+        (plan.dailyDelta > 0
+          ? '每天多花 ' + _soMoney(plan.dailyDelta) + ' 兼职工时钱，从现金里按天扣' +
+            '（账上现金 ' + _soMoney(plan.cash) + '）；哪天发不出来，排班自动回标准档，不欠店员的钱。\n'
+          : plan.dailyDelta < 0
+            ? '每天省 ' + _soMoney(-plan.dailyDelta) + ' 兼职工时钱，按天回账。\n'
+            : '工时钱照旧。\n') +
+        '平日来客预计' + (plan.trafficWeekdayPct === 0 ? '照旧'
+          : (plan.trafficWeekdayPct > 0 ? '多约 ' : '少约 ') +
+            Math.abs(plan.trafficWeekdayPct) + '%') +
+        '，周末' + (plan.trafficWeekendPct === 0 ? '照旧'
+          : (plan.trafficWeekendPct > 0 ? '多约 ' : '少约 ') +
+            Math.abs(plan.trafficWeekendPct) + '%') + '。\n' +
+        (plan.mode === 'lean'
+          ? '店里人高峰更累、心气慢慢往下走；排满两周客人等得久，评分要受一点影响。'
+          : plan.mode === 'full'
+            ? '店里人松一口气、心气慢慢往上走；排满两周客人吃得顺心，评分会好一点。'
+            : '回到平常排法，店里人和客人照旧。'));
+      if (!sure) return;
+      var r = storeRosterSet(store.id, rosterPick);
+      if (r && !r.ok && r.needFounderConfirm &&
+          _soConfirm(r.reason + '\n\n你确认亲手拍板定这个排班吗？')) {
+        r = storeRosterSet(store.id, rosterPick, { founderConfirmed: true });
+      }
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, r.note);
+      refresh();
+    });
+  }
   var mgrBtn = _soFind(root, '#sdMgrBtn');
   if (mgrBtn && typeof mgrBtn.addEventListener === 'function') {
     mgrBtn.addEventListener('click', function () {
@@ -5762,6 +6280,11 @@ try {
       aggLicenseView: aggLicenseView,
       inspectAggLicense: aggLicenseInspect,
       legacyV248Tick: legacyV248Tick,
+      rosterOf: storeRosterOf,
+      rosterPlan: storeRosterPlan,
+      rosterSet: storeRosterSet,
+      rosterTrafficFactor: _soRosterTrafficFactor,
+      rosterTick: _soRosterTick,
     };
     GAME.sel.aggLicenseView = function () { return aggLicenseView(); };
     GAME.sel.opsDeepOverview = function () { return opsDeepOverview(); };
@@ -5770,6 +6293,8 @@ try {
     GAME.sel.storeThanksPlan = function (id, tier) { return storeThanksPlan(id, tier); };
     GAME.sel.storeKinPlan = function (id, tier) { return storeKinPlan(id, tier); };
     GAME.sel.storeTastePlan = function (id, tier) { return storeTastePlan(id, tier); };
+    GAME.sel.storeRosterOf = function (id) { return storeRosterOf(id); };
+    GAME.sel.storeRosterPlan = function (id, mode) { return storeRosterPlan(id, mode); };
   }
 } catch (e) {}
 /* 日推进订阅：time 事件在推进天数/分钟时都会发，storeOpsDayTick 幂等自跑。 */

@@ -31,8 +31,8 @@ const DEPTS = [
     appr: [['华东大区区域经理任命', '运营管理中心'], ['秋季校招计划（30 人）', '招聘部']],
     proj: [['人才梯队与继任计划', 53], ['岗位技能认证体系', 66]] },
   { id: 'it', icon: '💻', name: '信息技术中心', lead: '陈工 · 技术总监', hc: 9, budget: 118, used: 66, eff: 87,
-    kpis: [['系统可用性', '99.95%'], ['门店在线率', '100%'], ['待处理工单', '7 单'], ['安全事件', '本月 0 起']],
-    mods: [{ t: '7×24 运行监控', sp: 'monitor' }, { t: '系统与资产', rows: [['核心业务系统', '收银/供应链/会员 · 运行中', ''], ['服务器与云资源', '23 台 · 利用率 61%', ''], ['数据备份', '今日已完成 · 异地双份', ''], ['软件版本', '门店端 v1.2.1', 'mid']] }],
+    kpis: [['门店系统巡检', '见运维卡'], ['隐患整改', '逐店销项'], ['备份恢复演练', '一季一次'], ['离职账号回收', '清查办结']],
+    mods: [{ t: '门店系统运维', sp: 'monitor' }, { t: '系统与资产', rows: [['核心业务系统', '收银/供应链/会员', ''], ['门店设备', '收银机/打印机/店里网络', ''], ['数据备份', '恢复演练在运维卡里办', 'mid'], ['离职账号', '清查回收在运维卡里办', 'mid']] }],
     appr: [['门店收银系统 v24 推送', '产品部'], ['新服务器采购 ¥36,000', '运维部']],
     proj: [['数据中台建设', 41], ['灾备演练（季度）', 80]] },
   { id: 'exp', icon: '🏗', name: '拓展建设中心', lead: '刘志强 · 拓展总监', hc: 12, budget: 310, used: 58, eff: 90,
@@ -3299,12 +3299,7 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'monitor') {
-    const fixed = !!el.dataset.itFixed;
-    const backed = el.dataset.itBackupDay == gDay;
-    el.innerHTML = '<h4>7×24 运行监控</h4>' + [['核心业务系统（收银/点单）', '正常 · 可用性 99.95%', ''], ['门店网络（' + (typeof GAME_STORES !== 'undefined' ? GAME_STORES : 68) + ' 店）', '全部在线', ''], ['数据库与备份', backed ? '刚刚完成异地双活备份' : '正常 · 今日备份待执行', backed ? '' : 'mid'], ['云资源（23 台）', '利用率 61%', ''], ['安全监控', '本月拦截异常登录 14 次', 'mid'], ['故障工单', fixed ? '已远程修复 · 打印机恢复在线' : '行无疆·天河城店打印机离线 · 待处理', fixed ? '' : 'mid']].map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] ? ' style="color:#F5C86B"' : ' style="color:#7BC98F"') + '>' + r[1] + '</b></div>').join('') +
-      '<div style="display:flex;gap:8px;margin-top:10px"><button class="actBtn" id="itFixBtn"' + (fixed ? ' disabled' : '') + '>' + (fixed ? '设备已恢复' : '远程修复故障设备') + '</button><button class="actBtn blue" id="itBakBtn">立即容灾备份</button><span id="itMsg" style="font-size:12px;color:#7BC98F;font-weight:800;align-self:center"></span></div>';
-    $('#itFixBtn').addEventListener('click', () => { el.dataset.itFixed = '1'; if (typeof SIM !== 'undefined' && SIM.log) SIM.log('运维', '信息技术中心远程修复天河城店收银打印机故障'); renderMod(el, d, mod); $('#itMsg').textContent = '✔ 故障工单已闭环'; });
-    $('#itBakBtn').addEventListener('click', () => { el.dataset.itBackupDay = String(gDay); if (typeof SIM !== 'undefined' && SIM.log) SIM.log('运维', '信息技术中心完成全库异地容灾备份'); renderMod(el, d, mod); $('#itMsg').textContent = '✔ 异地双份备份完成'; });
+    el.innerHTML = '<h4>门店系统运维</h4><div style="font-size:13px;color:var(--mut);font-weight:700;line-height:1.8">巡检、隐患整改、备份恢复演练、离职账号回收都在本页上方的运维卡里办：逐店看收银机、打印机和店里网络，查出隐患花钱整改销项，拖过两周不修收银结账天天卡顿。</div>';
     return;
   }
   if (mod.sp === 'veto') {

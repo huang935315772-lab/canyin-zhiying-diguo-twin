@@ -157,6 +157,7 @@ function wbHome(el, B, d) {
   }
   wbLawLegalCard(el, B, d);
   if (typeof legalCenterMount === 'function') legalCenterMount(el, d);
+  if (typeof itOpsMount === 'function') itOpsMount(el, d);
   wb280MemberCard(el, d);
   wb280RiskCard(el, d);
   wbQaInspCard(el, d);
