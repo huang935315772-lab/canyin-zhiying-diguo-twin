@@ -50,22 +50,20 @@ const cash = g => ev(g, 'GAME.state.money.cash');
 const PCT_KEYS = ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'optionPoolPct',
   'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct', 'publicPct'];
 
-test('跨域一：上市后注资公众股等比稀释、合计恒100、总股本同步增发', () => {
+test('跨域一：上市后注资被拒零副作用（v3.05 新口径，增发走定向增发）', () => {
   const g = driveToListed(newGame());
   ev(g, 'GAME.state.time.day += 30; capListedTick();');
   const eq0 = J(g, 'capState().equityStruct');
-  expect(eq0.publicPct).toBeCloseTo(25, 1);
   const total0 = ev(g, 'capState().listed.sharesTotal');
+  const cash0 = cash(g);
   ev(g, 'capState().accounts.founder.bankC += 500000000;');
-  const r = J(g, `capTransfer('inject', 100000000, {})`); // 注资 ¥100 万
-  expect(r.ok).toBe(true);
-  const eq = J(g, 'capState().equityStruct');
-  const sum = PCT_KEYS.reduce((s, k) => s + (eq[k] || 0), 0);
-  expect(sum).toBeCloseTo(100, 3);
-  expect(eq.publicPct).toBeLessThan(eq0.publicPct); // 公众股被稀释、没被投资人吞掉
-  expect(eq.investorPct).toBeLessThan(eq0.investorPct);
-  expect(eq.founderPct).toBeGreaterThan(eq0.founderPct);
-  expect(ev(g, 'capState().listed.sharesTotal')).toBe(total0 + 1000000); // 面值¥1/股同步
+  const bank0 = ev(g, 'capState().accounts.founder.bankC');
+  const r = J(g, `capTransfer('inject', 100000000, {})`);
+  expect(r.ok).toBe(false);
+  expect(J(g, 'capState().equityStruct')).toEqual(eq0);
+  expect(ev(g, 'capState().listed.sharesTotal')).toBe(total0);
+  expect(cash(g)).toBe(cash0);
+  expect(ev(g, 'capState().accounts.founder.bankC')).toBe(bank0);
 });
 
 test('跨域二：分红现金只划创始人毛额，其余股东记应付、现金留账不双计', () => {

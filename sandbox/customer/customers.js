@@ -257,6 +257,11 @@ function custNowDay() {
   try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return GAME.state.time.day; } catch (e) {}
   return 214;
 }
+function _custDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + ((Math.floor(day) || 214) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function custStoreList() {
   try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeList === 'function') return GAME.sel.storeList() || []; } catch (e) {}
   try { return (GAME.state.stores.list) || []; } catch (e) {}
@@ -1744,7 +1749,7 @@ function custDeepHTML() {
     line += '；' + row.pref + '。';
     if (row.complaints30 > 0) line += '近一个月这类客人投诉了 ' + row.complaints30 + ' 次。';
     h += '<div class="kvR"><span>' + row.label + '</span><b style="text-align:right">' + line + '</b></div><div>';
-    if (row.campaign) h += '<span style="font-size:12.5px;color:#7BC98F;font-weight:700">正办着「' + _custJourneyEsc(row.campaign.name) + '」，到第 ' + row.campaign.endDay + ' 天。</span>';
+    if (row.campaign) h += '<span style="font-size:12.5px;color:#7BC98F;font-weight:700">正办着「' + _custJourneyEsc(row.campaign.name) + '」，到 ' + _custDateTxt(row.campaign.endDay) + '。</span>';
     else h += '<button class="actBtn" data-deep-act="' + _custJourneyEsc(sel.id) + ':campaign:' + row.seg + '" style="margin:2px 4px 2px 0">办「' + _custJourneyEsc(row.campaignName) + '」 ¥' + row.campaignCost.toLocaleString() + '</button>';
     h += '</div>';
   }
@@ -1760,7 +1765,7 @@ function custDeepHTML() {
   if (!mine.length) h += '<div style="font-size:12.5px;color:var(--mut)">这家店还没请体验官。</div>';
   for (var ti = 0; ti < mine.length; ti++) {
     var t = mine[ti];
-    h += '<div class="kvR"><span>' + _custJourneyEsc(t.name) + '（' + CUST_SEG_LABEL[t.seg] + '常客）</span><b>已经来吃过 ' + t.visits + ' 次，下次约第 ' + t.nextVisitDay + ' 天</b></div>';
+    h += '<div class="kvR"><span>' + _custJourneyEsc(t.name) + '（' + CUST_SEG_LABEL[t.seg] + '常客）</span><b>已经来吃过 ' + t.visits + ' 次，下次约在 ' + _custDateTxt(t.nextVisitDay) + '</b></div>';
     if (t.note) h += '<div style="font-size:12px;color:#F5C86B;font-weight:700">' + _custJourneyEsc(t.note) + '</div>';
   }
   h += '<div>';
@@ -1772,14 +1777,14 @@ function custDeepHTML() {
   for (var ri = 0; ri < reps.length; ri++) {
     var rep = reps[ri], sc = [];
     for (var k in rep.scores) sc.push(k + ' ' + rep.scores[k] + ' 分');
-    h += '<div style="font-size:12.5px;margin-top:8px"><b>' + _custJourneyEsc(rep.tasterName) + '第 ' + rep.day + ' 天来吃了一趟，给了 ' + rep.overall + ' 分。</b>' +
+    h += '<div style="font-size:12.5px;margin-top:8px"><b>' + _custJourneyEsc(rep.tasterName) + ' ' + _custDateTxt(rep.day) + ' 来吃了一趟，给了 ' + rep.overall + ' 分。</b>' +
       '<div style="color:var(--mut)">' + sc.join(' · ') + '。' + _custJourneyEsc(rep.finding) + '</div></div>';
   }
   var fixes = td.fixes.filter(function (x) { return x.storeId === sel.id; });
   for (var fi = 0; fi < fixes.length; fi++) {
     var f = fixes[fi];
     h += '<div class="kvR"><span>体验官指出的「' + _custJourneyEsc(f.issue) + '」</span><b>' +
-      (f.status === '已整改' ? '已经改好了' : '还没改，约好第 ' + f.dueDay + ' 天前改完') + '</b>' +
+      (f.status === '已整改' ? '已经改好了' : '还没改，约好 ' + _custDateTxt(f.dueDay) + ' 前改完') + '</b>' +
       (f.status === '待整改' ? '<button class="actBtn" data-deep-act="' + _custJourneyEsc(sel.id) + ':fix:' + f.id + '" style="margin-left:6px">现在就改 ¥' + f.cost.toLocaleString() + '</button>' : '') + '</div>';
   }
   return h + '</div>';
@@ -1841,10 +1846,10 @@ function custComplaintsHTML() {
     _custComplaintGradeInit(c);
     var _g = CUSTD_GRADE[c.grade];
     var _state = !c.handled
-      ? (custNowDay() > c.dueDay ? '过了约好的日子还没跟进，现在' + CUSTD_STAGE_LABEL[c.stage || 0] : '约好第 ' + c.dueDay + ' 天前跟进，' + CUSTD_STAGE_LABEL[c.stage || 0])
+      ? (custNowDay() > c.dueDay ? '过了约好的日子还没跟进，现在' + CUSTD_STAGE_LABEL[c.stage || 0] : '约好 ' + _custDateTxt(c.dueDay) + ' 前跟进，' + CUSTD_STAGE_LABEL[c.stage || 0])
       : (c.followup === '已确认满意' ? '客人已经确认满意' : '已跟进，等回访确认');
     out += '<div class="revCard glass"><div class="rh"><span class="pill warn">' + c.kind + '</span><span>' + ((s && s.name) || '门店') + '</span>' +
-      '<span style="color:var(--mut);font-weight:600">' + CUST_SEG_LABEL[c.seg] + '顾客 · 第 ' + c.day + ' 天 · 这事' + _g.label + '</span>' +
+      '<span style="color:var(--mut);font-weight:600">' + CUST_SEG_LABEL[c.seg] + '顾客 · ' + _custDateTxt(c.day) + ' · 这事' + _g.label + '</span>' +
       '<span style="color:var(--mut);font-weight:600">' + _state + '</span>' +
       (c.escalated && !c.handled ? '<span class="pill warn">已超时未跟进</span>' : '') +
       '<span style="margin-left:auto">' + (c.handled

@@ -76,24 +76,24 @@ describe('v2.14 工作台深链（ceohub 深链修复 + legacyDeptApprCount 清�
     expect(crumbOf(reg)).toBe('行无疆总部 › 财务管理中心');
   });
 
-  it('2. S2 税务红线：openWorkbenchMod(fin, tax) 落到 wbMod 3 税务筹划与申报', () => {
+  it('2. S2 税务红线：openWorkbenchMod(fin, tax) 落到 wbMod 4 税务筹划与申报（v3.07 新增供应商付款审核后顺延）', () => {
     const { g, reg } = freshGame();
     expect(ev(g, `openWorkbenchMod('fin','tax')`)).toBe(true);
     const s = stateOf(g);
     expect(s.curDept).toBe('fin');
     expect(s.wbNav).toBe(0);
-    expect(s.wbMod).toBe(3);
+    expect(s.wbMod).toBe(4);
     expect(titleOf(reg)).toBe('财务管理中心');
     expect(modBodyOf(reg)).toContain('税务筹划与申报');
   });
 
-  it('3. S3 去财务核发：openWorkbenchMod(fin, payroll) 落到 wbMod 4 薪酬与五险一金核发', () => {
+  it('3. S3 去财务核发：openWorkbenchMod(fin, payroll) 落到 wbMod 5 薪酬与五险一金核发（v3.07 顺延）', () => {
     const { g, reg } = freshGame();
     expect(ev(g, `openWorkbenchMod('fin','payroll')`)).toBe(true);
     const s = stateOf(g);
     expect(s.curDept).toBe('fin');
     expect(s.wbNav).toBe(0);
-    expect(s.wbMod).toBe(4);
+    expect(s.wbMod).toBe(5);
     expect(titleOf(reg)).toBe('财务管理中心');
     expect(modBodyOf(reg)).toContain('薪酬与五险一金核发');
   });

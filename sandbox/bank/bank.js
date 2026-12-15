@@ -1464,7 +1464,7 @@ function bankAcquireSettle(day) {
       fee: fee, paidFee: paidFee, feeDue: acq.feeDue });
     if (fee > 0) {
       var rel = _bankRel(st, acq.bankId); rel.volume += scanAmt + cardAmt;
-      _bankLedger(st, '收单手续费', (prof ? prof.name : '') + '收单结算（第 ' + d + ' 天）：各店营收 ' + _bankMoney(revenue) +
+      _bankLedger(st, '收单手续费', (prof ? prof.name : '') + '收单结算（' + _bankDateTxt(d) + '）：各店营收 ' + _bankMoney(revenue) +
         '（扫码 ' + _bankMoney(scanAmt) + '、刷卡 ' + _bankMoney(cardAmt) + '、现金不收费），手续费 ' + _bankMoney(fee) +
         (paidFee >= due ? '已扣' : '账上现金不够，先记欠着，往后一起扣'), fee);
     }
@@ -1728,7 +1728,7 @@ function bankFinanceMarketHtml(r) {
   var sig = r.lpr.signal;
   var tighten = r.tightening || bankTighteningPenalty();
   var founderRep = r.founderRep || bankFounderRep();
-  return '<h4>今日行情 · ' + (typeof fmtDate === 'function' ? fmtDate(r.day) : '第 ' + r.day + ' 天') + '</h4>' +
+  return '<h4>今日行情 · ' + _bankDateTxt(r.day) + '</h4>' +
     (founderRep.rateBp !== 0 && founderRep.note
       ? '<div class="kvR"><span>老板的名声</span><b>' + _bankEsc(founderRep.note) + '</b></div>'
       : '') +
@@ -1749,7 +1749,7 @@ function bankFinanceDepositsHtml(r) {
       prof ? _bankEsc(prof.name) : d.bankId,
       d.kind === 'notice7' ? '7 天通知存款' : '定期存款',
       _bankMoney(d.principal), _bankPct(d.rate),
-      (typeof fmtDate === 'function' ? fmtDate(d.maturityDay) : '第 ' + d.maturityDay + ' 天'),
+      _bankDateTxt(d.maturityDay),
       '<button class="actBtn" data-bank-redeem="' + d.id + '">支取</button>',
     ]);
   }).join('');
@@ -1782,19 +1782,19 @@ function bankFinanceLoansHtml(r) {
       var unpaid = ln.schedule.filter(function (i) { return i.status === '待付' || i.status === '逾期'; });
       var next = unpaid[0];
       schedNote = '<br><small style="color:var(--mut)">' + _bankEsc(ln.purpose || (ln.kind === 'synd' ? '大额融资' : '收购门店')) + ' · 还剩 ' + unpaid.length + ' 期' +
-        (next ? '，下一期 ' + _bankMoney(next.amt) + ' ' + (typeof fmtDate === 'function' ? fmtDate(next.dueDay) : '第 ' + next.dueDay + ' 天') + ' 到期' + (next.status === '逾期' ? '（已逾期）' : '') : '') + '</small>';
+        (next ? '，下一期 ' + _bankMoney(next.amt) + ' ' + _bankDateTxt(next.dueDay) + ' 到期' + (next.status === '逾期' ? '（已逾期）' : '') : '') + '</small>';
     }
     return _bankRow([
       prof ? _bankEsc(prof.name) : ln.bankId, (bankProduct(ln.kind) ? bankProduct(ln.kind).name : ln.kind) + schedNote,
       _bankMoney(ln.balance), _bankPct(ln.rate) + (ln.rateType === 'float' ? '（浮动）' : '（固定）'),
-      (typeof fmtDate === 'function' ? fmtDate(ln.dueDay) : '第 ' + ln.dueDay + ' 天'),
+      _bankDateTxt(ln.dueDay),
       ln.status === 'overdue' ? '<span style="color:#FF9D9D">已逾期</span>' : '正常',
       '<span style="display:flex;gap:6px"><input type="number" min="0" step="1000" placeholder="还款金额" id="bkRepayAmt-' + ln.id + '" style="width:110px;min-height:32px"><button class="actBtn" data-bank-repay="' + ln.id + '">还款</button></span>',
     ]);
   }).join('');
   var appRows = (r.applications || []).filter(function (a) { return a.status === '审批中'; }).map(function (a) {
     var prof = bankById(a.bankId);
-    return '<div class="kvR"><span>' + (prof ? _bankEsc(prof.name) : a.bankId) + ' · ' + (bankProduct(a.kind) ? bankProduct(a.kind).name : a.kind) + ' ' + _bankMoney(a.amount) + '</span><b>预计 ' + (typeof fmtDate === 'function' ? fmtDate(a.approveDay) : '第 ' + a.approveDay + ' 天') + ' 放款</b></div>';
+    return '<div class="kvR"><span>' + (prof ? _bankEsc(prof.name) : a.bankId) + ' · ' + (bankProduct(a.kind) ? bankProduct(a.kind).name : a.kind) + ' ' + _bankMoney(a.amount) + '</span><b>预计 ' + _bankDateTxt(a.approveDay) + ' 放款</b></div>';
   }).join('');
   return '<h4>贷款</h4>' +
     '<div class="kvR"><span>贷款及债券余额</span><b>' + _bankMoney(r.bankLoanBalance) + '</b></div>' +
@@ -1817,7 +1817,7 @@ function bankFinanceLoansHtml(r) {
 function bankFinanceCreditHtml(r) {
   var f = r.credit.factors || {};
   var ev = (r.credit.events || []).map(function (e) {
-    return '<div class="kvR"><span>' + (typeof fmtDate === 'function' ? fmtDate(e.day) : '第 ' + e.day + ' 天') + ' · ' + _bankEsc(e.why || '') + '</span><b style="color:' + (e.delta >= 0 ? '#7BC98F' : '#FF9D9D') + '">' + (e.delta >= 0 ? '+' : '') + e.delta + ' 分</b></div>';
+    return '<div class="kvR"><span>' + _bankDateTxt(e.day) + ' · ' + _bankEsc(e.why || '') + '</span><b style="color:' + (e.delta >= 0 ? '#7BC98F' : '#FF9D9D') + '">' + (e.delta >= 0 ? '+' : '') + e.delta + ' 分</b></div>';
   }).join('');
   return '<h4>企业信用</h4>' +
     '<div class="kvR"><span>信用评分</span><b style="font-size:16px">' + r.credit.score + ' 分</b></div>' +
@@ -1856,7 +1856,7 @@ function bankFinanceHome(el, B, dept) {
     (st.accounts || []).map(function (a) {
       var p = bankById(a.bankId);
       return '<div class="kvR"><span>' + _bankEsc(p ? p.name : a.bankId) + ' · ' + (a.type === 'basic' ? '基本户' : '一般户') + '</span><b>' +
-        (typeof fmtDate === 'function' ? fmtDate(a.openDay) : '第 ' + a.openDay + ' 天') + ' 开户</b></div>';
+        _bankDateTxt(a.openDay) + ' 开户</b></div>';
     }).join('') +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">在哪家行开一般户<br><select id="bkAcctBank" style="min-height:36px">' + bankOpts + '</select></label>' +
     '<button class="actBtn" id="bkAcctGo">开立一般户</button></div>' +
@@ -1879,7 +1879,7 @@ function bankFinanceHome(el, B, dept) {
           : '还没签，各店收款不走银行结算') + '</b></div>' +
         (acq.signed && acq.last ? '<div class="kvR"><span>上次结算</span><b>' +
           (acq.last.missing || acq.last.revenue == null
-            ? '第 ' + acq.last.day + ' 天各店营收暂无记录，未收手续费'
+            ? _bankDateTxt(acq.last.day) + '各店营收暂无记录，未收手续费'
             : '各店营收 ' + _bankMoney(acq.last.revenue) + '，手续费 ' + _bankMoney(acq.last.fee)) +
           (acq.feeDue ? '（还欠着 ' + _bankMoney(acq.feeDue) + ' 没扣）' : '') +
           ' · 累计手续费 ' + _bankMoney(acq.totalFee) + '</b></div>' : '') +
@@ -1930,7 +1930,7 @@ function bankFinanceHome(el, B, dept) {
       var g = function (id) { var n = el.querySelector(id); return n ? n.value : null; };
       var res = bankPlaceDeposit(g('#bkDepKind'), g('#bkDepBank'), +g('#bkDepAmt') || 0, +g('#bkDepTerm') || 365);
       var msg = el.querySelector('#bkDepMsg');
-      if (msg) { msg.textContent = res.ok ? '✔ 已存入，年利率 ' + _bankPct(res.deposit.rate) + '，到期日 ' + (typeof fmtDate === 'function' ? fmtDate(res.deposit.maturityDay) : res.deposit.maturityDay) + '。' : res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
+      if (msg) { msg.textContent = res.ok ? '✔ 已存入，年利率 ' + _bankPct(res.deposit.rate) + '，到期日 ' + _bankDateTxt(res.deposit.maturityDay) + '。' : res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
       if (res.ok) bankFinanceHome(el, B, dept);
     });
     el.querySelectorAll('[data-bank-redeem]').forEach(function (b) { b.addEventListener('click', function () { var res = bankRedeemDeposit(b.dataset.bankRedeem, {}); if (res.ok) bankFinanceHome(el, B, dept); }); });
@@ -2615,8 +2615,8 @@ function bankFinanceDeepHtml(r) {
     var unpaid = (ln.schedule || []).filter(function (i) { return i.status === '待付' || i.status === '逾期'; });
     var next = unpaid[0];
     return '<div style="margin:8px 0"><div class="kvR"><span><b>' + _bankEsc(lead ? lead.name : '') + '牵头的银团贷款</b> · ' + _bankEsc(ln.purpose || '大额融资') + '</span><b>' + _bankMoney(ln.balance) + '</b></div>'
-      + '<div style="font-size:12px;color:var(--mut);font-weight:700">年利率 ' + _bankPct(ln.rate) + '，' + (typeof fmtDate === 'function' ? fmtDate(ln.dueDay) : '第 ' + ln.dueDay + ' 天') + ' 到期'
-      + (next ? '，下一期本金 ' + _bankMoney(next.amt) + ' ' + (typeof fmtDate === 'function' ? fmtDate(next.dueDay) : '第 ' + next.dueDay + ' 天') + ' 到期' + (next.status === '逾期' ? '（已逾期）' : '') : '')
+      + '<div style="font-size:12px;color:var(--mut);font-weight:700">年利率 ' + _bankPct(ln.rate) + '，' + _bankDateTxt(ln.dueDay) + ' 到期'
+      + (next ? '，下一期本金 ' + _bankMoney(next.amt) + ' ' + _bankDateTxt(next.dueDay) + ' 到期' + (next.status === '逾期' ? '（已逾期）' : '') : '')
       + (ln.status === 'overdue' ? '，<span style="color:#FF9D9D">已逾期，利率已按约定上浮</span>' : '') + '<br>各行份额：' + _bankEsc(memberTxt) + '</div>'
       + '<span style="display:flex;gap:6px;margin-top:6px"><input type="number" min="0" step="10000" placeholder="提前还款金额，空着为还清" id="bkSyndRepayAmt-' + ln.id + '" style="width:210px;min-height:32px"><button class="actBtn" data-bank-synd-repay="' + ln.id + '">提前还款</button></span></div>';
   }).join('');
@@ -2625,7 +2625,7 @@ function bankFinanceDeepHtml(r) {
     var uw = bankById(b.underwriterId);
     return '<div style="margin:8px 0"><div class="kvR"><span><b>' + _bankEsc(b.name) + '</b> · ' + _bankEsc(uw ? uw.name : '') + '承销</span><b>' + _bankMoney(b.balance) + '</b></div>'
       + '<div style="font-size:12px;color:var(--mut);font-weight:700">票面利率 ' + _bankPct(b.couponRate) + '，每年付息 ' + _bankMoney(b.annualCoupon)
-      + '，' + (typeof fmtDate === 'function' ? fmtDate(b.dueDay) : '第 ' + b.dueDay + ' 天') + ' 到期还本'
+      + '，' + _bankDateTxt(b.dueDay) + ' 到期还本'
       + '；现在市场上每百元面值约值 ' + b.price.toFixed(2) + ' 元'
       + (b.status === 'overdue' ? '，<span style="color:#FF9D9D">已逾期，按罚息计息</span>' : '') + '</div>'
       + '<span style="display:flex;gap:6px;margin-top:6px"><input type="number" min="0" step="10000" placeholder="赎回金额，空着为全部" id="bkBondRedeemAmt-' + b.id + '" style="width:210px;min-height:32px"><button class="actBtn" data-bank-bond-redeem="' + b.id + '">赎回</button></span></div>';
@@ -2636,7 +2636,7 @@ function bankFinanceDeepHtml(r) {
     + '<div class="kvR"><span>一年要付的利息约</span><b>' + _bankMoney(m.annualInterest) + '</b></div>'
     + '<div class="kvR"><span>约定状态</span><b style="color:' + (cov.status === '违约' ? '#FF9D9D' : '#7BC98F') + '">' + _bankEsc(cov.status) + (cov.frozen ? '，新借款已冻结' : '') + '</b></div>'
     + (cov.nextCheckDay && view.outstanding.total > 0
-      ? '<div class="kvR"><span>下次复核</span><b>' + (typeof fmtDate === 'function' ? fmtDate(cov.nextCheckDay) : '第 ' + cov.nextCheckDay + ' 天') + '</b></div>' : '')
+      ? '<div class="kvR"><span>下次复核</span><b>' + _bankDateTxt(cov.nextCheckDay) + '</b></div>' : '')
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'
     + (view.outstanding.total > 0 ? '<button class="actBtn blue" id="bkCovCheck">请银行现在复核</button>' : '')
     + (cov.status === '违约' ? '<button class="actBtn" id="bkCovWaiver">向银行申请宽限一季</button>' : '')
@@ -2944,7 +2944,7 @@ function _bankLineAppSettle(st, v, app, day) {
   app.status = '已生效'; app.effectiveDay = day;
   var rel = _bankRel(st, app.bankId); rel.deals++;
   _bankLedger(st, '授信', (prof ? prof.name : '') + '授信调整已生效：' + (app.approvedYuan > 0 ? '增额 ' + _bankMoney(app.approvedYuan) : (app.approvedYuan < 0 ? '减额 ' + _bankMoney(-app.approvedYuan) : '期限续到 ' + app.termDays + ' 天'))
-    + (app.fee ? '，安排费 ' + _bankMoney(app.fee) + ' 已付' : '') + '，这份授信到第 ' + (day + app.termDays) + ' 天为止', app.approvedYuan);
+    + (app.fee ? '，安排费 ' + _bankMoney(app.fee) + ' 已付' : '') + '，这份授信到 ' + _bankDateTxt(day + app.termDays) + ' 为止', app.approvedYuan);
 }
 
 /* ================= 应收账款保理 =================
@@ -3440,7 +3440,9 @@ function bankV249View() {
 
 /* ================= 界面：授信组合 / 供应链金融 / 绿色评级页签 ================= */
 function _bankDateTxt(day) {
-  return (typeof fmtDate === 'function' && typeof day === 'number') ? fmtDate(day) : ('第 ' + day + ' 天');
+  try { if (typeof fmtDate === 'function' && typeof day === 'number') return fmtDate(day); } catch (e) {}
+  var dt = _bankDate(Math.floor(day) || 214);
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
 function bankFinanceLinesHtml(r) {
   var pf = bankLinePortfolio();

@@ -276,8 +276,8 @@ test('性能预算（全栈）：68 店（8 详细 + 60 聚合）快进 1 天 �
   expect(ls0.orders).toBeGreaterThan(10000);
   ev(g0, 'SIM.tick(1440)'); // 第 215 天：工作量锚点
   const ls = ev(g0, 'SIM.lastSettle');
-  expect(ls.orders).toBe(14306);
-  expect(Math.round(ls.rev)).toBe(472098);
+  expect(ls.orders).toBe(14317); // v2.96 天气咬合重定锚点（+11 单）
+  expect(Math.round(ls.rev)).toBe(472461); // v2.96 天气咬合重定
   const first = medianFullDayMs();
   if (first < 1200) { expect(first).toBeLessThan(1200); return; }
   console.log(`[perf] 全栈 68 店首测 ${first.toFixed(1)}ms 超预算 1200ms，重测一次去抖…`);

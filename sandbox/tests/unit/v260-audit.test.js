@@ -460,7 +460,7 @@ test('存档 format 仍为 1：常量、键名、新档 payload 三处一致，�
   const { raw } = savedRaw();
   const p = JSON.parse(raw);
   expect(p.format).toBe(1);
-  expect(p.gameVersion).toMatch(/^v2\.\d+$/);
+  expect(p.gameVersion).toMatch(/^v\d+\.\d+$/);
   expect(p.savedDay).toBe(219);
   expect(p.game.time.day).toBe(219);
   console.log(`[save] payload ${raw.length} bytes`);

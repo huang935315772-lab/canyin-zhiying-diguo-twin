@@ -1,0 +1,66 @@
+{
+  "_维护说明": [
+    "本文件是全面自检的已知清单唯一登记处，由 tests/unit/v271-audit.test.js 巡检时自动扫描 sandbox 源码后逐类对账；不要再把已知项写回测试断言里。",
+    "巡检变红分两种：「新增未登记」指源码里新出现的孤儿/未注册/违规文案，先修源码，确实是已知遗留才登记到对应类别并写清 why；「已消失旧登记」指登记项在源码里已不存在（修好了），把该项从本文件删掉，不要留着充数。",
+    "自动生成：AUDIT_KNOWN_UPDATE=1 npx vitest run tests/unit/v271-audit.test.js -t 已知清单对账 会按扫描结果重写本文件（已消失项自动清掉、新增项自动登记但 why 留空）；重写后必须人工给新增项补 why 并复核 diff，why 为空巡检仍会变红，不许靠自动生成把新问题吞掉。普通巡检（不带该环境变量）绝不写本文件。",
+    "每项只有 key 与 why 两个字段：key 是巡检扫描出的稳定标识（不带行号，行号漂移不误报），why 写清为什么容忍它、什么时候删；items 按 key 排序、不重复。新增类别须先在 v271-audit.test.js 的 CATEGORIES 里登记扫描口径，再在本文件加同名类别。",
+    "v270-audit.test.js 里手写的同类清单与本文件由 v271 巡检自动交叉核对，两边不一致会变红并指出哪边过期；v270 自检退役时删掉 v271 里的交叉核对段即可，本文件继续作唯一登记处。"
+  ],
+  "categories": {
+    "copyFindings": {
+      "说明": "玩家文案里未接上/未接入/系统口径类说法（文件|短语|次数）",
+      "items": []
+    },
+    "dataBoundUnemitted": {
+      "说明": "有选择器绑定但静态扫描不到发出的 data-*（动态拼接发出）",
+      "items": [
+        {
+          "key": "fr-agent-brand",
+          "why": "动态拼接发出 data-fr-' + kind + '-brand，静态扫描认不出"
+        },
+        {
+          "key": "fr-conf-brand",
+          "why": "动态拼接发出 data-fr-' + kind + '-brand，静态扫描认不出"
+        }
+      ]
+    },
+    "dataEmittedUnbound": {
+      "说明": "界面发出 data-* 属性但无人绑定读取的孤儿标记",
+      "items": [
+        {
+          "key": "cluster",
+          "why": "区域卡片对宿主的标记契约，按钮靠 onclick 直调，不是死入口"
+        },
+        {
+          "key": "region-action",
+          "why": "区域卡片对宿主的标记契约，按钮靠 onclick 直调，不是死入口"
+        },
+        {
+          "key": "replay-view",
+          "why": "回看独立卡片标记，区分 bare 内层，旧测试按此认卡"
+        }
+      ]
+    },
+    "flowStrings": {
+      "说明": "「流程：A → B → …」流程清单串（文件|原文）",
+      "items": []
+    },
+    "listSubs": {
+      "说明": "desc/sub/subtitle/hint/title 清单式副标题（文件|字段|原文）",
+      "items": []
+    },
+    "mutUnregistered": {
+      "说明": "GAME.mut 引用了但无人注册的入口（域.函数）",
+      "items": [
+        {
+          "key": "capital.marketEvent",
+          "why": "未上市前不注册、不编假上市；上市接线注册后删本项"
+        }
+      ]
+    },
+    "selUnregistered": {
+      "说明": "GAME.sel 引用了但无人注册的只读口",
+      "items": []
+    }
+  }
+}

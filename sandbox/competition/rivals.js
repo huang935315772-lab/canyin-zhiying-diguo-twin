@@ -325,6 +325,11 @@ function _rivalNowDay() {
   try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return GAME.state.time.day; } catch (e) {}
   return 214;
 }
+function _rivalDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + ((Math.floor(day) || 214) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 /* 对手店到某玩家店的距离：锚点店用种子 / 立项时记下的 distKm；有双方坐标用直线距离；
  * 都没有时同商圈记 1.2 km、异商圈视为 99 km（不产生压力）。 */
 function _rivalStoreDist(rStore, pStore) {
@@ -835,7 +840,7 @@ function rivalApplyBacklash(brandId, untilDay, mult) {
   if (!brand) return false;
   brand.backlashUntil = Math.max(brand.backlashUntil || 0, untilDay);
   brand.backlashMult = (typeof mult === 'number') ? mult : 0.5;
-  rivalLog(st, brandId, 'backlash', brand.name + '抹黑被揭穿，贴身门店的压力减轻（至第 ' + untilDay + ' 天）', day);
+  rivalLog(st, brandId, 'backlash', brand.name + '抹黑被揭穿，贴身门店的压力减轻（到 ' + _rivalDateTxt(untilDay) + ' 为止）', day);
   rivalRecomputePressure(st, day);
   rivalSyncBIZ();
   return true;
@@ -1694,7 +1699,7 @@ function rivalAllianceSplit(brandId) {
 function rivalAssocFee() { return RIVAL_ASSOC_FEE_BASE + RIVAL_ASSOC_FEE_PER_STORE * _rivalPlayerTotalStores(); }
 function rivalAssocJoin() {
   var st = rivalState(), day = _rivalNowDay(), a = _rivalIndustryEnsure(st).assoc;
-  if (a.member && day <= a.paidUntil) return { ok: false, reason: '已经是协会会员了，会费交到了第 ' + a.paidUntil + ' 天' };
+  if (a.member && day <= a.paidUntil) return { ok: false, reason: '已经是协会会员了，会费交到了 ' + _rivalDateTxt(a.paidUntil) };
   var fee = rivalAssocFee();
   var cashErr = _rivalCounterCashCheck(fee);
   if (cashErr) return { ok: false, reason: cashErr, cost: fee };
@@ -2132,7 +2137,7 @@ function rivalIndustryHTML() {
   if (!a.member) {
     rows += '<div class="kvR"><span>我们还不是餐饮行业协会会员。入会后标准表决有我们的一票，评级荣誉也能参加</span><b>' + btn('join', '', '加入协会 · 年费 ¥' + d.fee.toLocaleString()) + '</b></div>';
   } else {
-    rows += '<div class="kvR"><span>协会会员，会费交到第 ' + a.paidUntil + ' 天；当前评级 ' + a.rating + (a.ratingScore ? '（' + a.ratingScore + ' 分）' : '') +
+    rows += '<div class="kvR"><span>协会会员，会费交到 ' + _rivalDateTxt(a.paidUntil) + '；当前评级 ' + a.rating + (a.ratingScore ? '（' + a.ratingScore + ' 分）' : '') +
       ((a.honors || []).length ? '；荣誉：' + a.honors.join('、') : '') + '</span><b>' +
       btn('rating', '', '申请评级 · ¥' + RIVAL_ASSOC_RATING_COST.toLocaleString()) + btn('leave', '', '退出协会') + '</b></div>';
     var voting = (a.standards || []).some(function (x) { return x.state === '表决中'; });
@@ -2147,7 +2152,7 @@ function rivalIndustryHTML() {
         (a.member ? (x.votes && x.votes.player ? '，我们已经投了' + (x.votes.player === 'yes' ? '赞成' : '反对') + '票' : '，我们还没投票') : '，我们不是会员，只能等结果') + '</span><b>' +
         (a.member ? btn('vote-yes', x.id, '投赞成') + btn('vote-no', x.id, '投反对') : '') + '</b></div>';
     } else if (x.state === '已通过') {
-      rows += '<div class="kvR"><span>「' + x.title + '」已经通过，第 ' + x.effectiveDay + ' 天起全行业照着做</span><b>' + btn('comply', x.kind, '提前整改') + '</b></div>';
+      rows += '<div class="kvR"><span>「' + x.title + '」已经通过，' + _rivalDateTxt(x.effectiveDay) + ' 起全行业照着做</span><b>' + btn('comply', x.kind, '提前整改') + '</b></div>';
     } else if (x.state === '已生效') {
       var score = rivalAssocComplianceScore(x.kind, day);
       var okStd = score >= x.threshold;
@@ -2168,7 +2173,7 @@ function rivalIndustryHTML() {
   } else if (day <= (s.marginalizedUntil || 0)) {
     rows += '<div class="kvR"><span>上次峰会没露面，这阵子同行和客人提起我们的时候少了，还剩 ' + (s.marginalizedUntil - day) + ' 天</span><b></b></div>';
   } else {
-    rows += '<div class="kvR"><span>下一次行业峰会在第 ' + s.nextDay + ' 天，邀请函提前 ' + RIVAL_SUMMIT_INVITE_LEAD + ' 天到' +
+    rows += '<div class="kvR"><span>下一次行业峰会在 ' + _rivalDateTxt(s.nextDay) + '，邀请函提前 ' + RIVAL_SUMMIT_INVITE_LEAD + ' 天到' +
       ((s.intel || []).length ? '；上次峰会听到的消息：' + s.intel[s.intel.length - 1].text : '') + '</span><b></b></div>';
   }
   return '<div class="miniCard glass" style="margin-top:12px"><h4>联盟与协会</h4>' + rows + '</div>';
@@ -2690,7 +2695,7 @@ function rivalMapMarkers(day) {
       kind: x.kind, id: x.kind + '-' + x.brandId + '-' + x.rank, brandId: x.brandId,
       brandName: x.brandName, color: x.color, name: x.brandName + ' ' + x.title,
       zone: x.zone, lat: x.lat, lng: x.lng, state: '进行中',
-      badge: '城里正热第 ' + x.rank + ' 名，还剩 ' + x.daysLeft + ' 天', vacancyId: null,
+      badge: '还剩 ' + x.daysLeft + ' 天，城里正热第 ' + x.rank + ' 名', vacancyId: null,
     });
   });
   return out;
@@ -3120,7 +3125,7 @@ function rivalIntelHTML() {
     return '<div class="camp glass"><div class="ct2">🆚 ' + b.name + '</div><div class="cm">广州 ' + b.storesGZ + ' 家<br>' + b.trait + (b.stance === '守势' ? ' · 最近手头紧，动作不多' : '') + '</div><div style="margin-top:8px"><span class="pill ' + (b.threat === '高' ? 'warn' : b.threat === '中' ? 'mid' : '') + '">威胁等级 · ' + b.threat + '</span></div></div>';
   }).join('');
   var acts = d.log.length ? d.log.map(function (e) {
-    return '<div class="kvR"><span>' + e.text + '</span><b>' + (typeof fmtDateShort === 'function' ? fmtDateShort(e.day) : ('第 ' + e.day + ' 天')) + '</b></div>';
+    return '<div class="kvR"><span>' + e.text + '</span><b>' + _rivalDateTxt(e.day) + '</b></div>';
   }).join('') : '<div class="kvR"><span>最近周边很平静，没有新动静</span><b></b></div>';
   var sug = rivalSuggestions();
   var _seenCounter = {};
@@ -3166,7 +3171,7 @@ function rivalCityHTML() {
   }).join('');
   if (d.hotList && d.hotList.length) {
     rows += d.hotList.slice(0, 3).map(function (x) {
-      return '<div class="kvR"><span>🔥 城里正热第 ' + x.rank + ' 名 · ' + x.brandName + ' ' + x.title + (x.zone ? ' · ' + x.zone : '') + '</span><b>还剩 ' + x.daysLeft + ' 天</b></div>';
+      return '<div class="kvR"><span>🔥 ' + x.brandName + ' ' + x.title + (x.zone ? ' · ' + x.zone : '') + '，还剩 ' + x.daysLeft + ' 天</span><b>城里正热第 ' + x.rank + ' 名</b></div>';
     }).join('');
   }
   if (d.vacancies && d.vacancies.length) {

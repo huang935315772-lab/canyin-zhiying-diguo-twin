@@ -22,7 +22,7 @@ const DEPTS = [
     proj: [['品牌升级 V4 视觉', 58], ['会员分层运营体系', 71]] },
   { id: 'fin', icon: '💰', name: '财务管理中心', lead: '郑会计 · 财务总监', hc: 14, budget: 86, used: 48, eff: 95,
     kpis: [['现金余额', '¥265,700'], ['本月净利润率', '9.8%'], ['应付账款', '¥412 万'], ['贷款余额', '¥180 万']],
-    mods: [{ t: '三级财务核算', rows: [['总部汇总', '费用率 11.2% · 预算内', ''], ['华南大区', '利润率 11.4%', ''], ['华东大区', '利润率 9.6%', ''], ['门店逐店', '单店盈亏全覆盖 · 可追溯至交易', '']] }, { t: '三大报表与资金', rows: [['利润表（本月）', '实时值见「月度 / 年度经营总表」', ''], ['资产负债表', '—', ''], ['现金流量表', '实时值见「月度 / 年度经营总表」', ''], ['银行贷款', '经营贷 ¥180 万 · 利率 3.85%', 'mid']] }, { t: '月度 / 年度经营总表', sp: 'finreport' }, { t: '税务筹划与申报', sp: 'tax' }, { t: '薪酬与五险一金核发', sp: 'payroll' }, { t: '银行与融资', sp: 'bankfin' }, { t: '企业信用', sp: 'credit' }, { t: '企业估值', sp: 'valuation' }],
+    mods: [{ t: '三级财务核算', rows: [['总部汇总', '费用率 11.2% · 预算内', ''], ['华南大区', '利润率 11.4%', ''], ['华东大区', '利润率 9.6%', ''], ['门店逐店', '单店盈亏全覆盖 · 可追溯至交易', '']] }, { t: '三大报表与资金', rows: [['利润表（本月）', '实时值见「月度 / 年度经营总表」', ''], ['资产负债表', '—', ''], ['现金流量表', '实时值见「月度 / 年度经营总表」', ''], ['银行贷款', '经营贷 ¥180 万 · 利率 3.85%', 'mid']] }, { t: '供应商付款审核', sp: 'finpay' }, { t: '月度 / 年度经营总表', sp: 'finreport' }, { t: '税务筹划与申报', sp: 'tax' }, { t: '薪酬与五险一金核发', sp: 'payroll' }, { t: '银行与融资', sp: 'bankfin' }, { t: '企业信用', sp: 'credit' }, { t: '企业估值', sp: 'valuation' }],
     appr: [['市场部 Q3 投放报销 ¥42,300', '品牌营销中心'], ['拓展部装修款拨付 ¥210,000', '拓展建设中心']],
     proj: [['三级核算系统升级', 44], ['全面预算管理落地', 59]] },
   { id: 'hr', icon: '👥', name: '人力资源中心', lead: '林小梅 · HR 总监', hc: 11, budget: 64, used: 52, eff: 89,
@@ -1317,6 +1317,683 @@ function scmOpsBind(el, redraw) {
     });
   });
 }
+/* ================= 财务管理中心 · 供应商付款审核（三单匹配） =================
+ * 真实连锁餐饮付货款的规矩：到期付款前，财务把采购单（订了多少、
+ * 什么价）、验收单（仓里实收多少、退了多少）、发票（票面金额）
+ * 三张单对一遍，数量金额对齐才放行。缺发票、或票面金额与验收后
+ * 应付对不上（多开、少开、退货冲了应付票却没重开），到期先挂账
+ * 顺延——是供应商票的问题，不算逾期、不罚息、不伤关系，财务催票
+ * 或退回重开，票到齐次日照常付。玩家可提前催票/退票重开保住账期
+ * 与早付折扣，也可按票面金额先付一截、余款挂账等补票，或票面多开
+ * 时按验收金额付清、差额作废。提前付款图折扣的那条道，票也须先齐
+ * （货还没到仓的预付照旧，验收退货另有冲账）。钱只走中央厨房那本
+ * 应付账与公司现金，不另起账、不重复扣。状态挂
+ * GAME.state.money.finPayReview（资金域整体随存档走，旧档没有时
+ * 懒种子；只看这页不动现金与应付，默认开局零变化）。 */
+var FINPAY_CHASE_DAYS = 2;     /* 催票后供应商把发票送到的日子 */
+var FINPAY_REISSUE_DAYS = 3;   /* 退回重开票、或补开余款票的日子 */
+var FINPAY_BIG_LINE = 10000;   /* 财务亲手放行满这条线须老板拍板 */
+function _finPayClean(s, day) {
+  if (!s.docs || typeof s.docs !== 'object' || Array.isArray(s.docs)) s.docs = {};
+  /* 原地清洗保对象身份：办到一半的动作手里攥着同一张单据记录，
+   * 付不成要撤回时写得回去，不写进脱钩的旧对象。 */
+  var keys = Object.keys(s.docs);
+  keys.slice(0, Math.max(0, keys.length - 200)).forEach(function (k) {
+    delete s.docs[k];
+  });
+  Object.keys(s.docs).forEach(function (k) {
+    var v = s.docs[k];
+    if (k.length > 64 || !v || typeof v !== 'object' || Array.isArray(v)) {
+      delete s.docs[k];
+      return;
+    }
+    v.etaDay = (_scmOpsNum(v.etaDay) != null && v.etaDay > 0 && v.etaDay <= day + 365)
+      ? Math.floor(v.etaDay) : 0;
+    v.etaKind = ['chase', 'reissue', 'topup'].indexOf(v.etaKind) >= 0 ? v.etaKind : '';
+    v.fixed = v.fixed === true;
+    v.waived = v.waived === true;
+    v.proactive = v.proactive === true;
+    v.partialPaid = Math.max(0, Math.min(10000000,
+      Math.round(_scmOpsNum(v.partialPaid) || 0)));
+    v.docNo = typeof v.docNo === 'string' ? v.docNo.slice(0, 32) : '';
+    v.heldNotedDay = (_scmOpsNum(v.heldNotedDay) != null && v.heldNotedDay > 0)
+      ? Math.floor(v.heldNotedDay) : 0;
+  });
+  if (!Array.isArray(s.ledger)) s.ledger = [];
+  s.ledger = s.ledger.filter(function (x) {
+    return x && typeof x === 'object' && _scmOpsNum(x.day) != null
+      && typeof x.text === 'string';
+  }).slice(-60).map(function (x) {
+    return { day: Math.floor(x.day), text: x.text.slice(0, 300) };
+  });
+  if (_scmOpsNum(s.seq) == null || s.seq < 0) s.seq = 0;
+  s.seq = Math.min(Math.floor(s.seq), 10000000);
+  return s;
+}
+function _finPayPeek() {
+  try {
+    var m = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.money : null;
+    if (!m || typeof m !== 'object') return null;
+    var s = m.finPayReview;
+    if (!s || typeof s !== 'object' || Array.isArray(s)) {
+      return { docs: {}, ledger: [], seq: 0, _ephemeral: true };
+    }
+    return _finPayClean(s, _scmOpsDay());
+  } catch (e) { return null; }
+}
+function _finPayState() {
+  try {
+    var m = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.money : null;
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+    if (!m.finPayReview || typeof m.finPayReview !== 'object'
+        || Array.isArray(m.finPayReview)) {
+      m.finPayReview = { docs: {}, ledger: [], seq: 0 };
+    }
+    return _finPayClean(m.finPayReview, _scmOpsDay());
+  } catch (e) { return null; }
+}
+function _finPayFeed(text) {
+  try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '郑会计', text, '经营'); } catch (e) {}
+}
+function _finPayLog(s, text) {
+  s.ledger.push({ day: _scmOpsDay(), text: text });
+  if (s.ledger.length > 60) s.ledger.splice(0, s.ledger.length - 60);
+}
+function _finPayDocNo(s, day) {
+  s.seq += 1;
+  var dt = (typeof gameDate === 'function') ? gameDate(day)
+    : new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  var ymd = dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0')
+    + String(dt.getDate()).padStart(2, '0');
+  return 'FK-' + ymd + '-' + String(s.seq).padStart(3, '0');
+}
+/* 发票这一张单：随货到的票面金额按采购单金额开，偶有开错的
+ * （多开、少开）；验收退货冲掉应付后，原票面自然比应付大。
+ * 催到/重开/补开的票按验收后的应付金额开，到日子即算齐。 */
+function _finPayInvoice(delivery, payable, doc, day) {
+  if (doc && (doc.fixed || doc.waived || (doc.etaDay > 0 && doc.etaDay <= day))) {
+    return { present: true, amount: Math.round(payable.amount), etaDay: 0, corrected: true };
+  }
+  var cargo = _scmOpsCargoDocs(delivery);
+  if (!cargo.invoice) {
+    return { present: false, amount: 0,
+      etaDay: doc && doc.etaDay > day ? doc.etaDay : 0, corrected: false };
+  }
+  var r = _scmOpsHash(delivery.id + '|invoiceAmt|' + (delivery.supId || '')) % 10;
+  var amount = Math.round(delivery.amount * (r === 3 ? 1.04 : r === 7 ? 0.94 : 1));
+  return { present: true, amount: amount,
+    etaDay: doc && doc.etaDay > day ? doc.etaDay : 0, corrected: false };
+}
+function _finPayRow(p, st, s, day) {
+  var delivery = null, dup = 0;
+  if (st && st.supply && Array.isArray(st.supply.deliveries)) {
+    st.supply.deliveries.forEach(function (d) {
+      if (d && d.orderId === undefined && d.id === p.orderId) { delivery = d; dup += 1; }
+    });
+  }
+  var amount = Math.round(_scmOpsNum(p.amount) || 0);
+  var gated = !!(p.supId && delivery && dup === 1
+    && _scmOpsNum(delivery.amount) != null && delivery.amount > 0 && amount > 0);
+  var doc = (s && s.docs[p.id]) || null;
+  var row = {
+    id: p.id, supId: p.supId || '', supName: p.supName || '供应商',
+    note: p.note || '', amount: amount, lateFee: Math.round(_scmOpsNum(p.lateFee) || 0),
+    dueDay: _scmOpsNum(p.dueDay) != null ? Math.floor(p.dueDay) : day,
+    dueText: _scmOpsFmtDate(_scmOpsNum(p.dueDay) != null ? p.dueDay : day),
+    state: p.state || '待付', gated: gated,
+    orderText: '', acceptText: '', invoiceText: '', status: '照旧到期付',
+    matched: false, held: false, invoiceAmount: 0, diff: 0,
+    canChase: false, canReissue: false, canPartial: false,
+    canWaivePay: false, canApprove: false, etaDay: 0, etaText: '',
+    earlyDiscount: 0, earlyPayAmount: amount,
+  };
+  row.dueIn = row.dueDay - day;
+  if (!gated) {
+    row.orderText = '非采购货款';
+    row.acceptText = '—'; row.invoiceText = '—';
+    return row;
+  }
+  row.orderText = (delivery.inv || '') + ' ×' + delivery.qty + ' · '
+    + _scmOpsMoney(delivery.amount);
+  var scm = null;
+  try {
+    var inv = GAME.state.inventory;
+    if (inv && inv.scmOps && inv.scmOps.accepted) scm = inv.scmOps.accepted[delivery.id] || null;
+  } catch (e) {}
+  var acceptOk = false;
+  if (scm) {
+    acceptOk = true;
+    row.acceptText = '验收单 ' + (scm.docNo || '已签')
+      + (scm.rejectValue ? ' · 退货冲 ' + _scmOpsMoney(scm.rejectValue) : '');
+  } else if (delivery.state !== '已到货') {
+    row.acceptText = _scmOpsFmtDate(delivery.arriveDay) + '到仓';
+  } else if (day - Math.floor(delivery.arriveDay) > SCMOPS_ACCEPT_WINDOW) {
+    acceptOk = true;
+    row.acceptText = '过了验收的日子，默认收货';
+  } else {
+    row.acceptText = '货已到仓，等验收';
+  }
+  var invoice = _finPayInvoice(delivery, p, doc, day);
+  row.invoiceAmount = invoice.amount;
+  row.etaDay = invoice.etaDay;
+  row.etaText = invoice.etaDay ? _scmOpsFmtDate(invoice.etaDay) : '';
+  var tol = Math.max(1, Math.round(amount * 0.005));
+  var mismatch = invoice.present && Math.abs(invoice.amount - amount) > tol;
+  row.diff = invoice.present ? invoice.amount - amount : 0;
+  if (!invoice.present) {
+    row.invoiceText = invoice.etaDay
+      ? '发票未到，已催票，' + row.etaText + '送到' : '发票未到';
+  } else if (mismatch) {
+    row.invoiceText = '票面 ' + _scmOpsMoney(invoice.amount)
+      + (row.diff > 0 ? '，比应付多 ' + _scmOpsMoney(row.diff)
+        : '，比应付少 ' + _scmOpsMoney(-row.diff))
+      + (invoice.etaDay ? '；已退回重开，' + row.etaText + '新票到' : '');
+  } else {
+    row.invoiceText = '票面 ' + _scmOpsMoney(invoice.amount) + '，对得上';
+  }
+  row.matched = acceptOk && invoice.present && !mismatch;
+  row.canChase = !invoice.present && !invoice.etaDay;
+  row.canReissue = mismatch && !invoice.etaDay;
+  row.canPartial = mismatch && row.diff < 0 && acceptOk && invoice.amount > 0;
+  row.canWaivePay = mismatch && row.diff > 0 && acceptOk;
+  row.canApprove = row.matched;
+  row.held = !row.matched && day >= row.dueDay;
+  row.status = row.matched ? '三单齐，可付款'
+    : !invoice.present ? (invoice.etaDay ? '挂账等发票' : '缺发票')
+    : mismatch ? '票面金额对不上'
+    : delivery.state !== '已到货' ? '货还没到仓'
+    : '等验收单';
+  if (row.matched && day < row.dueDay
+      && typeof kitchenEarlyPayQuote === 'function') {
+    try {
+      var q = kitchenEarlyPayQuote(p.id);
+      if (q && q.ok) { row.earlyDiscount = q.discount || 0; row.earlyPayAmount = q.payAmount; }
+    } catch (e) {}
+  }
+  return row;
+}
+function _finPayRows(s, day) {
+  var st = _scmOpsKitchen();
+  if (!st || !st.supply || !Array.isArray(st.supply.payables)) return null;
+  return st.supply.payables
+    .filter(function (p) {
+      return p && typeof p.id === 'string' && p.state !== '已付'
+        && _scmOpsNum(p.amount) != null && p.amount > 0;
+    })
+    .map(function (p) { return _finPayRow(p, st, s, day); })
+    .sort(function (a, b) { return a.dueDay - b.dueDay; });
+}
+function finPayInfo() {
+  var s = _finPayPeek();
+  if (!s) return { ok: false, reason: '财务的账眼下打不开，稍后再看。' };
+  var day = _scmOpsDay();
+  var rows = _finPayRows(s, day);
+  if (!rows) {
+    return { ok: true, day: day, dateText: _scmOpsFmtDate(day), rows: [],
+      totalDue: 0, matchedSum: 0, heldSum: 0, heldCount: 0, weekSum: 0,
+      ledger: s.ledger.slice(-8).reverse(), bigLine: FINPAY_BIG_LINE,
+      emptyText: '中央厨房的应付账眼下读不到，等采购下单挂了应付，这里逐笔对三张单。' };
+  }
+  var sum = function (f) {
+    return rows.filter(f).reduce(function (n, r) { return n + r.amount; }, 0);
+  };
+  return {
+    ok: true, day: day, dateText: _scmOpsFmtDate(day), rows: rows,
+    totalDue: sum(function () { return true; }),
+    matchedSum: sum(function (r) { return r.matched; }),
+    heldSum: sum(function (r) { return r.held; }),
+    heldCount: rows.filter(function (r) { return r.held; }).length,
+    weekSum: sum(function (r) { return r.dueIn >= 0 && r.dueIn <= 7; }),
+    ledger: s.ledger.slice(-8).reverse(), bigLine: FINPAY_BIG_LINE,
+  };
+}
+function _finPayFind(payableId) {
+  var st = _scmOpsKitchen();
+  if (!st || !st.supply || !Array.isArray(st.supply.payables)) return null;
+  var p = null, dup = 0;
+  st.supply.payables.forEach(function (x) {
+    if (x && x.id === payableId) { p = x; dup += 1; }
+  });
+  return dup === 1 ? { st: st, p: p } : null;
+}
+function _finPayDoc(s, payableId) {
+  if (!s.docs[payableId]) {
+    s.docs[payableId] = { etaDay: 0, etaKind: '', fixed: false, waived: false,
+      proactive: false, partialPaid: 0, docNo: '', heldNotedDay: 0 };
+  }
+  return s.docs[payableId];
+}
+function finPayChaseInvoice(payableId) {
+  if (typeof payableId !== 'string' || !payableId) {
+    return { ok: false, reason: '先说清催的是哪一笔货款的发票。' };
+  }
+  var found = _finPayFind(payableId);
+  if (!found || found.p.state === '已付') {
+    return { ok: false, reason: '没找到这笔还没付的货款，发票无从催起。' };
+  }
+  var s = _finPayState();
+  if (!s) return { ok: false, reason: '财务的账眼下打不开，稍后再试。' };
+  var day = _scmOpsDay();
+  var row = _finPayRow(found.p, found.st, s, day);
+  if (!row.gated) return { ok: false, reason: '这笔不是采购货款，不用对发票，到期照旧付。' };
+  if (!row.canChase) {
+    return { ok: false, reason: row.etaDay
+      ? '已经催过票了，' + row.supName + '承诺' + row.etaText + '把发票送到，不用重复催。'
+      : '这笔的发票已经到了，不用再催。' };
+  }
+  var doc = _finPayDoc(s, payableId);
+  doc.etaDay = day + FINPAY_CHASE_DAYS;
+  doc.etaKind = 'chase';
+  doc.proactive = day < row.dueDay;
+  doc.docNo = _finPayDocNo(s, day);
+  var text = '催票单 ' + doc.docNo + '：财务郑会计催' + row.supName + '补发票（'
+    + row.note + '，应付 ' + _scmOpsMoney(row.amount) + '，账期到' + row.dueText
+    + '），对方承诺' + _scmOpsFmtDate(doc.etaDay) + '送到，票到齐才放行付款。';
+  _finPayLog(s, text);
+  _finPayFeed(text);
+  return { ok: true, payableId: payableId, docNo: doc.docNo,
+    etaDay: doc.etaDay, etaText: _scmOpsFmtDate(doc.etaDay), text: text };
+}
+function finPayReissueInvoice(payableId) {
+  if (typeof payableId !== 'string' || !payableId) {
+    return { ok: false, reason: '先说清退回重开的是哪一笔货款的发票。' };
+  }
+  var found = _finPayFind(payableId);
+  if (!found || found.p.state === '已付') {
+    return { ok: false, reason: '没找到这笔还没付的货款，发票无从退起。' };
+  }
+  var s = _finPayState();
+  if (!s) return { ok: false, reason: '财务的账眼下打不开，稍后再试。' };
+  var day = _scmOpsDay();
+  var row = _finPayRow(found.p, found.st, s, day);
+  if (!row.gated) return { ok: false, reason: '这笔不是采购货款，不用对发票，到期照旧付。' };
+  if (!row.canReissue) {
+    return { ok: false, reason: row.etaDay
+      ? '已经退回重开了，' + row.supName + '承诺' + row.etaText + '把新票送到，不用重复退。'
+      : '这笔的票面金额与应付对得上，不用重开。' };
+  }
+  var doc = _finPayDoc(s, payableId);
+  doc.etaDay = day + FINPAY_REISSUE_DAYS;
+  doc.etaKind = 'reissue';
+  doc.proactive = day < row.dueDay;
+  doc.docNo = _finPayDocNo(s, day);
+  var text = '退票单 ' + doc.docNo + '：' + row.supName + '这张发票票面 '
+    + _scmOpsMoney(row.invoiceAmount) + '，与验收后应付 ' + _scmOpsMoney(row.amount)
+    + ' 对不上，财务退回重开，对方承诺' + _scmOpsFmtDate(doc.etaDay)
+    + '按验收金额送新票；新票到之前这笔挂账顺延，不算逾期。';
+  _finPayLog(s, text);
+  _finPayFeed(text);
+  return { ok: true, payableId: payableId, docNo: doc.docNo,
+    etaDay: doc.etaDay, etaText: _scmOpsFmtDate(doc.etaDay), text: text };
+}
+/* 财务亲手放行满线先过大事门：探查不记账，被拦一分不动；
+ * 老板亲手确认后正式过门，办不成把通过记录撤回。 */
+function _finPayBigGate(amount, opts) {
+  if (amount < FINPAY_BIG_LINE) return null;
+  var gate = null;
+  try {
+    if (typeof governanceMajorExecuteGate === 'function') {
+      var gateOpts = opts.founderConfirmed === true ? opts : { probe: true };
+      gate = governanceMajorExecuteGate('invest', amount, gateOpts,
+        { boardCheck: true, boardConsume: true });
+    }
+  } catch (e) { gate = null; }
+  if (gate && gate.ok === false) {
+    if (opts.founderConfirmed === true
+        && typeof governanceMajorGateRollback === 'function') {
+      try { governanceMajorGateRollback(opts); } catch (e) {}
+    }
+    return gate;
+  }
+  if (opts.founderConfirmed !== true) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      reason: '这一笔要付 ' + _scmOpsMoney(amount)
+        + '，满了要你亲手拍板的那条线。确认三张单都对齐了、现在就付吗？' };
+  }
+  return null;
+}
+function _finPayGateRollback(opts) {
+  if (opts && opts.founderConfirmed === true
+      && typeof governanceMajorGateRollback === 'function') {
+    try { governanceMajorGateRollback(opts); } catch (e) {}
+  }
+}
+function _finPayPayNow(found, s, row, opts) {
+  var p = found.p, day = _scmOpsDay();
+  var gate = _finPayBigGate(row.amount + row.lateFee, opts);
+  if (gate) return gate;
+  var doc = _finPayDoc(s, p.id);
+  var paid = 0, discount = 0;
+  if (day < row.dueDay && typeof kitchenPayPayableEarly === 'function') {
+    var r = kitchenPayPayableEarly(p.id);
+    if (!r || r.ok !== true) {
+      _finPayGateRollback(opts);
+      return r && r.reason ? r
+        : { ok: false, reason: '这笔货款眼下付不出去，先核对清楚再办。' };
+    }
+    paid = r.paid; discount = r.discount || 0;
+  } else {
+    if (typeof kitchenSpend !== 'function') {
+      _finPayGateRollback(opts);
+      return { ok: false, reason: '中央厨房的应付账眼下读不到，这笔先别付。' };
+    }
+    var total = row.amount + row.lateFee;
+    if (!kitchenSpend(total, '付供应商货款 · ' + row.supName + '（' + row.note
+        + '，三单对齐财务放行' + (row.lateFee ? '，含逾期罚息 ' + row.lateFee : '')
+        + '）', p.supId, 'food')) {
+      _finPayGateRollback(opts);
+      return { ok: false, reason: '账上现金不够付这笔（要 ' + _scmOpsMoney(total)
+        + '），先挂着，现金宽裕了再放行。' };
+    }
+    var wasOverdue = p.state === '逾期';
+    p.state = '已付'; p.paidDay = day; p.paidAmount = total;
+    var sup = (typeof kitchenSupplierById === 'function' && p.supId)
+      ? kitchenSupplierById(p.supId) : null;
+    if (sup) {
+      sup.totalPaid = (sup.totalPaid || 0) + total;
+      if (!wasOverdue && _scmOpsNum(sup.rel) != null) {
+        sup.rel = Math.max(0, Math.min(100, sup.rel + 1));
+      }
+    }
+    if (typeof kitchenLedger === 'function') {
+      kitchenLedger(found.st, { kind: '付货款', supplierId: p.supId,
+        amount: total, day: day,
+        note: row.supName + ' ' + row.note + '（三单对齐，财务审核放行）' });
+    }
+    paid = total;
+  }
+  if (doc.proactive && day <= row.dueDay && p.supId
+      && typeof kitchenSupplierById === 'function') {
+    var sup2 = kitchenSupplierById(p.supId);
+    if (sup2 && _scmOpsNum(sup2.rel) != null) {
+      sup2.rel = Math.max(0, Math.min(100, sup2.rel + 1));
+    }
+  }
+  doc.docNo = _finPayDocNo(s, day);
+  var text = '付款单 ' + doc.docNo + '：采购单、验收单、发票三张对齐，财务郑会计审核放行，付'
+    + row.supName + ' ' + _scmOpsMoney(paid) + '（' + row.note + '）'
+    + (discount ? '，赶上早付折扣省了 ' + _scmOpsMoney(discount) : '')
+    + (doc.proactive ? '；票是提前催齐的，没拖到账期最后一天，对方很满意' : '')
+    + '。';
+  _finPayLog(s, text);
+  _finPayFeed(text);
+  if (typeof kitchenSupplyBump === 'function') kitchenSupplyBump();
+  return { ok: true, payableId: p.id, docNo: doc.docNo, paid: paid,
+    discount: discount, text: text };
+}
+function finPayApprove(payableId, opts) {
+  if (typeof payableId !== 'string' || !payableId) {
+    return { ok: false, reason: '先说清放行的是哪一笔货款。' };
+  }
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts))) {
+    return { ok: false, reason: '这件事的交代没说清，先别办。' };
+  }
+  opts = opts || {};
+  var found = _finPayFind(payableId);
+  if (!found || found.p.state === '已付') {
+    return { ok: false, reason: '没找到这笔还没付的货款，放行无从谈起。' };
+  }
+  var s = _finPayState();
+  if (!s) return { ok: false, reason: '财务的账眼下打不开，稍后再试。' };
+  var row = _finPayRow(found.p, found.st, s, _scmOpsDay());
+  if (!row.gated) {
+    return { ok: false, reason: '这笔不是采购货款，不走三单审核，到期照旧付。' };
+  }
+  if (!row.matched) {
+    return { ok: false, reason: '三张单还没对齐（' + row.status + '）：采购单 '
+      + row.orderText + '；验收单' + row.acceptText + '；发票' + row.invoiceText
+      + '。对齐了财务才放行。' };
+  }
+  return _finPayPayNow(found, s, row, opts);
+}
+/* 票面少开：按票面金额先付这一截，余款挂账等供应商补开余款票，
+ * 补票到齐再付余款——一笔应付只销已付的那截，不重复扣。 */
+function finPayPartial(payableId, opts) {
+  if (typeof payableId !== 'string' || !payableId) {
+    return { ok: false, reason: '先说清先付的是哪一笔货款。' };
+  }
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts))) {
+    return { ok: false, reason: '这件事的交代没说清，先别办。' };
+  }
+  opts = opts || {};
+  var found = _finPayFind(payableId);
+  if (!found || found.p.state === '已付') {
+    return { ok: false, reason: '没找到这笔还没付的货款，先付无从谈起。' };
+  }
+  var s = _finPayState();
+  if (!s) return { ok: false, reason: '财务的账眼下打不开，稍后再试。' };
+  var day = _scmOpsDay();
+  var row = _finPayRow(found.p, found.st, s, day);
+  if (!row.canPartial) {
+    return { ok: false, reason: row.gated
+      ? '这笔眼下不能按票面先付（' + row.status + '），票面与应付的关系先理清。'
+      : '这笔不是采购货款，不走三单审核，到期照旧付。' };
+  }
+  var gate = _finPayBigGate(row.invoiceAmount, opts);
+  if (gate) return gate;
+  if (typeof kitchenSpend !== 'function'
+      || !kitchenSpend(row.invoiceAmount, '付供应商货款（按票面先付） · '
+        + row.supName + '（' + row.note + '）', found.p.supId, 'food')) {
+    _finPayGateRollback(opts);
+    return { ok: false, reason: '账上现金不够先付票面这一截（要 '
+      + _scmOpsMoney(row.invoiceAmount) + '），整笔先挂着。' };
+  }
+  var p = found.p;
+  var rest = row.amount - row.invoiceAmount;
+  p.amount = rest;
+  p.note = (p.note || '') + '（已按票面先付 ' + _scmOpsMoney(row.invoiceAmount)
+    + '，余款等补票）';
+  var sup = (typeof kitchenSupplierById === 'function' && p.supId)
+    ? kitchenSupplierById(p.supId) : null;
+  if (sup) sup.totalPaid = (sup.totalPaid || 0) + row.invoiceAmount;
+  if (typeof kitchenLedger === 'function') {
+    kitchenLedger(found.st, { kind: '付货款', supplierId: p.supId,
+      amount: row.invoiceAmount, day: day,
+      note: row.supName + ' ' + row.note + '（票面少开，按票面先付，余款 '
+        + _scmOpsMoney(rest) + ' 等补票）' });
+  }
+  var doc = _finPayDoc(s, p.id);
+  doc.partialPaid += row.invoiceAmount;
+  doc.etaDay = day + FINPAY_REISSUE_DAYS;
+  doc.etaKind = 'topup';
+  doc.proactive = day < row.dueDay;
+  doc.docNo = _finPayDocNo(s, day);
+  var text = '付款单 ' + doc.docNo + '：' + row.supName + '这张票只开了 '
+    + _scmOpsMoney(row.invoiceAmount) + '，财务按票面先付这一截，余款 '
+    + _scmOpsMoney(rest) + ' 挂账，对方承诺' + _scmOpsFmtDate(doc.etaDay)
+    + '补开余款票，票到齐再付余款。';
+  _finPayLog(s, text);
+  _finPayFeed(text);
+  if (typeof kitchenSupplyBump === 'function') kitchenSupplyBump();
+  return { ok: true, payableId: p.id, docNo: doc.docNo,
+    paid: row.invoiceAmount, rest: rest, etaDay: doc.etaDay,
+    etaText: _scmOpsFmtDate(doc.etaDay), text: text };
+}
+/* 票面多开：按验收后的应付金额付清，差额作废并通知供应商——
+ * 多开的那截一分不付，付不成差额作废也一并撤回。 */
+function finPayWaiveAndPay(payableId, opts) {
+  if (typeof payableId !== 'string' || !payableId) {
+    return { ok: false, reason: '先说清付清的是哪一笔货款。' };
+  }
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts))) {
+    return { ok: false, reason: '这件事的交代没说清，先别办。' };
+  }
+  opts = opts || {};
+  var found = _finPayFind(payableId);
+  if (!found || found.p.state === '已付') {
+    return { ok: false, reason: '没找到这笔还没付的货款，付清无从谈起。' };
+  }
+  var s = _finPayState();
+  if (!s) return { ok: false, reason: '财务的账眼下打不开，稍后再试。' };
+  var day = _scmOpsDay();
+  var row = _finPayRow(found.p, found.st, s, day);
+  if (!row.canWaivePay) {
+    return { ok: false, reason: row.gated
+      ? '这笔眼下不能按验收金额付清（' + row.status + '），先把三张单理清。'
+      : '这笔不是采购货款，不走三单审核，到期照旧付。' };
+  }
+  var doc = _finPayDoc(s, payableId);
+  var wasWaived = doc.waived;
+  doc.waived = true;
+  var row2 = _finPayRow(found.p, found.st, s, day);
+  var r = _finPayPayNow(found, s, row2, opts);
+  if (!r || r.ok !== true) { doc.waived = wasWaived; return r; }
+  r.waivedDiff = row.diff;
+  return r;
+}
+/* 到期付款前的三单核对（中央厨房日推进调用）：三张单没对齐的
+ * 先挂账顺延，不算逾期、不罚息；缺票/票面不符的财务当场催票或
+ * 退回重开，票到齐次日照常付。非采购应付、单据已归档的照旧付。 */
+function finPayDueHold(p, day) {
+  try {
+    if (!p || typeof p.id !== 'string' || p.state === '已付') return null;
+    var st = _scmOpsKitchen();
+    if (!st) return null;
+    var peek = _finPayPeek();
+    if (!peek) return null;
+    var row = _finPayRow(p, st, peek, day);
+    if (!row.gated || row.matched) return null;
+    var s = _finPayState();
+    if (!s) return null;
+    var doc = _finPayDoc(s, p.id);
+    var row2 = _finPayRow(p, st, s, day);
+    if (row2.matched) return null;
+    if (row2.canChase) {
+      doc.etaDay = day + FINPAY_CHASE_DAYS;
+      doc.etaKind = 'chase';
+      doc.docNo = _finPayDocNo(s, day);
+      var t1 = row2.supName + '的货款 ' + _scmOpsMoney(row2.amount)
+        + ' 账期到了，发票还没送到，财务先挂账顺延并催票（催票单 ' + doc.docNo
+        + '），对方承诺' + _scmOpsFmtDate(doc.etaDay)
+        + '送票；票没到不算我们逾期、不罚息，票到齐次日就付。';
+      _finPayLog(s, t1); _finPayFeed(t1);
+    } else if (row2.canReissue) {
+      doc.etaDay = day + FINPAY_REISSUE_DAYS;
+      doc.etaKind = 'reissue';
+      doc.docNo = _finPayDocNo(s, day);
+      var t2 = row2.supName + '的货款 ' + _scmOpsMoney(row2.amount)
+        + ' 账期到了，票面 ' + _scmOpsMoney(row2.invoiceAmount)
+        + ' 与验收后应付对不上，财务退回重开（退票单 ' + doc.docNo
+        + '）并挂账顺延，对方承诺' + _scmOpsFmtDate(doc.etaDay)
+        + '送新票；新票没到不算我们逾期、不罚息。';
+      _finPayLog(s, t2); _finPayFeed(t2);
+    } else if (doc.heldNotedDay !== day) {
+      doc.heldNotedDay = day;
+      var t3 = row2.supName + '的货款 ' + _scmOpsMoney(row2.amount)
+        + ' 账期到了，三张单还没对齐（' + row2.status
+        + '），财务先挂账顺延，对齐了次日就付，不算逾期、不罚息。';
+      _finPayLog(s, t3); _finPayFeed(t3);
+    }
+    return { hold: true, status: row2.status, etaDay: doc.etaDay || 0 };
+  } catch (e) { return null; }
+}
+/* 提前付款图折扣的那条道，票须先齐：缺票或票面金额对不上的，
+ * 先去财务中心催票/退票重开，票齐了再提前付，折扣照算。 */
+function finPayEarlyBlock(p) {
+  try {
+    if (!p || typeof p.id !== 'string') return null;
+    var st = _scmOpsKitchen();
+    var peek = _finPayPeek();
+    if (!st || !peek) return null;
+    var row = _finPayRow(p, st, peek, _scmOpsDay());
+    if (!row.gated) return null;
+    if (row.canChase || row.canReissue
+        || row.status === '缺发票' || row.status === '挂账等发票'
+        || row.status === '票面金额对不上') {
+      return { ok: false, reason: row.supName + '这笔货款的发票还没对齐（'
+        + row.invoiceText + '），财务规矩是票齐了才付款。先去财务管理中心'
+        + '「供应商付款审核」催票或退回重开，票到齐再提前付，折扣照算。' };
+    }
+    return null;
+  } catch (e) { return null; }
+}
+function finPayHTML(info) {
+  info = info && info.ok ? info : finPayInfo();
+  if (!info.ok) return '<h4>供应商付款审核</h4><div style="font-size:12px;color:var(--mut);font-weight:700">'
+    + _scmOpsEsc(info.reason) + '</div>';
+  var head = '<h4>供应商付款审核</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">'
+    + info.dateText + ' · 财务郑会计逐笔对三张单：采购单订了多少、验收单实收多少、发票票面多少，'
+    + '三张对齐才放行付款。缺发票或票面金额对不上的，到期先挂账顺延，不算逾期、不罚息，催票或退回重开，票到齐次日付；'
+    + '提前付款图折扣，票也须先齐。票面少开的可按票面先付一截、余款等补票；票面多开的可退回重开，或按验收金额付清、差额作废。'
+    + '亲手放行满 ' + _scmOpsMoney(info.bigLine) + ' 的，要你拍板。</div>'
+    + '<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px;font-weight:800;margin-bottom:10px">'
+    + '<span>还没付的货款 ' + _scmOpsMoney(info.totalDue) + '</span>'
+    + '<span style="color:#7BC98F">三单齐可付 ' + _scmOpsMoney(info.matchedSum) + '</span>'
+    + '<span>七天内到期 ' + _scmOpsMoney(info.weekSum) + '</span>'
+    + (info.heldCount
+      ? '<span style="color:#F5C86B">挂账等单 ' + info.heldCount + ' 笔 · '
+        + _scmOpsMoney(info.heldSum) + '</span>' : '')
+    + '</div>';
+  if (!info.rows.length) {
+    return head + '<div style="font-size:12px;color:var(--mut);font-weight:700">'
+      + _scmOpsEsc(info.emptyText
+        || '眼下没有还没付的供应商货款。去中央厨房下单，挂了应付后，财务在这里逐笔对采购单、验收单与发票。')
+      + '</div>'
+      + '<div id="finPayReviewMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>';
+  }
+  var rows = info.rows.slice(0, 12).map(function (r) {
+    var btns = [];
+    if (r.canChase) btns.push('<button class="actBtn" data-finpay="chase:' + _scmOpsEsc(r.id) + '">催发票</button>');
+    if (r.canReissue) btns.push('<button class="actBtn" data-finpay="reissue:' + _scmOpsEsc(r.id) + '">退回重开票</button>');
+    if (r.canPartial) btns.push('<button class="actBtn blue" data-finpay="partial:' + _scmOpsEsc(r.id) + '">按票面先付 ' + _scmOpsMoney(r.invoiceAmount) + '</button>');
+    if (r.canWaivePay) btns.push('<button class="actBtn blue" data-finpay="waive:' + _scmOpsEsc(r.id) + '">按验收金额付清，差额作废</button>');
+    if (r.canApprove) btns.push('<button class="actBtn" data-finpay="approve:' + _scmOpsEsc(r.id) + '">审核放行，付 '
+      + _scmOpsMoney(r.dueIn > 0 ? r.earlyPayAmount : r.amount + r.lateFee)
+      + (r.earlyDiscount ? '（早付省 ' + _scmOpsMoney(r.earlyDiscount) + '）' : '') + '</button>');
+    var pill = r.matched ? '' : (r.held ? ' warn' : ' mid');
+    return '<div class="kvR"><span>' + _scmOpsEsc(r.supName) + ' · ' + _scmOpsEsc(r.note)
+      + '<br><small style="color:var(--mut)">采购单 ' + _scmOpsEsc(r.orderText)
+      + ' · 验收单' + _scmOpsEsc(r.acceptText)
+      + ' · 发票' + _scmOpsEsc(r.invoiceText)
+      + '<br>应付 ' + _scmOpsMoney(r.amount)
+      + (r.lateFee ? ' + 罚息 ' + _scmOpsMoney(r.lateFee) : '')
+      + ' · 账期到' + r.dueText
+      + (r.dueIn > 0 ? '（还有 ' + r.dueIn + ' 天）'
+        : r.dueIn === 0 ? '（就是今天）' : '（已过账期，挂账等单）')
+      + '</small></span>'
+      + '<span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">'
+      + '<span class="pill' + pill + '">' + r.status + '</span>' + btns.join('') + '</span></div>';
+  }).join('');
+  var logRows = info.ledger.length ? info.ledger.map(function (x) {
+    return '<div style="font-size:12px;color:var(--mut);font-weight:700;padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.07)">'
+      + _scmOpsFmtDate(x.day) + ' · ' + _scmOpsEsc(x.text) + '</div>';
+  }).join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">还没有催票、退票与放行付款的记录。</div>';
+  return head + rows
+    + (info.rows.length > 12
+      ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">先看最近到期的 12 笔，其余 '
+        + (info.rows.length - 12) + ' 笔到期前财务都会逐笔对。</div>' : '')
+    + '<div id="finPayReviewMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>'
+    + '<h4 style="margin-top:14px">最近的记录</h4>' + logRows;
+}
+function finPayBind(el, redraw) {
+  if (!el || typeof el.querySelectorAll !== 'function') return;
+  var msg = function (r) {
+    var m = el.querySelector('#finPayReviewMsg');
+    if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了。';
+    return !(r && r.ok === false);
+  };
+  var retry = function (fn) {
+    var r = fn(null);
+    if (r && r.ok === false && r.needFounderConfirm
+        && typeof window !== 'undefined' && window
+        && typeof window.confirm === 'function'
+        && window.confirm(r.reason)) r = fn({ founderConfirmed: true });
+    return r;
+  };
+  el.querySelectorAll('[data-finpay]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var parts = String(b.dataset.finpay || '').split(':');
+      var act = parts[0], id = parts.slice(1).join(':');
+      var r = act === 'chase' ? finPayChaseInvoice(id)
+        : act === 'reissue' ? finPayReissueInvoice(id)
+        : act === 'partial' ? retry(function (o) { return finPayPartial(id, o); })
+        : act === 'waive' ? retry(function (o) { return finPayWaiveAndPay(id, o); })
+        : retry(function (o) { return finPayApprove(id, o); });
+      if (msg(r)) redraw();
+    });
+  });
+}
 function renderMod(el, d, mod) {
   if (!mod.sp) {
     if (d.id === 'fin' && typeof finPatchStaticRows === 'function') finPatchStaticRows(mod);
@@ -1654,6 +2331,11 @@ function renderMod(el, d, mod) {
     scmOpsTick();
     el.innerHTML = scmOpsHTML();
     scmOpsBind(el, function () { renderMod(el, d, mod); });
+    return;
+  }
+  if (mod.sp === 'finpay') {
+    el.innerHTML = finPayHTML();
+    finPayBind(el, function () { renderMod(el, d, mod); });
     return;
   }
   if (mod.sp === 'kitchen') {

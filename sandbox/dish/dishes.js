@@ -1143,6 +1143,11 @@ function _dishDateOf(day) {
   try { if (typeof gameDate === 'function') return gameDate(day); } catch (e) {}
   return new Date(2026, 11, 3 + (day - 214)); // 与 store.js 锚点同口径：第 214 天 = 2026-12-03
 }
+function _dishDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = _dishDateOf(Math.floor(day) || 214);
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function dishSeasonOfDay(day) {
   var m = _dishDateOf(day == null ? dishNowDay() : day).getMonth() + 1;
   return m >= 3 && m <= 5 ? 'spring' : m >= 6 && m <= 8 ? 'summer' : m >= 9 && m <= 11 ? 'autumn' : 'winter';
@@ -2276,14 +2281,14 @@ function dishStoreOpPreview(storeId, dishId, op) {
   }
   /* promo：滞销 8 折清库存 */
   if (e && e.off) return no('这道菜在本店下架着，先重新上架才能打折。');
-  if (promoOn) return no('这道菜正在打 8 折，到第 ' + e.promo.untilDay + ' 天结束。');
+  if (promoOn) return no('这道菜正在打 8 折，到 ' + _dishDateTxt(e.promo.untilDay) + ' 结束。');
   if (e && e.promo && day <= e.promo.untilDay + DISH_STORE_PROMO_COOLDOWN) {
     return no('上次折扣刚结束，隔 ' + DISH_STORE_PROMO_COOLDOWN + ' 天才能再打，还要等 ' + (e.promo.untilDay + DISH_STORE_PROMO_COOLDOWN + 1 - day) + ' 天。');
   }
   var cut = Math.max(1, Math.round(base * (1 - DISH_STORE_PROMO_RATE)));
   var cost = dishUnitCost(dish, day);
   out.newPrice = cut; out.promoUntilDay = day + DISH_STORE_PROMO_DAYS - 1;
-  out.confirmText = head + '打 8 折清一清：¥' + base + ' 降到 ¥' + cut + '，连打 ' + DISH_STORE_PROMO_DAYS + ' 天（到第 ' + out.promoUntilDay + ' 天），到期自动恢复 ¥' + base + '。' + scope +
+  out.confirmText = head + '打 8 折清一清：¥' + base + ' 降到 ¥' + cut + '，连打 ' + DISH_STORE_PROMO_DAYS + ' 天（到 ' + _dishDateTxt(out.promoUntilDay) + '），到期自动恢复 ¥' + base + '。' + scope +
     '不用先交钱，每卖一份少收 ¥' + (base - cut) + '（每份食材钱约 ¥' + cost + '），换来点它的人变多、库存走得快。折扣结束后隔 ' + DISH_STORE_PROMO_COOLDOWN + ' 天才能再打。现在就开始吗？';
   return out;
 }
@@ -3184,7 +3189,7 @@ function dishTrialReportHTML(id) {
   var rep = dishTrialReport(id), dish = dishById(id);
   if (!rep || !dish) return '';
   var rows = (dishState().trials[id].days || []).map(function (d) {
-    return '<tr><td>第 ' + d.day + ' 天</td><td class="r">' + d.sold + ' 份</td><td class="r">' + (d.ratingCnt ? (Math.round(d.ratingSum / d.ratingCnt * 100) / 100) + ' 分' : '—') + '</td><td class="r">¥' + d.revenue.toLocaleString() + '</td></tr>';
+    return '<tr><td>' + _dishDateTxt(d.day) + '</td><td class="r">' + d.sold + ' 份</td><td class="r">' + (d.ratingCnt ? (Math.round(d.ratingSum / d.ratingCnt * 100) / 100) + ' 分' : '—') + '</td><td class="r">¥' + d.revenue.toLocaleString() + '</td></tr>';
   }).join('');
   return '<div class="miniCard glass"><h4>试卖小结 · ' + _dishEsc(dish.name) + '</h4>' +
     '<table class="pl"><tr><th>日子</th><th class="r">卖出</th><th class="r">顾客打分</th><th class="r">进账</th></tr>' + rows + '</table>' +
@@ -3523,7 +3528,7 @@ function dishSlowHTML(interactive) {
         '<button class="actBtn" data-dish-act="elim-now" data-dish-id="' + _dishEsc(r.dishId) + '">直接下架腾位子</button>';
     }
     return '<div style="padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.08)"><b>' + _dishEsc(r.name) + '</b>' +
-      (r.clearing ? ' <span class="pill warn">清仓中，到第 ' + r.clearing.endDay + ' 天</span>' : ' <span class="pill warn">卖不动</span>') +
+      (r.clearing ? ' <span class="pill warn">清仓中，到 ' + _dishDateTxt(r.clearing.endDay) + '</span>' : ' <span class="pill warn">卖不动</span>') +
       '<div style="font-size:12.5px;font-weight:700;margin:4px 0">日均卖 ' + r.avgSold + ' 份（菜单平均 ' + v.avgSold + ' 份），每份剩 ¥' + r.unitMargin + '。' +
       r.reasons.map(_dishEsc).join('；') + '。</div>' + btns + '</div>';
   }).join('') +
@@ -3615,7 +3620,7 @@ function dishStoreMenuHTML(store) {
     var promoOn = _dishPromoActive(r.e, day);
     var badges = '';
     if (r.e && r.e.hero && !r.off) badges += ' <span class="pill">本店招牌</span>';
-    if (promoOn) badges += ' <span class="pill mid">8 折到第 ' + r.e.promo.untilDay + ' 天</span>';
+    if (promoOn) badges += ' <span class="pill mid">8 折到 ' + _dishDateTxt(r.e.promo.untilDay) + '</span>';
     if (r.off) badges += ' <span class="pill warn">本店已下架</span>';
     var restr = _dishRestrictedInfo(r.d, day);
     if (restr && restr.kind === 'presale') badges += ' <span class="pill mid">金卡黑金先尝</span>';

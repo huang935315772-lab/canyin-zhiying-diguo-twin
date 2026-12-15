@@ -331,7 +331,8 @@ function crisisDay() {
 }
 function crisisFmtDate(day) {
   try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
-  return '第 ' + day + ' 天';
+  var dt = new Date(2026, 4, 4 + ((Math.floor(day) || 214) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
 function crisisMoney(n) {
   try { if (typeof fmt === 'function') return fmt(n); } catch (e) {}
@@ -1129,7 +1130,7 @@ function crisisMajorRecent(days) {
     if (c.state === '进行中') {
       out.push({ id: c.id, text: crisisCaseTitle(c) + '正在处理中（' + (CRISIS_LEVEL_LABEL[c.level] || '') + '）', day: c.startDay, level: c.level, state: c.state });
     } else if (typeof c.closedDay === 'number' && (day - c.closedDay) <= days) {
-      out.push({ id: c.id, text: crisisCaseTitle(c) + '已于第 ' + c.closedDay + ' 天' + (c.state === '已平息' ? '平息' : '结案'), day: c.closedDay, level: c.maxLevel || c.level, state: c.state });
+      out.push({ id: c.id, text: crisisCaseTitle(c) + '已于 ' + crisisFmtDate(c.closedDay) + ' ' + (c.state === '已平息' ? '平息' : '结案'), day: c.closedDay, level: c.maxLevel || c.level, state: c.state });
     }
   });
   return out;
@@ -2395,7 +2396,7 @@ function crisisDetailHTML(targetId) {
     var _sent = crisisSentiment(c);
     var _bars = _sent.curve.slice(-10).map(function (pt) {
       var bh = Math.max(4, Math.round(pt.heat * 0.4));
-      return '<span title="第 ' + pt.day + ' 天" style="display:inline-block;width:10px;height:' + bh + 'px;margin-right:3px;vertical-align:bottom;background:var(--warn,#e0a030);border-radius:2px 2px 0 0"></span>';
+      return '<span title="' + crisisFmtDate(pt.day) + '" style="display:inline-block;width:10px;height:' + bh + 'px;margin-right:3px;vertical-align:bottom;background:var(--warn,#e0a030);border-radius:2px 2px 0 0"></span>';
     }).join('');
     h += '<div style="font-size:12.5px;margin-top:6px">外面的议论：' + _sent.label + '。' + _sent.trend + '，现在处置还来得及。</div>';
     h += '<div style="margin-top:4px">' + _bars + '<span style="font-size:11.5px;color:var(--mut);margin-left:6px">最近几天的议论走势，柱子越高议论越热</span></div>';
@@ -2409,7 +2410,7 @@ function crisisDetailHTML(targetId) {
     }
     /* v2.28 · 对手落井下石记录 */
     (c.rivalMoves || []).forEach(function (mv) {
-      h += '<div style="font-size:12.5px;margin-top:4px">第 ' + mv.day + ' 天，' + mv.text + '。</div>';
+      h += '<div style="font-size:12.5px;margin-top:4px">' + crisisFmtDate(mv.day) + '，' + mv.text + '。</div>';
     });
     var missing = crisisMissingActs(c);
     h += '<div style="font-size:12.5px;margin-top:6px">' + (missing.length ? '要把事态压回去，还差：' + missing.join('、') + '。' : '该做的都做了，等事态平息。') + '</div>';
@@ -2459,7 +2460,7 @@ function crisisOverviewHTML() {
   } else if (!act.length && !hasOmen) {
     h += '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">最近处理过的事：</div>';
     st.log.slice(0, 5).forEach(function (l) {
-      h += '<div style="font-size:12.5px;color:var(--mut)">第 ' + l.day + ' 天 · ' + l.text + '</div>';
+      h += '<div style="font-size:12.5px;color:var(--mut)">' + crisisFmtDate(l.day) + ' · ' + l.text + '</div>';
     });
   }
   return h;

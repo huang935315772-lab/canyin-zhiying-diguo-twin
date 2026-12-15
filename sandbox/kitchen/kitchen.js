@@ -2038,6 +2038,13 @@ function kitchenPayPayableEarly(payableId, opts) {
   if (p.state === '逾期' || day >= p.dueDay) {
     return { ok: false, reason: '这笔货款已经到期' + (p.state === '逾期' ? '逾期' : '') + '，到期自动扣款、逾期罚息照原口径走，不再走提前付' };
   }
+  /* 财务三单核对：发票没到或票面金额对不上的，票齐了才提前付
+   * （hq.js finPayEarlyBlock；不在场时照旧，拒绝零副作用）。 */
+  if (typeof finPayEarlyBlock === 'function') {
+    var _finBlock = null;
+    try { _finBlock = finPayEarlyBlock(p); } catch (e) { _finBlock = null; }
+    if (_finBlock) return _finBlock;
+  }
   var q = kitchenEarlyPayQuote(payableId);
   if (!kitchenSpend(q.payAmount, '提前付供应商货款 · ' + p.supName + '（' + p.note +
       (q.discount ? '，早付折扣省 ' + q.discount : '') + '）', p.supId, 'food')) {
@@ -3057,9 +3064,17 @@ function kitchenSupplyAdvance(st, day) {
       return true;
     });
   }
-  /* 应付到期：付得出就付（守时关系 +1），付不出逾期罚息、关系受损 */
+  /* 应付到期：付得出就付（守时关系 +1），付不出逾期罚息、关系受损。
+   * 财务三单核对在场时，采购单/验收单/发票没对齐的先挂账顺延
+   * （hq.js finPayDueHold）：缺票或票面不符是供应商票的问题，
+   * 不算逾期、不罚息，票到齐次日照常付。 */
   st.supply.payables.forEach(function (p) {
     if (!p || p.state === '已付' || p.dueDay > day) return;
+    if (typeof finPayDueHold === 'function') {
+      var _finHold = null;
+      try { _finHold = finPayDueHold(p, day); } catch (e) { _finHold = null; }
+      if (_finHold && _finHold.hold) return;
+    }
     var sup = kitchenSupplierById(p.supId);
     var total = p.amount + (p.lateFee || 0);
     if (kitchenSpend(total, '付供应商货款 · ' + p.supName + '（' + p.note + (p.lateFee ? '，含逾期罚息 ' + p.lateFee : '') + '）', p.supId, 'food')) {

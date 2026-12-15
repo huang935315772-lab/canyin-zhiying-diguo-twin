@@ -34,6 +34,11 @@ function _duiDay() {
   try { if (typeof gDay === 'number') return gDay; } catch (e) {}
   return 214;
 }
+function _duiDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + ((Math.floor(day) || 214) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _duiStores() {
   var list = [];
   try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores) list = GAME.state.stores.list || []; } catch (e) {}
@@ -244,7 +249,7 @@ function dishUIAction(action, p) {
     }
     if (action === 'elim-start') {
       var es = m.eliminateStart(p.id, {});
-      return es.ok ? { ok: true, note: '七折清仓到第 ' + es.endDay + ' 天，之后下架腾位子。' } : { ok: false, reason: es.reason };
+      return es.ok ? { ok: true, note: '七折清仓到 ' + _duiDateTxt(es.endDay) + '，之后下架腾位子。' } : { ok: false, reason: es.reason };
     }
     if (action === 'elim-cancel') {
       var ec = m.eliminateCancel(p.id);

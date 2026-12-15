@@ -1444,7 +1444,7 @@ function brandPilotVerdict(brandId, failAction, opts) {
   if (b.pilot.verdict) return { ok: false, already: true, reason: '「' + b.name + '」这一轮已经评过了，不用再评一回。', gate: brandPilotGate(b) };
   var day = brandDay();
   if (b.pilot.watchUntil && day <= b.pilot.watchUntil) {
-    return { ok: false, reason: '「' + b.name + '」还在多看的这几天里，到第 ' + (b.pilot.watchUntil + 1) + ' 天再评。', gate: brandPilotGate(b) };
+    return { ok: false, reason: '「' + b.name + '」还在多看的这几天里，到 ' + brandDateText(b.pilot.watchUntil + 1) + ' 再评。', gate: brandPilotGate(b) };
   }
   var gate = brandPilotGate(b);
   if (!gate.ready) return { ok: false, reason: '档口还没试满 ' + BRAND_PARAMS.pilotDays + ' 天，先让它多跑几天。', gate: gate };
@@ -1644,7 +1644,8 @@ function brandFirstStoreSites(brandId) {
 }
 function brandDateText(day) {
   try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
-  return '第 ' + day + ' 天';
+  var dt = new Date(2026, 4, 4 + ((Math.floor(day) || 214) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
 function brandOpenDateText() {
   try { if (GAME && GAME.sel && GAME.sel.dateStr) return GAME.sel.dateStr(); } catch (e) {}
@@ -1672,7 +1673,7 @@ function brandOpenFirstStore(brandId, siteId, opts) {
   }
   if (!b.firstStore) return { ok: false, reason: '「' + b.name + '」还没批首店筹备金，先把筹备这一步走完。' };
   if (b.firstStore.status === '筹备中') {
-    return { ok: false, reason: '「' + b.name + '」首店还在筹备，到第 ' + b.firstStore.readyDay + ' 天才能定下来在哪儿开。' };
+    return { ok: false, reason: '「' + b.name + '」首店还在筹备，到 ' + brandDateText(b.firstStore.readyDay) + ' 才能定下来在哪儿开。' };
   }
   if (b.firstStore.status !== '待选址开业') return { ok: false, reason: '「' + b.name + '」首店现在还不能选址开业。' };
   if (b.frozen) return { ok: false, reason: '「' + b.name + '」的钱先停住了，等评审结论再开首店。' };
@@ -2180,7 +2181,7 @@ function brandStoreReport(brandId) {
   rep.stores.forEach(function (r) {
     if (r.ok) return;
     rep.lines.push(r.name + '没达标：健康 ' + r.health + '、评分 ' + r.rating + (r.profit != null && r.profit < 0 ? '、还在亏损' : '')
-      + (r.rectifying ? '，正在整改，到第 ' + r.rectifyDueDay + ' 天见分晓。'
+      + (r.rectifying ? '，正在整改，到 ' + brandDateText(r.rectifyDueDay) + ' 见分晓。'
         : r.severe ? '，已经很差了，不用再等。'
         : r.longBad ? '，已经连续 ' + r.badDays + ' 天没达标。'
         : '，连续 ' + r.badDays + ' 天没达标，满 ' + BRAND_PARAMS.closeBadDays + ' 天还这样就能关店回炉。'));
@@ -2251,7 +2252,7 @@ function brandClosePreview(brandId, storeId) {
   if (stores.length < 2) pv.reasons.push('这是这个牌子唯一一家店，关了牌子就没店了；真不行先整改再战。');
   if (row && row.ok) pv.reasons.push(store.name + '现在是达标的，关达标的店不划算。');
   if (row && !row.ok && !row.longBad) pv.reasons.push(store.name + '连续 ' + row.badDays + ' 天没达标，还没满 ' + BRAND_PARAMS.closeBadDays + ' 天，先整改或再看几天。');
-  if (row && row.rectifying) pv.reasons.push(store.name + '正在整改，到第 ' + row.rectifyDueDay + ' 天见分晓，先等结果。');
+  if (row && row.rectifying) pv.reasons.push(store.name + '正在整改，到 ' + brandDateText(row.rectifyDueDay) + ' 见分晓，先等结果。');
   var rent = brandStoreRentMonthly(store);
   pv.rentMonthly = rent;
   pv.penalty = rent * BRAND_PARAMS.closePenaltyMonths;
@@ -2427,7 +2428,7 @@ function brandRectifyPreview(brandId, storeId) {
   if (b.stage === 'watch' || !brandHeadActive(b)) pv.reasons.push('负责人还没到任，整改是大事，等负责人定下来再拍板。');
   if (b.frozen) pv.reasons.push('这个牌子的钱先停住了，等评审结论再整改。');
   if (row && row.ok) pv.reasons.push(store.name + '现在是达标的，不用花整改的钱。');
-  if (row && row.rectifying) pv.reasons.push(store.name + '正在整改，到第 ' + row.rectifyDueDay + ' 天见分晓。');
+  if (row && row.rectifying) pv.reasons.push(store.name + '正在整改，到 ' + brandDateText(row.rectifyDueDay) + ' 见分晓。');
   var count = row ? row.rectifyCount : 0;
   pv.seq = count + 1;
   if (count >= BRAND_PARAMS.rectifyMax) pv.reasons.push(store.name + '已经整改过 ' + count + ' 回了，再花钱也不见得好，要么关店回炉，要么留着慢慢带。');
@@ -5495,7 +5496,7 @@ function brandLicenseView() {
       lines: ['「' + (b ? b.name : '') + '」授权给' + lic.licensee + '在' + lic.city + '开 ' + lic.storesOpened + ' 家店（'
         + lic.state + '），授权费 ' + brandMoney(lic.upfrontFee) + ' 已到账，保证金 ' + brandMoney(lic.depositHeld)
         + ' 押着，分成 ' + Math.round(lic.royaltyRate * 1000) / 10 + '%，已分到 ' + brandMoney(lic.totals.royalty)
-        + '，下次分成结账在第 ' + lic.nextSettleDay + ' 天，下次品控巡检在第 ' + lic.nextInspectDay + ' 天。'],
+        + '，下次分成结账在 ' + brandDateText(lic.nextSettleDay) + '，下次品控巡检在 ' + brandDateText(lic.nextInspectDay) + '。'],
     };
   });
   var totals = { fee: 0, royalty: 0, fines: 0, penalties: 0, depositHeld: 0, active: 0 };
@@ -5825,7 +5826,7 @@ function brandsCardHTML(b) {
   if (!firstOpened) lines.push(host ? ('档口在' + (host.name || '自家门店')) : '档口还没开');
   if (b.pilot) {
     lines.push('档口已经记了 ' + gate.days + ' 天账' + (b.pilot.watchUntil && day <= b.pilot.watchUntil
-      ? '，多看的这几天到第 ' + b.pilot.watchUntil + ' 天'
+      ? '，多看的这几天到 ' + brandDateText(b.pilot.watchUntil)
       : (gate.ready ? '' : '，还差 ' + Math.max(0, BRAND_PARAMS.pilotDays - gate.days) + ' 天试满')));
     gate.lines.forEach(function (l) { lines.push(l); });
     var shortDays = b.pilot.samples.filter(function (s) { return s.shortfall > 0; }).length;
@@ -5862,7 +5863,7 @@ function brandsCardHTML(b) {
         lines.push('能选的点位：' + s.city + '·' + s.zone + '，' + s.area + '㎡，月租 ' + brandMoney(s.rentMonthly) + '，评分 ' + s.score + '，预计一天约 ' + s.expectedFlow + ' 位客人，店里 ' + s.staff + ' 个人。');
       });
     } else {
-      lines.push('首店筹备中，批了 ' + brandMoney(b.firstStore.budget) + '，到第 ' + b.firstStore.readyDay + ' 天能定下来在哪儿开。');
+      lines.push('首店筹备中，批了 ' + brandMoney(b.firstStore.budget) + '，到 ' + brandDateText(b.firstStore.readyDay) + ' 能定下来在哪儿开。');
     }
   } else if (b.stage === 'first') {
     lines.push('独立首店正在筹备。');

@@ -130,7 +130,7 @@ describe('v2.15 工作台深链（curDept null 修复 + 用例 1 真实渲染）
   it('2. openWorkbenchMod 经 twin 忠实 openSheet：curDept 不再为 null（修前必红）', () => {
     const { g, reg } = freshGameTwin();
     expect(ev(g, `openWorkbenchMod('fin','tax')`)).toBe(true);
-    expect(stateOf(g)).toEqual({ curDept: 'fin', wbNav: 0, wbMod: 3 });
+    expect(stateOf(g)).toEqual({ curDept: 'fin', wbNav: 0, wbMod: 4 });
     expect(titleOf(reg)).toBe('财务管理中心');
     expect(modBodyOf(reg)).toContain('税务筹划与申报');
   });

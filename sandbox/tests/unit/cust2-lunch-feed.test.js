@@ -52,19 +52,19 @@ describe('午市动态：lunchFeedCheck 阈值 5', () => {
     expect(totalHits).toBe(0);
   }, 120000);
 
-  test('极端挤压（座位 2）3 天：午市动态至少触发 2 天（阈值 20 时 0 天）', () => {
+  test('极端挤压（座位 2）5 天：午市动态至少触发 2 天（阈值 20 时 0 天；v2.96 天气咬合后单日流失随天气浮动，窗口放宽到 5 天）', () => {
     const g = makeWorld(42);
     ev(g, `(() => { const st = SIM.data.stores().find(s => s.id === 1); st.seats = 2; return true; })()`);
     let hitDays = 0;
     const losts = [];
-    for (let d = 0; d < 3; d++) {
+    for (let d = 0; d < 5; d++) {
       const day = 214 + d;
       ev(g, 'SIM.tick(1440)');
       const ds = J(g, `(GAME.state.sim2.cust.dayStats[${day}] || {})[1] || {}`);
       losts.push(ds.lunchLost || 0);
       if (J(g, `CUST2UI.lunchFeedCheck(${day})`).length > 0) hitDays++;
     }
-    console.log('[lunch-feed] 座位 2 时 3 天午市流失', losts.join('/'), '触发', hitDays, '天');
+    console.log('[lunch-feed] 座位 2 时 5 天午市流失', losts.join('/'), '触发', hitDays, '天');
     expect(hitDays).toBeGreaterThanOrEqual(2);
   }, 120000);
 });

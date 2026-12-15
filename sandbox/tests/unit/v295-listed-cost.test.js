@@ -187,15 +187,11 @@ test('大宗预览折价、税负低于竞价；质押与分红不改成本批�
   const div = ev(g, `GAME.mut.capital.transfer('dividend', 100000000, { approved: true, profitC: 1000000000 })`);
   expect(div.ok).toBe(true);
   expect(lotsSnap(g)).toEqual(lots0); // 分红不改成本
-  // 上市后注资 ¥50 万：按流水新增一批，合计仍与持股对账
-  expect(ev(g, `GAME.mut.capital.transfer('inject', 50000000, {}).ok`)).toBe(true);
+  // 上市后注资被拒（v3.05 新口径，增发走定向增发认购）：批次不变、仍与持股对账
+  expect(ev(g, `GAME.mut.capital.transfer('inject', 50000000, {}).ok`)).toBe(false);
   const bank = J(g, 'capFounderBank()');
   expect(bank.costBasis.shares).toBe(bank.holding.shares);
-  const inj = bank.costBasis.lots.filter(x => x.source === '后续增资');
-  expect(inj.length).toBe(1);
-  // 持股比例只记到百分之二位，批次股数与注资股数差一个取整尾巴，成本同比例
-  expect(Math.abs(inj[0].shares - 500000)).toBeLessThan(2000);
-  expect(Math.abs(inj[0].costC - inj[0].shares * 100)).toBeLessThan(200);
+  expect(lotsSnap(g)).toEqual(lots0);
 });
 
 test('界面：减持区显示平均成本、批次明细与预计税负，文案无实现词', () => {
