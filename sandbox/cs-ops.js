@@ -131,20 +131,45 @@ function _csoBlank() {
   return { v: 1, seq: 0, jobs: [], scores: {}, fixes: {},
     handled: { day: 0, count: 0 }, causal: { day: 0, byStore: {} }, log: [] };
 }
+/* 门店号认账：数字号照旧；非数字号须是眼下真有这家店才留，
+ * 坏档随手写的键不进服务分账。 */
+function _csoStoreKeyOk(k) {
+  if (_csoBadId(k)) return false;
+  if (/^-?\d+$/.test(String(k))) return true;
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores
+      && Array.isArray(GAME.state.stores.list)) ? GAME.state.stores.list : [];
+    return list.some(function (x) { return x && String(x.id) === String(k); });
+  } catch (e) { return false; }
+}
 /* 坏档清洗：原型键、天文数、重复单子收回界内。只清洗已有状态、
  * 不给旧档添新格（只看不落键）。 */
 function _csoClean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   st.v = 1;
   st.seq = Math.round(_csoNum(st.seq, 0, 1000000, 0));
-  var seen = {}, jobs = [];
+  var seen = {}, jobs = [], fixingSeen = Object.create(null), inspectSeen = false;
   (Array.isArray(st.jobs) ? st.jobs : []).forEach(function (j) {
     if (!j || typeof j !== 'object' || Array.isArray(j) || _csoBadId(j.id) || seen[j.id]) return;
     if (['inspect', 'fix'].indexOf(j.kind) < 0) return;
+    var ids = [], idSeen = Object.create(null);
+    (Array.isArray(j.storeIds) ? j.storeIds : []).forEach(function (x) {
+      if (_csoBadId(x) || idSeen[String(x)]) return;
+      idSeen[String(x)] = true;
+      /* 同一家店重复整改只留一单，服务分不重复涨 */
+      if (j.kind === 'fix' && fixingSeen[String(x)]) return;
+      if (j.kind === 'fix') fixingSeen[String(x)] = true;
+      ids.push(x);
+    });
+    if (j.kind === 'inspect') {
+      if (inspectSeen) return;
+      inspectSeen = true;
+    }
+    if (j.kind === 'fix' && !ids.length) return;
     seen[j.id] = 1;
     jobs.push({
       id: String(j.id), kind: j.kind,
-      storeIds: (Array.isArray(j.storeIds) ? j.storeIds : []).filter(function (x) { return !_csoBadId(x); }).slice(0, 200),
+      storeIds: ids.slice(0, 200),
       startDay: Math.round(_csoNum(j.startDay, 0, 100000, 0)),
       dueDay: Math.round(_csoNum(j.dueDay, 0, 100000, 0)),
       cost: Math.round(_csoNum(j.cost, 0, 10000000, 0)),
@@ -154,7 +179,7 @@ function _csoClean(st) {
   var scores = {};
   var rawSc = (st.scores && typeof st.scores === 'object' && !Array.isArray(st.scores)) ? st.scores : {};
   Object.keys(rawSc).slice(0, 200).forEach(function (k) {
-    if (_csoBadId(k) || !/^-?\d+$/.test(String(k))) return;
+    if (!_csoStoreKeyOk(k)) return;
     var v = rawSc[k];
     if (!v || typeof v !== 'object' || Array.isArray(v)) return;
     scores[k] = {
@@ -167,7 +192,7 @@ function _csoClean(st) {
   var fixes = {};
   var rawFx = (st.fixes && typeof st.fixes === 'object' && !Array.isArray(st.fixes)) ? st.fixes : {};
   Object.keys(rawFx).slice(0, 200).forEach(function (k) {
-    if (_csoBadId(k) || !/^-?\d+$/.test(String(k))) return;
+    if (!_csoStoreKeyOk(k)) return;
     var v = rawFx[k];
     if (!v || typeof v !== 'object' || Array.isArray(v)) return;
     fixes[k] = {
@@ -186,7 +211,7 @@ function _csoClean(st) {
     causal.day = Math.round(_csoNum(st.causal.day, 0, 100000, 0));
     var bs = (st.causal.byStore && typeof st.causal.byStore === 'object' && !Array.isArray(st.causal.byStore)) ? st.causal.byStore : {};
     Object.keys(bs).forEach(function (k) {
-      if (_csoBadId(k) || !/^-?\d+$/.test(String(k))) return;
+      if (!_csoStoreKeyOk(k)) return;
       causal.byStore[k] = _csoNum(bs[k], 0, CSO_PARAMS.impulseCapPerStoreDay, 0);
     });
   }
@@ -506,6 +531,9 @@ function csOpsTick(day) {
 /* 通用开工（抽检/整改）：先校验、看现金、过大额门，全过了才落键
  * 真扣钱。拒绝时不落键、一分不动。 */
 function _csoStart(kind, fee, days, storeIds, opts, what, startMsg) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
+    return { ok: false, reason: 'state', cost: fee, msg: what + '眼下办不了，钱一分没动。' };
+  }
   var cash = _csoCash();
   if (cash != null && cash < fee) {
     return { ok: false, reason: 'cash', cost: fee, cash: cash, msg: '账上现金只有 ' + _csoMoney(cash) + '，' + what + '要 ' + _csoMoney(fee) + '，先把现金腾出来再办，一分没动。' };
@@ -523,6 +551,7 @@ function _csoStart(kind, fee, days, storeIds, opts, what, startMsg) {
     startDay: today, dueDay: today + days, cost: fee,
   };
   st.jobs.push(job);
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
   _csoLog(st, today, startMsg);
   return { ok: true, id: job.id, cost: fee, days: days, dueDay: job.dueDay, dueTxt: _csoDate(job.dueDay), msg: '✔ ' + startMsg };
 }
@@ -642,6 +671,7 @@ function csOpsHandle(complaintId, tier, opts) {
     _csoLog(stFail, today, what + '时发现这张单子刚被办掉，人力花了 ' + _csoMoney(labor) + '，赔偿和券没重复发。');
     return { ok: false, reason: 'active', cost: labor, msg: '这张单子刚被办掉了，人力花了 ' + _csoMoney(labor) + '，赔偿和券没重复发。' };
   }
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
   var st2 = _csoEnsure();
   if (st2.handled.day !== today) st2.handled = { day: today, count: 0 };
   st2.handled.count++;
@@ -687,6 +717,7 @@ function csOpsMemberRescue(ticketId, kind, opts) {
     _csoGateRollback(opts);
     return { ok: false, reason: 'none', msg: ((r && r.reason) || '这批人眼下招呼不了') + '，钱一分没动。' };
   }
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
   var st = _csoEnsure();
   var text = '派客服' + what + '，先花 ' + _csoMoney(fee) + '，预计七天里约 ' +
     pre.plan.rescued.toLocaleString('zh-CN') + ' 人回来，回来的人消费记在会员账上。';

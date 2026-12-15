@@ -562,6 +562,147 @@ function _duiPipelineHTML() {
 }
 
 /* ================= 渲染：菜品库（可动手：改价 / 下架 / 重新上架） ================= */
+/* ================= v3.21 菜品来路看板（真账版） =================
+ * 点一道菜，看清它从哪来：配方每味料用多少、占食材钱
+ * 几成、最近到货批次是谁送的、验没验过、保质期到哪天、
+ * 摆上菜单卖多少钱、今天卖了几份。只读现账：配方读菜品
+ * 库、单价读当日行情、批次读后厨台账；没有批次记录就
+ * 明说还没记上，不编供应商、不编产地。选哪道菜只记在
+ * 界面里，不进存档、不改价、不动库存。 */
+var _duiTraceDishId = null;
+function _duiTracePeekState() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.dishes &&
+        Array.isArray(GAME.state.dishes.library)) return GAME.state.dishes;
+  } catch (e) {}
+  return null;
+}
+function _duiTraceBatches() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.kitchen &&
+        Array.isArray(GAME.state.kitchen.batches)) return GAME.state.kitchen.batches;
+  } catch (e) {}
+  return [];
+}
+function dishTraceView(dishId) {
+  var st = _duiTracePeekState();
+  var view = { dish: null, rows: [], batches: [], suppliers: [], costTotal: 0,
+    costRate: 0, menuIds: [], pick: [] };
+  if (!st || !st.library.length) return view;
+  view.menuIds = Array.isArray(st.menu) ? st.menu.slice() : [];
+  var want = dishId != null ? dishId : _duiTraceDishId;
+  var dish = null;
+  st.library.forEach(function (d) { if (d && String(d.id) === String(want)) dish = d; });
+  if (!dish) st.library.forEach(function (d) {
+    if (!dish && d && view.menuIds.indexOf(d.id) >= 0) dish = d;
+  });
+  if (!dish) dish = st.library[0];
+  view.dish = dish;
+  view.pick = st.library.filter(function (d) {
+    return d && (view.menuIds.indexOf(d.id) >= 0 || String(d.id) === String(dish.id));
+  }).slice(0, 8).map(function (d) { return { id: d.id, name: d.name }; });
+  var day = _duiDay();
+  var invs = {}, pres = {};
+  (dish.recipe || []).forEach(function (r) {
+    if (!r || !r.inv) return;
+    invs[r.inv] = true;
+    if (r.pre) pres[r.pre] = true;
+    var price = 0;
+    try { if (typeof dishInvUnitPrice === 'function') price = +dishInvUnitPrice(r.inv, day) || 0; } catch (e) {}
+    var cost = Math.round((+r.qty || 0) * price * 100) / 100;
+    view.costTotal += cost;
+    view.rows.push({ inv: r.inv, qty: +r.qty || 0, pre: r.pre || null,
+      unitPrice: price, cost: cost, share: 0 });
+  });
+  view.costTotal = Math.round(view.costTotal * 100) / 100;
+  view.rows.forEach(function (r) {
+    r.share = view.costTotal > 0 ? Math.round(r.cost / view.costTotal * 100) : 0;
+  });
+  view.rows.sort(function (a, b) { return b.cost - a.cost; });
+  view.costRate = dish.price > 0 ? Math.round(view.costTotal / dish.price * 100) : 0;
+  var storeNames = {};
+  _duiStores().forEach(function (s) { if (s && s.id != null) storeNames[s.id] = s.name; });
+  view.batches = _duiTraceBatches().filter(function (b) {
+    if (!b || typeof b !== 'object') return false;
+    if (b.kind === 'PROC') return !!(b.sku && pres[b.sku]);
+    return !!(b.ingredient && invs[b.ingredient]);
+  }).sort(function (a, b) { return (+b.day || 0) - (+a.day || 0); }).slice(0, 6)
+    .map(function (b) {
+      var stores = [];
+      (Array.isArray(b.deliveries) ? b.deliveries : []).forEach(function (d) {
+        var nm = d && storeNames[d.storeId];
+        if (nm && stores.indexOf(nm) < 0) stores.push(nm);
+      });
+      if (!stores.length && b.storeId != null && storeNames[b.storeId]) stores.push(storeNames[b.storeId]);
+      return { id: String(b.id || ''), kind: b.kind === 'PROC' ? 'PROC' : 'LOT',
+        ingredient: b.ingredient || null, sku: b.sku || null,
+        supplier: b.supplier || null, qa: b.qa || null, status: b.status || null,
+        day: +b.day || 0, expiresDay: +b.expiresDay || 0,
+        leftQty: Math.max(0, +b.leftQty || 0), stores: stores };
+    });
+  view.batches.forEach(function (b) {
+    if (b.supplier && view.suppliers.indexOf(b.supplier) < 0) view.suppliers.push(b.supplier);
+  });
+  return view;
+}
+function dishTraceHTML() {
+  var view = dishTraceView();
+  if (!view.dish) {
+    return '<div class="trace321-note">菜品库还是空的。先想一道新菜、试卖上架，这里就能顺着配方看它每味料从哪来。</div>';
+  }
+  var d = view.dish;
+  var h = '<div class="trace321-pick" role="group" aria-label="选一道菜看它的来路">';
+  view.pick.forEach(function (p) {
+    var on = String(p.id) === String(d.id);
+    h += '<button class="actBtn' + (on ? '' : ' blue') + '" data-dish-act="trace" data-dish-id="' +
+      _duiEsc(p.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+      (on ? '● ' : '○ ') + _duiEsc(p.name) + '</button>';
+  });
+  h += '</div>';
+  var fromTxt = view.suppliers.length ? view.suppliers.join('、')
+    : '还没记上到货批次';
+  var prepTxt = view.rows.some(function (r) { return r.pre; })
+    ? '中央厨房先备成半成品，再送到各店' : '各店后厨现备现炒';
+  h += '<div class="trace321-chain trace321-scroll">' +
+    '<div class="trace321-node"><b>货从哪来</b><span>' + _duiEsc(fromTxt) + '</span></div>' +
+    '<div class="trace321-arrow" aria-hidden="true">›</div>' +
+    '<div class="trace321-node"><b>后厨怎么备</b><span>' + prepTxt + '</span></div>' +
+    '<div class="trace321-arrow" aria-hidden="true">›</div>' +
+    '<div class="trace321-node"><b>摆上菜单</b><span>「' + _duiEsc(d.name) + '」卖 ¥' +
+      (+d.price || 0) + '，今天卖出 ' + (+d.soldToday || 0) + ' 份' +
+      (d.ratingCnt ? '，客人打 ' + d.rating + ' 分' : '') + '</span></div></div>';
+  if (!view.rows.length) {
+    h += '<div class="trace321-note">这道菜还没写配方，先把主料辅料定下来，来路才看得清。</div>';
+  } else {
+    view.rows.forEach(function (r) {
+      h += '<div class="trace321-row"><span class="trace321-name">' + _duiEsc(r.inv) +
+        ' · 每份用 ' + r.qty + (r.pre ? ' · 中央厨房备好送来' : '') + '</span>' +
+        '<span class="trace321-bar" aria-hidden="true"><i style="width:' +
+        Math.max(2, Math.min(100, r.share)) + '%"></i></span>' +
+        '<span class="trace321-amt">¥' + r.cost.toFixed(2) + ' · 占 ' + r.share + '%</span></div>';
+    });
+    h += '<div class="trace321-note">每份食材钱约 ¥' + view.costTotal.toFixed(2) +
+      '，占售价约 ' + view.costRate + '%。条越长，这味料在食材钱里占得越重，涨价时先盯它。</div>';
+  }
+  if (!view.batches.length) {
+    h += '<div class="trace321-note">这道菜的料还没记上到货批次，先按门店直采的账走；货一到店、批次记上，这里就会写清是谁送的、验没验过。</div>';
+  } else {
+    h += '<div style="margin-top:8px">';
+    view.batches.forEach(function (b) {
+      h += '<div class="trace321-row"><span class="trace321-name">' +
+        _duiEsc(b.ingredient || '半成品') + ' · ' +
+        _duiEsc(b.supplier || (b.kind === 'PROC' ? '中央厨房' : '门店直采')) +
+        (b.stores.length ? ' → ' + _duiEsc(b.stores.join('、')) : '') + '</span>' +
+        '<span class="trace321-amt">' + _duiEsc(b.qa || '待检') +
+        (b.status && b.status !== '正常' ? ' · ' + _duiEsc(b.status) : '') +
+        ' · 还剩 ' + b.leftQty + ' 份' +
+        (b.expiresDay ? ' · 保质期到 ' + _duiDateTxt(b.expiresDay) : '') + '</span></div>';
+    });
+    h += '</div><div class="trace321-note">批次号在后厨台账里逐笔可查；哪批验不过、哪批快到期，先停用那一批，别整道菜一起停。</div>';
+  }
+  return h;
+}
+
 function _duiLibraryHTML() {
   var st = null;
   try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
@@ -584,6 +725,7 @@ function _duiLibraryHTML() {
     } else if (d.recipePending) {
       act += ' <span style="font-size:12px;color:var(--mut);font-weight:700">新配方试做中</span>';
     }
+    act += ' <button class="actBtn blue" data-dish-act="trace" data-dish-id="' + d.id + '">看这道菜的来路</button>';
     return '<tr><td>' + _duiEsc(d.name) + (d.source === '跟学' ? ' <span class="pill mid">学来的</span>' : '') +
       (d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout && st._soldout[d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td>' +
       '<td>' + d.cat + '</td>' +
@@ -615,6 +757,7 @@ function dishWorkbenchHTML() {
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>食材钱守不守得住</h4>' + (typeof dishCostHTML === 'function' ? dishCostHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>卖不动的菜</h4>' + (typeof dishSlowHTML === 'function' ? dishSlowHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>上市后卖得怎么样</h4>' + (typeof dishRdTrackHTML === 'function' ? dishRdTrackHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>这道菜的来路</h4>' + dishTraceHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品库</h4>' + _duiLibraryHTML() + '</div>' +
     '<div class="miniCard glass"><h4>研发组</h4>' + teamHtml + '</div>';
 }
@@ -683,6 +826,12 @@ function dishWorkbenchBind(el, d, mod) {
           msg('已按「' + topic.label + '」这个方向填好，起个菜名就能立项。');
           try { var nm = el.querySelector ? el.querySelector('[data-dui-field="name"]') : null; if (nm && nm.focus) nm.focus(); } catch (e) {}
         }
+        return;
+      }
+      if (act === 'trace') {
+        _duiTraceDishId = id;
+        rerender();
+        msg('来路摆在上面了：货从哪来、后厨怎么备、摆上菜单卖得怎么样，一眼看清。');
         return;
       }
       if (act === 'start-research' || act === 'start-research-deep') {
@@ -884,6 +1033,8 @@ var DISHUI = {
   pipelineHTML: _duiPipelineHTML,
   tastingBlockHTML: _duiTastingBlockHTML,
   libraryHTML: _duiLibraryHTML,
+  traceView: dishTraceView,
+  traceHTML: dishTraceHTML,
 };
 DISHUI_READY = true; // 本文件全部执行完（常量与函数都已赋值），守卫从此放行
 

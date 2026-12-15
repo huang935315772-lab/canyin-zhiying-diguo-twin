@@ -950,6 +950,14 @@ function startScreenCSS() {
     '#twin-start-screen.ss-leaving .ss-phase-dock{opacity:0;pointer-events:none}',
     '@media (max-width:900px){#twin-start-screen .ss-phase-dock{right:16px;bottom:52px}#twin-start-screen button.ss-phase-btn{min-width:54px;padding:0 8px}}',
     '@media (hover:none){#twin-start-screen button.ss-phase-btn:hover{transform:none}}',
+    /* v3.21 提质感：晨光金脊、菜单底线刻度、账本缝线再亮半档，
+       选中靠粗字加金线加实心点，不只靠颜色；只动样子 */
+    '#twin-start-screen .ss-ledger{box-shadow:inset 4px 0 0 rgba(239,194,107,.80),inset 0 1px 0 rgba(255,246,220,.24),0 20px 48px rgba(3,8,24,.52)}',
+    '#twin-start-screen button.ss-btn{box-shadow:inset 4px 0 0 rgba(239,194,107,.55),inset 0 1px 0 rgba(255,246,220,.24),0 16px 44px rgba(3,8,24,.48)}',
+    '#twin-start-screen button.ss-primary{box-shadow:inset 4px 0 0 #8a5f14,inset 0 -2px 0 rgba(138,95,20,.55),0 16px 42px rgba(239,194,107,.38)}',
+    '#twin-start-screen .ss-rule{background:linear-gradient(90deg,#efc26b,#35d0a5 58%,transparent)}',
+    '#twin-start-screen .ss-foot{color:#b7c8e4}',
+    '#twin-start-screen button.ss-phase-btn[aria-pressed="true"]{box-shadow:inset 0 -3px 0 #efc26b,inset 4px 0 0 rgba(239,194,107,.75)}',
     '@media (prefers-reduced-motion:reduce){#twin-start-screen{transition:none}',
     '#twin-start-screen .ss-brand,#twin-start-cover .ss-cover-brand{animation:none}',
     '#twin-start-screen canvas.ss-night{transition:none}',

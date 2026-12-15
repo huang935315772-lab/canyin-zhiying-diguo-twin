@@ -1797,6 +1797,10 @@ function _scfPayTermsClean(raw) {
         ? Math.round(penaltyOwed) : 0,
       penaltyPaid: penaltyPaid != null && penaltyPaid > 0
         ? Math.round(penaltyPaid) : 0,
+      penaltyThroughDay: (function () {
+        var pt = _scfNum(e.penaltyThroughDay);
+        return pt != null && pt >= dueDay ? Math.floor(pt) : dueDay;
+      })(),
       paidDay: paidDay,
       relHit: e.relHit === true
     });
@@ -1808,7 +1812,29 @@ function _scfPayTermsClean(raw) {
     entries = unpaid.concat(paid.slice(-Math.max(0, 300 - unpaid.length)));
     entries.sort(function (a, b) { return a.bookedDay - b.bookedDay; });
   }
-  return { tier: tier, lastChangeDay: lastChangeDay, entries: entries };
+  /* 现结折扣额度按日记一本小账：台账截断丢掉旧已付行时，
+   * 近 30 天已享折扣不跟着消失，封顶洗不掉。 */
+  var discountByDay = Object.create(null);
+  entries.forEach(function (e) {
+    if (e.discountYuan > 0) {
+      discountByDay[e.bookedDay] = (discountByDay[e.bookedDay] || 0)
+        + e.discountYuan;
+    }
+  });
+  (Array.isArray(raw.discountDays) ? raw.discountDays : []).forEach(function (d) {
+    if (!d || typeof d !== 'object') return;
+    var dd = _scfNum(d.day), amt = _scfNum(d.amountYuan);
+    if (dd == null || dd <= 0 || amt == null || amt <= 0) return;
+    dd = Math.floor(dd);
+    discountByDay[dd] = Math.max(discountByDay[dd] || 0,
+      Math.min(Math.round(amt), SCF_PARAMS.payTermDiscountCap30Yuan));
+  });
+  var discountDays = Object.keys(discountByDay).map(function (k) {
+    return { day: +k, amountYuan: discountByDay[k] };
+  }).filter(function (d) { return d.day > today - 90; })
+    .sort(function (a, b) { return a.day - b.day; }).slice(-90);
+  return { tier: tier, lastChangeDay: lastChangeDay, entries: entries,
+    discountDays: discountDays };
 }
 /* 动手时才清洗落账；没这项就不新建（默认标准档零变化），
  * 样子坏透的整项清掉回默认，不猜老板定的是哪一档。 */
@@ -1838,6 +1864,11 @@ function _scfPayTermsOutstanding(pt) {
 /* 近 30 天已享的现结折扣（封顶额度就剩这么多可用）。 */
 function _scfPayTermsDiscountUsed30(pt, day) {
   if (!pt) return 0;
+  if (Array.isArray(pt.discountDays) && pt.discountDays.length) {
+    return pt.discountDays.reduce(function (sum, d) {
+      return sum + (d.day > day - 30 && d.day <= day ? d.amountYuan : 0);
+    }, 0);
+  }
   return pt.entries.reduce(function (sum, e) {
     return sum + (e.bookedDay > day - 30 && e.bookedDay <= day
       ? e.discountYuan : 0);
@@ -2006,9 +2037,17 @@ function scfPayTermsRecord(supplierId, grossYuan, opts) {
     return { ok: false, reason: '现结要今天付清 ' + _scfMoney(quote.netYuan) +
       '，账上现金不够，这笔先不记、一分没动。现金宽裕了再现结，或先改到标准账期。' };
   }
+  if (!_scfState()) {
+    return { ok: false, reason: '眼下还记不了这笔货款。' };
+  }
   var exposure = _scfPayTermsOutstanding(pt) +
     (quote.tier === 'cash' ? 0 : quote.netYuan);
-  if (quote.tier !== 'cash' && exposure > 0) {
+  if (quote.tier === 'cash') {
+    /* 现结大额真金白银当场出去，同样过大额聚合门，不绕门 */
+    var _fgCash = _scfFounderGate('contingent', quote.netYuan, opts,
+      '现结付清这笔日常货款');
+    if (_fgCash) return _fgCash;
+  } else if (exposure > 0) {
     var _fgRec = _scfFounderGate('contingent', exposure, opts,
       '把这笔日常货款挂账延期付');
     if (_fgRec) return _fgRec;
@@ -2031,9 +2070,16 @@ function scfPayTermsRecord(supplierId, grossYuan, opts) {
     discountYuan: quote.discountYuan, amount: quote.netYuan,
     tier: quote.tier, bookedDay: day, dueDay: quote.dueDay,
     status: quote.tier === 'cash' ? '已付' : '待付',
-    penaltyOwed: 0, penaltyPaid: 0,
+    penaltyOwed: 0, penaltyPaid: 0, penaltyThroughDay: quote.dueDay,
     paidDay: quote.tier === 'cash' ? day : null, relHit: false };
   s.payTerms.entries.push(entry);
+  if (quote.discountYuan > 0) {
+    if (!Array.isArray(s.payTerms.discountDays)) s.payTerms.discountDays = [];
+    var _dd = null;
+    s.payTerms.discountDays.forEach(function (d) { if (d.day === day) _dd = d; });
+    if (_dd) _dd.amountYuan += quote.discountYuan;
+    else s.payTerms.discountDays.push({ day: day, amountYuan: quote.discountYuan });
+  }
   s.lastDay = Math.max(s.lastDay, day);
   var text = quote.tier === 'cash'
     ? sup.name + '这笔日常货款 ' + _scfMoney(quote.grossYuan) + ' 现结付清，折扣 ' +
@@ -2059,8 +2105,14 @@ function _scfPayTermsDay(s, day) {
   pt.entries.forEach(function (e) {
     if (e.status === '已付' || day < e.dueDay) return;
     if (day > e.dueDay) {
-      e.penaltyOwed += Math.max(1,
-        Math.round(e.amount * SCF_PARAMS.overdueDailyRate));
+      /* 罚息按逾期天数计：跳过到期日快进过来也一分不少，
+       * 逐日推进与跳天结果一致（penaltyThroughDay 防重复计）。 */
+      var through = Math.max(e.dueDay, e.penaltyThroughDay || e.dueDay);
+      if (day > through) {
+        e.penaltyOwed += (day - through) * Math.max(1,
+          Math.round(e.amount * SCF_PARAMS.overdueDailyRate));
+        e.penaltyThroughDay = day;
+      }
       if (e.status !== '逾期') e.status = '逾期';
       changed = true;
     }
@@ -2080,9 +2132,9 @@ function _scfPayTermsDay(s, day) {
       changed = true;
       return;
     }
-    if (e.status !== '逾期') {
+    if (!e.relHit) {
       e.status = '逾期';
-      if (!e.relHit) {
+      {
         e.relHit = true;
         var suppliers = _scfSuppliers();
         if (suppliers) suppliers.forEach(function (sup) {

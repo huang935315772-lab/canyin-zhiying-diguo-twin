@@ -1729,6 +1729,13 @@ function summitTrackInvestUI(itemId, amountYuan) {
   if (r && !r.ok && r.needFounderConfirm && typeof confirm === 'function' &&
       confirm(r.reason + '\n\n你确认亲手拍板追加这笔投入吗？'))
     r = summitTrackInvest(itemId, amountYuan, null, { founderConfirmed: true });
+  /* v3.21 B 组：追加投入办不成（钱不够/条目已不在）把原因
+   * 当场说清，此前只重渲染像没点中；大事确认已在框里说过
+   * 的不重复提示。 */
+  if (r && r.ok === false && !r.needFounderConfirm && r.reason &&
+      typeof toastMsg === 'function') {
+    try { toastMsg('⚠ ' + r.reason); } catch (e) {}
+  }
   return r;
 }
 function summitTrackInvest(itemId, amountYuan, note, opts) {

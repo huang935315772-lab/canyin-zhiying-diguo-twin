@@ -643,6 +643,21 @@ function paceV252Tick(day) {
 }
 
 /* ================= 界面 ================= */
+/* v3.21 B 组：按钮直调全局绕过了卡片挂载处的失败提示包装，
+ * 已按这档开局再确认、代管已开再点都像没点中。按钮统一
+ * 走这里：办不成把原因当场说给老板听。 */
+function paceBtnClick(act, a, b) {
+  var fn = { selectDifficulty: paceSelectDifficulty, confirmRestart: paceConfirmRestart,
+    setSpeed: paceSetSpeed, startDelegate: paceStartDelegate,
+    stopDelegate: paceStopDelegate, setDelegateScope: paceSetDelegateScope,
+    setLogFilter: paceSetLogFilter }[act];
+  if (!fn) return { ok: false, reason: '这一项眼下定不了。' };
+  var r = fn(a, b);
+  if (r && r.ok === false && r.reason && typeof toastMsg === 'function') {
+    try { toastMsg('⚠ ' + r.reason); } catch (e) {}
+  }
+  return r;
+}
 function paceHTML() {
   var p = _pacePeek();
   var cur = paceDifficulty(), pending = pacePendingDifficulty();
@@ -658,15 +673,15 @@ function paceHTML() {
   ['easy', 'standard', 'hard'].forEach(function (id) {
     var d = PACE_PARAMS[id];
     var mark = pending === id ? '（已点选）' : (cur === id ? '（眼下这一局）' : '');
-    h += '<div><button onclick="paceSelectDifficulty(\'' + id + '\')">' + _paceEsc(d.label) + mark + '</button> ' +
+    h += '<div><button onclick="paceBtnClick(\'selectDifficulty\',\'' + id + '\')">' + _paceEsc(d.label) + mark + '</button> ' +
       _paceEsc(d.desc) + '</div>';
   });
-  h += '<p><button onclick="paceConfirmRestart()">按这个难度重新开始</button> ' +
+  h += '<p><button onclick="paceBtnClick(\'confirmRestart\')">按这个难度重新开始</button> ' +
     '点选不算数，点了这个才按新难度开局，开局现金也跟着调。</p>';
 
   h += '<h4>日子快慢</h4><p>';
   PACE_SPEEDS.forEach(function (s) {
-    h += '<button onclick="paceSetSpeed(\'' + s.id + '\')">' + _paceEsc(s.label) +
+    h += '<button onclick="paceBtnClick(\'setSpeed\',\'' + s.id + '\')">' + _paceEsc(s.label) +
       (speed === s.id ? '（眼下）' : '') + '</button> ';
   });
   h += '</p>';
@@ -674,17 +689,17 @@ function paceHTML() {
   h += '<h4>区域经理代管</h4>';
   if (del.on) {
     h += '<p>区域经理正在替你盯着，每天服务费 ' + _paceMoney(PACE_DELEGATE_FEE) + '，按天从账上扣。</p>';
-    h += '<p><button onclick="paceStopDelegate()">关掉代管</button></p>';
+    h += '<p><button onclick="paceBtnClick(\'stopDelegate\')">关掉代管</button></p>';
   } else {
     h += '<p>忙不过来时，可以请区域经理替你盯着日常的事，每天服务费 ' + _paceMoney(PACE_DELEGATE_FEE) +
       '。现金不够付时会自动停，不会硬扣。</p>';
     if (del.stoppedReason) h += '<p>上回停下的原因：' + _paceEsc(del.stoppedReason) + '。</p>';
-    h += '<p><button onclick="paceStartDelegate()">请区域经理代管</button></p>';
+    h += '<p><button onclick="paceBtnClick(\'startDelegate\')">请区域经理代管</button></p>';
   }
   h += '<p>替你管哪些事：';
   PACE_SCOPES.forEach(function (sc) {
     var on = !!(del.scopes && del.scopes[sc.id]);
-    h += '<button onclick="paceSetDelegateScope(\'' + sc.id + '\',' + (on ? 'false' : 'true') + ')">' +
+    h += '<button onclick="paceBtnClick(\'setDelegateScope\',\'' + sc.id + '\',' + (on ? 'false' : 'true') + ')">' +
       _paceEsc(sc.label) + (on ? '（管）' : '（不管）') + '</button> ';
   });
   h += '</p>';
@@ -702,7 +717,7 @@ function paceHTML() {
     h += '<p>只看哪一类：';
     PACE_LOG_KINDS.forEach(function (k) {
       var n = paceLogFiltered(k.id).length;
-      h += '<button onclick="paceSetLogFilter(\'' + k.id + '\')">' + _paceEsc(k.label) +
+      h += '<button onclick="paceBtnClick(\'setLogFilter\',\'' + k.id + '\')">' + _paceEsc(k.label) +
         '（' + n + '）' + (_paceLogFilter === k.id ? '·眼下' : '') + '</button> ';
     });
     h += '</p>';

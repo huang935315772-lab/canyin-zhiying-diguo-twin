@@ -124,10 +124,18 @@ function _aoClean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   st.v = 1;
   st.seq = Math.round(_aoNum(st.seq, 0, 1000000, 0));
-  var seen = {}, jobs = [];
+  var seen = {}, seenJob = {}, jobs = [];
   (Array.isArray(st.jobs) ? st.jobs : []).forEach(function (j) {
     if (!j || typeof j !== 'object' || Array.isArray(j) || _aoBadId(j.id) || seen[j.id]) return;
     if (['audit', 'fix', 'report', 'eval'].indexOf(j.kind) < 0) return;
+    /* 同一件事重复的单只留一单：重复核查不重复追回、重复整改不重复销项 */
+    var jobKey = j.kind === 'report' ? 'report|' + j.reportId
+      : j.kind === 'fix' ? 'fix|' + j.findingId
+      : j.kind === 'audit' ? 'audit' : 'eval';
+    if ((j.kind === 'report' && _aoBadId(j.reportId))
+        || (j.kind === 'fix' && _aoBadId(j.findingId))) return;
+    if (seenJob[jobKey]) return;
+    seenJob[jobKey] = 1;
     seen[j.id] = 1;
     jobs.push({
       id: String(j.id), kind: j.kind,
@@ -144,10 +152,14 @@ function _aoClean(st) {
     });
   });
   st.jobs = jobs.slice(0, AUDIT_OPS_PARAMS.jobCap);
-  var fseen = {}, findings = [];
+  var fseen = {}, fkeySeen = {}, findings = [];
   (Array.isArray(st.findings) ? st.findings : []).forEach(function (f) {
     if (!f || typeof f !== 'object' || Array.isArray(f) || _aoBadId(f.id) || fseen[f.id]) return;
     if (['open', 'fixing', 'closed'].indexOf(f.status) < 0) return;
+    if (f.status !== 'closed' && !_aoBadId(f.key)) {
+      if (fkeySeen[f.key]) return; /* 同一问题未销项只留一项 */
+      fkeySeen[f.key] = 1;
+    }
     fseen[f.id] = 1;
     findings.push({
       id: String(f.id),
@@ -170,7 +182,7 @@ function _aoClean(st) {
   var rawH = (st.handled && typeof st.handled === 'object' && !Array.isArray(st.handled)) ? st.handled : {};
   Object.keys(rawH).slice(0, 200).forEach(function (k) {
     if (_aoBadId(k)) return;
-    handled[k] = Math.round(_aoNum(rawH[k], 0, 100000, 0));
+    handled[k] = Math.min(_aoDay(), Math.round(_aoNum(rawH[k], 0, 100000, 0)));
   });
   st.handled = handled;
   var ev = (st.eval && typeof st.eval === 'object' && !Array.isArray(st.eval)) ? st.eval : {};
@@ -184,7 +196,8 @@ function _aoClean(st) {
     if (!Object.keys(scores).length) scores = null;
   }
   st.eval = {
-    lastDay: ev.lastDay == null ? null : Math.round(_aoNum(ev.lastDay, 0, 100000, 0)),
+    lastDay: ev.lastDay == null ? null
+      : Math.min(_aoDay(), Math.round(_aoNum(ev.lastDay, 0, 100000, 0))),
     scores: scores,
     openIds: (Array.isArray(ev.openIds) ? ev.openIds : []).filter(function (x) { return !_aoBadId(x); }).map(String).slice(0, 80),
   };
@@ -348,7 +361,7 @@ function _aoReports(st, today) {
   /* ③ 同一个人拆成多笔压在审批里的单子（单笔都不到十万，
    * 十万以上的单子归内控线索深挖，这里不重复查同一笔钱） */
   try {
-    var byApplicant = {};
+    var byApplicant = Object.create(null);
     _aoApprs().forEach(function (a) {
       if (!a || a.status !== '待审批' || !a.applicant) return;
       var amt = +a.amount || 0;
@@ -655,9 +668,9 @@ function _aoGenFindings(st, scopeId, today) {
     } catch (e) {}
   }
   var added = 0;
-  out.slice(0, 8).forEach(function (g) {
-    var dup = st.findings.some(function (f) { return f.key === g.key && f.status !== 'closed'; });
-    if (dup) return;
+  out.filter(function (g) {
+    return !st.findings.some(function (f) { return f.key === g.key && f.status !== 'closed'; });
+  }).slice(0, 8).forEach(function (g) {
     st.findings.unshift({
       id: 'aof-' + (++st.seq), key: g.key, scope: g.scope, deptId: g.deptId,
       title: g.title, desc: g.desc, severity: g.severity, amount: g.amount,
@@ -698,16 +711,27 @@ function auditOpsTick(day) {
         _aoLog(st, doneDay, '「' + f.title + '」整改验收过了，郑丽娟把这一项销了。');
       }
     } else if (j.kind === 'report') {
-      st.stats.reportsDone++;
-      st.handled[j.reportId] = doneDay;
       var recovered = 0, outcome = '';
+      var isSplit = String(j.reportId || '').indexOf('split-') === 0;
       if (j.evidence >= 68) { recovered = Math.min(AUDIT_OPS_PARAMS.recoverCap, Math.round(j.atRisk * 0.6)); outcome = '查实'; }
       else if (j.evidence >= 52) { recovered = Math.min(AUDIT_OPS_PARAMS.recoverCap, Math.round(j.atRisk * 0.3)); outcome = '查实一部分'; }
       else outcome = '查无实据';
-      if (recovered > 0 && _aoEarn(recovered, '举报核查追回：' + j.title)) {
+      /* 拆单的单子还没付出去，没有钱可追回，不能凭空进账 */
+      if (isSplit) recovered = 0;
+      if (recovered > 0 && !_aoEarn(recovered, '举报核查追回：' + j.title)) {
+        remain.push(j); /* 追回的钱没进账就留单下次再办，不假装了结 */
+        return;
+      }
+      st.stats.reportsDone++;
+      st.handled[j.reportId] = doneDay;
+      if (recovered > 0) {
         out.recovered += recovered;
         st.stats.recoveredTotal += recovered;
         _aoLog(st, doneDay, '举报核查出结果了：「' + j.title + '」' + outcome + '，追回 ' + _aoMoney(recovered) + ' 已进公司现金，经手人那边该退的退了。');
+      } else if (isSplit && outcome !== '查无实据') {
+        _aoLog(st, doneDay, '举报核查出结果了：「' + j.title + '」' + outcome
+          + '是把一笔大钱拆开绕审批。这几笔还没付出去、没有钱可追回，单子得退回去合并重报，核查花的 '
+          + _aoMoney(j.cost) + ' 就当买个安心。');
       } else {
         _aoLog(st, doneDay, '举报核查出结果了：「' + j.title + '」' + outcome + '，单据流水都对得上，没追回钱，核查花的 ' + _aoMoney(j.cost) + ' 就当买个安心。');
       }
@@ -736,6 +760,9 @@ function auditOpsTick(day) {
 /* 通用开工：先校验、看现金、过大额门，全过了才落键真扣钱。
  * 拒绝时不落键、一分不动。 */
 function _aoStart(kind, fee, days, extra, opts, what, startMsg) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
+    return { ok: false, reason: 'state', cost: fee, msg: what + '眼下办不了，钱一分没动。' };
+  }
   var cash = _aoCash();
   if (cash != null && cash < fee) {
     return { ok: false, reason: 'cash', cost: fee, cash: cash, msg: '账上现金只有 ' + _aoMoney(cash) + '，' + what + '要 ' + _aoMoney(fee) + '，先把现金腾出来再办，一分没动。' };
@@ -756,6 +783,7 @@ function _aoStart(kind, fee, days, extra, opts, what, startMsg) {
     startDay: today, dueDay: today + days, cost: fee,
   };
   st.jobs.push(job);
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
   _aoLog(st, today, startMsg);
   return { ok: true, id: job.id, cost: fee, days: days, dueDay: job.dueDay, dueTxt: _aoDate(job.dueDay), msg: '✔ ' + startMsg };
 }

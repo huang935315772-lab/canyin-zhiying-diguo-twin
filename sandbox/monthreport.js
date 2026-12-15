@@ -101,6 +101,15 @@ function _mrEnsure() {
   }
   var m = st.monthreport;
   if (!Array.isArray(m.reports)) m.reports = [];
+  /* v3.21 B 组：坏条目（空的/月份认不出/同月重复）在动手前先
+   * 清掉，与读档自愈同口径——否则生成时排序读坏条目的月份
+   * 直接抛错，日推进跟着崩。 */
+  var _mrSeen = {};
+  m.reports = m.reports.filter(function (r) {
+    if (!r || typeof r !== 'object' || !_mrYmValid(r.ym) || _mrSeen[r.ym]) return false;
+    _mrSeen[r.ym] = true;
+    return true;
+  }).slice(0, MR_REPORT_CAP);
   if (_mrNum(m.lastDay) == null) m.lastDay = _mrDay();
   if (_mrNum(m.seq) == null) m.seq = 0;
   if (!Array.isArray(m.log)) m.log = [];
@@ -656,6 +665,15 @@ function monthreportRestore() {
 }
 
 /* ================= 界面 ================= */
+/* v3.21 B 组：补报告按钮直调全局绕过了卡片失败提示包装，
+ * 出不了报告时像没点中。按钮走这里，原因当场说清。 */
+function monthreportBtnClick() {
+  var r = monthreportGeneratePrev();
+  if (r && r.ok === false && r.reason && typeof toastMsg === 'function') {
+    try { toastMsg('⚠ ' + r.reason); } catch (e) {}
+  }
+  return r;
+}
 function monthreportOverview() {
   var reports = _mrReports().slice().sort(function (a, b) { return a.ym < b.ym ? 1 : -1; });
   var prevYm = _mrPrevYm();
@@ -742,7 +760,7 @@ function monthreportHTML() {
     h += '<h4 style="margin-top:14px">' + _mrEsc(r.label) + '经营报告</h4>' + _mrReportRows(r);
   }
   h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
-    '<button class="actBtn blue" style="min-height:44px" onclick="monthreportGeneratePrev()">' +
+    '<button class="actBtn blue" style="min-height:44px" onclick="monthreportBtnClick()">' +
     (ov.hasPrevReport ? '上月报告已经留好了' : '补一份上月报告') + '</button></div>';
   /* 红绿灯：有最新报告就看那份的，没有就现读上月的预算对照（只读不落键） */
   h += _mrBudgetHTML(ov.latest ? ov.latest.budget : monthreportBudget(ov.prevYm));
@@ -795,5 +813,5 @@ try {
  *    lastDay / seq / log 全在里面）。不加这一行，月度报告只在本次
  *    打开期间有效，读档回开局样子（不丢档）。
  * 4) 界面挂载：财务管理中心或总览拼 monthreportHTML()；按钮已带
- *    onclick="monthreportGeneratePrev()"，宿主在点击后重渲染本卡片
+ *    onclick="monthreportBtnClick()"，宿主在点击后重渲染本卡片
  *    即可，失败时把返回的 reason 写进 #mrMsg。 */

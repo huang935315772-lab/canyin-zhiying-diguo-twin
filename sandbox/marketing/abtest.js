@@ -1002,6 +1002,9 @@ function abBrandTrafficFactor(store, day) {
         var t = Math.max(0, +x.traffic || 0);
         if (x.flop) t *= 0.5;
         if (day === x.codeDay && !x.flop) t += Math.max(0, +x.codeTraffic || 0);
+        /* v3.21 热度同乘这一处：周边送得快带进来的新客，
+         * 封顶 2 个百分点，与总封顶共用一本账，不另开入口。 */
+        if (typeof abIpHeatBonus === 'function') t += abIpHeatBonus(x, day);
         bonus += t;
       });
     }
@@ -1976,6 +1979,11 @@ function abBrandDayTick(day) {
     });
     /* v3.18 IP联名翻车判定（种子定：日 + 活动 id，快进与逐日一致） */
     if (Array.isArray(b.ipCollabs)) b.ipCollabs.forEach(function (item) {
+      if (item && item.status === '进行中' && !item.impulseGiven
+          && d >= item.startDay && d <= item.endDay
+          && typeof _abIpStartImpulse === 'function') {
+        _abIpStartImpulse(b, item, d);
+      }
       if (item && item.status === '进行中' && !item.flop && typeof _abIpFlopCheck === 'function') {
         _abIpFlopCheck(b, item, d);
       }
@@ -3328,32 +3336,52 @@ function _abIpNormalize(b) {
     return x && typeof x === 'object' && abIpDef(x.ipKey);
   }).slice(-AB_IP_PARAMS.historyCap).map(function (x) {
     var def = abIpDef(x.ipKey);
-    var daily = Array.isArray(x.daily) ? x.daily.filter(function (d) { return d && typeof d === 'object'; })
+    var seenDay = Object.create(null);
+    var daily = Array.isArray(x.daily) ? x.daily.filter(function (d) {
+        if (!d || typeof d !== 'object') return false;
+        var dd = Math.round(_abMktClamp(d.day, 1, 36500));
+        if (seenDay[dd]) return false; /* 同一天只记一笔账 */
+        seenDay[dd] = true;
+        return true;
+      })
       .slice(-40).map(function (d) {
         return { day: Math.round(_abMktClamp(d.day, 1, 36500)),
           orders: Math.round(_abMktClamp(d.orders, 0, 1e7)),
           revenue: abR2(_abMktClamp(d.revenue, 0, 1e9)),
           source: d.source === 'dayStats' || d.source === 'mixed' ? d.source : 'store-snapshot' };
       }) : [];
+    var daysOk = AB_IP_PARAMS.days.indexOf(Math.round(_abMktClamp(x.days, 1, 30))) >= 0
+      ? Math.round(_abMktClamp(x.days, 1, 30)) : 7;
+    var startOk = Math.round(_abMktClamp(x.startDay, 0, 36500));
+    var tierOk = _abIpTier(x.merchTier);
+    var stockOk = Math.round(_abMktClamp(x.merchStock, 0,
+      tierOk.perStoreDay * 200 * daysOk));
     var clean = {
       id: String(x.id || '').slice(0, 40), ipKey: def.key, name: def.name, kind: def.kind,
       status: statusOk.indexOf(x.status) >= 0 ? x.status : '已取消',
-      days: Math.round(_abMktClamp(x.days, 1, 30)),
+      days: daysOk,
       startOffset: Math.round(_abMktClamp(x.startOffset, 0, 30)),
-      startDay: Math.round(_abMktClamp(x.startDay, 0, 36500)),
-      endDay: Math.round(_abMktClamp(x.endDay, 0, 36500)),
-      codeDay: Math.round(_abMktClamp(x.codeDay, 0, 36500)),
-      code: def.code, merchName: def.merchName, merchTier: _abIpTier(x.merchTier).key,
-      licenseFee: Math.round(_abMktClamp(x.licenseFee, 0, 1e7)),
-      merchStock: Math.round(_abMktClamp(x.merchStock, 0, 1e7)),
-      merchCost: Math.round(_abMktClamp(x.merchCost, 0, 1e7)),
+      startDay: startOk,
+      endDay: startOk + daysOk - 1, /* 档期只认排期天数，坏档拉不长 */
+      codeDay: startOk + Math.floor(daysOk / 2),
+      code: def.code, merchName: def.merchName, merchTier: tierOk.key,
+      licenseFee: def.fee, /* 授权费只认名册，改成零也不能白办 */
+      merchStock: stockOk,
+      merchCost: stockOk * AB_IP_PARAMS.merchUnitCost,
       merchGiven: Math.round(_abMktClamp(x.merchGiven, 0, 1e7)),
       merchLeft: Math.round(_abMktClamp(x.merchLeft, 0, 1e7)),
       merchWaste: Math.round(_abMktClamp(x.merchWaste, 0, 1e7)),
-      cost: Math.round(_abMktClamp(x.cost, 0, 1e7)),
-      refund: Math.round(_abMktClamp(x.refund, 0, 1e7)),
-      traffic: _abMktClamp(x.traffic, 0, 0.2),
-      codeTraffic: _abMktClamp(x.codeTraffic, 0, 0.1),
+      cost: (x.status === '进行中' || x.status === '已结束'
+          || (x.status === '已取消' && _abMktClamp(x.cost, 0, 1e7) > 0))
+        ? def.fee + stockOk * AB_IP_PARAMS.merchUnitCost : 0,
+      refund: Math.round(_abMktClamp(x.refund, 0,
+        Math.round(def.fee * AB_IP_PARAMS.cancelLicenseRefundRate))),
+      traffic: _abIpTrafficOf(def), /* 招客只认名册调性，坏档抬不高 */
+      codeTraffic: AB_IP_PARAMS.codeTraffic,
+      /* 开场印象只给一次：旧档没这格的按已给过算，不重复补 */
+      impulseGiven: typeof x.impulseGiven === 'boolean' ? x.impulseGiven
+        : x.status !== '待素材审核' && x.status !== '素材被驳回'
+          && x.status !== '已过审',
       flop: !!x.flop,
       flopDay: Math.round(_abMktClamp(x.flopDay, 0, 36500)),
       creative: String(x.creative || '').slice(0, 120),
@@ -3459,7 +3487,7 @@ function abIpSchedule(ipKey, opts) {
     licenseFee: pre.licenseFee, merchStock: pre.merchStock, merchCost: pre.merchCost,
     merchGiven: 0, merchLeft: pre.merchStock, merchWaste: 0,
     cost: 0, refund: 0, traffic: pre.traffic, codeTraffic: AB_IP_PARAMS.codeTraffic,
-    flop: false, flopDay: 0, creative: '', reviewNote: '',
+    flop: false, flopDay: 0, impulseGiven: false, creative: '', reviewNote: '',
     baseline: pre.baseline, daily: [], summary: null, review: null, createdDay: abDay() };
   list.push(item);
   if (list.length > AB_IP_PARAMS.historyCap) list.splice(0, list.length - AB_IP_PARAMS.historyCap);
@@ -3504,6 +3532,19 @@ function abIpLaunch(id, opts) {
     return { ok: false, reason: '素材还没过审，先送审、改好文案再付授权费开场。' };
   }
   var total = item.licenseFee + item.merchCost;
+  var day0 = abDay();
+  if (day0 >= item.startDay) {
+    /* 迟付顺延先看撞不撞已排的另一场，撞了付钱前拒绝、零副作用 */
+    var newStart = day0 + 1, newEnd = newStart + item.days - 1;
+    var clash = abIpList().some(function (x) {
+      return x !== item && x.status !== '已取消' && x.status !== '已结束'
+        && newStart <= x.endDay && newEnd >= x.startDay;
+    });
+    if (clash) {
+      return { ok: false, reason: '这一场排的日子已经过了，顺延开场会撞上另一场'
+        + '限定活动，两场撞在一起客人记不住。先取消这一场，换个日子重新排。' };
+    }
+  }
   if (abCash() < total) {
     return { ok: false, reason: '手头现金 ' + abMoney(abCash()) + '，还差 ' + abMoney(total - abCash()) +
       '，不够付授权费加周边备货 ' + abMoney(total) + '。' };
@@ -3523,8 +3564,8 @@ function abIpLaunch(id, opts) {
   item.cost = total;
   item.baseline = abBrandBaseline();
   item.status = '进行中';
-  var def = abIpDef(item.ipKey);
-  abBrandImpulse(def.seg, def.segDelta);
+  /* 客人印象开场那天才给（日推进里只给一次）：付了钱又取消的
+   * 不给印象，反复排期取消刷不出声望。 */
   var b = abBrandState();
   abBrandLog(b, day, '「' + item.name + '」限定活动定下来了：授权费加周边备货 ' + abMoney(total) +
     ' 已付清，' + abFmtDate(item.startDay) + ' 开场，暗号日是 ' + abFmtDate(item.codeDay) +
@@ -3573,6 +3614,14 @@ function _abIpDigestDay(b, item, day, actual) {
     abBrandLog(b, day, '「' + item.name + '」的' + item.merchName + '送完了，后面来的客人只能看海报，店员得好好解释。');
   }
   return give;
+}
+/* 开场印象：活动真开场那天给一次，付钱未开场取消的不给。 */
+function _abIpStartImpulse(b, item, day) {
+  var def = abIpDef(item.ipKey);
+  item.impulseGiven = true;
+  if (def) abBrandImpulse(def.seg, def.segDelta);
+  abBrandLog(b, day, '「' + item.name + '」限定活动开场了，'
+    + item.merchName + '随套餐送，暗号日是' + abFmtDate(item.codeDay) + '。');
 }
 /* 翻车：调性不合被议论硬凑；招客打对折在来客入口算，这里记账与口碑 */
 function _abIpFlopCheck(b, item, day) {
@@ -3623,6 +3672,7 @@ function abIpView() {
         ? Math.max(0, x.startDay - day) : 0;
       copy.daysLeft = x.status === '进行中' ? Math.max(0, x.endDay - day + 1) : 0;
       copy.isCodeDay = x.status === '进行中' && day === x.codeDay;
+      copy.heat = abIpHeatView(x, day);
       if (x.status === '已结束' && !copy.review && typeof abMktReviewOf === 'function') {
         try { copy.review = abMktReviewOf(x); } catch (e) {}
       }
@@ -3647,6 +3697,68 @@ function _abIpBadge(x, day) {
   if (!text) return '';
   return ' <span style="display:inline-block;padding:1px 8px;border:1px solid ' + color +
     ';border-radius:999px;color:' + color + ';font-size:11.5px;font-weight:800">' + text + '</span>';
+}
+/* —— v3.21 联名热度咬合来客：周边送得越快，排队晒图的人
+ * 越多，又带进来一截新客。热度只读周边实账（已送/备货
+ * 节奏），只乘进 abBrandTrafficFactor 这一处既有来客
+ * 入口、与促销联名投放共用总封顶，风波时同打对折；
+ * 不另扣钱、不另记营收，同一批客人只算一遍。开场头
+ * 一天、没排期、翻了车、周边照常送，热度恒为 0，
+ * 开局与旧档零变化。周边提前送完热度只剩一半：客人
+ * 扑空，排队的人散得快。 */
+function abIpHeatView(x, day) {
+  var view = { pace: 0, bonus: 0, label: '还没热起来', text: '',
+    given: 0, stock: 0, left: 0, soldOut: false };
+  if (!x || typeof x !== 'object' || x.status !== '进行中' || x.flop) return view;
+  if (typeof day !== 'number' || !isFinite(day)) day = abDay();
+  var stock = Math.max(0, +x.merchStock || 0);
+  var days = Math.max(0, Math.round(+x.days || 0));
+  var start = +x.startDay || 0, end = +x.endDay || 0;
+  view.stock = stock;
+  view.given = Math.max(0, Math.min(stock, +x.merchGiven || 0));
+  view.left = Math.max(0, stock - view.given);
+  if (!stock || !days || day < start || day > end) return view;
+  var elapsed = day - start;
+  if (elapsed <= 0) {
+    view.label = '开场头一天';
+    view.text = '周边备了 ' + stock + ' 份，送得快不快，明天就看得出热不热。';
+    return view;
+  }
+  var expected = stock * elapsed / days;
+  view.pace = expected > 0 ? Math.round(view.given / expected * 10000) / 10000 : 0;
+  view.soldOut = view.left <= 0 && day < end;
+  var bonus = Math.max(0, Math.min(0.02, (view.pace - 1.3) * 0.04));
+  if (view.soldOut) bonus *= 0.5;
+  view.bonus = Math.round(bonus * 10000) / 10000;
+  var pacePct = Math.round((view.pace - 1) * 100);
+  if (view.bonus >= 0.015) view.label = '排队晒图，热得很';
+  else if (view.bonus > 0) view.label = '热起来了';
+  else if (view.pace >= 1.05) view.label = '送得比备货快';
+  else view.label = '照常送着';
+  if (view.bonus > 0) {
+    view.text = '周边已送 ' + view.given + '/' + stock + ' 份，比备货节奏快约 ' +
+      pacePct + '%，门口排队晒图的人又带进来一截，今天来客多约 ' +
+      (Math.round(view.bonus * 1000) / 10) + '%。' +
+      (view.soldOut ? '周边已经送完了，后面来的客人只能看海报，热度只剩一半，店员得好好解释。' : '');
+  } else {
+    view.text = '周边已送 ' + view.given + '/' + stock + ' 份' +
+      (pacePct > 0 ? '，比备货节奏快约 ' + pacePct + '%，' : '，') +
+      '还没热到能带新客进门，照常把剩下的日子办好。';
+  }
+  return view;
+}
+function abIpHeatBonus(x, day) {
+  return abIpHeatView(x, day).bonus;
+}
+function abIpHeatHTML(x, day) {
+  var heat = abIpHeatView(x, day);
+  if (!heat.text) return '';
+  var width = Math.max(2, Math.min(100, Math.round(heat.pace / 2 * 100)));
+  return '<div class="ipHeat321" role="status" aria-label="联名热度：' +
+    abEsc(heat.label) + '"><span class="ipHeat321-bar" aria-hidden="true">' +
+    '<i style="width:' + width + '%"></i></span>' +
+    '<span class="ipHeat321-txt"><b>' + abEsc(heat.label) + '</b> · ' +
+    abEsc(heat.text) + '</span></div>';
 }
 function abIpCalendarHTML() {
   var day = abDay();
@@ -3703,7 +3815,8 @@ function abIpCenterHTML() {
       (x.cost > 0
         ? '已花 ' + abMoney(x.cost) + '，周边送出 ' + x.merchGiven + ' 份、还剩 ' + x.merchLeft + ' 份'
         : '授权费加周边约 ' + abMoney(x.licenseFee + x.merchCost) + '，还没付') +
-      (x.flop ? '；已经翻车了，后面招客打对折' : '') + '）</div>';
+      (x.flop ? '；已经翻车了，后面招客打对折' : '') + '）</div>' +
+      (x.status === '进行中' ? abIpHeatHTML(x, day) : '');
     if (x.status === '待素材审核' || x.status === '素材被驳回') {
       if (x.reviewNote) h += '<div style="font-size:12.5px;color:#FF9D9D;line-height:1.8">' + abEsc(x.reviewNote) + '</div>';
       h += '<div>' + _abIpBtn('creativeOk', x.id, '用稳妥文案送审', true) +
@@ -3796,6 +3909,7 @@ function abIpInstall() {
       GAME.mut.brand.ipLaunch = abIpLaunch;
       GAME.mut.brand.ipCancel = abIpCancel;
       GAME.mut.brand.ipView = abIpView;
+      GAME.mut.brand.ipHeatView = abIpHeatView;
     }
     return true;
   } catch (e) { return false; }

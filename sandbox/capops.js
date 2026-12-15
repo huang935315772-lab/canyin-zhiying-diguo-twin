@@ -805,8 +805,9 @@ function _coEmployees() {
   return names.length ? names : null;
 }
 function _coBondsOutstanding(s) {
-  return s.bonds.reduce(function (sum, b) {
-    return sum + ((b.status === '存续' || b.status === '到期待处理') ? b.principalYuan : 0);
+  return (s && Array.isArray(s.bonds) ? s.bonds : []).reduce(function (sum, b) {
+    return sum + ((b && (b.status === '存续' || b.status === '到期待处理') &&
+      _coNum(b.principalYuan) != null) ? b.principalYuan : 0);
   }, 0);
 }
 
@@ -2461,7 +2462,7 @@ function capopsOverview() {
     log: []
   };
   if (s) {
-    ov.bonds = s.bonds.map(function (b) {
+    ov.bonds = (Array.isArray(s.bonds) ? s.bonds : []).filter(function (b) { return b && typeof b === 'object'; }).map(function (b) {
       return { id: b.id, principalYuan: b.principalYuan, issueDay: b.issueDay,
         maturityDay: b.maturityDay, couponRate: b.couponRate, convPriceC: b.convPriceC,
         nextCouponDay: b.nextCouponDay, status: b.status,
@@ -2469,7 +2470,7 @@ function capopsOverview() {
         convertedShares: b.convertedShares, settledYuan: b.settledYuan };
     });
     ov.bondsOutstandingYuan = _coBondsOutstanding(s);
-    ov.buybacks = s.buybacks.map(function (x) {
+    ov.buybacks = (Array.isArray(s.buybacks) ? s.buybacks : []).filter(function (x) { return x && typeof x === 'object'; }).map(function (x) {
       return { id: x.id, day: x.day, shares: x.shares, priceC: x.priceC, costYuan: x.costYuan };
     });
     ov.treasuryShares = s.treasuryShares;
@@ -2486,7 +2487,7 @@ function capopsOverview() {
         totalSubscribedYuan: e.totalSubscribedYuan,
         totalRepurchasedYuan: e.totalRepurchasedYuan, leftCount: e.leftCount,
         lockUntilDay: e.setupDay + CAPOPS_PARAMS.esop2LockDays,
-        members: e.members.map(function (m) {
+        members: (Array.isArray(e.members) ? e.members : []).filter(function (m) { return m && typeof m === 'object'; }).map(function (m) {
           return { name: m.name, shares: m.shares, paidYuan: m.paidYuan,
             unlockedShares: m.unlockedShares, status: m.status,
             /* v2.81 只读现算、不落键：还在不在职（名单读不到为 null）、
@@ -2495,7 +2496,7 @@ function capopsOverview() {
             repurchaseYuan: Math.round(m.shares * e.priceC / 100) };
         }) };
     }
-    ov.log = s.log.slice();
+    ov.log = Array.isArray(s.log) ? s.log.slice() : [];
   }
   return ov;
 }

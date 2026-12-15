@@ -1721,7 +1721,14 @@ function groupfinOverview() {
   var s = _gfPeek();
   var found = _gfCandidates();
   var parent = _gfParent();
-  var subs = s ? s.subs.map(_gfSubConsolidation) : [];
+  /* v3.21 B 组：残档/旧档子字段缺失或坏条目时总览不崩——
+   * 只读地按登记规矩验一遍，验不过的先不列（读档自愈时
+   * 还会正式清掉），不落键、不改开局样子。 */
+  var subs = (s && Array.isArray(s.subs))
+    ? s.subs.map(function (sub) {
+        try { return _gfHealSub(JSON.parse(JSON.stringify(sub))); } catch (e) { return null; }
+      }).filter(Boolean).map(_gfSubConsolidation)
+    : [];
   var activeSubs = subs.filter(function (x) { return x.active; });
   var counted = activeSubs.filter(function (x) { return x.sourceAvailable; });
   var complete = counted.length === activeSubs.length && parent.cashYuan != null;
@@ -1813,7 +1820,7 @@ function groupfinOverview() {
           : (activeSubs.length ? null : true)
       }
     },
-    log: s ? s.log.slice() : []
+    log: (s && Array.isArray(s.log)) ? s.log.slice() : []
   };
 }
 

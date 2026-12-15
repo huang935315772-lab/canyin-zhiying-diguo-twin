@@ -1998,6 +1998,229 @@ function uiInstallLayer317() {
 }
 try { uiInstallLayer317(); } catch (e) {}
 
+/* ---------- v3.21 界面深优：晨光落在账房，选中看得见 ---------- 
+ * 江夜底子不动，这一档把清晨第一道光引进账房：暖金是
+ * 店招刚亮起来的灯，亮玉是后厨刚洗好的青菜，河蓝只
+ * 垫在钱与货流动的地方。大胆只花在一处——菜品来路
+ * 的链条与联名热度条像河一样横贯卡面；其余屏面克制：
+ * 选中不只靠颜色，左脊加底线刻度加粗字三样一起说；
+ * 焦点双圈，禁用明说，长名截断、金额永不截，悬停只
+ * 给真鼠标，系统开了「减少动态」就静止。顶栏、左栏、
+ * 地图、城市面板、底卡、总部各中心、部门工作台、门店
+ * 装修、资本市场、私人银行、创始人房产、设置、弹窗、
+ * 待办、启动屏逐屏对齐。纯样式：不改字、不改数、不绑
+ * 新动作、不落存档键。放在 v3.17 块之后、v2.89 块
+ * 之前，注入在后。 */
+var UI_LAYER321_CSS = [
+  ':root{--ui321-night:#081831;--ui321-ink:#F7FAFF;--ui321-mut:#C6D8EE;--ui321-faint:#ABC2DC;--ui321-dawn:#FFD9A0;--ui321-brass:#EFC26B;--ui321-jade:#35D0A5;--ui321-jade-deep:#0C3B2E;--ui321-river:#4FB3E8;--ui321-hair:rgba(171,194,220,.20);--ui321-hair-gold:rgba(239,194,107,.52);--ui321-sheen:inset 0 1px 0 rgba(255,246,220,.20);--ui321-spine:inset 4px 0 0 var(--ui321-brass);--ui321-under:linear-gradient(90deg,var(--ui321-brass) 0 26px,rgba(53,208,165,.55) 26px 44px,transparent 44px);--ui321-ring:0 0 0 2px rgba(8,24,49,.95),0 0 0 4px var(--ui321-dawn),0 0 0 6px rgba(53,208,165,.55);--ui321-e1:0 7px 20px rgba(1,4,10,.36);--ui321-e2:0 16px 38px rgba(1,4,10,.50);--ui321-e3:0 26px 58px rgba(1,4,10,.62);--ui321-t-big:21.5px;--ui321-t-title:15.5px;--ui321-t-body:13px;--ui321-t-note:11.5px;--ui321-dur:.18s;--ui321-ease:cubic-bezier(.22,.61,.21,1)}',
+  '::selection{background:rgba(239,194,107,.44);color:#FFF8E2}',
+  'body{color:var(--ui321-ink)}',
+  'button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid transparent;outline-offset:2px;box-shadow:var(--ui321-ring)}',
+  'button[aria-current="true"],button[aria-selected="true"],button[aria-pressed="true"]{color:#FFF3D6;font-weight:900;box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  'input,select,textarea{caret-color:var(--ui321-dawn);accent-color:var(--ui321-jade)}',
+  'input[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"]{box-shadow:inset 0 0 0 1px rgba(255,157,157,.75),var(--ui321-spine)}',
+  '.wbBody,.kbCol,.cap-table-wrap,#sheetBody,#evPanel,.trace321-scroll{overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(239,194,107,.48) rgba(10,20,36,.35)}',
+  /* 顶栏：晨光压住江夜，数字下金玉双刻度 */
+  '#top{background:linear-gradient(180deg,rgba(19,44,76,.93),rgba(8,24,49,.95));box-shadow:var(--ui321-sheen),0 14px 36px rgba(1,4,10,.48);border-bottom:1px solid var(--ui321-hair-gold)}',
+  '.tstat{box-shadow:var(--ui321-sheen),var(--ui321-e1);min-width:0;border:1px solid var(--ui321-hair)}',
+  '.tstat .v{color:#FFFBF0;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:clamp(14px,1.35vw,16.5px);padding-bottom:4px;background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  '.tstat .l{color:var(--ui321-faint);font-size:var(--ui321-t-note);letter-spacing:.04em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.tbtn{min-height:38px;box-shadow:var(--ui321-sheen)}',
+  '.tbtn:active{transform:translateY(1px) scale(.98)}',
+  '.tbtn:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.spd button{min-height:34px;font-variant-numeric:tabular-nums}',
+  '.spd button.on{background:linear-gradient(160deg,rgba(239,194,107,.36),rgba(12,59,46,.48));color:#FFF3D6;box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);font-weight:900}',
+  '#ticker{color:var(--ui321-mut);font-size:var(--ui321-t-body);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.badge{font-variant-numeric:tabular-nums;box-shadow:var(--ui321-sheen)}',
+  /* 左栏：选中金脊加底线，长名两行封顶 */
+  '#rail{box-shadow:var(--ui321-sheen),var(--ui321-e2);border-right:1px solid var(--ui321-hair)}',
+  '#rail button{min-height:48px;overflow-wrap:break-word;line-height:1.35;min-width:0}',
+  '#rail button.on{box-shadow:var(--ui321-spine),var(--ui321-sheen),0 10px 24px rgba(1,4,10,.40);color:#FFF3D6;font-weight:900;background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  '#rail button:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  /* 地图与城市面板：商圈牌像店招，工具钮够得着 */
+  '#districts button{min-height:40px;max-width:236px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:var(--ui321-sheen)}',
+  '#districts button.on{background:linear-gradient(160deg,rgba(239,194,107,.34),rgba(12,59,46,.46));color:#FFF3D6;border-color:var(--ui321-hair-gold);font-weight:900;box-shadow:var(--ui321-spine)}',
+  '#mapTools{box-shadow:var(--ui321-sheen),var(--ui321-e2);border:1px solid var(--ui321-hair)}',
+  '#mapTools button{min-height:36px}',
+  '#mapTools button.on{background:rgba(239,194,107,.28);color:#FFF3D6;box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);font-weight:900}',
+  '#mapTools button:disabled{opacity:.45;cursor:not-allowed}',
+  '#tradeCard{box-shadow:var(--ui321-sheen),var(--ui321-e3);border:1px solid var(--ui321-hair-gold)}',
+  '#tradeCard .tn{font-size:var(--ui321-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word;text-wrap:balance}',
+  '#tradeCard .tr{border-bottom:1px dashed var(--ui321-hair);padding:4px 0}',
+  '#tradeCard .tr:last-child{border-bottom:none}',
+  '#tradeCard .tr b{font-variant-numeric:tabular-nums;white-space:nowrap;color:#FFE3A6}',
+  '#cityPanel{box-shadow:var(--ui321-sheen),var(--ui321-e2)}',
+  '.cityHead .cn{font-size:var(--ui321-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}',
+  '.cpRow{border-bottom:1px dashed var(--ui321-hair)}',
+  '.cpRow:last-child{border-bottom:none}',
+  '.cpRow>span{color:var(--ui321-mut);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.cpRow b{font-variant-numeric:tabular-nums;white-space:nowrap}',
+  '.cpNote,.cpCap{color:var(--ui321-mut);font-size:var(--ui321-t-note);line-height:1.65;text-wrap:pretty}',
+  '.cpBar{box-shadow:inset 0 1px 3px rgba(1,4,10,.5)}',
+  /* 底卡：排行与待办便签金脊，机会卡晨光压阵 */
+  '.bcard{box-shadow:var(--ui321-sheen),var(--ui321-e2);min-width:0}',
+  '.bcard h3,#cityPanel h3{font-size:var(--ui321-t-title);color:#FFF6E0;padding-bottom:8px;border-bottom:1px solid var(--ui321-hair);background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  '.kpi3 .v{white-space:nowrap;font-variant-numeric:tabular-nums;font-size:clamp(15px,1.5vw,17.5px);color:#FFFBF0}',
+  '.kpi3 .l{color:var(--ui321-faint);font-size:var(--ui321-t-note)}',
+  '.rankRow,.todoRow{min-height:38px;border-bottom:1px dashed var(--ui321-hair)}',
+  '.rankRow:last-child,.todoRow:last-child{border-bottom:none}',
+  '.todoRow{box-shadow:var(--ui321-spine);padding-left:11px}',
+  '.rankRow .rn,.todoRow .tg{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word;min-width:0}',
+  '#oppCard{box-shadow:var(--ui321-sheen),var(--ui321-e2);border:1px solid var(--ui321-hair-gold)}',
+  '#oppCard .ot{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word;line-height:1.6}',
+  /* 总部各中心：大题压阵，部门卡题下双刻度 */
+  '#sheet{box-shadow:var(--ui321-sheen),var(--ui321-e3)}',
+  '#sheet .sh{border-bottom:1px solid var(--ui321-hair-gold)}',
+  '#sheet .sh .st{font-size:20px;color:#FFFBF0;text-wrap:balance;min-width:0;overflow-wrap:break-word}',
+  '#sheet .sh .ss{color:var(--ui321-mut);font-size:var(--ui321-t-body);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:pretty}',
+  '.crumb{color:var(--ui321-faint);font-size:var(--ui321-t-note);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '#sheetTabs button{min-height:42px;max-width:214px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '#sheetTabs button.on{box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);font-weight:900;color:#FFF3D6}',
+  '#sheetBody{font-size:var(--ui321-t-body);line-height:1.65}',
+  '#sheetBody h3{font-size:var(--ui321-t-title);color:#FFF6E0;text-wrap:balance;scroll-margin-top:14px}',
+  '.miniCard{box-shadow:var(--ui321-sheen),var(--ui321-e1);min-width:0;overflow-wrap:break-word}',
+  '.miniCard h4{font-size:var(--ui321-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-bottom:7px;border-bottom:1px dashed var(--ui321-hair);background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  '.kpiS{box-shadow:var(--ui321-sheen),var(--ui321-e1);min-width:0}',
+  '.kpiS .v{font-size:clamp(17px,1.8vw,var(--ui321-t-big));white-space:nowrap;font-variant-numeric:tabular-nums;color:#FFFBF0}',
+  '.kpiS .l,.kpiS .d{color:var(--ui321-faint);font-size:var(--ui321-t-note);line-height:1.55}',
+  '.kvR{border-bottom:1px dashed var(--ui321-hair)}',
+  '.kvR:last-child{border-bottom:none}',
+  '.kvR>span{color:var(--ui321-mut);min-width:0;overflow-wrap:break-word}',
+  '.kvR b{font-variant-numeric:tabular-nums;white-space:nowrap;flex:none;color:#FFE3A6}',
+  '.dept,.camp,.revCard{box-shadow:var(--ui321-sheen),var(--ui321-e1);min-width:0;overflow-wrap:break-word}',
+  '.dept:active,.camp:active,.revCard:active{transform:translateY(1px) scale(.995)}',
+  '.orgNode{min-width:0;overflow-wrap:break-word;border:1px solid var(--ui321-hair)}',
+  '.orgNode.gold{box-shadow:var(--ui321-sheen),var(--ui321-e1);border-color:var(--ui321-hair-gold);background:linear-gradient(160deg,rgba(239,194,107,.17),rgba(12,59,46,.36))}',
+  '.staffBar{box-shadow:inset 0 1px 3px rgba(1,4,10,.5);border-radius:99px;overflow:hidden}',
+  '.bar2,.progWrap{box-shadow:inset 0 1px 3px rgba(1,4,10,.5)}',
+  /* 部门工作台：导航金脊，看板列沉底，卡片便签感 */
+  '.wbNav button{min-height:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}',
+  '.wbNav button.on{font-weight:900;color:#FFF3D6;box-shadow:var(--ui321-spine),var(--ui321-sheen);background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  '.wbNav button:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.wbBody{line-height:1.65;min-width:0}',
+  '.kbCol{background:rgba(8,24,49,.48);border:1px solid var(--ui321-hair);box-shadow:var(--ui321-sheen)}',
+  '.kbCard{box-shadow:var(--ui321-spine),var(--ui321-sheen),var(--ui321-e1);overflow-wrap:break-word;min-width:0}',
+  '.kbCard .sn,.kbCard .rc{color:var(--ui321-mut);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.pipeNode,.apprLv{border:1px solid var(--ui321-hair);overflow-wrap:break-word;line-height:1.55}',
+  '.pipeNode.on,.apprLv.on{border-color:var(--ui321-hair-gold);background:linear-gradient(160deg,rgba(239,194,107,.22),rgba(12,59,46,.36));color:#FFF3D6;font-weight:900;box-shadow:var(--ui321-spine)}',
+  /* 按钮徽标提醒：按压沉半步，禁用不装能点 */
+  '.actBtn{min-height:40px;box-shadow:var(--ui321-sheen)}',
+  '.actBtn:active:not(:disabled){transform:translateY(1px) scale(.98)}',
+  '.actBtn:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.pill{font-size:var(--ui321-t-note);font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}',
+  '.pill.gold{color:#FFF3D6;border-color:var(--ui321-hair-gold);background:rgba(239,194,107,.19)}',
+  '.pill.warn{color:#FFE1A8;border-color:rgba(255,194,77,.6);background:rgba(255,194,77,.16)}',
+  '.alertChip,.alertStrip{min-height:36px;max-width:100%;overflow-wrap:break-word;line-height:1.6}',
+  '.alertStrip{box-shadow:var(--ui321-spine),var(--ui321-sheen)}',
+  '.glass{box-shadow:var(--ui321-sheen),var(--ui321-e1)}',
+  /* 门店装修与创始人房产：工具够得着，底条账册沉底 */
+  '.d3-btn,.hd3-btn{min-height:40px;box-shadow:var(--ui321-sheen)}',
+  '.d3-btn.on,.hd3-btn.on{background:linear-gradient(160deg,rgba(239,194,107,.34),rgba(12,59,46,.46));color:#FFF3D6;box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);font-weight:900}',
+  '.d3-btn:disabled,.hd3-btn:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.d3-tab,.hd3-tab{min-height:36px;max-width:194px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.d3-tab.on,.hd3-tab.on{background:rgba(239,194,107,.30);color:#FFF3D6;box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);font-weight:900}',
+  '.d3-card,.d3-tpl,.hd3-card{box-shadow:var(--ui321-sheen),var(--ui321-e1);overflow-wrap:break-word;min-width:0}',
+  '.d3-swatch,.hd3-swatch{min-width:32px;min-height:32px;box-shadow:var(--ui321-sheen)}',
+  '.d3-swatch.on,.hd3-swatch.on{box-shadow:0 0 0 2px var(--ui321-night),0 0 0 4px var(--ui321-dawn)}',
+  '.d3-title,.hd3-title{font-size:var(--ui321-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:balance}',
+  '.d3-stats,.hd3-stats{font-variant-numeric:tabular-nums;font-size:var(--ui321-t-body)}',
+  '.d3-bottom,.hd3-bottom{background:linear-gradient(180deg,rgba(12,59,46,.44),rgba(8,24,49,.95));box-shadow:var(--ui321-sheen),0 -14px 34px rgba(1,4,10,.52);border-top:1px solid var(--ui321-hair-gold)}',
+  '.d3-hint,.hd3-hint{color:var(--ui321-mut);font-size:var(--ui321-t-note);line-height:1.65;text-wrap:pretty}',
+  '.d3-selbar,.hd3-selbar{box-shadow:var(--ui321-sheen),var(--ui321-e2);border:1px solid var(--ui321-hair-gold)}',
+  '.d3-toast,.hd3-toast{box-shadow:var(--ui321-e3);border:1px solid var(--ui321-hair-gold)}',
+  /* 资本市场与私人银行：账册横线，表头钉住，合计双线 */
+  '.cap-table-wrap{overflow-x:auto;overscroll-behavior:contain;border:1px solid var(--ui321-hair);box-shadow:var(--ui321-sheen)}',
+  'table.pl,table.tbl{font-size:var(--ui321-t-body);font-variant-numeric:tabular-nums}',
+  'table.pl caption,table.tbl caption{text-align:left;font-size:var(--ui321-t-title);color:#FFF6E0;padding:9px 10px;text-wrap:balance}',
+  'table.pl thead th,table.tbl thead th{position:sticky;top:0;background:rgba(11,31,56,.97);color:#FFE3A6;border-bottom:1px solid var(--ui321-hair-gold);z-index:1}',
+  'table.pl tbody td,table.tbl tbody td{border-bottom:1px dashed var(--ui321-hair);overflow-wrap:break-word}',
+  'table.pl tbody tr:nth-child(even) td,table.tbl tbody tr:nth-child(even) td{background:rgba(171,194,220,.055)}',
+  'table.pl td.r,table.tbl td.r{white-space:nowrap;text-align:right}',
+  'table.pl tfoot td,table.tbl tfoot td{border-top:3px double var(--ui321-hair-gold);color:#FFF3D6;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}',
+  /* 设置与填数：标签退后读得清，开关够大 */
+  '.setRow{min-height:52px;border-bottom:1px dashed var(--ui321-hair)}',
+  '.setRow:last-child{border-bottom:none}',
+  '.setRow .sd{color:var(--ui321-mut);font-size:var(--ui321-t-note);overflow-wrap:break-word;line-height:1.6}',
+  '.tgl{min-width:48px;min-height:30px;box-shadow:var(--ui321-sheen)}',
+  '.toolbar input,.toolRow input,.formGrid input,.toolbar select,.toolRow select,.formGrid select{min-height:42px;font-variant-numeric:tabular-nums}',
+  '.formGrid label{color:var(--ui321-mut);font-size:var(--ui321-t-note)}',
+  '.toolbar:focus-within,.toolRow:focus-within,.formGrid:focus-within{border-color:var(--ui321-hair-gold)}',
+  /* 弹窗待办来信：遮罩沉，信纸暖，空态体面 */
+  '.imm-overlay{overscroll-behavior:contain;backdrop-filter:blur(3px)}',
+  '.imm-dialog{box-shadow:var(--ui321-sheen),var(--ui321-e3);border:1px solid var(--ui321-hair-gold)}',
+  '.imm-title{font-size:20px;color:#FFFBF0;text-wrap:balance}',
+  '.imm-body-p{color:var(--ui321-ink);overflow-wrap:break-word;line-height:1.75;text-wrap:pretty}',
+  '.imm-sp-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.imm-sp-role{color:var(--ui321-faint);font-size:var(--ui321-t-note)}',
+  '.imm-kind{letter-spacing:.04em;border-color:var(--ui321-hair-gold);color:#FFE3A6}',
+  '.imm-fact{border-bottom:1px dashed var(--ui321-hair);padding-bottom:5px}',
+  '.imm-fv{font-variant-numeric:tabular-nums;white-space:nowrap;color:#FFE3A6}',
+  '.imm-opt{min-height:52px;box-shadow:var(--ui321-sheen)}',
+  '.imm-opt:active:not(:disabled){transform:translateY(1px) scale(.99)}',
+  '.imm-opt:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.imm-opt-hint{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.imm-qrow,.imm-pay-row,.imm-mrow{min-height:44px;min-width:0;border-bottom:1px dashed var(--ui321-hair)}',
+  '.imm-qrow{box-shadow:var(--ui321-spine);padding-left:11px}',
+  '.imm-q-title,.imm-pay-title{overflow-wrap:break-word}',
+  '.imm-q-sub,.imm-pay-sub{color:var(--ui321-mut);font-size:var(--ui321-t-note)}',
+  '.imm-pay-amt{font-variant-numeric:tabular-nums;white-space:nowrap;color:#FFE3A6}',
+  '.imm-empty{min-height:78px;display:flex;align-items:center;justify-content:center;text-wrap:pretty;color:var(--ui321-mut);line-height:1.7}',
+  '.imm-letter{box-shadow:var(--ui321-sheen),var(--ui321-e2);line-height:1.85}',
+  '.imm-letter-body p{overflow-wrap:break-word;text-wrap:pretty}',
+  '#immQueueHost .imm-queue{box-shadow:var(--ui321-sheen),var(--ui321-e3);border:1px solid var(--ui321-hair-gold)}',
+  '#toast{max-width:min(580px,92vw);overflow-wrap:break-word;text-align:center;border:1px solid var(--ui321-hair-gold);box-shadow:var(--ui321-e3)}',
+  '#evPanel{box-shadow:var(--ui321-sheen),var(--ui321-e3)}',
+  '#evPanel .ev{min-height:42px;overflow-wrap:break-word;border-bottom:1px dashed var(--ui321-hair)}',
+  '#evPanel .ev:last-child{border-bottom:none}',
+  /* 菜品来路：链条横贯卡面，节点像河上的码头 */
+  '.trace321-chain{display:flex;align-items:stretch;gap:0;overflow-x:auto;padding:4px 2px 8px}',
+  '.trace321-node{flex:1 1 0;min-width:132px;box-shadow:var(--ui321-sheen),var(--ui321-e1);border:1px solid var(--ui321-hair);border-radius:10px;padding:9px 11px;background:linear-gradient(165deg,rgba(79,179,232,.10),rgba(12,59,46,.30))}',
+  '.trace321-node b{display:block;color:#FFF6E0;font-size:var(--ui321-t-body);overflow-wrap:break-word;line-height:1.5}',
+  '.trace321-node span{display:block;color:var(--ui321-mut);font-size:var(--ui321-t-note);line-height:1.6;overflow-wrap:break-word}',
+  '.trace321-arrow{flex:none;align-self:center;padding:0 6px;color:var(--ui321-brass);font-weight:900}',
+  '.trace321-row{display:flex;align-items:center;gap:10px;min-height:40px;border-bottom:1px dashed var(--ui321-hair);padding:5px 0}',
+  '.trace321-row:last-child{border-bottom:none}',
+  '.trace321-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.trace321-bar{flex:0 1 180px;height:9px;border-radius:99px;background:rgba(171,194,220,.16);overflow:hidden;box-shadow:inset 0 1px 3px rgba(1,4,10,.5)}',
+  '.trace321-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--ui321-river),var(--ui321-jade),var(--ui321-brass))}',
+  '.trace321-amt{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums;color:#FFE3A6;font-weight:900}',
+  '.trace321-note{color:var(--ui321-mut);font-size:var(--ui321-t-note);line-height:1.7;text-wrap:pretty}',
+  '.trace321-pick{display:flex;flex-wrap:wrap;gap:7px;margin:6px 0 10px}',
+  /* 联名热度：条与字一起说，不只靠颜色 */
+  '.ipHeat321{display:flex;align-items:center;gap:10px;margin-top:7px;min-width:0}',
+  '.ipHeat321-bar{flex:0 1 220px;height:10px;border-radius:99px;background:rgba(171,194,220,.16);overflow:hidden;box-shadow:inset 0 1px 3px rgba(1,4,10,.5)}',
+  '.ipHeat321-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--ui321-jade),var(--ui321-brass),#FF9D6B)}',
+  '.ipHeat321-txt{flex:1;min-width:0;color:var(--ui321-mut);font-size:var(--ui321-t-note);line-height:1.65;overflow-wrap:break-word}',
+  '.ipHeat321-txt b{color:#FFE3A6;white-space:nowrap}',
+  /* 启动屏同档：菜单选中金脊，账本晨光边 */
+  '#twin-start-screen button.ss-btn:focus-visible{outline:2px solid transparent;outline-offset:3px;box-shadow:var(--ui321-ring)}',
+  '#twin-start-screen .ss-ledger{box-shadow:inset 4px 0 0 rgba(239,194,107,.78),var(--ui321-sheen),0 18px 46px rgba(3,8,24,.50)}',
+  '#twin-start-screen .ss-line{max-width:32em;text-wrap:pretty}',
+  '#twin-start-screen .ss-moment{font-variant-numeric:tabular-nums;max-width:88vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  /* 悬停只给真鼠标；动效只走位移与透明 */
+  '@media (hover:hover){.tstat:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.d3-card:hover,.d3-tpl:hover,.hd3-card:hover,.trace321-node:hover{transform:translateY(-1px)}table.pl tbody tr:hover td,table.tbl tbody tr:hover td{background:rgba(239,194,107,.10)}.rankRow:hover,.todoRow:hover{background:rgba(239,194,107,.08)}}',
+  '@media (hover:none){.tstat:hover,.tbtn:hover,#rail button:hover,#districts button:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.actBtn:hover:not(:disabled),.imm-opt:hover:not(:disabled),.d3-card:hover,.d3-tpl:hover,.hd3-card:hover,.d3-swatch:hover,.hd3-swatch:hover,.trace321-node:hover{transform:none}}',
+  '@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.tstat:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.d3-card:hover,.d3-tpl:hover,.hd3-card:hover,.trace321-node:hover,.actBtn:active:not(:disabled),.tbtn:active,#rail button:active,.wbNav button:active,.d3-btn:active,.hd3-btn:active,.imm-opt:active:not(:disabled){transform:none}.tstat,.tbtn,#rail button,#districts button,#mapTools button,.miniCard,.dept,.camp,.revCard,.kbCard,.actBtn,.imm-opt,.d3-btn,.hd3-btn,.d3-tab,.hd3-tab,.d3-card,.d3-tpl,.hd3-card,.d3-swatch,.hd3-swatch,.trace321-node,#toast{transition:none;animation:none}.imm-overlay{backdrop-filter:none}}'
+].join('\n');
+var _uiLayer321Installed = false;
+function uiInstallLayer321() {
+  if (_uiLayer321Installed) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiDeep5Style')) {
+      _uiLayer321Installed = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiDeep5Style';
+    style.textContent = UI_LAYER321_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiLayer321Installed = true;
+  return true;
+}
+try { uiInstallLayer321(); } catch (e) {}
+
 /* ---------- v2.89 界面手感：账表十字对数格 ----------
  * 纯样式层，只上色、不改字不改数、不绑按键、不落存档键：
  * 钉住一行、只看一列（或按一列排顺序）一起用时，行与列

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.20）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.21）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -8823,6 +8823,19 @@ function guideRestore() {
 }
 
 /* ================= 界面（按钮 onclick 调本文件全局函数） ================= */
+/* v3.21 B 组：按钮直调全局绕过了卡片挂载处的失败提示包装，
+ * 办不成（八步走完还点、眼下记不下）只重渲染像没点中。
+ * 按钮统一走这里：办不成把原因当场说给老板听。 */
+function guideBtnClick(act, arg) {
+  var fn = { start: guideStart, restart: guideRestart, skip: guideSkip,
+    checkNow: guideCheckNow, confirmStep: guideConfirmStep }[act];
+  if (!fn) return { ok: false, reason: '这一步眼下点不了。' };
+  var r = fn(arg);
+  if (r && r.ok === false && r.reason && typeof toastMsg === 'function') {
+    try { toastMsg('⚠ ' + r.reason); } catch (e) {}
+  }
+  return r;
+}
 function _guideBar(pct) {
   return '<div style="height:8px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden;margin-top:4px">' +
     '<div style="height:100%;width:' + Math.max(0, Math.min(100, pct)) + '%;background:#E8C476"></div></div>';
@@ -8835,7 +8848,7 @@ function guideHTML() {
     '全走完有一笔创业扶持金 ' + _guideMoney(ov.chainReward) + ' 进账，只发一次。' +
     '往后还有三个大目标和一面成就墙，够格了奖励真金白银进账。</div>';
   if (!ov.started) {
-    h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" onclick="guideStart()">' +
+    h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" onclick="guideBtnClick(\'start\')">' +
       '开始走这八步</button></div>' +
       '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' +
       '不开始也不耽误经营，店照常开、账照常走；想起来了再回来走也行。' +
@@ -8845,16 +8858,16 @@ function guideHTML() {
       '这八步先放一放了，已经走了 ' + ov.doneCount + ' / ' + ov.stepTotal + ' 步。' +
       '大目标和成就照常记，扶持金等八步走完再发。</div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
-      '<button class="actBtn blue" style="min-height:44px" onclick="guideStart()">接着走</button>' +
-      '<button class="actBtn" style="min-height:44px" onclick="guideRestart()">从头再走一遍</button></div>';
+      '<button class="actBtn blue" style="min-height:44px" onclick="guideBtnClick(\'start\')">接着走</button>' +
+      '<button class="actBtn" style="min-height:44px" onclick="guideBtnClick(\'restart\')">从头再走一遍</button></div>';
   } else if (ov.chainDone) {
     h += '<div style="font-size:12.5px;font-weight:800;line-height:1.7;margin-top:8px">' +
       '开局八步全走完了' +
       (ov.chainRewardPaid ? '，创业扶持金 ' + _guideMoney(ov.chainReward) + ' 已经进账。'
                           : '，扶持金还没进账，点下面的「查一查」当场发。') + '</div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
-      '<button class="actBtn" style="min-height:44px" onclick="guideRestart()">再走一遍</button>' +
-      '<button class="actBtn" style="min-height:44px" onclick="guideCheckNow()">查一查大目标和成就</button></div>';
+      '<button class="actBtn" style="min-height:44px" onclick="guideBtnClick(\'restart\')">再走一遍</button>' +
+      '<button class="actBtn" style="min-height:44px" onclick="guideBtnClick(\'checkNow\')">查一查大目标和成就</button></div>';
   }
   /* 八步清单 */
   h += '<h4 style="margin-top:16px">开局八步（已走 ' + ov.doneCount + ' / ' + ov.stepTotal + '）</h4>';
@@ -8868,13 +8881,13 @@ function guideHTML() {
       '</span>' +
       (s.done ? '<b style="color:#7BC98F">做完了</b>'
               : '<button class="actBtn' + (isCurrent ? ' blue' : '') + '" style="min-height:44px" ' +
-                'onclick="guideConfirmStep(\'' + s.id + '\')">' + _guideEsc(s.confirm) + '</button>') +
+                'onclick="guideBtnClick(\'confirmStep\',\'' + s.id + '\')">' + _guideEsc(s.confirm) + '</button>') +
       '</div>';
   });
   if (ov.started && !ov.skipped && !ov.chainDone) {
     h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
-      '<button class="actBtn" style="min-height:44px" onclick="guideSkip()">先放一放</button>' +
-      '<button class="actBtn" style="min-height:44px" onclick="guideCheckNow()">查一查做到哪了</button></div>';
+      '<button class="actBtn" style="min-height:44px" onclick="guideBtnClick(\'skip\')">先放一放</button>' +
+      '<button class="actBtn" style="min-height:44px" onclick="guideBtnClick(\'checkNow\')">查一查做到哪了</button></div>';
   }
   /* 三个大目标 */
   h += '<h4 style="margin-top:16px">往后的三个大目标</h4>' +
@@ -9605,6 +9618,21 @@ function paceV252Tick(day) {
 }
 
 /* ================= 界面 ================= */
+/* v3.21 B 组：按钮直调全局绕过了卡片挂载处的失败提示包装，
+ * 已按这档开局再确认、代管已开再点都像没点中。按钮统一
+ * 走这里：办不成把原因当场说给老板听。 */
+function paceBtnClick(act, a, b) {
+  var fn = { selectDifficulty: paceSelectDifficulty, confirmRestart: paceConfirmRestart,
+    setSpeed: paceSetSpeed, startDelegate: paceStartDelegate,
+    stopDelegate: paceStopDelegate, setDelegateScope: paceSetDelegateScope,
+    setLogFilter: paceSetLogFilter }[act];
+  if (!fn) return { ok: false, reason: '这一项眼下定不了。' };
+  var r = fn(a, b);
+  if (r && r.ok === false && r.reason && typeof toastMsg === 'function') {
+    try { toastMsg('⚠ ' + r.reason); } catch (e) {}
+  }
+  return r;
+}
 function paceHTML() {
   var p = _pacePeek();
   var cur = paceDifficulty(), pending = pacePendingDifficulty();
@@ -9620,15 +9648,15 @@ function paceHTML() {
   ['easy', 'standard', 'hard'].forEach(function (id) {
     var d = PACE_PARAMS[id];
     var mark = pending === id ? '（已点选）' : (cur === id ? '（眼下这一局）' : '');
-    h += '<div><button onclick="paceSelectDifficulty(\'' + id + '\')">' + _paceEsc(d.label) + mark + '</button> ' +
+    h += '<div><button onclick="paceBtnClick(\'selectDifficulty\',\'' + id + '\')">' + _paceEsc(d.label) + mark + '</button> ' +
       _paceEsc(d.desc) + '</div>';
   });
-  h += '<p><button onclick="paceConfirmRestart()">按这个难度重新开始</button> ' +
+  h += '<p><button onclick="paceBtnClick(\'confirmRestart\')">按这个难度重新开始</button> ' +
     '点选不算数，点了这个才按新难度开局，开局现金也跟着调。</p>';
 
   h += '<h4>日子快慢</h4><p>';
   PACE_SPEEDS.forEach(function (s) {
-    h += '<button onclick="paceSetSpeed(\'' + s.id + '\')">' + _paceEsc(s.label) +
+    h += '<button onclick="paceBtnClick(\'setSpeed\',\'' + s.id + '\')">' + _paceEsc(s.label) +
       (speed === s.id ? '（眼下）' : '') + '</button> ';
   });
   h += '</p>';
@@ -9636,17 +9664,17 @@ function paceHTML() {
   h += '<h4>区域经理代管</h4>';
   if (del.on) {
     h += '<p>区域经理正在替你盯着，每天服务费 ' + _paceMoney(PACE_DELEGATE_FEE) + '，按天从账上扣。</p>';
-    h += '<p><button onclick="paceStopDelegate()">关掉代管</button></p>';
+    h += '<p><button onclick="paceBtnClick(\'stopDelegate\')">关掉代管</button></p>';
   } else {
     h += '<p>忙不过来时，可以请区域经理替你盯着日常的事，每天服务费 ' + _paceMoney(PACE_DELEGATE_FEE) +
       '。现金不够付时会自动停，不会硬扣。</p>';
     if (del.stoppedReason) h += '<p>上回停下的原因：' + _paceEsc(del.stoppedReason) + '。</p>';
-    h += '<p><button onclick="paceStartDelegate()">请区域经理代管</button></p>';
+    h += '<p><button onclick="paceBtnClick(\'startDelegate\')">请区域经理代管</button></p>';
   }
   h += '<p>替你管哪些事：';
   PACE_SCOPES.forEach(function (sc) {
     var on = !!(del.scopes && del.scopes[sc.id]);
-    h += '<button onclick="paceSetDelegateScope(\'' + sc.id + '\',' + (on ? 'false' : 'true') + ')">' +
+    h += '<button onclick="paceBtnClick(\'setDelegateScope\',\'' + sc.id + '\',' + (on ? 'false' : 'true') + ')">' +
       _paceEsc(sc.label) + (on ? '（管）' : '（不管）') + '</button> ';
   });
   h += '</p>';
@@ -9664,7 +9692,7 @@ function paceHTML() {
     h += '<p>只看哪一类：';
     PACE_LOG_KINDS.forEach(function (k) {
       var n = paceLogFiltered(k.id).length;
-      h += '<button onclick="paceSetLogFilter(\'' + k.id + '\')">' + _paceEsc(k.label) +
+      h += '<button onclick="paceBtnClick(\'setLogFilter\',\'' + k.id + '\')">' + _paceEsc(k.label) +
         '（' + n + '）' + (_paceLogFilter === k.id ? '·眼下' : '') + '</button> ';
     });
     h += '</p>';
@@ -9846,6 +9874,15 @@ function _mrEnsure() {
   }
   var m = st.monthreport;
   if (!Array.isArray(m.reports)) m.reports = [];
+  /* v3.21 B 组：坏条目（空的/月份认不出/同月重复）在动手前先
+   * 清掉，与读档自愈同口径——否则生成时排序读坏条目的月份
+   * 直接抛错，日推进跟着崩。 */
+  var _mrSeen = {};
+  m.reports = m.reports.filter(function (r) {
+    if (!r || typeof r !== 'object' || !_mrYmValid(r.ym) || _mrSeen[r.ym]) return false;
+    _mrSeen[r.ym] = true;
+    return true;
+  }).slice(0, MR_REPORT_CAP);
   if (_mrNum(m.lastDay) == null) m.lastDay = _mrDay();
   if (_mrNum(m.seq) == null) m.seq = 0;
   if (!Array.isArray(m.log)) m.log = [];
@@ -10401,6 +10438,15 @@ function monthreportRestore() {
 }
 
 /* ================= 界面 ================= */
+/* v3.21 B 组：补报告按钮直调全局绕过了卡片失败提示包装，
+ * 出不了报告时像没点中。按钮走这里，原因当场说清。 */
+function monthreportBtnClick() {
+  var r = monthreportGeneratePrev();
+  if (r && r.ok === false && r.reason && typeof toastMsg === 'function') {
+    try { toastMsg('⚠ ' + r.reason); } catch (e) {}
+  }
+  return r;
+}
 function monthreportOverview() {
   var reports = _mrReports().slice().sort(function (a, b) { return a.ym < b.ym ? 1 : -1; });
   var prevYm = _mrPrevYm();
@@ -10487,7 +10533,7 @@ function monthreportHTML() {
     h += '<h4 style="margin-top:14px">' + _mrEsc(r.label) + '经营报告</h4>' + _mrReportRows(r);
   }
   h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
-    '<button class="actBtn blue" style="min-height:44px" onclick="monthreportGeneratePrev()">' +
+    '<button class="actBtn blue" style="min-height:44px" onclick="monthreportBtnClick()">' +
     (ov.hasPrevReport ? '上月报告已经留好了' : '补一份上月报告') + '</button></div>';
   /* 红绿灯：有最新报告就看那份的，没有就现读上月的预算对照（只读不落键） */
   h += _mrBudgetHTML(ov.latest ? ov.latest.budget : monthreportBudget(ov.prevYm));
@@ -10540,7 +10586,7 @@ try {
  *    lastDay / seq / log 全在里面）。不加这一行，月度报告只在本次
  *    打开期间有效，读档回开局样子（不丢档）。
  * 4) 界面挂载：财务管理中心或总览拼 monthreportHTML()；按钮已带
- *    onclick="monthreportGeneratePrev()"，宿主在点击后重渲染本卡片
+ *    onclick="monthreportBtnClick()"，宿主在点击后重渲染本卡片
  *    即可，失败时把返回的 reason 写进 #mrMsg。 */
 /* ================= 区域扩张（sandbox/region.js）v2.54 =================
  * 老板在三大城市群里落子到一定规模后，可以亲手给这一片设一个
@@ -12961,6 +13007,10 @@ function _scfPayTermsClean(raw) {
         ? Math.round(penaltyOwed) : 0,
       penaltyPaid: penaltyPaid != null && penaltyPaid > 0
         ? Math.round(penaltyPaid) : 0,
+      penaltyThroughDay: (function () {
+        var pt = _scfNum(e.penaltyThroughDay);
+        return pt != null && pt >= dueDay ? Math.floor(pt) : dueDay;
+      })(),
       paidDay: paidDay,
       relHit: e.relHit === true
     });
@@ -12972,7 +13022,29 @@ function _scfPayTermsClean(raw) {
     entries = unpaid.concat(paid.slice(-Math.max(0, 300 - unpaid.length)));
     entries.sort(function (a, b) { return a.bookedDay - b.bookedDay; });
   }
-  return { tier: tier, lastChangeDay: lastChangeDay, entries: entries };
+  /* 现结折扣额度按日记一本小账：台账截断丢掉旧已付行时，
+   * 近 30 天已享折扣不跟着消失，封顶洗不掉。 */
+  var discountByDay = Object.create(null);
+  entries.forEach(function (e) {
+    if (e.discountYuan > 0) {
+      discountByDay[e.bookedDay] = (discountByDay[e.bookedDay] || 0)
+        + e.discountYuan;
+    }
+  });
+  (Array.isArray(raw.discountDays) ? raw.discountDays : []).forEach(function (d) {
+    if (!d || typeof d !== 'object') return;
+    var dd = _scfNum(d.day), amt = _scfNum(d.amountYuan);
+    if (dd == null || dd <= 0 || amt == null || amt <= 0) return;
+    dd = Math.floor(dd);
+    discountByDay[dd] = Math.max(discountByDay[dd] || 0,
+      Math.min(Math.round(amt), SCF_PARAMS.payTermDiscountCap30Yuan));
+  });
+  var discountDays = Object.keys(discountByDay).map(function (k) {
+    return { day: +k, amountYuan: discountByDay[k] };
+  }).filter(function (d) { return d.day > today - 90; })
+    .sort(function (a, b) { return a.day - b.day; }).slice(-90);
+  return { tier: tier, lastChangeDay: lastChangeDay, entries: entries,
+    discountDays: discountDays };
 }
 /* 动手时才清洗落账；没这项就不新建（默认标准档零变化），
  * 样子坏透的整项清掉回默认，不猜老板定的是哪一档。 */
@@ -13002,6 +13074,11 @@ function _scfPayTermsOutstanding(pt) {
 /* 近 30 天已享的现结折扣（封顶额度就剩这么多可用）。 */
 function _scfPayTermsDiscountUsed30(pt, day) {
   if (!pt) return 0;
+  if (Array.isArray(pt.discountDays) && pt.discountDays.length) {
+    return pt.discountDays.reduce(function (sum, d) {
+      return sum + (d.day > day - 30 && d.day <= day ? d.amountYuan : 0);
+    }, 0);
+  }
   return pt.entries.reduce(function (sum, e) {
     return sum + (e.bookedDay > day - 30 && e.bookedDay <= day
       ? e.discountYuan : 0);
@@ -13170,9 +13247,17 @@ function scfPayTermsRecord(supplierId, grossYuan, opts) {
     return { ok: false, reason: '现结要今天付清 ' + _scfMoney(quote.netYuan) +
       '，账上现金不够，这笔先不记、一分没动。现金宽裕了再现结，或先改到标准账期。' };
   }
+  if (!_scfState()) {
+    return { ok: false, reason: '眼下还记不了这笔货款。' };
+  }
   var exposure = _scfPayTermsOutstanding(pt) +
     (quote.tier === 'cash' ? 0 : quote.netYuan);
-  if (quote.tier !== 'cash' && exposure > 0) {
+  if (quote.tier === 'cash') {
+    /* 现结大额真金白银当场出去，同样过大额聚合门，不绕门 */
+    var _fgCash = _scfFounderGate('contingent', quote.netYuan, opts,
+      '现结付清这笔日常货款');
+    if (_fgCash) return _fgCash;
+  } else if (exposure > 0) {
     var _fgRec = _scfFounderGate('contingent', exposure, opts,
       '把这笔日常货款挂账延期付');
     if (_fgRec) return _fgRec;
@@ -13195,9 +13280,16 @@ function scfPayTermsRecord(supplierId, grossYuan, opts) {
     discountYuan: quote.discountYuan, amount: quote.netYuan,
     tier: quote.tier, bookedDay: day, dueDay: quote.dueDay,
     status: quote.tier === 'cash' ? '已付' : '待付',
-    penaltyOwed: 0, penaltyPaid: 0,
+    penaltyOwed: 0, penaltyPaid: 0, penaltyThroughDay: quote.dueDay,
     paidDay: quote.tier === 'cash' ? day : null, relHit: false };
   s.payTerms.entries.push(entry);
+  if (quote.discountYuan > 0) {
+    if (!Array.isArray(s.payTerms.discountDays)) s.payTerms.discountDays = [];
+    var _dd = null;
+    s.payTerms.discountDays.forEach(function (d) { if (d.day === day) _dd = d; });
+    if (_dd) _dd.amountYuan += quote.discountYuan;
+    else s.payTerms.discountDays.push({ day: day, amountYuan: quote.discountYuan });
+  }
   s.lastDay = Math.max(s.lastDay, day);
   var text = quote.tier === 'cash'
     ? sup.name + '这笔日常货款 ' + _scfMoney(quote.grossYuan) + ' 现结付清，折扣 ' +
@@ -13223,8 +13315,14 @@ function _scfPayTermsDay(s, day) {
   pt.entries.forEach(function (e) {
     if (e.status === '已付' || day < e.dueDay) return;
     if (day > e.dueDay) {
-      e.penaltyOwed += Math.max(1,
-        Math.round(e.amount * SCF_PARAMS.overdueDailyRate));
+      /* 罚息按逾期天数计：跳过到期日快进过来也一分不少，
+       * 逐日推进与跳天结果一致（penaltyThroughDay 防重复计）。 */
+      var through = Math.max(e.dueDay, e.penaltyThroughDay || e.dueDay);
+      if (day > through) {
+        e.penaltyOwed += (day - through) * Math.max(1,
+          Math.round(e.amount * SCF_PARAMS.overdueDailyRate));
+        e.penaltyThroughDay = day;
+      }
       if (e.status !== '逾期') e.status = '逾期';
       changed = true;
     }
@@ -13244,9 +13342,9 @@ function _scfPayTermsDay(s, day) {
       changed = true;
       return;
     }
-    if (e.status !== '逾期') {
+    if (!e.relHit) {
       e.status = '逾期';
-      if (!e.relHit) {
+      {
         e.relHit = true;
         var suppliers = _scfSuppliers();
         if (suppliers) suppliers.forEach(function (sup) {
@@ -23921,8 +24019,9 @@ function _coEmployees() {
   return names.length ? names : null;
 }
 function _coBondsOutstanding(s) {
-  return s.bonds.reduce(function (sum, b) {
-    return sum + ((b.status === '存续' || b.status === '到期待处理') ? b.principalYuan : 0);
+  return (s && Array.isArray(s.bonds) ? s.bonds : []).reduce(function (sum, b) {
+    return sum + ((b && (b.status === '存续' || b.status === '到期待处理') &&
+      _coNum(b.principalYuan) != null) ? b.principalYuan : 0);
   }, 0);
 }
 
@@ -25577,7 +25676,7 @@ function capopsOverview() {
     log: []
   };
   if (s) {
-    ov.bonds = s.bonds.map(function (b) {
+    ov.bonds = (Array.isArray(s.bonds) ? s.bonds : []).filter(function (b) { return b && typeof b === 'object'; }).map(function (b) {
       return { id: b.id, principalYuan: b.principalYuan, issueDay: b.issueDay,
         maturityDay: b.maturityDay, couponRate: b.couponRate, convPriceC: b.convPriceC,
         nextCouponDay: b.nextCouponDay, status: b.status,
@@ -25585,7 +25684,7 @@ function capopsOverview() {
         convertedShares: b.convertedShares, settledYuan: b.settledYuan };
     });
     ov.bondsOutstandingYuan = _coBondsOutstanding(s);
-    ov.buybacks = s.buybacks.map(function (x) {
+    ov.buybacks = (Array.isArray(s.buybacks) ? s.buybacks : []).filter(function (x) { return x && typeof x === 'object'; }).map(function (x) {
       return { id: x.id, day: x.day, shares: x.shares, priceC: x.priceC, costYuan: x.costYuan };
     });
     ov.treasuryShares = s.treasuryShares;
@@ -25602,7 +25701,7 @@ function capopsOverview() {
         totalSubscribedYuan: e.totalSubscribedYuan,
         totalRepurchasedYuan: e.totalRepurchasedYuan, leftCount: e.leftCount,
         lockUntilDay: e.setupDay + CAPOPS_PARAMS.esop2LockDays,
-        members: e.members.map(function (m) {
+        members: (Array.isArray(e.members) ? e.members : []).filter(function (m) { return m && typeof m === 'object'; }).map(function (m) {
           return { name: m.name, shares: m.shares, paidYuan: m.paidYuan,
             unlockedShares: m.unlockedShares, status: m.status,
             /* v2.81 只读现算、不落键：还在不在职（名单读不到为 null）、
@@ -25611,7 +25710,7 @@ function capopsOverview() {
             repurchaseYuan: Math.round(m.shares * e.priceC / 100) };
         }) };
     }
-    ov.log = s.log.slice();
+    ov.log = Array.isArray(s.log) ? s.log.slice() : [];
   }
   return ov;
 }
@@ -30837,7 +30936,14 @@ function groupfinOverview() {
   var s = _gfPeek();
   var found = _gfCandidates();
   var parent = _gfParent();
-  var subs = s ? s.subs.map(_gfSubConsolidation) : [];
+  /* v3.21 B 组：残档/旧档子字段缺失或坏条目时总览不崩——
+   * 只读地按登记规矩验一遍，验不过的先不列（读档自愈时
+   * 还会正式清掉），不落键、不改开局样子。 */
+  var subs = (s && Array.isArray(s.subs))
+    ? s.subs.map(function (sub) {
+        try { return _gfHealSub(JSON.parse(JSON.stringify(sub))); } catch (e) { return null; }
+      }).filter(Boolean).map(_gfSubConsolidation)
+    : [];
   var activeSubs = subs.filter(function (x) { return x.active; });
   var counted = activeSubs.filter(function (x) { return x.sourceAvailable; });
   var complete = counted.length === activeSubs.length && parent.cashYuan != null;
@@ -30929,7 +31035,7 @@ function groupfinOverview() {
           : (activeSubs.length ? null : true)
       }
     },
-    log: s ? s.log.slice() : []
+    log: (s && Array.isArray(s.log)) ? s.log.slice() : []
   };
 }
 
@@ -34065,6 +34171,13 @@ function summitTrackInvestUI(itemId, amountYuan) {
   if (r && !r.ok && r.needFounderConfirm && typeof confirm === 'function' &&
       confirm(r.reason + '\n\n你确认亲手拍板追加这笔投入吗？'))
     r = summitTrackInvest(itemId, amountYuan, null, { founderConfirmed: true });
+  /* v3.21 B 组：追加投入办不成（钱不够/条目已不在）把原因
+   * 当场说清，此前只重渲染像没点中；大事确认已在框里说过
+   * 的不重复提示。 */
+  if (r && r.ok === false && !r.needFounderConfirm && r.reason &&
+      typeof toastMsg === 'function') {
+    try { toastMsg('⚠ ' + r.reason); } catch (e) {}
+  }
   return r;
 }
 function summitTrackInvest(itemId, amountYuan, note, opts) {
@@ -39151,8 +39264,7 @@ function scmOpsState() {
     farmClean[b.id] = {
       baseId: b.id, inv: b.inv,
       lockedPrice: Math.round(c.lockedPrice * 100) / 100,
-      deposit: Math.max(0, Math.min(b.deposit,
-        Math.round(_scmOpsNum(c.deposit) || 0))),
+      deposit: b.deposit, /* 定金只认名册数：改小了也不能零定金白锁价 */
       startDay: Math.floor(c.startDay), endDay: Math.floor(c.endDay),
       docNo: typeof c.docNo === 'string' ? c.docNo.slice(0, 32) : '',
       renewCount: Math.max(0, Math.min(99,
@@ -39757,6 +39869,7 @@ function scmFarmPriceView(invName, day, marketPrice) {
       || (basePrice > 0 && (c.lockedPrice < basePrice * 0.5
           || c.lockedPrice > basePrice * 2))
       || _scmOpsNum(c.startDay) == null || _scmOpsNum(c.endDay) == null
+      || c.endDay < c.startDay || c.endDay - c.startDay > 730
       || d < c.startDay || d > c.endDay) return null;
   var market = (_scmOpsNum(marketPrice) != null && marketPrice > 0)
     ? marketPrice : _scmOpsUnitPrice(base.inv);
@@ -39911,6 +40024,10 @@ function scmFarmRenew(baseId, opts) {
   var c = s.farm.contracts[base.id];
   if (!c) {
     return { ok: false, reason: base.name + '还没签约，谈不上续约，先签约再说。' };
+  }
+  if (day < c.startDay) {
+    return { ok: false, reason: base.name + '的合同还没开始，'
+      + _scmOpsFmtDate(c.startDay) + '才起算，先等合同开始再谈续约。' };
   }
   if (c.endDay - day > SCMFARM_RENEW_WINDOW) {
     return { ok: false, reason: base.name + '的合同到'
@@ -48858,6 +48975,229 @@ function uiInstallLayer317() {
 }
 try { uiInstallLayer317(); } catch (e) {}
 
+/* ---------- v3.21 界面深优：晨光落在账房，选中看得见 ---------- 
+ * 江夜底子不动，这一档把清晨第一道光引进账房：暖金是
+ * 店招刚亮起来的灯，亮玉是后厨刚洗好的青菜，河蓝只
+ * 垫在钱与货流动的地方。大胆只花在一处——菜品来路
+ * 的链条与联名热度条像河一样横贯卡面；其余屏面克制：
+ * 选中不只靠颜色，左脊加底线刻度加粗字三样一起说；
+ * 焦点双圈，禁用明说，长名截断、金额永不截，悬停只
+ * 给真鼠标，系统开了「减少动态」就静止。顶栏、左栏、
+ * 地图、城市面板、底卡、总部各中心、部门工作台、门店
+ * 装修、资本市场、私人银行、创始人房产、设置、弹窗、
+ * 待办、启动屏逐屏对齐。纯样式：不改字、不改数、不绑
+ * 新动作、不落存档键。放在 v3.17 块之后、v2.89 块
+ * 之前，注入在后。 */
+var UI_LAYER321_CSS = [
+  ':root{--ui321-night:#081831;--ui321-ink:#F7FAFF;--ui321-mut:#C6D8EE;--ui321-faint:#ABC2DC;--ui321-dawn:#FFD9A0;--ui321-brass:#EFC26B;--ui321-jade:#35D0A5;--ui321-jade-deep:#0C3B2E;--ui321-river:#4FB3E8;--ui321-hair:rgba(171,194,220,.20);--ui321-hair-gold:rgba(239,194,107,.52);--ui321-sheen:inset 0 1px 0 rgba(255,246,220,.20);--ui321-spine:inset 4px 0 0 var(--ui321-brass);--ui321-under:linear-gradient(90deg,var(--ui321-brass) 0 26px,rgba(53,208,165,.55) 26px 44px,transparent 44px);--ui321-ring:0 0 0 2px rgba(8,24,49,.95),0 0 0 4px var(--ui321-dawn),0 0 0 6px rgba(53,208,165,.55);--ui321-e1:0 7px 20px rgba(1,4,10,.36);--ui321-e2:0 16px 38px rgba(1,4,10,.50);--ui321-e3:0 26px 58px rgba(1,4,10,.62);--ui321-t-big:21.5px;--ui321-t-title:15.5px;--ui321-t-body:13px;--ui321-t-note:11.5px;--ui321-dur:.18s;--ui321-ease:cubic-bezier(.22,.61,.21,1)}',
+  '::selection{background:rgba(239,194,107,.44);color:#FFF8E2}',
+  'body{color:var(--ui321-ink)}',
+  'button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid transparent;outline-offset:2px;box-shadow:var(--ui321-ring)}',
+  'button[aria-current="true"],button[aria-selected="true"],button[aria-pressed="true"]{color:#FFF3D6;font-weight:900;box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  'input,select,textarea{caret-color:var(--ui321-dawn);accent-color:var(--ui321-jade)}',
+  'input[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"]{box-shadow:inset 0 0 0 1px rgba(255,157,157,.75),var(--ui321-spine)}',
+  '.wbBody,.kbCol,.cap-table-wrap,#sheetBody,#evPanel,.trace321-scroll{overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(239,194,107,.48) rgba(10,20,36,.35)}',
+  /* 顶栏：晨光压住江夜，数字下金玉双刻度 */
+  '#top{background:linear-gradient(180deg,rgba(19,44,76,.93),rgba(8,24,49,.95));box-shadow:var(--ui321-sheen),0 14px 36px rgba(1,4,10,.48);border-bottom:1px solid var(--ui321-hair-gold)}',
+  '.tstat{box-shadow:var(--ui321-sheen),var(--ui321-e1);min-width:0;border:1px solid var(--ui321-hair)}',
+  '.tstat .v{color:#FFFBF0;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:clamp(14px,1.35vw,16.5px);padding-bottom:4px;background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  '.tstat .l{color:var(--ui321-faint);font-size:var(--ui321-t-note);letter-spacing:.04em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.tbtn{min-height:38px;box-shadow:var(--ui321-sheen)}',
+  '.tbtn:active{transform:translateY(1px) scale(.98)}',
+  '.tbtn:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.spd button{min-height:34px;font-variant-numeric:tabular-nums}',
+  '.spd button.on{background:linear-gradient(160deg,rgba(239,194,107,.36),rgba(12,59,46,.48));color:#FFF3D6;box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);font-weight:900}',
+  '#ticker{color:var(--ui321-mut);font-size:var(--ui321-t-body);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.badge{font-variant-numeric:tabular-nums;box-shadow:var(--ui321-sheen)}',
+  /* 左栏：选中金脊加底线，长名两行封顶 */
+  '#rail{box-shadow:var(--ui321-sheen),var(--ui321-e2);border-right:1px solid var(--ui321-hair)}',
+  '#rail button{min-height:48px;overflow-wrap:break-word;line-height:1.35;min-width:0}',
+  '#rail button.on{box-shadow:var(--ui321-spine),var(--ui321-sheen),0 10px 24px rgba(1,4,10,.40);color:#FFF3D6;font-weight:900;background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  '#rail button:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  /* 地图与城市面板：商圈牌像店招，工具钮够得着 */
+  '#districts button{min-height:40px;max-width:236px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:var(--ui321-sheen)}',
+  '#districts button.on{background:linear-gradient(160deg,rgba(239,194,107,.34),rgba(12,59,46,.46));color:#FFF3D6;border-color:var(--ui321-hair-gold);font-weight:900;box-shadow:var(--ui321-spine)}',
+  '#mapTools{box-shadow:var(--ui321-sheen),var(--ui321-e2);border:1px solid var(--ui321-hair)}',
+  '#mapTools button{min-height:36px}',
+  '#mapTools button.on{background:rgba(239,194,107,.28);color:#FFF3D6;box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);font-weight:900}',
+  '#mapTools button:disabled{opacity:.45;cursor:not-allowed}',
+  '#tradeCard{box-shadow:var(--ui321-sheen),var(--ui321-e3);border:1px solid var(--ui321-hair-gold)}',
+  '#tradeCard .tn{font-size:var(--ui321-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word;text-wrap:balance}',
+  '#tradeCard .tr{border-bottom:1px dashed var(--ui321-hair);padding:4px 0}',
+  '#tradeCard .tr:last-child{border-bottom:none}',
+  '#tradeCard .tr b{font-variant-numeric:tabular-nums;white-space:nowrap;color:#FFE3A6}',
+  '#cityPanel{box-shadow:var(--ui321-sheen),var(--ui321-e2)}',
+  '.cityHead .cn{font-size:var(--ui321-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}',
+  '.cpRow{border-bottom:1px dashed var(--ui321-hair)}',
+  '.cpRow:last-child{border-bottom:none}',
+  '.cpRow>span{color:var(--ui321-mut);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.cpRow b{font-variant-numeric:tabular-nums;white-space:nowrap}',
+  '.cpNote,.cpCap{color:var(--ui321-mut);font-size:var(--ui321-t-note);line-height:1.65;text-wrap:pretty}',
+  '.cpBar{box-shadow:inset 0 1px 3px rgba(1,4,10,.5)}',
+  /* 底卡：排行与待办便签金脊，机会卡晨光压阵 */
+  '.bcard{box-shadow:var(--ui321-sheen),var(--ui321-e2);min-width:0}',
+  '.bcard h3,#cityPanel h3{font-size:var(--ui321-t-title);color:#FFF6E0;padding-bottom:8px;border-bottom:1px solid var(--ui321-hair);background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  '.kpi3 .v{white-space:nowrap;font-variant-numeric:tabular-nums;font-size:clamp(15px,1.5vw,17.5px);color:#FFFBF0}',
+  '.kpi3 .l{color:var(--ui321-faint);font-size:var(--ui321-t-note)}',
+  '.rankRow,.todoRow{min-height:38px;border-bottom:1px dashed var(--ui321-hair)}',
+  '.rankRow:last-child,.todoRow:last-child{border-bottom:none}',
+  '.todoRow{box-shadow:var(--ui321-spine);padding-left:11px}',
+  '.rankRow .rn,.todoRow .tg{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word;min-width:0}',
+  '#oppCard{box-shadow:var(--ui321-sheen),var(--ui321-e2);border:1px solid var(--ui321-hair-gold)}',
+  '#oppCard .ot{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word;line-height:1.6}',
+  /* 总部各中心：大题压阵，部门卡题下双刻度 */
+  '#sheet{box-shadow:var(--ui321-sheen),var(--ui321-e3)}',
+  '#sheet .sh{border-bottom:1px solid var(--ui321-hair-gold)}',
+  '#sheet .sh .st{font-size:20px;color:#FFFBF0;text-wrap:balance;min-width:0;overflow-wrap:break-word}',
+  '#sheet .sh .ss{color:var(--ui321-mut);font-size:var(--ui321-t-body);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:pretty}',
+  '.crumb{color:var(--ui321-faint);font-size:var(--ui321-t-note);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '#sheetTabs button{min-height:42px;max-width:214px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '#sheetTabs button.on{box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);font-weight:900;color:#FFF3D6}',
+  '#sheetBody{font-size:var(--ui321-t-body);line-height:1.65}',
+  '#sheetBody h3{font-size:var(--ui321-t-title);color:#FFF6E0;text-wrap:balance;scroll-margin-top:14px}',
+  '.miniCard{box-shadow:var(--ui321-sheen),var(--ui321-e1);min-width:0;overflow-wrap:break-word}',
+  '.miniCard h4{font-size:var(--ui321-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-bottom:7px;border-bottom:1px dashed var(--ui321-hair);background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  '.kpiS{box-shadow:var(--ui321-sheen),var(--ui321-e1);min-width:0}',
+  '.kpiS .v{font-size:clamp(17px,1.8vw,var(--ui321-t-big));white-space:nowrap;font-variant-numeric:tabular-nums;color:#FFFBF0}',
+  '.kpiS .l,.kpiS .d{color:var(--ui321-faint);font-size:var(--ui321-t-note);line-height:1.55}',
+  '.kvR{border-bottom:1px dashed var(--ui321-hair)}',
+  '.kvR:last-child{border-bottom:none}',
+  '.kvR>span{color:var(--ui321-mut);min-width:0;overflow-wrap:break-word}',
+  '.kvR b{font-variant-numeric:tabular-nums;white-space:nowrap;flex:none;color:#FFE3A6}',
+  '.dept,.camp,.revCard{box-shadow:var(--ui321-sheen),var(--ui321-e1);min-width:0;overflow-wrap:break-word}',
+  '.dept:active,.camp:active,.revCard:active{transform:translateY(1px) scale(.995)}',
+  '.orgNode{min-width:0;overflow-wrap:break-word;border:1px solid var(--ui321-hair)}',
+  '.orgNode.gold{box-shadow:var(--ui321-sheen),var(--ui321-e1);border-color:var(--ui321-hair-gold);background:linear-gradient(160deg,rgba(239,194,107,.17),rgba(12,59,46,.36))}',
+  '.staffBar{box-shadow:inset 0 1px 3px rgba(1,4,10,.5);border-radius:99px;overflow:hidden}',
+  '.bar2,.progWrap{box-shadow:inset 0 1px 3px rgba(1,4,10,.5)}',
+  /* 部门工作台：导航金脊，看板列沉底，卡片便签感 */
+  '.wbNav button{min-height:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}',
+  '.wbNav button.on{font-weight:900;color:#FFF3D6;box-shadow:var(--ui321-spine),var(--ui321-sheen);background-image:var(--ui321-under);background-repeat:no-repeat;background-size:100% 2px;background-position:0 100%}',
+  '.wbNav button:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.wbBody{line-height:1.65;min-width:0}',
+  '.kbCol{background:rgba(8,24,49,.48);border:1px solid var(--ui321-hair);box-shadow:var(--ui321-sheen)}',
+  '.kbCard{box-shadow:var(--ui321-spine),var(--ui321-sheen),var(--ui321-e1);overflow-wrap:break-word;min-width:0}',
+  '.kbCard .sn,.kbCard .rc{color:var(--ui321-mut);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.pipeNode,.apprLv{border:1px solid var(--ui321-hair);overflow-wrap:break-word;line-height:1.55}',
+  '.pipeNode.on,.apprLv.on{border-color:var(--ui321-hair-gold);background:linear-gradient(160deg,rgba(239,194,107,.22),rgba(12,59,46,.36));color:#FFF3D6;font-weight:900;box-shadow:var(--ui321-spine)}',
+  /* 按钮徽标提醒：按压沉半步，禁用不装能点 */
+  '.actBtn{min-height:40px;box-shadow:var(--ui321-sheen)}',
+  '.actBtn:active:not(:disabled){transform:translateY(1px) scale(.98)}',
+  '.actBtn:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.pill{font-size:var(--ui321-t-note);font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}',
+  '.pill.gold{color:#FFF3D6;border-color:var(--ui321-hair-gold);background:rgba(239,194,107,.19)}',
+  '.pill.warn{color:#FFE1A8;border-color:rgba(255,194,77,.6);background:rgba(255,194,77,.16)}',
+  '.alertChip,.alertStrip{min-height:36px;max-width:100%;overflow-wrap:break-word;line-height:1.6}',
+  '.alertStrip{box-shadow:var(--ui321-spine),var(--ui321-sheen)}',
+  '.glass{box-shadow:var(--ui321-sheen),var(--ui321-e1)}',
+  /* 门店装修与创始人房产：工具够得着，底条账册沉底 */
+  '.d3-btn,.hd3-btn{min-height:40px;box-shadow:var(--ui321-sheen)}',
+  '.d3-btn.on,.hd3-btn.on{background:linear-gradient(160deg,rgba(239,194,107,.34),rgba(12,59,46,.46));color:#FFF3D6;box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);font-weight:900}',
+  '.d3-btn:disabled,.hd3-btn:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.d3-tab,.hd3-tab{min-height:36px;max-width:194px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.d3-tab.on,.hd3-tab.on{background:rgba(239,194,107,.30);color:#FFF3D6;box-shadow:var(--ui321-spine),inset 0 0 0 1px var(--ui321-hair-gold);font-weight:900}',
+  '.d3-card,.d3-tpl,.hd3-card{box-shadow:var(--ui321-sheen),var(--ui321-e1);overflow-wrap:break-word;min-width:0}',
+  '.d3-swatch,.hd3-swatch{min-width:32px;min-height:32px;box-shadow:var(--ui321-sheen)}',
+  '.d3-swatch.on,.hd3-swatch.on{box-shadow:0 0 0 2px var(--ui321-night),0 0 0 4px var(--ui321-dawn)}',
+  '.d3-title,.hd3-title{font-size:var(--ui321-t-title);color:#FFF6E0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:balance}',
+  '.d3-stats,.hd3-stats{font-variant-numeric:tabular-nums;font-size:var(--ui321-t-body)}',
+  '.d3-bottom,.hd3-bottom{background:linear-gradient(180deg,rgba(12,59,46,.44),rgba(8,24,49,.95));box-shadow:var(--ui321-sheen),0 -14px 34px rgba(1,4,10,.52);border-top:1px solid var(--ui321-hair-gold)}',
+  '.d3-hint,.hd3-hint{color:var(--ui321-mut);font-size:var(--ui321-t-note);line-height:1.65;text-wrap:pretty}',
+  '.d3-selbar,.hd3-selbar{box-shadow:var(--ui321-sheen),var(--ui321-e2);border:1px solid var(--ui321-hair-gold)}',
+  '.d3-toast,.hd3-toast{box-shadow:var(--ui321-e3);border:1px solid var(--ui321-hair-gold)}',
+  /* 资本市场与私人银行：账册横线，表头钉住，合计双线 */
+  '.cap-table-wrap{overflow-x:auto;overscroll-behavior:contain;border:1px solid var(--ui321-hair);box-shadow:var(--ui321-sheen)}',
+  'table.pl,table.tbl{font-size:var(--ui321-t-body);font-variant-numeric:tabular-nums}',
+  'table.pl caption,table.tbl caption{text-align:left;font-size:var(--ui321-t-title);color:#FFF6E0;padding:9px 10px;text-wrap:balance}',
+  'table.pl thead th,table.tbl thead th{position:sticky;top:0;background:rgba(11,31,56,.97);color:#FFE3A6;border-bottom:1px solid var(--ui321-hair-gold);z-index:1}',
+  'table.pl tbody td,table.tbl tbody td{border-bottom:1px dashed var(--ui321-hair);overflow-wrap:break-word}',
+  'table.pl tbody tr:nth-child(even) td,table.tbl tbody tr:nth-child(even) td{background:rgba(171,194,220,.055)}',
+  'table.pl td.r,table.tbl td.r{white-space:nowrap;text-align:right}',
+  'table.pl tfoot td,table.tbl tfoot td{border-top:3px double var(--ui321-hair-gold);color:#FFF3D6;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}',
+  /* 设置与填数：标签退后读得清，开关够大 */
+  '.setRow{min-height:52px;border-bottom:1px dashed var(--ui321-hair)}',
+  '.setRow:last-child{border-bottom:none}',
+  '.setRow .sd{color:var(--ui321-mut);font-size:var(--ui321-t-note);overflow-wrap:break-word;line-height:1.6}',
+  '.tgl{min-width:48px;min-height:30px;box-shadow:var(--ui321-sheen)}',
+  '.toolbar input,.toolRow input,.formGrid input,.toolbar select,.toolRow select,.formGrid select{min-height:42px;font-variant-numeric:tabular-nums}',
+  '.formGrid label{color:var(--ui321-mut);font-size:var(--ui321-t-note)}',
+  '.toolbar:focus-within,.toolRow:focus-within,.formGrid:focus-within{border-color:var(--ui321-hair-gold)}',
+  /* 弹窗待办来信：遮罩沉，信纸暖，空态体面 */
+  '.imm-overlay{overscroll-behavior:contain;backdrop-filter:blur(3px)}',
+  '.imm-dialog{box-shadow:var(--ui321-sheen),var(--ui321-e3);border:1px solid var(--ui321-hair-gold)}',
+  '.imm-title{font-size:20px;color:#FFFBF0;text-wrap:balance}',
+  '.imm-body-p{color:var(--ui321-ink);overflow-wrap:break-word;line-height:1.75;text-wrap:pretty}',
+  '.imm-sp-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.imm-sp-role{color:var(--ui321-faint);font-size:var(--ui321-t-note)}',
+  '.imm-kind{letter-spacing:.04em;border-color:var(--ui321-hair-gold);color:#FFE3A6}',
+  '.imm-fact{border-bottom:1px dashed var(--ui321-hair);padding-bottom:5px}',
+  '.imm-fv{font-variant-numeric:tabular-nums;white-space:nowrap;color:#FFE3A6}',
+  '.imm-opt{min-height:52px;box-shadow:var(--ui321-sheen)}',
+  '.imm-opt:active:not(:disabled){transform:translateY(1px) scale(.99)}',
+  '.imm-opt:disabled{opacity:.45;cursor:not-allowed;transform:none}',
+  '.imm-opt-hint{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+  '.imm-qrow,.imm-pay-row,.imm-mrow{min-height:44px;min-width:0;border-bottom:1px dashed var(--ui321-hair)}',
+  '.imm-qrow{box-shadow:var(--ui321-spine);padding-left:11px}',
+  '.imm-q-title,.imm-pay-title{overflow-wrap:break-word}',
+  '.imm-q-sub,.imm-pay-sub{color:var(--ui321-mut);font-size:var(--ui321-t-note)}',
+  '.imm-pay-amt{font-variant-numeric:tabular-nums;white-space:nowrap;color:#FFE3A6}',
+  '.imm-empty{min-height:78px;display:flex;align-items:center;justify-content:center;text-wrap:pretty;color:var(--ui321-mut);line-height:1.7}',
+  '.imm-letter{box-shadow:var(--ui321-sheen),var(--ui321-e2);line-height:1.85}',
+  '.imm-letter-body p{overflow-wrap:break-word;text-wrap:pretty}',
+  '#immQueueHost .imm-queue{box-shadow:var(--ui321-sheen),var(--ui321-e3);border:1px solid var(--ui321-hair-gold)}',
+  '#toast{max-width:min(580px,92vw);overflow-wrap:break-word;text-align:center;border:1px solid var(--ui321-hair-gold);box-shadow:var(--ui321-e3)}',
+  '#evPanel{box-shadow:var(--ui321-sheen),var(--ui321-e3)}',
+  '#evPanel .ev{min-height:42px;overflow-wrap:break-word;border-bottom:1px dashed var(--ui321-hair)}',
+  '#evPanel .ev:last-child{border-bottom:none}',
+  /* 菜品来路：链条横贯卡面，节点像河上的码头 */
+  '.trace321-chain{display:flex;align-items:stretch;gap:0;overflow-x:auto;padding:4px 2px 8px}',
+  '.trace321-node{flex:1 1 0;min-width:132px;box-shadow:var(--ui321-sheen),var(--ui321-e1);border:1px solid var(--ui321-hair);border-radius:10px;padding:9px 11px;background:linear-gradient(165deg,rgba(79,179,232,.10),rgba(12,59,46,.30))}',
+  '.trace321-node b{display:block;color:#FFF6E0;font-size:var(--ui321-t-body);overflow-wrap:break-word;line-height:1.5}',
+  '.trace321-node span{display:block;color:var(--ui321-mut);font-size:var(--ui321-t-note);line-height:1.6;overflow-wrap:break-word}',
+  '.trace321-arrow{flex:none;align-self:center;padding:0 6px;color:var(--ui321-brass);font-weight:900}',
+  '.trace321-row{display:flex;align-items:center;gap:10px;min-height:40px;border-bottom:1px dashed var(--ui321-hair);padding:5px 0}',
+  '.trace321-row:last-child{border-bottom:none}',
+  '.trace321-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.trace321-bar{flex:0 1 180px;height:9px;border-radius:99px;background:rgba(171,194,220,.16);overflow:hidden;box-shadow:inset 0 1px 3px rgba(1,4,10,.5)}',
+  '.trace321-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--ui321-river),var(--ui321-jade),var(--ui321-brass))}',
+  '.trace321-amt{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums;color:#FFE3A6;font-weight:900}',
+  '.trace321-note{color:var(--ui321-mut);font-size:var(--ui321-t-note);line-height:1.7;text-wrap:pretty}',
+  '.trace321-pick{display:flex;flex-wrap:wrap;gap:7px;margin:6px 0 10px}',
+  /* 联名热度：条与字一起说，不只靠颜色 */
+  '.ipHeat321{display:flex;align-items:center;gap:10px;margin-top:7px;min-width:0}',
+  '.ipHeat321-bar{flex:0 1 220px;height:10px;border-radius:99px;background:rgba(171,194,220,.16);overflow:hidden;box-shadow:inset 0 1px 3px rgba(1,4,10,.5)}',
+  '.ipHeat321-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--ui321-jade),var(--ui321-brass),#FF9D6B)}',
+  '.ipHeat321-txt{flex:1;min-width:0;color:var(--ui321-mut);font-size:var(--ui321-t-note);line-height:1.65;overflow-wrap:break-word}',
+  '.ipHeat321-txt b{color:#FFE3A6;white-space:nowrap}',
+  /* 启动屏同档：菜单选中金脊，账本晨光边 */
+  '#twin-start-screen button.ss-btn:focus-visible{outline:2px solid transparent;outline-offset:3px;box-shadow:var(--ui321-ring)}',
+  '#twin-start-screen .ss-ledger{box-shadow:inset 4px 0 0 rgba(239,194,107,.78),var(--ui321-sheen),0 18px 46px rgba(3,8,24,.50)}',
+  '#twin-start-screen .ss-line{max-width:32em;text-wrap:pretty}',
+  '#twin-start-screen .ss-moment{font-variant-numeric:tabular-nums;max-width:88vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  /* 悬停只给真鼠标；动效只走位移与透明 */
+  '@media (hover:hover){.tstat:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.d3-card:hover,.d3-tpl:hover,.hd3-card:hover,.trace321-node:hover{transform:translateY(-1px)}table.pl tbody tr:hover td,table.tbl tbody tr:hover td{background:rgba(239,194,107,.10)}.rankRow:hover,.todoRow:hover{background:rgba(239,194,107,.08)}}',
+  '@media (hover:none){.tstat:hover,.tbtn:hover,#rail button:hover,#districts button:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.actBtn:hover:not(:disabled),.imm-opt:hover:not(:disabled),.d3-card:hover,.d3-tpl:hover,.hd3-card:hover,.d3-swatch:hover,.hd3-swatch:hover,.trace321-node:hover{transform:none}}',
+  '@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.tstat:hover,.miniCard:hover,.dept:hover,.camp:hover,.revCard:hover,.kbCard:hover,.d3-card:hover,.d3-tpl:hover,.hd3-card:hover,.trace321-node:hover,.actBtn:active:not(:disabled),.tbtn:active,#rail button:active,.wbNav button:active,.d3-btn:active,.hd3-btn:active,.imm-opt:active:not(:disabled){transform:none}.tstat,.tbtn,#rail button,#districts button,#mapTools button,.miniCard,.dept,.camp,.revCard,.kbCard,.actBtn,.imm-opt,.d3-btn,.hd3-btn,.d3-tab,.hd3-tab,.d3-card,.d3-tpl,.hd3-card,.d3-swatch,.hd3-swatch,.trace321-node,#toast{transition:none;animation:none}.imm-overlay{backdrop-filter:none}}'
+].join('\n');
+var _uiLayer321Installed = false;
+function uiInstallLayer321() {
+  if (_uiLayer321Installed) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiDeep5Style')) {
+      _uiLayer321Installed = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiDeep5Style';
+    style.textContent = UI_LAYER321_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiLayer321Installed = true;
+  return true;
+}
+try { uiInstallLayer321(); } catch (e) {}
+
 /* ---------- v2.89 界面手感：账表十字对数格 ----------
  * 纯样式层，只上色、不改字不改数、不绑按键、不落存档键：
  * 钉住一行、只看一列（或按一列排顺序）一起用时，行与列
@@ -53715,10 +54055,10 @@ function _dlvCcClean(cc) {
       lossPortions: Math.round(_dlvSdNum(r.lossPortions, 0, 1000000, 0)),
       lossMoney: Math.round(_dlvSdNum(r.lossMoney, 0, DLV_CC.lossMoneyCapDay, 0)),
       saving: Math.round(_dlvSdNum(r.saving, 0, DLV_CC.mergeSaveCapDay, 0)),
-      net: Math.round(_dlvSdNum(r.net, -DLV_CC.mergeSaveCapDay,
-        DLV_CC.extraCapDay + DLV_CC.lossMoneyCapDay, 0)),
+      net: 0, /* 下面按分项重算，坏档改净额不算数 */
     });
   });
+  records.forEach(function (r) { r.net = r.extraFee + r.lossMoney - r.saving; });
   cc.strategy = _dlvCcStrategyOk(cc.strategy) ? cc.strategy : DLV_CC_DEFAULT;
   cc.records = records.slice(-DLV_CC.recordCap);
   cc.seq = Math.round(_dlvSdNum(cc.seq, 0, 1000000, 0));
@@ -53782,8 +54122,18 @@ function _dlvCcDarkByStop(trips) {
       if (s && !_dlvSdBadId(s.id)) storeCity[String(s.id)] = s.city || '';
     });
   } catch (e) {}
+  var seenSpot = Object.create(null), seenId = Object.create(null);
+  var today = _dlvSdDay();
   list.forEach(function (k) {
     if (!k || typeof k !== 'object' || k.status !== '营业中' || _dlvSdBadId(k.id)) return;
+    if (seenId[k.id]) return;
+    seenId[k.id] = true;
+    var spot = String(k.city || '') + '|' + String(k.area || '');
+    if (k.area && seenSpot[spot]) return; /* 同商圈重复的一座不重复备货占车 */
+    if (k.area) seenSpot[spot] = true;
+    /* 欠租停单/还没开业的卫星厨房不备货搭车 */
+    if (isFinite(+k.openDay) && +k.openDay > today) return;
+    if (isFinite(+k.prepaidThroughDay) && +k.prepaidThroughDay < today) return;
     var portions = Math.min(DLV_CC.darkCapEach,
       Math.round(_dlvSdNum(k.areaSqm, 0, 200, 40) * DLV_CC.darkPerSqm));
     if (portions <= 0) return;
@@ -54029,6 +54379,10 @@ function dlvColdChainDailySettle(day, opts) {
         + (settled.net > 0 ? '多花 ' + dlvMoney(settled.net)
           : settled.net < 0 ? '省下 ' + dlvMoney(-settled.net) : '不多花也不省') + '），不重复结。' };
   }
+  if (!dlvCenterState()) {
+    return { ok: false, reason: 'state', calc: calc,
+      msg: '配送数据还没就绪，装载账稍后再结，钱一分没动。' };
+  }
   if (!calc.extraFee && !calc.lossMoney && !calc.saving) {
     return { ok: true, zero: true, calc: calc,
       msg: '✔ ' + calc.dateTxt + '各趟装载都合适：不用分车、没有装载损耗'
@@ -54091,6 +54445,7 @@ function dlvColdChainDailySettle(day, opts) {
     saving: calc.saving, net: net };
   cc.records.push(record);
   cc.records = cc.records.slice(-DLV_CC.recordCap);
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
   return { ok: true, record: record, calc: calc, net: net,
     msg: '✔ ' + calc.dateTxt + '装载账已结（「' + strategy + '」档）：' + _dlvCcNetTxt(calc)
       + '，净' + (net > 0 ? '多花 ' + dlvMoney(net) + ' 已扣'
@@ -60086,7 +60441,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.20</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.21</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -60684,7 +61039,7 @@ function cityResearchStatus(city) {
   return { state: 'running', city, research: r, elapsed, remainDays: CITY_ENTRY_PARAMS.researchDays - elapsed };
 }
 function startCityResearch(city) {
-  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!_planCityOk(city)) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
   const c = cityEntryOf(city);
   const cur = cityResearchStatus(city);
   const reentry = c.exitedDay != null && (!c.research || c.research.startedDay <= c.exitedDay);
@@ -60777,7 +61132,7 @@ function cityDistKm(a, b) {
   return +(2 * R * Math.asin(Math.sqrt(h))).toFixed(2);
 }
 function evaluateCitySite(city, area, kind) {
-  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!_planCityOk(city)) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
   if (PLAN_CITIES[city].indexOf(area) < 0) return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
   if (!cityResearchValid(city)) {
     const s = cityResearchStatus(city);
@@ -60831,7 +61186,7 @@ function setCityPreferredArea(city, area) {
 
 /* ---- 城市扩张节奏：稳扎 / 加速 / 暂停 ---- */
 function setCityPace(city, pace) {
-  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!_planCityOk(city)) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
   if (!CITY_PACE_LABEL[pace]) return { ok: false, reason: '节奏只有稳扎、加速、暂停三档。' };
   const c = cityEntryOf(city);
   if (c.pace === pace) return { ok: true, city, pace, unchanged: true };
@@ -61406,7 +61761,7 @@ function _expPrepDeliveryCover(city) {
   } catch (e) { return null; }
 }
 function expPrepScore(city, area, kind) {
-  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!_planCityOk(city)) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
   if (PLAN_CITIES[city].indexOf(area) < 0) return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
   kind = STORE_KINDS.indexOf(kind) >= 0 ? kind : '快餐';
   var idx = PLAN_CITIES[city].indexOf(area);
@@ -62219,13 +62574,18 @@ var SAT_KITCHEN_PARAMS = {
   closeFeeMonths: 0.5,  /* 关停退租费：半个月租金 */
 };
 function _satKitchenDefault() { return { v: 1, seq: 0, list: [] }; }
+function _planCityOk(city) {
+  return typeof city === 'string'
+    && Object.prototype.hasOwnProperty.call(PLAN_CITIES, city)
+    && Array.isArray(PLAN_CITIES[city]);
+}
 function _satKitchenSiteCoord(city, area) {
   var idx = PLAN_CITIES[city].indexOf(area);
   return cityCoord(city, idx * 7 + 3);
 }
 function _satKitchenNormOne(k) {
   if (!k || typeof k !== 'object' || typeof k.id !== 'string' || !k.id) return null;
-  if (!PLAN_CITIES[k.city] || PLAN_CITIES[k.city].indexOf(k.area) < 0) return null;
+  if (!_planCityOk(k.city) || PLAN_CITIES[k.city].indexOf(k.area) < 0) return null;
   if (['营业中', '已关停'].indexOf(k.status) < 0) return null;
   var areaSqm = Math.round(_expPrepClamp(_expPrepNumOr(k.areaSqm, SAT_KITCHEN_PARAMS.areaSqm), 20, 80));
   /* 月租不低于面积口径：坏档把月租改小/改 0 也不能白占铺子 */
@@ -62243,8 +62603,10 @@ function _satKitchenNormOne(k) {
     setupCost: Math.round(_expPrepClamp(_expPrepNumOr(k.setupCost, SAT_KITCHEN_PARAMS.setupCost),
       SAT_KITCHEN_PARAMS.setupCost, 500000)),
     openDay: openDay,
-    prepaidThroughDay: Math.max(openDay - 1,
+    /* 预付至多首月：坏档把预付日写到天边也不能白占铺子免租金 */
+    prepaidThroughDay: Math.min(Math.max(openDay - 1,
       Math.floor(_expPrepNumOr(k.prepaidThroughDay, openDay + 29))),
+      Math.max(openDay + 29, _expPrepDay() + 29)),
     status: k.status,
     closedDay: _expPrepNum(k.closedDay) != null ? Math.max(0, Math.floor(k.closedDay)) : null,
     dueAmount: Math.max(0, Math.round(_expPrepNumOr(k.dueAmount, 0))),
@@ -62256,12 +62618,17 @@ function _satKitchenNorm(st) {
   var out = _satKitchenDefault();
   if (!st || typeof st !== 'object' || Array.isArray(st)) return out;
   out.seq = Math.max(0, Math.floor(_expPrepNumOr(st.seq, 0)));
-  var seenId = Object.create(null);
+  var seenId = Object.create(null), seenOpen = Object.create(null);
   out.list = (Array.isArray(st.list) ? st.list : [])
     .map(_satKitchenNormOne).filter(Boolean)
     .filter(function (k) {
       if (seenId[k.id]) return false; /* 重号厨房只留一本账 */
       seenId[k.id] = true;
+      if (k.status === '营业中') {
+        var spot = k.city + '|' + k.area;
+        if (seenOpen[spot]) return false; /* 同商圈重复营业只留一座 */
+        seenOpen[spot] = true;
+      }
       return true;
     }).slice(0, 40);
   out.list.forEach(function (k) {
@@ -62356,6 +62723,14 @@ function _satKitchenArrears(k, today) {
   var days = Math.max(0, today - k.prepaidThroughDay);
   return { days: days, amount: days * _satKitchenDailyRent(k) };
 }
+/* 挂靠还算不算数：挂靠大店关了/缩成小店/挪远了，许可无处挂靠，
+ * 先停单；同城还有别的大店够格挂靠的，自动改挂过去照常出单。 */
+function _satKitchenAnchorAlive(k) {
+  var anchor = _satKitchenAnchor(k.city, [k.lat, k.lng]);
+  if (!anchor) return false;
+  return anchor.distKm == null
+    || anchor.distKm <= SAT_KITCHEN_PARAMS.anchorRadiusKm;
+}
 /* 每座营业中卫星厨房的边际增量：同城按开设先后逐座打六折，离别家
  * 卫星厨房太近再对折，欠租停单的那座增量为零。合计封顶一成。 */
 function _satKitchenContribs(list, today) {
@@ -62371,10 +62746,12 @@ function _satKitchenContribs(list, today) {
       return o.id !== k.id && cityDistKm([k.lat, k.lng], [o.lat, o.lng]) < SAT_KITCHEN_PARAMS.nearOtherKm;
     });
     var arrears = _satKitchenArrears(k, today);
-    var contrib = arrears.days > 0 ? 0
+    var anchorOk = _satKitchenAnchorAlive(k);
+    var contrib = (arrears.days > 0 || today < k.openDay || !anchorOk) ? 0
       : SAT_KITCHEN_PARAMS.baseBoost * Math.pow(SAT_KITCHEN_PARAMS.decayPerSameCity, rank)
         * (near ? SAT_KITCHEN_PARAMS.nearOtherMul : 1);
-    byId[k.id] = { rank: rank, nearOther: near, arrears: arrears, contrib: contrib };
+    byId[k.id] = { rank: rank, nearOther: near, arrears: arrears,
+      anchorOk: anchorOk, contrib: contrib };
     total += contrib;
   });
   return { byId: byId, total: Math.min(SAT_KITCHEN_PARAMS.boostCap, total), rawTotal: total };
@@ -62386,7 +62763,7 @@ function satKitchenFactor() {
   return 1 + c.total;
 }
 function satKitchenPreview(city, area) {
-  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!_planCityOk(city)) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
   if (PLAN_CITIES[city].indexOf(area) < 0) {
     return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
   }
@@ -62506,8 +62883,8 @@ function satKitchenTick(day) {
         var cash = 0;
         try { cash = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
         var daily = _satKitchenDailyRent(k);
-        var payDays = arrears.days;
-        while (payDays > 0 && payDays * daily > cash) payDays--;
+        var payDays = Math.min(arrears.days,
+          daily > 0 ? Math.floor(Math.max(0, cash) / daily) : arrears.days);
         if (payDays > 0) {
           var pay = _expPrepPay(payDays * daily,
             k.city + '·' + k.area + '卫星厨房租金', {});
@@ -62561,6 +62938,10 @@ function _satKitchenView(k, today, contribInfo) {
   }
   if (arrears.days > 0) {
     warnings.push('欠租 ' + arrears.days + ' 天、' + _expPrepMoney(arrears.amount) + '，欠租期间停单，补上才恢复');
+  }
+  if (k.status === '营业中' && ci.anchorOk === false) {
+    warnings.push('挂靠的大店不在了，食品经营许可无处挂靠，先停单；在' + k.city
+      + '再开一家大店挂靠上，或者把这座厨房关停');
   }
   return { id: k.id, city: k.city, area: k.area, status: k.status,
     anchorName: k.anchorName, anchorDistKm: k.anchorDistKm,
@@ -66185,10 +66566,18 @@ function _aoClean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   st.v = 1;
   st.seq = Math.round(_aoNum(st.seq, 0, 1000000, 0));
-  var seen = {}, jobs = [];
+  var seen = {}, seenJob = {}, jobs = [];
   (Array.isArray(st.jobs) ? st.jobs : []).forEach(function (j) {
     if (!j || typeof j !== 'object' || Array.isArray(j) || _aoBadId(j.id) || seen[j.id]) return;
     if (['audit', 'fix', 'report', 'eval'].indexOf(j.kind) < 0) return;
+    /* 同一件事重复的单只留一单：重复核查不重复追回、重复整改不重复销项 */
+    var jobKey = j.kind === 'report' ? 'report|' + j.reportId
+      : j.kind === 'fix' ? 'fix|' + j.findingId
+      : j.kind === 'audit' ? 'audit' : 'eval';
+    if ((j.kind === 'report' && _aoBadId(j.reportId))
+        || (j.kind === 'fix' && _aoBadId(j.findingId))) return;
+    if (seenJob[jobKey]) return;
+    seenJob[jobKey] = 1;
     seen[j.id] = 1;
     jobs.push({
       id: String(j.id), kind: j.kind,
@@ -66205,10 +66594,14 @@ function _aoClean(st) {
     });
   });
   st.jobs = jobs.slice(0, AUDIT_OPS_PARAMS.jobCap);
-  var fseen = {}, findings = [];
+  var fseen = {}, fkeySeen = {}, findings = [];
   (Array.isArray(st.findings) ? st.findings : []).forEach(function (f) {
     if (!f || typeof f !== 'object' || Array.isArray(f) || _aoBadId(f.id) || fseen[f.id]) return;
     if (['open', 'fixing', 'closed'].indexOf(f.status) < 0) return;
+    if (f.status !== 'closed' && !_aoBadId(f.key)) {
+      if (fkeySeen[f.key]) return; /* 同一问题未销项只留一项 */
+      fkeySeen[f.key] = 1;
+    }
     fseen[f.id] = 1;
     findings.push({
       id: String(f.id),
@@ -66231,7 +66624,7 @@ function _aoClean(st) {
   var rawH = (st.handled && typeof st.handled === 'object' && !Array.isArray(st.handled)) ? st.handled : {};
   Object.keys(rawH).slice(0, 200).forEach(function (k) {
     if (_aoBadId(k)) return;
-    handled[k] = Math.round(_aoNum(rawH[k], 0, 100000, 0));
+    handled[k] = Math.min(_aoDay(), Math.round(_aoNum(rawH[k], 0, 100000, 0)));
   });
   st.handled = handled;
   var ev = (st.eval && typeof st.eval === 'object' && !Array.isArray(st.eval)) ? st.eval : {};
@@ -66245,7 +66638,8 @@ function _aoClean(st) {
     if (!Object.keys(scores).length) scores = null;
   }
   st.eval = {
-    lastDay: ev.lastDay == null ? null : Math.round(_aoNum(ev.lastDay, 0, 100000, 0)),
+    lastDay: ev.lastDay == null ? null
+      : Math.min(_aoDay(), Math.round(_aoNum(ev.lastDay, 0, 100000, 0))),
     scores: scores,
     openIds: (Array.isArray(ev.openIds) ? ev.openIds : []).filter(function (x) { return !_aoBadId(x); }).map(String).slice(0, 80),
   };
@@ -66409,7 +66803,7 @@ function _aoReports(st, today) {
   /* ③ 同一个人拆成多笔压在审批里的单子（单笔都不到十万，
    * 十万以上的单子归内控线索深挖，这里不重复查同一笔钱） */
   try {
-    var byApplicant = {};
+    var byApplicant = Object.create(null);
     _aoApprs().forEach(function (a) {
       if (!a || a.status !== '待审批' || !a.applicant) return;
       var amt = +a.amount || 0;
@@ -66716,9 +67110,9 @@ function _aoGenFindings(st, scopeId, today) {
     } catch (e) {}
   }
   var added = 0;
-  out.slice(0, 8).forEach(function (g) {
-    var dup = st.findings.some(function (f) { return f.key === g.key && f.status !== 'closed'; });
-    if (dup) return;
+  out.filter(function (g) {
+    return !st.findings.some(function (f) { return f.key === g.key && f.status !== 'closed'; });
+  }).slice(0, 8).forEach(function (g) {
     st.findings.unshift({
       id: 'aof-' + (++st.seq), key: g.key, scope: g.scope, deptId: g.deptId,
       title: g.title, desc: g.desc, severity: g.severity, amount: g.amount,
@@ -66759,16 +67153,27 @@ function auditOpsTick(day) {
         _aoLog(st, doneDay, '「' + f.title + '」整改验收过了，郑丽娟把这一项销了。');
       }
     } else if (j.kind === 'report') {
-      st.stats.reportsDone++;
-      st.handled[j.reportId] = doneDay;
       var recovered = 0, outcome = '';
+      var isSplit = String(j.reportId || '').indexOf('split-') === 0;
       if (j.evidence >= 68) { recovered = Math.min(AUDIT_OPS_PARAMS.recoverCap, Math.round(j.atRisk * 0.6)); outcome = '查实'; }
       else if (j.evidence >= 52) { recovered = Math.min(AUDIT_OPS_PARAMS.recoverCap, Math.round(j.atRisk * 0.3)); outcome = '查实一部分'; }
       else outcome = '查无实据';
-      if (recovered > 0 && _aoEarn(recovered, '举报核查追回：' + j.title)) {
+      /* 拆单的单子还没付出去，没有钱可追回，不能凭空进账 */
+      if (isSplit) recovered = 0;
+      if (recovered > 0 && !_aoEarn(recovered, '举报核查追回：' + j.title)) {
+        remain.push(j); /* 追回的钱没进账就留单下次再办，不假装了结 */
+        return;
+      }
+      st.stats.reportsDone++;
+      st.handled[j.reportId] = doneDay;
+      if (recovered > 0) {
         out.recovered += recovered;
         st.stats.recoveredTotal += recovered;
         _aoLog(st, doneDay, '举报核查出结果了：「' + j.title + '」' + outcome + '，追回 ' + _aoMoney(recovered) + ' 已进公司现金，经手人那边该退的退了。');
+      } else if (isSplit && outcome !== '查无实据') {
+        _aoLog(st, doneDay, '举报核查出结果了：「' + j.title + '」' + outcome
+          + '是把一笔大钱拆开绕审批。这几笔还没付出去、没有钱可追回，单子得退回去合并重报，核查花的 '
+          + _aoMoney(j.cost) + ' 就当买个安心。');
       } else {
         _aoLog(st, doneDay, '举报核查出结果了：「' + j.title + '」' + outcome + '，单据流水都对得上，没追回钱，核查花的 ' + _aoMoney(j.cost) + ' 就当买个安心。');
       }
@@ -66797,6 +67202,9 @@ function auditOpsTick(day) {
 /* 通用开工：先校验、看现金、过大额门，全过了才落键真扣钱。
  * 拒绝时不落键、一分不动。 */
 function _aoStart(kind, fee, days, extra, opts, what, startMsg) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
+    return { ok: false, reason: 'state', cost: fee, msg: what + '眼下办不了，钱一分没动。' };
+  }
   var cash = _aoCash();
   if (cash != null && cash < fee) {
     return { ok: false, reason: 'cash', cost: fee, cash: cash, msg: '账上现金只有 ' + _aoMoney(cash) + '，' + what + '要 ' + _aoMoney(fee) + '，先把现金腾出来再办，一分没动。' };
@@ -66817,6 +67225,7 @@ function _aoStart(kind, fee, days, extra, opts, what, startMsg) {
     startDay: today, dueDay: today + days, cost: fee,
   };
   st.jobs.push(job);
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
   _aoLog(st, today, startMsg);
   return { ok: true, id: job.id, cost: fee, days: days, dueDay: job.dueDay, dueTxt: _aoDate(job.dueDay), msg: '✔ ' + startMsg };
 }
@@ -76248,6 +76657,14 @@ function startScreenCSS() {
     '#twin-start-screen.ss-leaving .ss-phase-dock{opacity:0;pointer-events:none}',
     '@media (max-width:900px){#twin-start-screen .ss-phase-dock{right:16px;bottom:52px}#twin-start-screen button.ss-phase-btn{min-width:54px;padding:0 8px}}',
     '@media (hover:none){#twin-start-screen button.ss-phase-btn:hover{transform:none}}',
+    /* v3.21 提质感：晨光金脊、菜单底线刻度、账本缝线再亮半档，
+       选中靠粗字加金线加实心点，不只靠颜色；只动样子 */
+    '#twin-start-screen .ss-ledger{box-shadow:inset 4px 0 0 rgba(239,194,107,.80),inset 0 1px 0 rgba(255,246,220,.24),0 20px 48px rgba(3,8,24,.52)}',
+    '#twin-start-screen button.ss-btn{box-shadow:inset 4px 0 0 rgba(239,194,107,.55),inset 0 1px 0 rgba(255,246,220,.24),0 16px 44px rgba(3,8,24,.48)}',
+    '#twin-start-screen button.ss-primary{box-shadow:inset 4px 0 0 #8a5f14,inset 0 -2px 0 rgba(138,95,20,.55),0 16px 42px rgba(239,194,107,.38)}',
+    '#twin-start-screen .ss-rule{background:linear-gradient(90deg,#efc26b,#35d0a5 58%,transparent)}',
+    '#twin-start-screen .ss-foot{color:#b7c8e4}',
+    '#twin-start-screen button.ss-phase-btn[aria-pressed="true"]{box-shadow:inset 0 -3px 0 #efc26b,inset 4px 0 0 rgba(239,194,107,.75)}',
     '@media (prefers-reduced-motion:reduce){#twin-start-screen{transition:none}',
     '#twin-start-screen .ss-brand,#twin-start-cover .ss-cover-brand{animation:none}',
     '#twin-start-screen canvas.ss-night{transition:none}',
@@ -78028,7 +78445,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.20';
+var TWIN_GAME_VERSION = 'v3.21';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -78133,6 +78550,47 @@ var _SAVE_BASELINE_SPAN = 370;
  * 构建两侧同裁，不再线性涨进存档。分口径封顶与现金同界。 */
 var _SAVE_JOURNAL_DAILY_KEEP = 400;
 var _SAVE_CENTS_MAX = 1e14;
+/* v3.21 B 组：域内任意位置的超长数组/长串封顶。已知数组各有
+ * 更小的上限（事件日志 20000 是全档最大），超过这个数的只会
+ * 是塞进来的毒数据；长串上限留足图片字串的余量。恢复与构建
+ * 两侧同裁，毒档不再一轮轮自续进本地档与云端。 */
+var _SAVE_DEEP_ARRAY_CAP = 20000;
+var _SAVE_DEEP_STRING_CAP = 262144;
+var _SAVE_DEEP_DEPTH_CAP = 16;
+function _saveTrimDeep(root) {
+  var trimmed = false;
+  var stack = [{ v: root, d: 0 }];
+  while (stack.length) {
+    var cur = stack.pop();
+    var v = cur.v;
+    if (!v || typeof v !== 'object') continue;
+    if (Array.isArray(v)) {
+      if (v.length > _SAVE_DEEP_ARRAY_CAP) {
+        v.length = _SAVE_DEEP_ARRAY_CAP;
+        trimmed = true;
+      }
+      if (cur.d >= _SAVE_DEEP_DEPTH_CAP) continue;
+      for (var i = 0; i < v.length; i++) {
+        var el = v[i];
+        if (typeof el === 'string' && el.length > _SAVE_DEEP_STRING_CAP) {
+          v[i] = el.slice(0, _SAVE_DEEP_STRING_CAP);
+          trimmed = true;
+        } else if (el && typeof el === 'object') stack.push({ v: el, d: cur.d + 1 });
+      }
+    } else {
+      if (cur.d >= _SAVE_DEEP_DEPTH_CAP) continue;
+      var keys = Object.keys(v);
+      for (var j = 0; j < keys.length; j++) {
+        var val = v[keys[j]];
+        if (typeof val === 'string' && val.length > _SAVE_DEEP_STRING_CAP) {
+          v[keys[j]] = val.slice(0, _SAVE_DEEP_STRING_CAP);
+          trimmed = true;
+        } else if (val && typeof val === 'object') stack.push({ v: val, d: cur.d + 1 });
+      }
+    }
+  }
+  return trimmed;
+}
 /* v2.85 B9 已知顶层键集：核心域 + 企业 7 域 + 恢复清单各域。
  * 恢复清掉 live 未知键、构建不写未知键，新增域漏登记时
  * 至少不串上一局；新增域须同步登记到这里与恢复清单。 */
@@ -78711,6 +79169,9 @@ function _saveTrimPayloadArrays(payload) {
       applied.push('sim-queue');
     }
   }
+  /* v3.21 B 组：整份档深裁一遍（域内毒数组/长串），与上面
+   * 各已知数组的更小上限叠加，不放宽任何一处。 */
+  if (_saveTrimDeep(payload)) applied.push('deep-trim');
   return applied;
 }
 
@@ -79158,6 +79619,9 @@ function twinSaveRestorePayload(payload, opts) {
   /* v2.79 身份随档走：恢复各域之前先定下，恢复途中供应链金融
    * 草稿认身份分辨时对的就是这份档，不是上一局的。 */
   _saveSetIdentityFromPayload(payload, opts && opts.slot);
+  /* v3.21 B 组：恢复前先深裁毒数组/长串，免得超长数据进活
+   * 状态拖慢日推进、再被下一份档原样写回去。 */
+  try { _saveTrimDeep(payload); } catch (e) {}
   var g = _saveIsObj(payload.game) ? payload.game : null;
   /* v2.81 天数先清洗封顶再用：time.day 坏了退到 savedDay / sim.day
    * 元数据，再坏回开局第 214 天；1e9 天不再原样落档挂死补跑。 */
@@ -98673,20 +99137,45 @@ function _csoBlank() {
   return { v: 1, seq: 0, jobs: [], scores: {}, fixes: {},
     handled: { day: 0, count: 0 }, causal: { day: 0, byStore: {} }, log: [] };
 }
+/* 门店号认账：数字号照旧；非数字号须是眼下真有这家店才留，
+ * 坏档随手写的键不进服务分账。 */
+function _csoStoreKeyOk(k) {
+  if (_csoBadId(k)) return false;
+  if (/^-?\d+$/.test(String(k))) return true;
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores
+      && Array.isArray(GAME.state.stores.list)) ? GAME.state.stores.list : [];
+    return list.some(function (x) { return x && String(x.id) === String(k); });
+  } catch (e) { return false; }
+}
 /* 坏档清洗：原型键、天文数、重复单子收回界内。只清洗已有状态、
  * 不给旧档添新格（只看不落键）。 */
 function _csoClean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   st.v = 1;
   st.seq = Math.round(_csoNum(st.seq, 0, 1000000, 0));
-  var seen = {}, jobs = [];
+  var seen = {}, jobs = [], fixingSeen = Object.create(null), inspectSeen = false;
   (Array.isArray(st.jobs) ? st.jobs : []).forEach(function (j) {
     if (!j || typeof j !== 'object' || Array.isArray(j) || _csoBadId(j.id) || seen[j.id]) return;
     if (['inspect', 'fix'].indexOf(j.kind) < 0) return;
+    var ids = [], idSeen = Object.create(null);
+    (Array.isArray(j.storeIds) ? j.storeIds : []).forEach(function (x) {
+      if (_csoBadId(x) || idSeen[String(x)]) return;
+      idSeen[String(x)] = true;
+      /* 同一家店重复整改只留一单，服务分不重复涨 */
+      if (j.kind === 'fix' && fixingSeen[String(x)]) return;
+      if (j.kind === 'fix') fixingSeen[String(x)] = true;
+      ids.push(x);
+    });
+    if (j.kind === 'inspect') {
+      if (inspectSeen) return;
+      inspectSeen = true;
+    }
+    if (j.kind === 'fix' && !ids.length) return;
     seen[j.id] = 1;
     jobs.push({
       id: String(j.id), kind: j.kind,
-      storeIds: (Array.isArray(j.storeIds) ? j.storeIds : []).filter(function (x) { return !_csoBadId(x); }).slice(0, 200),
+      storeIds: ids.slice(0, 200),
       startDay: Math.round(_csoNum(j.startDay, 0, 100000, 0)),
       dueDay: Math.round(_csoNum(j.dueDay, 0, 100000, 0)),
       cost: Math.round(_csoNum(j.cost, 0, 10000000, 0)),
@@ -98696,7 +99185,7 @@ function _csoClean(st) {
   var scores = {};
   var rawSc = (st.scores && typeof st.scores === 'object' && !Array.isArray(st.scores)) ? st.scores : {};
   Object.keys(rawSc).slice(0, 200).forEach(function (k) {
-    if (_csoBadId(k) || !/^-?\d+$/.test(String(k))) return;
+    if (!_csoStoreKeyOk(k)) return;
     var v = rawSc[k];
     if (!v || typeof v !== 'object' || Array.isArray(v)) return;
     scores[k] = {
@@ -98709,7 +99198,7 @@ function _csoClean(st) {
   var fixes = {};
   var rawFx = (st.fixes && typeof st.fixes === 'object' && !Array.isArray(st.fixes)) ? st.fixes : {};
   Object.keys(rawFx).slice(0, 200).forEach(function (k) {
-    if (_csoBadId(k) || !/^-?\d+$/.test(String(k))) return;
+    if (!_csoStoreKeyOk(k)) return;
     var v = rawFx[k];
     if (!v || typeof v !== 'object' || Array.isArray(v)) return;
     fixes[k] = {
@@ -98728,7 +99217,7 @@ function _csoClean(st) {
     causal.day = Math.round(_csoNum(st.causal.day, 0, 100000, 0));
     var bs = (st.causal.byStore && typeof st.causal.byStore === 'object' && !Array.isArray(st.causal.byStore)) ? st.causal.byStore : {};
     Object.keys(bs).forEach(function (k) {
-      if (_csoBadId(k) || !/^-?\d+$/.test(String(k))) return;
+      if (!_csoStoreKeyOk(k)) return;
       causal.byStore[k] = _csoNum(bs[k], 0, CSO_PARAMS.impulseCapPerStoreDay, 0);
     });
   }
@@ -99048,6 +99537,9 @@ function csOpsTick(day) {
 /* 通用开工（抽检/整改）：先校验、看现金、过大额门，全过了才落键
  * 真扣钱。拒绝时不落键、一分不动。 */
 function _csoStart(kind, fee, days, storeIds, opts, what, startMsg) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
+    return { ok: false, reason: 'state', cost: fee, msg: what + '眼下办不了，钱一分没动。' };
+  }
   var cash = _csoCash();
   if (cash != null && cash < fee) {
     return { ok: false, reason: 'cash', cost: fee, cash: cash, msg: '账上现金只有 ' + _csoMoney(cash) + '，' + what + '要 ' + _csoMoney(fee) + '，先把现金腾出来再办，一分没动。' };
@@ -99065,6 +99557,7 @@ function _csoStart(kind, fee, days, storeIds, opts, what, startMsg) {
     startDay: today, dueDay: today + days, cost: fee,
   };
   st.jobs.push(job);
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
   _csoLog(st, today, startMsg);
   return { ok: true, id: job.id, cost: fee, days: days, dueDay: job.dueDay, dueTxt: _csoDate(job.dueDay), msg: '✔ ' + startMsg };
 }
@@ -99184,6 +99677,7 @@ function csOpsHandle(complaintId, tier, opts) {
     _csoLog(stFail, today, what + '时发现这张单子刚被办掉，人力花了 ' + _csoMoney(labor) + '，赔偿和券没重复发。');
     return { ok: false, reason: 'active', cost: labor, msg: '这张单子刚被办掉了，人力花了 ' + _csoMoney(labor) + '，赔偿和券没重复发。' };
   }
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
   var st2 = _csoEnsure();
   if (st2.handled.day !== today) st2.handled = { day: today, count: 0 };
   st2.handled.count++;
@@ -99229,6 +99723,7 @@ function csOpsMemberRescue(ticketId, kind, opts) {
     _csoGateRollback(opts);
     return { ok: false, reason: 'none', msg: ((r && r.reason) || '这批人眼下招呼不了') + '，钱一分没动。' };
   }
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
   var st = _csoEnsure();
   var text = '派客服' + what + '，先花 ' + _csoMoney(fee) + '，预计七天里约 ' +
     pre.plan.rescued.toLocaleString('zh-CN') + ' 人回来，回来的人消费记在会员账上。';
@@ -104228,6 +104723,147 @@ function _duiPipelineHTML() {
 }
 
 /* ================= 渲染：菜品库（可动手：改价 / 下架 / 重新上架） ================= */
+/* ================= v3.21 菜品来路看板（真账版） =================
+ * 点一道菜，看清它从哪来：配方每味料用多少、占食材钱
+ * 几成、最近到货批次是谁送的、验没验过、保质期到哪天、
+ * 摆上菜单卖多少钱、今天卖了几份。只读现账：配方读菜品
+ * 库、单价读当日行情、批次读后厨台账；没有批次记录就
+ * 明说还没记上，不编供应商、不编产地。选哪道菜只记在
+ * 界面里，不进存档、不改价、不动库存。 */
+var _duiTraceDishId = null;
+function _duiTracePeekState() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.dishes &&
+        Array.isArray(GAME.state.dishes.library)) return GAME.state.dishes;
+  } catch (e) {}
+  return null;
+}
+function _duiTraceBatches() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.kitchen &&
+        Array.isArray(GAME.state.kitchen.batches)) return GAME.state.kitchen.batches;
+  } catch (e) {}
+  return [];
+}
+function dishTraceView(dishId) {
+  var st = _duiTracePeekState();
+  var view = { dish: null, rows: [], batches: [], suppliers: [], costTotal: 0,
+    costRate: 0, menuIds: [], pick: [] };
+  if (!st || !st.library.length) return view;
+  view.menuIds = Array.isArray(st.menu) ? st.menu.slice() : [];
+  var want = dishId != null ? dishId : _duiTraceDishId;
+  var dish = null;
+  st.library.forEach(function (d) { if (d && String(d.id) === String(want)) dish = d; });
+  if (!dish) st.library.forEach(function (d) {
+    if (!dish && d && view.menuIds.indexOf(d.id) >= 0) dish = d;
+  });
+  if (!dish) dish = st.library[0];
+  view.dish = dish;
+  view.pick = st.library.filter(function (d) {
+    return d && (view.menuIds.indexOf(d.id) >= 0 || String(d.id) === String(dish.id));
+  }).slice(0, 8).map(function (d) { return { id: d.id, name: d.name }; });
+  var day = _duiDay();
+  var invs = {}, pres = {};
+  (dish.recipe || []).forEach(function (r) {
+    if (!r || !r.inv) return;
+    invs[r.inv] = true;
+    if (r.pre) pres[r.pre] = true;
+    var price = 0;
+    try { if (typeof dishInvUnitPrice === 'function') price = +dishInvUnitPrice(r.inv, day) || 0; } catch (e) {}
+    var cost = Math.round((+r.qty || 0) * price * 100) / 100;
+    view.costTotal += cost;
+    view.rows.push({ inv: r.inv, qty: +r.qty || 0, pre: r.pre || null,
+      unitPrice: price, cost: cost, share: 0 });
+  });
+  view.costTotal = Math.round(view.costTotal * 100) / 100;
+  view.rows.forEach(function (r) {
+    r.share = view.costTotal > 0 ? Math.round(r.cost / view.costTotal * 100) : 0;
+  });
+  view.rows.sort(function (a, b) { return b.cost - a.cost; });
+  view.costRate = dish.price > 0 ? Math.round(view.costTotal / dish.price * 100) : 0;
+  var storeNames = {};
+  _duiStores().forEach(function (s) { if (s && s.id != null) storeNames[s.id] = s.name; });
+  view.batches = _duiTraceBatches().filter(function (b) {
+    if (!b || typeof b !== 'object') return false;
+    if (b.kind === 'PROC') return !!(b.sku && pres[b.sku]);
+    return !!(b.ingredient && invs[b.ingredient]);
+  }).sort(function (a, b) { return (+b.day || 0) - (+a.day || 0); }).slice(0, 6)
+    .map(function (b) {
+      var stores = [];
+      (Array.isArray(b.deliveries) ? b.deliveries : []).forEach(function (d) {
+        var nm = d && storeNames[d.storeId];
+        if (nm && stores.indexOf(nm) < 0) stores.push(nm);
+      });
+      if (!stores.length && b.storeId != null && storeNames[b.storeId]) stores.push(storeNames[b.storeId]);
+      return { id: String(b.id || ''), kind: b.kind === 'PROC' ? 'PROC' : 'LOT',
+        ingredient: b.ingredient || null, sku: b.sku || null,
+        supplier: b.supplier || null, qa: b.qa || null, status: b.status || null,
+        day: +b.day || 0, expiresDay: +b.expiresDay || 0,
+        leftQty: Math.max(0, +b.leftQty || 0), stores: stores };
+    });
+  view.batches.forEach(function (b) {
+    if (b.supplier && view.suppliers.indexOf(b.supplier) < 0) view.suppliers.push(b.supplier);
+  });
+  return view;
+}
+function dishTraceHTML() {
+  var view = dishTraceView();
+  if (!view.dish) {
+    return '<div class="trace321-note">菜品库还是空的。先想一道新菜、试卖上架，这里就能顺着配方看它每味料从哪来。</div>';
+  }
+  var d = view.dish;
+  var h = '<div class="trace321-pick" role="group" aria-label="选一道菜看它的来路">';
+  view.pick.forEach(function (p) {
+    var on = String(p.id) === String(d.id);
+    h += '<button class="actBtn' + (on ? '' : ' blue') + '" data-dish-act="trace" data-dish-id="' +
+      _duiEsc(p.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+      (on ? '● ' : '○ ') + _duiEsc(p.name) + '</button>';
+  });
+  h += '</div>';
+  var fromTxt = view.suppliers.length ? view.suppliers.join('、')
+    : '还没记上到货批次';
+  var prepTxt = view.rows.some(function (r) { return r.pre; })
+    ? '中央厨房先备成半成品，再送到各店' : '各店后厨现备现炒';
+  h += '<div class="trace321-chain trace321-scroll">' +
+    '<div class="trace321-node"><b>货从哪来</b><span>' + _duiEsc(fromTxt) + '</span></div>' +
+    '<div class="trace321-arrow" aria-hidden="true">›</div>' +
+    '<div class="trace321-node"><b>后厨怎么备</b><span>' + prepTxt + '</span></div>' +
+    '<div class="trace321-arrow" aria-hidden="true">›</div>' +
+    '<div class="trace321-node"><b>摆上菜单</b><span>「' + _duiEsc(d.name) + '」卖 ¥' +
+      (+d.price || 0) + '，今天卖出 ' + (+d.soldToday || 0) + ' 份' +
+      (d.ratingCnt ? '，客人打 ' + d.rating + ' 分' : '') + '</span></div></div>';
+  if (!view.rows.length) {
+    h += '<div class="trace321-note">这道菜还没写配方，先把主料辅料定下来，来路才看得清。</div>';
+  } else {
+    view.rows.forEach(function (r) {
+      h += '<div class="trace321-row"><span class="trace321-name">' + _duiEsc(r.inv) +
+        ' · 每份用 ' + r.qty + (r.pre ? ' · 中央厨房备好送来' : '') + '</span>' +
+        '<span class="trace321-bar" aria-hidden="true"><i style="width:' +
+        Math.max(2, Math.min(100, r.share)) + '%"></i></span>' +
+        '<span class="trace321-amt">¥' + r.cost.toFixed(2) + ' · 占 ' + r.share + '%</span></div>';
+    });
+    h += '<div class="trace321-note">每份食材钱约 ¥' + view.costTotal.toFixed(2) +
+      '，占售价约 ' + view.costRate + '%。条越长，这味料在食材钱里占得越重，涨价时先盯它。</div>';
+  }
+  if (!view.batches.length) {
+    h += '<div class="trace321-note">这道菜的料还没记上到货批次，先按门店直采的账走；货一到店、批次记上，这里就会写清是谁送的、验没验过。</div>';
+  } else {
+    h += '<div style="margin-top:8px">';
+    view.batches.forEach(function (b) {
+      h += '<div class="trace321-row"><span class="trace321-name">' +
+        _duiEsc(b.ingredient || '半成品') + ' · ' +
+        _duiEsc(b.supplier || (b.kind === 'PROC' ? '中央厨房' : '门店直采')) +
+        (b.stores.length ? ' → ' + _duiEsc(b.stores.join('、')) : '') + '</span>' +
+        '<span class="trace321-amt">' + _duiEsc(b.qa || '待检') +
+        (b.status && b.status !== '正常' ? ' · ' + _duiEsc(b.status) : '') +
+        ' · 还剩 ' + b.leftQty + ' 份' +
+        (b.expiresDay ? ' · 保质期到 ' + _duiDateTxt(b.expiresDay) : '') + '</span></div>';
+    });
+    h += '</div><div class="trace321-note">批次号在后厨台账里逐笔可查；哪批验不过、哪批快到期，先停用那一批，别整道菜一起停。</div>';
+  }
+  return h;
+}
+
 function _duiLibraryHTML() {
   var st = null;
   try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
@@ -104250,6 +104886,7 @@ function _duiLibraryHTML() {
     } else if (d.recipePending) {
       act += ' <span style="font-size:12px;color:var(--mut);font-weight:700">新配方试做中</span>';
     }
+    act += ' <button class="actBtn blue" data-dish-act="trace" data-dish-id="' + d.id + '">看这道菜的来路</button>';
     return '<tr><td>' + _duiEsc(d.name) + (d.source === '跟学' ? ' <span class="pill mid">学来的</span>' : '') +
       (d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout && st._soldout[d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td>' +
       '<td>' + d.cat + '</td>' +
@@ -104281,6 +104918,7 @@ function dishWorkbenchHTML() {
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>食材钱守不守得住</h4>' + (typeof dishCostHTML === 'function' ? dishCostHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>卖不动的菜</h4>' + (typeof dishSlowHTML === 'function' ? dishSlowHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>上市后卖得怎么样</h4>' + (typeof dishRdTrackHTML === 'function' ? dishRdTrackHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>这道菜的来路</h4>' + dishTraceHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品库</h4>' + _duiLibraryHTML() + '</div>' +
     '<div class="miniCard glass"><h4>研发组</h4>' + teamHtml + '</div>';
 }
@@ -104349,6 +104987,12 @@ function dishWorkbenchBind(el, d, mod) {
           msg('已按「' + topic.label + '」这个方向填好，起个菜名就能立项。');
           try { var nm = el.querySelector ? el.querySelector('[data-dui-field="name"]') : null; if (nm && nm.focus) nm.focus(); } catch (e) {}
         }
+        return;
+      }
+      if (act === 'trace') {
+        _duiTraceDishId = id;
+        rerender();
+        msg('来路摆在上面了：货从哪来、后厨怎么备、摆上菜单卖得怎么样，一眼看清。');
         return;
       }
       if (act === 'start-research' || act === 'start-research-deep') {
@@ -104550,6 +105194,8 @@ var DISHUI = {
   pipelineHTML: _duiPipelineHTML,
   tastingBlockHTML: _duiTastingBlockHTML,
   libraryHTML: _duiLibraryHTML,
+  traceView: dishTraceView,
+  traceHTML: dishTraceHTML,
 };
 DISHUI_READY = true; // 本文件全部执行完（常量与函数都已赋值），守卫从此放行
 
@@ -186085,6 +186731,9 @@ function abBrandTrafficFactor(store, day) {
         var t = Math.max(0, +x.traffic || 0);
         if (x.flop) t *= 0.5;
         if (day === x.codeDay && !x.flop) t += Math.max(0, +x.codeTraffic || 0);
+        /* v3.21 热度同乘这一处：周边送得快带进来的新客，
+         * 封顶 2 个百分点，与总封顶共用一本账，不另开入口。 */
+        if (typeof abIpHeatBonus === 'function') t += abIpHeatBonus(x, day);
         bonus += t;
       });
     }
@@ -187059,6 +187708,11 @@ function abBrandDayTick(day) {
     });
     /* v3.18 IP联名翻车判定（种子定：日 + 活动 id，快进与逐日一致） */
     if (Array.isArray(b.ipCollabs)) b.ipCollabs.forEach(function (item) {
+      if (item && item.status === '进行中' && !item.impulseGiven
+          && d >= item.startDay && d <= item.endDay
+          && typeof _abIpStartImpulse === 'function') {
+        _abIpStartImpulse(b, item, d);
+      }
       if (item && item.status === '进行中' && !item.flop && typeof _abIpFlopCheck === 'function') {
         _abIpFlopCheck(b, item, d);
       }
@@ -188411,32 +189065,52 @@ function _abIpNormalize(b) {
     return x && typeof x === 'object' && abIpDef(x.ipKey);
   }).slice(-AB_IP_PARAMS.historyCap).map(function (x) {
     var def = abIpDef(x.ipKey);
-    var daily = Array.isArray(x.daily) ? x.daily.filter(function (d) { return d && typeof d === 'object'; })
+    var seenDay = Object.create(null);
+    var daily = Array.isArray(x.daily) ? x.daily.filter(function (d) {
+        if (!d || typeof d !== 'object') return false;
+        var dd = Math.round(_abMktClamp(d.day, 1, 36500));
+        if (seenDay[dd]) return false; /* 同一天只记一笔账 */
+        seenDay[dd] = true;
+        return true;
+      })
       .slice(-40).map(function (d) {
         return { day: Math.round(_abMktClamp(d.day, 1, 36500)),
           orders: Math.round(_abMktClamp(d.orders, 0, 1e7)),
           revenue: abR2(_abMktClamp(d.revenue, 0, 1e9)),
           source: d.source === 'dayStats' || d.source === 'mixed' ? d.source : 'store-snapshot' };
       }) : [];
+    var daysOk = AB_IP_PARAMS.days.indexOf(Math.round(_abMktClamp(x.days, 1, 30))) >= 0
+      ? Math.round(_abMktClamp(x.days, 1, 30)) : 7;
+    var startOk = Math.round(_abMktClamp(x.startDay, 0, 36500));
+    var tierOk = _abIpTier(x.merchTier);
+    var stockOk = Math.round(_abMktClamp(x.merchStock, 0,
+      tierOk.perStoreDay * 200 * daysOk));
     var clean = {
       id: String(x.id || '').slice(0, 40), ipKey: def.key, name: def.name, kind: def.kind,
       status: statusOk.indexOf(x.status) >= 0 ? x.status : '已取消',
-      days: Math.round(_abMktClamp(x.days, 1, 30)),
+      days: daysOk,
       startOffset: Math.round(_abMktClamp(x.startOffset, 0, 30)),
-      startDay: Math.round(_abMktClamp(x.startDay, 0, 36500)),
-      endDay: Math.round(_abMktClamp(x.endDay, 0, 36500)),
-      codeDay: Math.round(_abMktClamp(x.codeDay, 0, 36500)),
-      code: def.code, merchName: def.merchName, merchTier: _abIpTier(x.merchTier).key,
-      licenseFee: Math.round(_abMktClamp(x.licenseFee, 0, 1e7)),
-      merchStock: Math.round(_abMktClamp(x.merchStock, 0, 1e7)),
-      merchCost: Math.round(_abMktClamp(x.merchCost, 0, 1e7)),
+      startDay: startOk,
+      endDay: startOk + daysOk - 1, /* 档期只认排期天数，坏档拉不长 */
+      codeDay: startOk + Math.floor(daysOk / 2),
+      code: def.code, merchName: def.merchName, merchTier: tierOk.key,
+      licenseFee: def.fee, /* 授权费只认名册，改成零也不能白办 */
+      merchStock: stockOk,
+      merchCost: stockOk * AB_IP_PARAMS.merchUnitCost,
       merchGiven: Math.round(_abMktClamp(x.merchGiven, 0, 1e7)),
       merchLeft: Math.round(_abMktClamp(x.merchLeft, 0, 1e7)),
       merchWaste: Math.round(_abMktClamp(x.merchWaste, 0, 1e7)),
-      cost: Math.round(_abMktClamp(x.cost, 0, 1e7)),
-      refund: Math.round(_abMktClamp(x.refund, 0, 1e7)),
-      traffic: _abMktClamp(x.traffic, 0, 0.2),
-      codeTraffic: _abMktClamp(x.codeTraffic, 0, 0.1),
+      cost: (x.status === '进行中' || x.status === '已结束'
+          || (x.status === '已取消' && _abMktClamp(x.cost, 0, 1e7) > 0))
+        ? def.fee + stockOk * AB_IP_PARAMS.merchUnitCost : 0,
+      refund: Math.round(_abMktClamp(x.refund, 0,
+        Math.round(def.fee * AB_IP_PARAMS.cancelLicenseRefundRate))),
+      traffic: _abIpTrafficOf(def), /* 招客只认名册调性，坏档抬不高 */
+      codeTraffic: AB_IP_PARAMS.codeTraffic,
+      /* 开场印象只给一次：旧档没这格的按已给过算，不重复补 */
+      impulseGiven: typeof x.impulseGiven === 'boolean' ? x.impulseGiven
+        : x.status !== '待素材审核' && x.status !== '素材被驳回'
+          && x.status !== '已过审',
       flop: !!x.flop,
       flopDay: Math.round(_abMktClamp(x.flopDay, 0, 36500)),
       creative: String(x.creative || '').slice(0, 120),
@@ -188542,7 +189216,7 @@ function abIpSchedule(ipKey, opts) {
     licenseFee: pre.licenseFee, merchStock: pre.merchStock, merchCost: pre.merchCost,
     merchGiven: 0, merchLeft: pre.merchStock, merchWaste: 0,
     cost: 0, refund: 0, traffic: pre.traffic, codeTraffic: AB_IP_PARAMS.codeTraffic,
-    flop: false, flopDay: 0, creative: '', reviewNote: '',
+    flop: false, flopDay: 0, impulseGiven: false, creative: '', reviewNote: '',
     baseline: pre.baseline, daily: [], summary: null, review: null, createdDay: abDay() };
   list.push(item);
   if (list.length > AB_IP_PARAMS.historyCap) list.splice(0, list.length - AB_IP_PARAMS.historyCap);
@@ -188587,6 +189261,19 @@ function abIpLaunch(id, opts) {
     return { ok: false, reason: '素材还没过审，先送审、改好文案再付授权费开场。' };
   }
   var total = item.licenseFee + item.merchCost;
+  var day0 = abDay();
+  if (day0 >= item.startDay) {
+    /* 迟付顺延先看撞不撞已排的另一场，撞了付钱前拒绝、零副作用 */
+    var newStart = day0 + 1, newEnd = newStart + item.days - 1;
+    var clash = abIpList().some(function (x) {
+      return x !== item && x.status !== '已取消' && x.status !== '已结束'
+        && newStart <= x.endDay && newEnd >= x.startDay;
+    });
+    if (clash) {
+      return { ok: false, reason: '这一场排的日子已经过了，顺延开场会撞上另一场'
+        + '限定活动，两场撞在一起客人记不住。先取消这一场，换个日子重新排。' };
+    }
+  }
   if (abCash() < total) {
     return { ok: false, reason: '手头现金 ' + abMoney(abCash()) + '，还差 ' + abMoney(total - abCash()) +
       '，不够付授权费加周边备货 ' + abMoney(total) + '。' };
@@ -188606,8 +189293,8 @@ function abIpLaunch(id, opts) {
   item.cost = total;
   item.baseline = abBrandBaseline();
   item.status = '进行中';
-  var def = abIpDef(item.ipKey);
-  abBrandImpulse(def.seg, def.segDelta);
+  /* 客人印象开场那天才给（日推进里只给一次）：付了钱又取消的
+   * 不给印象，反复排期取消刷不出声望。 */
   var b = abBrandState();
   abBrandLog(b, day, '「' + item.name + '」限定活动定下来了：授权费加周边备货 ' + abMoney(total) +
     ' 已付清，' + abFmtDate(item.startDay) + ' 开场，暗号日是 ' + abFmtDate(item.codeDay) +
@@ -188656,6 +189343,14 @@ function _abIpDigestDay(b, item, day, actual) {
     abBrandLog(b, day, '「' + item.name + '」的' + item.merchName + '送完了，后面来的客人只能看海报，店员得好好解释。');
   }
   return give;
+}
+/* 开场印象：活动真开场那天给一次，付钱未开场取消的不给。 */
+function _abIpStartImpulse(b, item, day) {
+  var def = abIpDef(item.ipKey);
+  item.impulseGiven = true;
+  if (def) abBrandImpulse(def.seg, def.segDelta);
+  abBrandLog(b, day, '「' + item.name + '」限定活动开场了，'
+    + item.merchName + '随套餐送，暗号日是' + abFmtDate(item.codeDay) + '。');
 }
 /* 翻车：调性不合被议论硬凑；招客打对折在来客入口算，这里记账与口碑 */
 function _abIpFlopCheck(b, item, day) {
@@ -188706,6 +189401,7 @@ function abIpView() {
         ? Math.max(0, x.startDay - day) : 0;
       copy.daysLeft = x.status === '进行中' ? Math.max(0, x.endDay - day + 1) : 0;
       copy.isCodeDay = x.status === '进行中' && day === x.codeDay;
+      copy.heat = abIpHeatView(x, day);
       if (x.status === '已结束' && !copy.review && typeof abMktReviewOf === 'function') {
         try { copy.review = abMktReviewOf(x); } catch (e) {}
       }
@@ -188730,6 +189426,68 @@ function _abIpBadge(x, day) {
   if (!text) return '';
   return ' <span style="display:inline-block;padding:1px 8px;border:1px solid ' + color +
     ';border-radius:999px;color:' + color + ';font-size:11.5px;font-weight:800">' + text + '</span>';
+}
+/* —— v3.21 联名热度咬合来客：周边送得越快，排队晒图的人
+ * 越多，又带进来一截新客。热度只读周边实账（已送/备货
+ * 节奏），只乘进 abBrandTrafficFactor 这一处既有来客
+ * 入口、与促销联名投放共用总封顶，风波时同打对折；
+ * 不另扣钱、不另记营收，同一批客人只算一遍。开场头
+ * 一天、没排期、翻了车、周边照常送，热度恒为 0，
+ * 开局与旧档零变化。周边提前送完热度只剩一半：客人
+ * 扑空，排队的人散得快。 */
+function abIpHeatView(x, day) {
+  var view = { pace: 0, bonus: 0, label: '还没热起来', text: '',
+    given: 0, stock: 0, left: 0, soldOut: false };
+  if (!x || typeof x !== 'object' || x.status !== '进行中' || x.flop) return view;
+  if (typeof day !== 'number' || !isFinite(day)) day = abDay();
+  var stock = Math.max(0, +x.merchStock || 0);
+  var days = Math.max(0, Math.round(+x.days || 0));
+  var start = +x.startDay || 0, end = +x.endDay || 0;
+  view.stock = stock;
+  view.given = Math.max(0, Math.min(stock, +x.merchGiven || 0));
+  view.left = Math.max(0, stock - view.given);
+  if (!stock || !days || day < start || day > end) return view;
+  var elapsed = day - start;
+  if (elapsed <= 0) {
+    view.label = '开场头一天';
+    view.text = '周边备了 ' + stock + ' 份，送得快不快，明天就看得出热不热。';
+    return view;
+  }
+  var expected = stock * elapsed / days;
+  view.pace = expected > 0 ? Math.round(view.given / expected * 10000) / 10000 : 0;
+  view.soldOut = view.left <= 0 && day < end;
+  var bonus = Math.max(0, Math.min(0.02, (view.pace - 1.3) * 0.04));
+  if (view.soldOut) bonus *= 0.5;
+  view.bonus = Math.round(bonus * 10000) / 10000;
+  var pacePct = Math.round((view.pace - 1) * 100);
+  if (view.bonus >= 0.015) view.label = '排队晒图，热得很';
+  else if (view.bonus > 0) view.label = '热起来了';
+  else if (view.pace >= 1.05) view.label = '送得比备货快';
+  else view.label = '照常送着';
+  if (view.bonus > 0) {
+    view.text = '周边已送 ' + view.given + '/' + stock + ' 份，比备货节奏快约 ' +
+      pacePct + '%，门口排队晒图的人又带进来一截，今天来客多约 ' +
+      (Math.round(view.bonus * 1000) / 10) + '%。' +
+      (view.soldOut ? '周边已经送完了，后面来的客人只能看海报，热度只剩一半，店员得好好解释。' : '');
+  } else {
+    view.text = '周边已送 ' + view.given + '/' + stock + ' 份' +
+      (pacePct > 0 ? '，比备货节奏快约 ' + pacePct + '%，' : '，') +
+      '还没热到能带新客进门，照常把剩下的日子办好。';
+  }
+  return view;
+}
+function abIpHeatBonus(x, day) {
+  return abIpHeatView(x, day).bonus;
+}
+function abIpHeatHTML(x, day) {
+  var heat = abIpHeatView(x, day);
+  if (!heat.text) return '';
+  var width = Math.max(2, Math.min(100, Math.round(heat.pace / 2 * 100)));
+  return '<div class="ipHeat321" role="status" aria-label="联名热度：' +
+    abEsc(heat.label) + '"><span class="ipHeat321-bar" aria-hidden="true">' +
+    '<i style="width:' + width + '%"></i></span>' +
+    '<span class="ipHeat321-txt"><b>' + abEsc(heat.label) + '</b> · ' +
+    abEsc(heat.text) + '</span></div>';
 }
 function abIpCalendarHTML() {
   var day = abDay();
@@ -188786,7 +189544,8 @@ function abIpCenterHTML() {
       (x.cost > 0
         ? '已花 ' + abMoney(x.cost) + '，周边送出 ' + x.merchGiven + ' 份、还剩 ' + x.merchLeft + ' 份'
         : '授权费加周边约 ' + abMoney(x.licenseFee + x.merchCost) + '，还没付') +
-      (x.flop ? '；已经翻车了，后面招客打对折' : '') + '）</div>';
+      (x.flop ? '；已经翻车了，后面招客打对折' : '') + '）</div>' +
+      (x.status === '进行中' ? abIpHeatHTML(x, day) : '');
     if (x.status === '待素材审核' || x.status === '素材被驳回') {
       if (x.reviewNote) h += '<div style="font-size:12.5px;color:#FF9D9D;line-height:1.8">' + abEsc(x.reviewNote) + '</div>';
       h += '<div>' + _abIpBtn('creativeOk', x.id, '用稳妥文案送审', true) +
@@ -188879,6 +189638,7 @@ function abIpInstall() {
       GAME.mut.brand.ipLaunch = abIpLaunch;
       GAME.mut.brand.ipCancel = abIpCancel;
       GAME.mut.brand.ipView = abIpView;
+      GAME.mut.brand.ipHeatView = abIpHeatView;
     }
     return true;
   } catch (e) { return false; }

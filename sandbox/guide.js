@@ -762,6 +762,19 @@ function guideRestore() {
 }
 
 /* ================= 界面（按钮 onclick 调本文件全局函数） ================= */
+/* v3.21 B 组：按钮直调全局绕过了卡片挂载处的失败提示包装，
+ * 办不成（八步走完还点、眼下记不下）只重渲染像没点中。
+ * 按钮统一走这里：办不成把原因当场说给老板听。 */
+function guideBtnClick(act, arg) {
+  var fn = { start: guideStart, restart: guideRestart, skip: guideSkip,
+    checkNow: guideCheckNow, confirmStep: guideConfirmStep }[act];
+  if (!fn) return { ok: false, reason: '这一步眼下点不了。' };
+  var r = fn(arg);
+  if (r && r.ok === false && r.reason && typeof toastMsg === 'function') {
+    try { toastMsg('⚠ ' + r.reason); } catch (e) {}
+  }
+  return r;
+}
 function _guideBar(pct) {
   return '<div style="height:8px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden;margin-top:4px">' +
     '<div style="height:100%;width:' + Math.max(0, Math.min(100, pct)) + '%;background:#E8C476"></div></div>';
@@ -774,7 +787,7 @@ function guideHTML() {
     '全走完有一笔创业扶持金 ' + _guideMoney(ov.chainReward) + ' 进账，只发一次。' +
     '往后还有三个大目标和一面成就墙，够格了奖励真金白银进账。</div>';
   if (!ov.started) {
-    h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" onclick="guideStart()">' +
+    h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" onclick="guideBtnClick(\'start\')">' +
       '开始走这八步</button></div>' +
       '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' +
       '不开始也不耽误经营，店照常开、账照常走；想起来了再回来走也行。' +
@@ -784,16 +797,16 @@ function guideHTML() {
       '这八步先放一放了，已经走了 ' + ov.doneCount + ' / ' + ov.stepTotal + ' 步。' +
       '大目标和成就照常记，扶持金等八步走完再发。</div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
-      '<button class="actBtn blue" style="min-height:44px" onclick="guideStart()">接着走</button>' +
-      '<button class="actBtn" style="min-height:44px" onclick="guideRestart()">从头再走一遍</button></div>';
+      '<button class="actBtn blue" style="min-height:44px" onclick="guideBtnClick(\'start\')">接着走</button>' +
+      '<button class="actBtn" style="min-height:44px" onclick="guideBtnClick(\'restart\')">从头再走一遍</button></div>';
   } else if (ov.chainDone) {
     h += '<div style="font-size:12.5px;font-weight:800;line-height:1.7;margin-top:8px">' +
       '开局八步全走完了' +
       (ov.chainRewardPaid ? '，创业扶持金 ' + _guideMoney(ov.chainReward) + ' 已经进账。'
                           : '，扶持金还没进账，点下面的「查一查」当场发。') + '</div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
-      '<button class="actBtn" style="min-height:44px" onclick="guideRestart()">再走一遍</button>' +
-      '<button class="actBtn" style="min-height:44px" onclick="guideCheckNow()">查一查大目标和成就</button></div>';
+      '<button class="actBtn" style="min-height:44px" onclick="guideBtnClick(\'restart\')">再走一遍</button>' +
+      '<button class="actBtn" style="min-height:44px" onclick="guideBtnClick(\'checkNow\')">查一查大目标和成就</button></div>';
   }
   /* 八步清单 */
   h += '<h4 style="margin-top:16px">开局八步（已走 ' + ov.doneCount + ' / ' + ov.stepTotal + '）</h4>';
@@ -807,13 +820,13 @@ function guideHTML() {
       '</span>' +
       (s.done ? '<b style="color:#7BC98F">做完了</b>'
               : '<button class="actBtn' + (isCurrent ? ' blue' : '') + '" style="min-height:44px" ' +
-                'onclick="guideConfirmStep(\'' + s.id + '\')">' + _guideEsc(s.confirm) + '</button>') +
+                'onclick="guideBtnClick(\'confirmStep\',\'' + s.id + '\')">' + _guideEsc(s.confirm) + '</button>') +
       '</div>';
   });
   if (ov.started && !ov.skipped && !ov.chainDone) {
     h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
-      '<button class="actBtn" style="min-height:44px" onclick="guideSkip()">先放一放</button>' +
-      '<button class="actBtn" style="min-height:44px" onclick="guideCheckNow()">查一查做到哪了</button></div>';
+      '<button class="actBtn" style="min-height:44px" onclick="guideBtnClick(\'skip\')">先放一放</button>' +
+      '<button class="actBtn" style="min-height:44px" onclick="guideBtnClick(\'checkNow\')">查一查做到哪了</button></div>';
   }
   /* 三个大目标 */
   h += '<h4 style="margin-top:16px">往后的三个大目标</h4>' +

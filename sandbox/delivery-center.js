@@ -1669,10 +1669,10 @@ function _dlvCcClean(cc) {
       lossPortions: Math.round(_dlvSdNum(r.lossPortions, 0, 1000000, 0)),
       lossMoney: Math.round(_dlvSdNum(r.lossMoney, 0, DLV_CC.lossMoneyCapDay, 0)),
       saving: Math.round(_dlvSdNum(r.saving, 0, DLV_CC.mergeSaveCapDay, 0)),
-      net: Math.round(_dlvSdNum(r.net, -DLV_CC.mergeSaveCapDay,
-        DLV_CC.extraCapDay + DLV_CC.lossMoneyCapDay, 0)),
+      net: 0, /* 下面按分项重算，坏档改净额不算数 */
     });
   });
+  records.forEach(function (r) { r.net = r.extraFee + r.lossMoney - r.saving; });
   cc.strategy = _dlvCcStrategyOk(cc.strategy) ? cc.strategy : DLV_CC_DEFAULT;
   cc.records = records.slice(-DLV_CC.recordCap);
   cc.seq = Math.round(_dlvSdNum(cc.seq, 0, 1000000, 0));
@@ -1736,8 +1736,18 @@ function _dlvCcDarkByStop(trips) {
       if (s && !_dlvSdBadId(s.id)) storeCity[String(s.id)] = s.city || '';
     });
   } catch (e) {}
+  var seenSpot = Object.create(null), seenId = Object.create(null);
+  var today = _dlvSdDay();
   list.forEach(function (k) {
     if (!k || typeof k !== 'object' || k.status !== '营业中' || _dlvSdBadId(k.id)) return;
+    if (seenId[k.id]) return;
+    seenId[k.id] = true;
+    var spot = String(k.city || '') + '|' + String(k.area || '');
+    if (k.area && seenSpot[spot]) return; /* 同商圈重复的一座不重复备货占车 */
+    if (k.area) seenSpot[spot] = true;
+    /* 欠租停单/还没开业的卫星厨房不备货搭车 */
+    if (isFinite(+k.openDay) && +k.openDay > today) return;
+    if (isFinite(+k.prepaidThroughDay) && +k.prepaidThroughDay < today) return;
     var portions = Math.min(DLV_CC.darkCapEach,
       Math.round(_dlvSdNum(k.areaSqm, 0, 200, 40) * DLV_CC.darkPerSqm));
     if (portions <= 0) return;
@@ -1983,6 +1993,10 @@ function dlvColdChainDailySettle(day, opts) {
         + (settled.net > 0 ? '多花 ' + dlvMoney(settled.net)
           : settled.net < 0 ? '省下 ' + dlvMoney(-settled.net) : '不多花也不省') + '），不重复结。' };
   }
+  if (!dlvCenterState()) {
+    return { ok: false, reason: 'state', calc: calc,
+      msg: '配送数据还没就绪，装载账稍后再结，钱一分没动。' };
+  }
   if (!calc.extraFee && !calc.lossMoney && !calc.saving) {
     return { ok: true, zero: true, calc: calc,
       msg: '✔ ' + calc.dateTxt + '各趟装载都合适：不用分车、没有装载损耗'
@@ -2045,6 +2059,7 @@ function dlvColdChainDailySettle(day, opts) {
     saving: calc.saving, net: net };
   cc.records.push(record);
   cc.records = cc.records.slice(-DLV_CC.recordCap);
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
   return { ok: true, record: record, calc: calc, net: net,
     msg: '✔ ' + calc.dateTxt + '装载账已结（「' + strategy + '」档）：' + _dlvCcNetTxt(calc)
       + '，净' + (net > 0 ? '多花 ' + dlvMoney(net) + ' 已扣'

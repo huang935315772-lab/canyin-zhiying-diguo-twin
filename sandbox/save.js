@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.20';
+var TWIN_GAME_VERSION = 'v3.21';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -206,6 +206,47 @@ var _SAVE_BASELINE_SPAN = 370;
  * 构建两侧同裁，不再线性涨进存档。分口径封顶与现金同界。 */
 var _SAVE_JOURNAL_DAILY_KEEP = 400;
 var _SAVE_CENTS_MAX = 1e14;
+/* v3.21 B 组：域内任意位置的超长数组/长串封顶。已知数组各有
+ * 更小的上限（事件日志 20000 是全档最大），超过这个数的只会
+ * 是塞进来的毒数据；长串上限留足图片字串的余量。恢复与构建
+ * 两侧同裁，毒档不再一轮轮自续进本地档与云端。 */
+var _SAVE_DEEP_ARRAY_CAP = 20000;
+var _SAVE_DEEP_STRING_CAP = 262144;
+var _SAVE_DEEP_DEPTH_CAP = 16;
+function _saveTrimDeep(root) {
+  var trimmed = false;
+  var stack = [{ v: root, d: 0 }];
+  while (stack.length) {
+    var cur = stack.pop();
+    var v = cur.v;
+    if (!v || typeof v !== 'object') continue;
+    if (Array.isArray(v)) {
+      if (v.length > _SAVE_DEEP_ARRAY_CAP) {
+        v.length = _SAVE_DEEP_ARRAY_CAP;
+        trimmed = true;
+      }
+      if (cur.d >= _SAVE_DEEP_DEPTH_CAP) continue;
+      for (var i = 0; i < v.length; i++) {
+        var el = v[i];
+        if (typeof el === 'string' && el.length > _SAVE_DEEP_STRING_CAP) {
+          v[i] = el.slice(0, _SAVE_DEEP_STRING_CAP);
+          trimmed = true;
+        } else if (el && typeof el === 'object') stack.push({ v: el, d: cur.d + 1 });
+      }
+    } else {
+      if (cur.d >= _SAVE_DEEP_DEPTH_CAP) continue;
+      var keys = Object.keys(v);
+      for (var j = 0; j < keys.length; j++) {
+        var val = v[keys[j]];
+        if (typeof val === 'string' && val.length > _SAVE_DEEP_STRING_CAP) {
+          v[keys[j]] = val.slice(0, _SAVE_DEEP_STRING_CAP);
+          trimmed = true;
+        } else if (val && typeof val === 'object') stack.push({ v: val, d: cur.d + 1 });
+      }
+    }
+  }
+  return trimmed;
+}
 /* v2.85 B9 已知顶层键集：核心域 + 企业 7 域 + 恢复清单各域。
  * 恢复清掉 live 未知键、构建不写未知键，新增域漏登记时
  * 至少不串上一局；新增域须同步登记到这里与恢复清单。 */
@@ -784,6 +825,9 @@ function _saveTrimPayloadArrays(payload) {
       applied.push('sim-queue');
     }
   }
+  /* v3.21 B 组：整份档深裁一遍（域内毒数组/长串），与上面
+   * 各已知数组的更小上限叠加，不放宽任何一处。 */
+  if (_saveTrimDeep(payload)) applied.push('deep-trim');
   return applied;
 }
 
@@ -1231,6 +1275,9 @@ function twinSaveRestorePayload(payload, opts) {
   /* v2.79 身份随档走：恢复各域之前先定下，恢复途中供应链金融
    * 草稿认身份分辨时对的就是这份档，不是上一局的。 */
   _saveSetIdentityFromPayload(payload, opts && opts.slot);
+  /* v3.21 B 组：恢复前先深裁毒数组/长串，免得超长数据进活
+   * 状态拖慢日推进、再被下一份档原样写回去。 */
+  try { _saveTrimDeep(payload); } catch (e) {}
   var g = _saveIsObj(payload.game) ? payload.game : null;
   /* v2.81 天数先清洗封顶再用：time.day 坏了退到 savedDay / sim.day
    * 元数据，再坏回开局第 214 天；1e9 天不再原样落档挂死补跑。 */

@@ -485,7 +485,7 @@ function cityResearchStatus(city) {
   return { state: 'running', city, research: r, elapsed, remainDays: CITY_ENTRY_PARAMS.researchDays - elapsed };
 }
 function startCityResearch(city) {
-  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!_planCityOk(city)) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
   const c = cityEntryOf(city);
   const cur = cityResearchStatus(city);
   const reentry = c.exitedDay != null && (!c.research || c.research.startedDay <= c.exitedDay);
@@ -578,7 +578,7 @@ function cityDistKm(a, b) {
   return +(2 * R * Math.asin(Math.sqrt(h))).toFixed(2);
 }
 function evaluateCitySite(city, area, kind) {
-  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!_planCityOk(city)) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
   if (PLAN_CITIES[city].indexOf(area) < 0) return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
   if (!cityResearchValid(city)) {
     const s = cityResearchStatus(city);
@@ -632,7 +632,7 @@ function setCityPreferredArea(city, area) {
 
 /* ---- 城市扩张节奏：稳扎 / 加速 / 暂停 ---- */
 function setCityPace(city, pace) {
-  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!_planCityOk(city)) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
   if (!CITY_PACE_LABEL[pace]) return { ok: false, reason: '节奏只有稳扎、加速、暂停三档。' };
   const c = cityEntryOf(city);
   if (c.pace === pace) return { ok: true, city, pace, unchanged: true };
@@ -1207,7 +1207,7 @@ function _expPrepDeliveryCover(city) {
   } catch (e) { return null; }
 }
 function expPrepScore(city, area, kind) {
-  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!_planCityOk(city)) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
   if (PLAN_CITIES[city].indexOf(area) < 0) return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
   kind = STORE_KINDS.indexOf(kind) >= 0 ? kind : '快餐';
   var idx = PLAN_CITIES[city].indexOf(area);
@@ -2020,13 +2020,18 @@ var SAT_KITCHEN_PARAMS = {
   closeFeeMonths: 0.5,  /* 关停退租费：半个月租金 */
 };
 function _satKitchenDefault() { return { v: 1, seq: 0, list: [] }; }
+function _planCityOk(city) {
+  return typeof city === 'string'
+    && Object.prototype.hasOwnProperty.call(PLAN_CITIES, city)
+    && Array.isArray(PLAN_CITIES[city]);
+}
 function _satKitchenSiteCoord(city, area) {
   var idx = PLAN_CITIES[city].indexOf(area);
   return cityCoord(city, idx * 7 + 3);
 }
 function _satKitchenNormOne(k) {
   if (!k || typeof k !== 'object' || typeof k.id !== 'string' || !k.id) return null;
-  if (!PLAN_CITIES[k.city] || PLAN_CITIES[k.city].indexOf(k.area) < 0) return null;
+  if (!_planCityOk(k.city) || PLAN_CITIES[k.city].indexOf(k.area) < 0) return null;
   if (['营业中', '已关停'].indexOf(k.status) < 0) return null;
   var areaSqm = Math.round(_expPrepClamp(_expPrepNumOr(k.areaSqm, SAT_KITCHEN_PARAMS.areaSqm), 20, 80));
   /* 月租不低于面积口径：坏档把月租改小/改 0 也不能白占铺子 */
@@ -2044,8 +2049,10 @@ function _satKitchenNormOne(k) {
     setupCost: Math.round(_expPrepClamp(_expPrepNumOr(k.setupCost, SAT_KITCHEN_PARAMS.setupCost),
       SAT_KITCHEN_PARAMS.setupCost, 500000)),
     openDay: openDay,
-    prepaidThroughDay: Math.max(openDay - 1,
+    /* 预付至多首月：坏档把预付日写到天边也不能白占铺子免租金 */
+    prepaidThroughDay: Math.min(Math.max(openDay - 1,
       Math.floor(_expPrepNumOr(k.prepaidThroughDay, openDay + 29))),
+      Math.max(openDay + 29, _expPrepDay() + 29)),
     status: k.status,
     closedDay: _expPrepNum(k.closedDay) != null ? Math.max(0, Math.floor(k.closedDay)) : null,
     dueAmount: Math.max(0, Math.round(_expPrepNumOr(k.dueAmount, 0))),
@@ -2057,12 +2064,17 @@ function _satKitchenNorm(st) {
   var out = _satKitchenDefault();
   if (!st || typeof st !== 'object' || Array.isArray(st)) return out;
   out.seq = Math.max(0, Math.floor(_expPrepNumOr(st.seq, 0)));
-  var seenId = Object.create(null);
+  var seenId = Object.create(null), seenOpen = Object.create(null);
   out.list = (Array.isArray(st.list) ? st.list : [])
     .map(_satKitchenNormOne).filter(Boolean)
     .filter(function (k) {
       if (seenId[k.id]) return false; /* 重号厨房只留一本账 */
       seenId[k.id] = true;
+      if (k.status === '营业中') {
+        var spot = k.city + '|' + k.area;
+        if (seenOpen[spot]) return false; /* 同商圈重复营业只留一座 */
+        seenOpen[spot] = true;
+      }
       return true;
     }).slice(0, 40);
   out.list.forEach(function (k) {
@@ -2157,6 +2169,14 @@ function _satKitchenArrears(k, today) {
   var days = Math.max(0, today - k.prepaidThroughDay);
   return { days: days, amount: days * _satKitchenDailyRent(k) };
 }
+/* 挂靠还算不算数：挂靠大店关了/缩成小店/挪远了，许可无处挂靠，
+ * 先停单；同城还有别的大店够格挂靠的，自动改挂过去照常出单。 */
+function _satKitchenAnchorAlive(k) {
+  var anchor = _satKitchenAnchor(k.city, [k.lat, k.lng]);
+  if (!anchor) return false;
+  return anchor.distKm == null
+    || anchor.distKm <= SAT_KITCHEN_PARAMS.anchorRadiusKm;
+}
 /* 每座营业中卫星厨房的边际增量：同城按开设先后逐座打六折，离别家
  * 卫星厨房太近再对折，欠租停单的那座增量为零。合计封顶一成。 */
 function _satKitchenContribs(list, today) {
@@ -2172,10 +2192,12 @@ function _satKitchenContribs(list, today) {
       return o.id !== k.id && cityDistKm([k.lat, k.lng], [o.lat, o.lng]) < SAT_KITCHEN_PARAMS.nearOtherKm;
     });
     var arrears = _satKitchenArrears(k, today);
-    var contrib = arrears.days > 0 ? 0
+    var anchorOk = _satKitchenAnchorAlive(k);
+    var contrib = (arrears.days > 0 || today < k.openDay || !anchorOk) ? 0
       : SAT_KITCHEN_PARAMS.baseBoost * Math.pow(SAT_KITCHEN_PARAMS.decayPerSameCity, rank)
         * (near ? SAT_KITCHEN_PARAMS.nearOtherMul : 1);
-    byId[k.id] = { rank: rank, nearOther: near, arrears: arrears, contrib: contrib };
+    byId[k.id] = { rank: rank, nearOther: near, arrears: arrears,
+      anchorOk: anchorOk, contrib: contrib };
     total += contrib;
   });
   return { byId: byId, total: Math.min(SAT_KITCHEN_PARAMS.boostCap, total), rawTotal: total };
@@ -2187,7 +2209,7 @@ function satKitchenFactor() {
   return 1 + c.total;
 }
 function satKitchenPreview(city, area) {
-  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!_planCityOk(city)) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
   if (PLAN_CITIES[city].indexOf(area) < 0) {
     return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
   }
@@ -2307,8 +2329,8 @@ function satKitchenTick(day) {
         var cash = 0;
         try { cash = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
         var daily = _satKitchenDailyRent(k);
-        var payDays = arrears.days;
-        while (payDays > 0 && payDays * daily > cash) payDays--;
+        var payDays = Math.min(arrears.days,
+          daily > 0 ? Math.floor(Math.max(0, cash) / daily) : arrears.days);
         if (payDays > 0) {
           var pay = _expPrepPay(payDays * daily,
             k.city + '·' + k.area + '卫星厨房租金', {});
@@ -2362,6 +2384,10 @@ function _satKitchenView(k, today, contribInfo) {
   }
   if (arrears.days > 0) {
     warnings.push('欠租 ' + arrears.days + ' 天、' + _expPrepMoney(arrears.amount) + '，欠租期间停单，补上才恢复');
+  }
+  if (k.status === '营业中' && ci.anchorOk === false) {
+    warnings.push('挂靠的大店不在了，食品经营许可无处挂靠，先停单；在' + k.city
+      + '再开一家大店挂靠上，或者把这座厨房关停');
   }
   return { id: k.id, city: k.city, area: k.area, status: k.status,
     anchorName: k.anchorName, anchorDistKm: k.anchorDistKm,

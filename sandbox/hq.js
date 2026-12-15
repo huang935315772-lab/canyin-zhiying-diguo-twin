@@ -1239,8 +1239,7 @@ function scmOpsState() {
     farmClean[b.id] = {
       baseId: b.id, inv: b.inv,
       lockedPrice: Math.round(c.lockedPrice * 100) / 100,
-      deposit: Math.max(0, Math.min(b.deposit,
-        Math.round(_scmOpsNum(c.deposit) || 0))),
+      deposit: b.deposit, /* 定金只认名册数：改小了也不能零定金白锁价 */
       startDay: Math.floor(c.startDay), endDay: Math.floor(c.endDay),
       docNo: typeof c.docNo === 'string' ? c.docNo.slice(0, 32) : '',
       renewCount: Math.max(0, Math.min(99,
@@ -1845,6 +1844,7 @@ function scmFarmPriceView(invName, day, marketPrice) {
       || (basePrice > 0 && (c.lockedPrice < basePrice * 0.5
           || c.lockedPrice > basePrice * 2))
       || _scmOpsNum(c.startDay) == null || _scmOpsNum(c.endDay) == null
+      || c.endDay < c.startDay || c.endDay - c.startDay > 730
       || d < c.startDay || d > c.endDay) return null;
   var market = (_scmOpsNum(marketPrice) != null && marketPrice > 0)
     ? marketPrice : _scmOpsUnitPrice(base.inv);
@@ -1999,6 +1999,10 @@ function scmFarmRenew(baseId, opts) {
   var c = s.farm.contracts[base.id];
   if (!c) {
     return { ok: false, reason: base.name + '还没签约，谈不上续约，先签约再说。' };
+  }
+  if (day < c.startDay) {
+    return { ok: false, reason: base.name + '的合同还没开始，'
+      + _scmOpsFmtDate(c.startDay) + '才起算，先等合同开始再谈续约。' };
   }
   if (c.endDay - day > SCMFARM_RENEW_WINDOW) {
     return { ok: false, reason: base.name + '的合同到'
