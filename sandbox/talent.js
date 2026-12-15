@@ -77,7 +77,10 @@ function deptAttrition(d) {
   return Math.max(0.5, Math.min(6.5, +(0.9 + Math.max(0, wl - 100) * 0.06 + lowPay * 1.2 + (ratio < 0.85 ? 0.6 : 0)).toFixed(1)));
 }
 function deptEffLive(d) {
-  if (!EMP) return d.eff;
+  if (!EMP) {
+    const f0 = (typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1;
+    return Math.max(50, Math.min(98, Math.round(d.eff * ((typeof f0 === 'number' && isFinite(f0) && f0 > 0) ? f0 : 1))));
+  }
   const ab = deptAvgAbility(d), ratio = Math.min(1, deptStaffed(d.id) / d.hc), wl = deptAvgWorkload(d), at = deptAttrition(d);
   const es = deptEmps(d.id);
   const sat = es.length ? es.reduce((n, e) => n + (e.satisfaction || 70), 0) / es.length : 75;
@@ -86,7 +89,11 @@ function deptEffLive(d) {
   /* v3.20 内控评价消费方：低分与逾期未销问题只经 auditOpsEffDrag
    * 一处压效率、封顶 5 分；没评过/没逾期时恒为 0，开局零变化。 */
   const audDrag = (typeof auditOpsEffDrag === 'function') ? auditOpsEffDrag(d.id) : 0;
-  return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod + audDrag));
+  /* v3.30 高管团队：负责人风格与培训只经部门办事速度这一处
+   * 进效率（封顶正负百分之三已在高管那摊算好）；没调过恒 1。 */
+  const execF = (typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1;
+  const effBase = Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod + audDrag;
+  return Math.max(50, Math.min(98, Math.round(effBase * ((typeof execF === 'number' && isFinite(execF) && execF > 0) ? execF : 1))));
 }
 /* v2.73 员工满意度 → 门店来客（单一出口）；v2.74 细到单店；
  * v2.75 店员个体满意度补齐（employee/emp3.js 生成种子 68–77 分、

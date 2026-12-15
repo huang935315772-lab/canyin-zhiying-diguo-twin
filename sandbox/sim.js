@@ -165,6 +165,14 @@ SIM._post = function (acct, amountC, bizRef, memo) {
  * 切片之间翻转（模块加载完成、测试置位、读档/新开局）下一切片即生效，
  * 不存在跨档残留——环境对象每切片新建、从不入存档。函数本体仍逐店逐客
  * 现调（价格/设计/系数等随店变化的值不缓存），只省存在性检查。 */
+/* v3.30 结伴下馆子客单单一出口：群体套餐增量已含设计那截，
+ * 堂食与外卖同走这一处；结伴那摊不在场时退回设计系数。 */
+function _simTicketFactor(store) {
+  try {
+    if (typeof popSocialCombinedTicketFactor === 'function') return popSocialCombinedTicketFactor(store);
+  } catch (e) {}
+  return ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(store) : 1);
+}
 SIM._mkSliceEnv = function () {
   const game = (typeof GAME !== 'undefined' && GAME) ? GAME : null;
   const evlog = (typeof EVLOG !== 'undefined' && EVLOG) ? EVLOG : null;
@@ -182,7 +190,7 @@ SIM._mkSliceEnv = function () {
     verFn: (game && typeof game.version === 'function') ? game.version : null,
     dishReady: (typeof DISH_READY !== 'undefined' && !!DISH_READY),
     priceFn: (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor : null,
-    designFn: (storeopsReady && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor : null,
+    designFn: _simTicketFactor,
     platFn: (typeof PLATFORM_READY !== 'undefined' && PLATFORM_READY && typeof platFromFlow === 'function') ? platFromFlow : null,
     opsFn: (storeopsReady && typeof storeOpsTrafficFactor === 'function') ? storeOpsTrafficFactor : null,
     abFn: (typeof ABTEST_READY !== 'undefined' && ABTEST_READY && typeof abTrafficFactor === 'function') ? abTrafficFactor : null,
@@ -1438,6 +1446,8 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof macroOpsTick === 'function') macroOpsTick(day); } catch (e) {}
   try { if (typeof bankBsTick === 'function') bankBsTick(day); } catch (e) {}
   try { if (typeof storeOrderTick === 'function') storeOrderTick(day); } catch (e) {}
+  try { if (typeof mktLedgerTick === 'function') mktLedgerTick(day); } catch (e) {}
+  try { if (typeof popSocialTick === 'function') popSocialTick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案
@@ -2008,7 +2018,7 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   if (paidStep > 0) {
     const rev = paidStep * SIM.AVG_TICKET
       * (_env ? (_env.priceFn ? _env.priceFn.call(undefined, store) : 1) : ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1))
-      * (_env ? (_env.designFn ? _env.designFn.call(undefined, store) : 1) : ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(store) : 1)); // v2.38 设计定位改每桌花费
+      * (_env ? (_env.designFn ? _env.designFn.call(undefined, store) : 1) : _simTicketFactor(store)); // v3.30 结伴套餐客单（含设计那截）
     f.todayPaid += paidStep; f.todayRev += rev; f.todayDeliv = (f.todayDeliv || 0) + paidDeliv;
     const _today = SIM.today;
     _today.orders += paidStep; _today.rev += rev; _today.deliv = (_today.deliv || 0) + paidDeliv; // 利润在日结算时扣成本
@@ -2058,7 +2068,7 @@ SIM._custTick = function (store, minutes, f, hour) {
   const priceF = _env ? (_env.priceFn ? _env.priceFn.call(undefined, store) : 1)
     : ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1);
   const ticket = SIM.AVG_TICKET * priceF * (_env ? (_env.designFn ? _env.designFn.call(undefined, store) : 1)
-    : ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(store) : 1)); // v2.38 设计定位改每桌花费（外卖单同走 c.ticket）
+    : _simTicketFactor(store)); // v3.30 结伴套餐客单（含设计那截，外卖单同走 c.ticket）
   const ticketC = Math.round(ticket * 100);
   const qcap = cfg.qcap;
   // 阶段计数增量维护（过站只改两个数字，不全量 filter）；occ 仅堂食在座位态时占座

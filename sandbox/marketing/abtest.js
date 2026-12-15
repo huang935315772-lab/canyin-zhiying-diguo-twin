@@ -983,7 +983,10 @@ function abBrandTrafficFactor(store, day) {
   try { if (typeof groupbuyTrafficBonus === 'function') gbBonus = Math.max(0, +groupbuyTrafficBonus(day) || 0); } catch (e) {}
   /* v3.23 临期特价菜招客同乘这一处来客入口，共用总封顶；没上特价恒 0。 */
   try { if (typeof expiryOpsTrafficBonus === 'function') gbBonus += Math.max(0, +expiryOpsTrafficBonus(store ? store.id : null, day) || 0); } catch (e) {}
-  if (!abBrandHasState()) return Math.min(AB_BRAND_PARAMS.factorCap, 1 + gbBonus);
+  /* v3.30 营销活动账：同一批客人只认一场，账上活动只补差额
+   * （可为负，扣回团购/临期多算的那截），共用总封顶一处。 */
+  try { if (typeof mktLedgerTrafficBonus === 'function') gbBonus += +mktLedgerTrafficBonus(store, day) || 0; } catch (e) {}
+  if (!abBrandHasState()) return Math.max(AB_BRAND_PARAMS.factorFloor, Math.min(AB_BRAND_PARAMS.factorCap, 1 + gbBonus));
   var b = abBrandPeek();
   var bonus = gbBonus;
   if (!b.pausedAll) {
@@ -2395,12 +2398,14 @@ function abBrandBindCenter(el, rerender) {
 }
 /* 品牌营销中心页 = 对照实验（上）+ 品牌活动（下），入口不变 */
 function abCenterHTML() {
-  return abExperimentHTML() +
+  return ((typeof mktLedgerCardHTML === 'function') ? mktLedgerCardHTML() : '') +
+    abExperimentHTML() +
     ((typeof abMktPlanHTML === 'function') ? abMktPlanHTML() : '') +
     abBrandCenterHTML() +
     ((typeof abIpCenterHTML === 'function') ? abIpCenterHTML() : '');
 }
 function abBindCenter(el, rerender) {
+  if (typeof mktLedgerBind === 'function') mktLedgerBind(el, rerender);
   abBindExperiment(el, rerender);
   if (typeof abMktBindPlan === 'function') abMktBindPlan(el, rerender);
   abBrandBindCenter(el, rerender);

@@ -643,6 +643,7 @@ function secHQ(B, tab) {
   if (typeof popOpsMount === 'function') popOpsMount(B);
   if (typeof popStreetMount === 'function') popStreetMount(B);
   if (typeof orgAlignMount === 'function') orgAlignMount(B);
+  if (typeof orgExecMount === 'function') orgExecMount(B);
   if (typeof storeOrderMount === 'function') storeOrderMount(B);
   mountTable('#deptTbl', {
     listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,

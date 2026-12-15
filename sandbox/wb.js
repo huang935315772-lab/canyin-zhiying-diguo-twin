@@ -169,6 +169,7 @@ function wbHome(el, B, d) {
   if (typeof peakOpsMount === 'function') peakOpsMount(el, d);
   if (typeof equipOpsMount === 'function') equipOpsMount(el, d);
   if (typeof banquetOpsMount === 'function') banquetOpsMount(el, d);
+  if (typeof popSocialMount === 'function') popSocialMount(el, d);
   wb280MemberCard(el, d);
   wb280RiskCard(el, d);
   wbQaInspCard(el, d);
