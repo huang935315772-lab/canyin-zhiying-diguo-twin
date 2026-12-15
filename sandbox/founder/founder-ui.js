@@ -283,6 +283,26 @@ function _fdrAssetCard(a) {
   if (_fdrNum(a.buyDay) != null) h += _fdrKv(rented ? '租下日期' : '买入日期', _fdrUiDate(a.buyDay));
   if (a.note) h += '<div class="cpNote">' + _fdrEsc(a.note) + '</div>';
 
+  /* 住人的房子可以进屋装修布置；商铺不住人、租来的与挂牌
+   * 出售的不能装，原因写在卡上，不让老板白点。 */
+  var homeNote = '';
+  var homeBtn = '';
+  if (a.kind === 'house') {
+    if (rented) {
+      homeNote = '租来的房子不能自己掏钱装修，买下自己的再布置。';
+    } else if (listed) {
+      homeNote = '正在挂牌出售，先撤牌、不卖了再进屋装修。';
+    } else {
+      var canHome = null;
+      try {
+        if (typeof homeDecorCanDecorate === 'function') canHome = homeDecorCanDecorate(a.id);
+      } catch (e) { canHome = null; }
+      if (canHome && !canHome.ok) homeNote = canHome.reason;
+      else homeBtn = ' <button class="actBtn blue" data-fdr-act="home-decor" data-fdr-id="' + id + '">进屋装修</button>';
+    }
+  }
+  if (homeNote) h += '<div class="cpNote">' + _fdrEsc(homeNote) + '</div>';
+
   var id = _fdrEsc(a.id);
   var btns = '';
   if (rented) {
@@ -296,6 +316,7 @@ function _fdrAssetCard(a) {
     if (a.kind === 'house' || a.kind === 'car') {
       btns += ' <button class="actBtn" data-fdr-act="upgrade" data-fdr-id="' + id + '">升级</button>';
     }
+    btns += homeBtn;
   }
   h += '<div style="margin-top:8px">' + btns + '</div></div>';
   return h;
@@ -906,6 +927,18 @@ function _fdrBind(B, tab) {
           _fdrToast('眼下存不了文件，先把确认记录整段复制留底。');
         }
         fdrHome(B, tab);
+        return;
+      }
+      /* 进屋装修：打开这套房的全屏布置画面，摆法与价钱在
+       * 里面说清；商铺、已售、出售中、租赁中会在里面明说。 */
+      if (act === 'home-decor') {
+        var opened = false;
+        try {
+          if (typeof openHomeDecor3D === 'function') opened = openHomeDecor3D(id);
+        } catch (e) { opened = false; }
+        if (!opened && typeof openHomeDecor3D !== 'function') {
+          _fdrToast('这边的事还没准备好，稍后再来');
+        }
         return;
       }
       if (!_fdrNeedMut(B, tab)) return;

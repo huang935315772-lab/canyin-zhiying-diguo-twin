@@ -158,6 +158,7 @@ function wbHome(el, B, d) {
   wbLawLegalCard(el, B, d);
   wb280MemberCard(el, d);
   wb280RiskCard(el, d);
+  wbQaInspCard(el, d);
   renderMod($('#modBody'), d, mod);
 }
 /* v2.80 入口盘点补挂：此前有数没处看的几处，摆回对应部门眼前。
@@ -416,4 +417,689 @@ function wbSettings(el, B, d, x) {
     plCard('部门间协作与工作交接', [{ t: '协作部门' }, { t: '交接事项' }, { t: '状态' }], collab) +
     kvCard('部门设置', [['通知偏好', '审批 / 预警实时推送'], ['数据权限', '本部门全量 · 跨部门只读'], ['界面配色', '深色（默认）']]);
   $('#leadBtn').addEventListener('click', () => { const v = $('#leadSel').value; const role = leadRole(d); d.lead = v + ' · ' + role; $('#leadMsg').textContent = '✔ 负责人已变更为 ' + v + '，任免文件已归档。'; setTimeout(() => deptWorkbench(B, d, 15), 900); });
+}
+
+/* ================= 质量安全中心 · 门店食安巡检计划与整改闭环 =================
+ * 真实连锁餐饮品控的规矩：门店按风险分级排巡检计划——高风险店
+ * （卫生底子差、挂着严重问题单、逾期没改）每月查一次，普通店
+ * 每两个月查一次；巡检员就那么几个（读质量安全中心巡检员的
+ * 真实在岗人数），一人一天跑一家（含差旅与抽样送检），计划排
+ * 不排得过来摆在明面上。查出的问题按一般 / 严重 / 致命分级
+ * （账上沿用问题单原来的一般 / 较重 / 重大三档，同一本账）：
+ * 一般问题限 7 天改完，严重问题限 3 天改完，致命问题当场停业
+ * 整改。整改责任人是店长；改完请人复查，复查通过才销项，没
+ * 过问题升级一档、期限重新起算，升到致命档的停业整顿。逾期
+ * 没开改的通报运营管理中心，并扣这家店的健康分——只经门店
+ * 健康分这一处出口扣，一张问题单同一期限只扣一次、累计封顶，
+ * 巡检本身不扣分，与飞检、日常经营的健康涨落不重复记账。
+ * 严重逾期还不开改的，建议停业整顿：停业损失满 ¥10,000 那条
+ * 线，须老板亲手拍板（大事门同口径），没确认店照常开、什么
+ * 都不动。巡检、整改、复查的钱都走原来那本质量安全账
+ * （qaRunPatrol / qaFixIssue / qaRecheckIssue，巡检费进大事
+ * 聚合口径），这里只管计划、期限、责任人与逾期升级，不另起
+ * 账、不重复扣钱。没巡检过之前只摆计划，不扣分、不扣钱；
+ * 问题单上多记的责任人、检查项、逾期通报日子随问题单进存档，
+ * 写坏的读时清洗。 */
+var QAINSP_FREQ = { high: 30, normal: 60 };        /* 高风险月月查，普通店双月查 */
+var QAINSP_DUE_DAYS = { '一般': 7, '较重': 3, '重大': 0 }; /* 整改期限：致命立即停业 */
+var QAINSP_LEVEL_TEXT = { '一般': '一般问题', '较重': '严重问题', '重大': '致命问题', '合格': '合格' };
+var QAINSP_STOP_LINE = 10000;                      /* 停业整顿满这条线须老板亲手拍板 */
+var QAINSP_ESC_HEALTH = 2;                         /* 逾期通报一次扣的门店健康分 */
+var QAINSP_ESC_HEALTH_CAP = 6;                     /* 一张问题单逾期扣分累计封顶 */
+var QAINSP_WORKDAYS = 22;                          /* 巡检员每月能跑店的日子 */
+function _qaInspNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _qaInspDay() {
+  try {
+    if (typeof _qaDay === 'function') return _qaDay();
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time
+        && _qaInspNum(GAME.state.time.day) != null) return Math.floor(GAME.state.time.day);
+  } catch (e) {}
+  return (typeof gDay === 'number' && isFinite(gDay)) ? Math.floor(gDay) : 214;
+}
+function _qaInspDate(day) {
+  if (typeof fmtDate === 'function') return fmtDate(day);
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _qaInspMoney(n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); }
+function _qaInspEsc(t) {
+  return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _qaInspReady() {
+  return typeof qaState === 'function' && typeof qaRunPatrol === 'function'
+    && typeof qaFixIssue === 'function' && typeof qaRecheckIssue === 'function';
+}
+function _qaInspStores() {
+  try {
+    if (typeof _qaStores === 'function') return _qaStores().filter(function (s) { return s && s.status !== '已关店'; });
+  } catch (e) {}
+  try {
+    if (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores
+        && Array.isArray(GAME.state.stores.list)) {
+      return GAME.state.stores.list.filter(function (s) { return s && s.status !== '已关店'; });
+    }
+  } catch (e) {}
+  return [];
+}
+function _qaInspStore(id) {
+  return _qaInspStores().find(function (s) { return String(s.id) === String(id); }) || null;
+}
+/* 巡检员真人数：编制与在岗读质量安全中心的岗位表，在岗优先读
+ * 花名册现数（posStaffed），花名册没起来时读岗位表上的在岗数。 */
+function _qaInspInspectors() {
+  var row = ((typeof DEPT_POS !== 'undefined' && DEPT_POS.qa) || [])
+    .find(function (p) { return p[0] === '巡检员'; });
+  var quota = row ? row[1] : 0;
+  var onDuty = row ? row[2] : 0;
+  try {
+    if (typeof posStaffed === 'function') {
+      var n = posStaffed('qa', '巡检员');
+      if (_qaInspNum(n) != null) onDuty = Math.max(0, Math.floor(n));
+    }
+  } catch (e) {}
+  return { quota: quota, onDuty: onDuty };
+}
+function _qaInspBaseScore(store) {
+  if (_qaInspNum(store.hygieneScore) != null) return store.hygieneScore;
+  if (_qaInspNum(store.health) != null) return store.health;
+  return 80;
+}
+/* 检查项清单：健康证、留样、冷链温度、效期标签、虫害、操作
+ * 规范、生熟分区、餐具消毒逐项过。哪几项不过、到什么程度，
+ * 由这次巡检分定档（与问题单等级同一档），同店同日同分查出
+ * 的清单一样，不掷骰子。 */
+var QAINSP_ITEMS = [
+  { name: '人员健康证', minor: '有员工健康证临近到期，还没排上续办', major: '有员工健康证已过期还在上岗', fatal: '多名员工无健康证上岗' },
+  { name: '食品留样', minor: '留样记录有空缺，克数没写全', major: '留样缺了一天，查不到记录', fatal: '留样缺了多天，出事无从追溯' },
+  { name: '冷链温度', minor: '冷藏温度记录有空缺', major: '冷藏温度超标，记录还对不上', fatal: '冷库温度失控，食材已经变质' },
+  { name: '效期标签', minor: '个别半成品没贴效期标签', major: '有过期调料还在用，标签没撕', fatal: '过期食材还在出餐' },
+  { name: '虫害防治', minor: '后厨角落有虫害痕迹，挡鼠板没放好', major: '操作区发现活虫，消杀记录断了档', fatal: '虫害进了食材存放区' },
+  { name: '操作规范', minor: '员工手套口罩佩戴不齐，台面油污未清', major: '徒手接触即食食品，刀具砧板没分开', fatal: '后厨脏乱到没法下脚' },
+  { name: '生熟分区', minor: '生熟食材挨得太近，分区标识不清', major: '生熟混放，冰箱里荤素摞在一起', fatal: '生熟混放，后厨分区形同虚设' },
+  { name: '餐具消毒', minor: '消毒记录漏签，消毒柜温度没记', major: '餐具没进消毒柜就上桌', fatal: '消毒设备坏了多天没人报修' },
+];
+function _qaInspHash(s) {
+  var h = 0, str = String(s || '');
+  for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 100000;
+  return h;
+}
+function qaInspChecklist(store, day, score) {
+  var level = score < 60 ? '重大' : score < 75 ? '较重' : score < 85 ? '一般' : '合格';
+  var failCount = level === '合格' ? 0 : level === '一般' ? 2 : level === '较重' ? 3 : 4;
+  var h = _qaInspHash('qainsp|' + (store && store.id) + '|' + day + '|' + score);
+  var order = QAINSP_ITEMS.map(function (_, i) { return (i + h) % QAINSP_ITEMS.length; });
+  /* 致命档必查出生熟分区那一项，摆在清单最前 */
+  if (level === '重大') {
+    var sep = QAINSP_ITEMS.findIndex(function (x) { return x.name === '生熟分区'; });
+    order = [sep].concat(order.filter(function (i) { return i !== sep; }));
+  }
+  var failAt = {};
+  order.slice(0, failCount).forEach(function (ix, k) { failAt[ix] = k; });
+  return QAINSP_ITEMS.map(function (item, i) {
+    if (failAt[i] == null) return { name: item.name, ok: true, level: '合格', text: '查过，没问题' };
+    var k = failAt[i];
+    var lv = level === '重大' && k === 0 ? '重大'
+      : level === '较重' && k === 0 ? '较重'
+      : level === '重大' && k === 1 ? '较重' : '一般';
+    return { name: item.name, ok: false, level: lv,
+      text: lv === '重大' ? item.fatal : lv === '较重' ? item.major : item.minor };
+  });
+}
+/* 问题单上多记的几笔清洗：责任人、检查项、逾期通报与催办日子
+ * 写坏了就按没记过算，不凭空扣分、不堵整改。 */
+function _qaInspCleanIssue(x) {
+  if (!x || typeof x !== 'object') return x;
+  x.qaOwner = typeof x.qaOwner === 'string' ? x.qaOwner.slice(0, 40) : '';
+  ['qaEscDue', 'qaUrgeDay', 'qaStopDay'].forEach(function (k) {
+    x[k] = (_qaInspNum(x[k]) != null && x[k] >= 0 && x[k] <= 100000)
+      ? Math.floor(x[k]) : null;
+  });
+  x.qaEscHealth = Math.max(0, Math.min(QAINSP_ESC_HEALTH_CAP,
+    Math.round(_qaInspNum(x.qaEscHealth) || 0)));
+  x.qaItems = (Array.isArray(x.qaItems) ? x.qaItems : []).filter(function (it) {
+    return it && typeof it === 'object' && typeof it.name === 'string'
+      && typeof it.text === 'string'
+      && ['合格', '一般', '较重', '重大'].indexOf(it.level) >= 0;
+  }).slice(0, 12).map(function (it) {
+    return { name: it.name.slice(0, 20), ok: it.level === '合格',
+      level: it.level, text: it.text.slice(0, 80) };
+  });
+  return x;
+}
+function _qaInspOwnerOf(store) {
+  var mgr = store && typeof store.mgr === 'string' ? store.mgr.trim() : '';
+  return mgr ? mgr + '（店长）' : '店长';
+}
+/* 巡检查出问题单后，把期限、责任人、检查项落到单子上。
+ * 合并到还没开改的原单时按更重的那档重定期限；已经在改的
+ * 不动期限，只更新清单与责任人。 */
+function _qaInspStampIssue(issue, store, day, score) {
+  if (!issue) return null;
+  _qaInspCleanIssue(issue);
+  issue.qaOwner = _qaInspOwnerOf(store);
+  issue.qaItems = qaInspChecklist(store, day, score);
+  if (issue.status === '待整改') {
+    issue.dueDay = day + (QAINSP_DUE_DAYS[issue.level] || 0);
+    issue.qaEscDue = null; /* 新期限还没逾期过，旧通报不算数 */
+  }
+  return issue;
+}
+function _qaInspFeed(text) {
+  try { if (typeof feedAdd === 'function') feedAdd('质量安全中心', '孙丽', text, '品控'); } catch (e) {}
+}
+function _qaInspTask(name, dept, owner, due, extra) {
+  try {
+    if (typeof seedCross === 'function') seedCross();
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) {
+      XTASK.unshift(Object.assign({ name: name, dept: dept, owner: owner, due: due, pr: 0 }, extra || {}));
+    }
+  } catch (e) {}
+}
+/* 逾期升级（懒结算，打开这页或办下一件事时结）：期限过了还没
+ * 开改、或改完拖着不复查的，通报运营管理中心，扣门店健康分
+ * 一次（单一出口、累计封顶）。同一张单同一期限只结一次，
+ * 重复打开不重复扣。没查出问题单之前什么都不结。 */
+function qaInspTick(day) {
+  var out = { escalated: [] };
+  if (!_qaInspReady()) return out;
+  var today = day == null ? _qaInspDay() : Math.floor(+day);
+  var st;
+  try { if (typeof qaTick === 'function') qaTick(today); st = qaState(false); } catch (e) { return out; }
+  if (!st || !Array.isArray(st.issues)) return out;
+  st.issues.forEach(function (x) {
+    if (!x || x.status === '已关闭') return;
+    _qaInspCleanIssue(x);
+    var overdue = (x.status === '待整改' && today > x.dueDay)
+      || (x.status === '待复查' && x.fixDueDay != null && today > x.fixDueDay + 2);
+    if (!overdue || x.qaEscDue === x.dueDay) return;
+    var store = _qaInspStore(x.storeId);
+    var cut = 0;
+    if (store && _qaInspNum(store.health) != null
+        && x.qaEscHealth < QAINSP_ESC_HEALTH_CAP) {
+      var before = store.health;
+      var after = Math.max(40, before - QAINSP_ESC_HEALTH);
+      cut = Math.min(before - after, QAINSP_ESC_HEALTH_CAP - x.qaEscHealth);
+      after = before - cut;
+      if (cut > 0) {
+        var done = false;
+        try {
+          if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.stores
+              && typeof GAME.mut.stores.setHealth === 'function') {
+            done = GAME.mut.stores.setHealth(store.id, after) === true;
+          }
+        } catch (e) {}
+        if (!done) store.health = after;
+        x.qaEscHealth += cut;
+      }
+    }
+    x.qaEscDue = x.dueDay;
+    var text = x.storeName + '的' + QAINSP_LEVEL_TEXT[x.level] + '逾期了：限'
+      + _qaInspDate(x.dueDay) + '前改完，到今天还没'
+      + (x.status === '待复查' ? '请人复查' : '开改')
+      + '。质量安全中心已通报运营管理中心，责任人' + (x.qaOwner || '店长')
+      + '要在两天内拿出整改安排'
+      + (cut > 0 ? '；这家店的健康分扣了 ' + cut + ' 分（现 '
+        + Math.round(store.health) + ' 分）' : '')
+      + ((x.level === '较重' || x.level === '重大') && store && store.status !== '停业整顿'
+        ? '。再拖下去，建议停业整顿。' : '。');
+    _qaInspFeed(text);
+    _qaInspTask(x.storeName + '食安整改逾期，运营中心盯办', '运营管理中心',
+      (typeof DEPT_VP !== 'undefined' && DEPT_VP.ops) || '李秀英', today + 2,
+      { qaIssueId: x.id });
+    out.escalated.push({ issueId: x.id, storeName: x.storeName, level: x.level,
+      healthCut: cut, text: text });
+  });
+  return out;
+}
+function _qaInspIssueView(x, today) {
+  _qaInspCleanIssue(x);
+  var store = _qaInspStore(x.storeId);
+  var overdueDays = x.status === '待整改' ? Math.max(0, today - x.dueDay)
+    : x.status === '待复查' && x.fixDueDay != null ? Math.max(0, today - x.fixDueDay - 2) : 0;
+  var quote = (typeof QA_PARAMS !== 'undefined' && QA_PARAMS.fixByLevel[x.level]) || { cost: 0, days: 0 };
+  return {
+    id: x.id, storeId: x.storeId, storeName: x.storeName, source: x.source,
+    level: x.level, levelText: QAINSP_LEVEL_TEXT[x.level] || x.level,
+    status: x.status, score: x.score,
+    owner: x.qaOwner || _qaInspOwnerOf(store),
+    dueDay: x.dueDay, dueText: _qaInspDate(x.dueDay),
+    overdueDays: overdueDays, escalated: x.qaEscDue === x.dueDay && overdueDays > 0,
+    items: x.qaItems, findings: x.findings || [],
+    storeStatus: store ? (store.status || '营业中') : '',
+    fixCost: quote.cost, fixDays: quote.days,
+    recheckCost: (typeof QA_PARAMS !== 'undefined') ? QA_PARAMS.recheckCost : 0,
+    canUrge: x.status === '待整改' || x.status === '整改中' || x.status === '待复查',
+    canRecheck: x.status === '待复查',
+    canStop: (x.level === '较重' || x.level === '重大') && overdueDays >= 2
+      && x.status === '待整改' && store && store.status !== '停业整顿',
+    stopLoss: store ? Math.max(QAINSP_STOP_LINE,
+      Math.round((_qaInspNum(store.revenue) || 5000) * 2)) : QAINSP_STOP_LINE,
+  };
+}
+function qaInspInfo() {
+  if (!_qaInspReady()) return { ok: false, reason: '质量安全中心的账眼下打不开，稍后再试。' };
+  var today = _qaInspDay();
+  qaInspTick(today);
+  var st = qaState(false);
+  var stores = _qaInspStores();
+  var insp = _qaInspInspectors();
+  var lastByStore = {}, lastRecByStore = {}, usedToday = 0;
+  (st.inspections || []).forEach(function (r) {
+    if (!r) return;
+    var k = String(r.storeId);
+    if (lastByStore[k] == null || r.day > lastByStore[k]) {
+      lastByStore[k] = r.day; lastRecByStore[k] = r;
+    }
+    if (r.kind === '巡检' && r.day === today) usedToday++;
+  });
+  var openByStore = {};
+  (st.issues || []).forEach(function (x) {
+    if (x && x.status !== '已关闭') openByStore[String(x.storeId)] = x;
+  });
+  var monthlyNeed = 0;
+  var plan = stores.map(function (s) {
+    var open = openByStore[String(s.id)] || null;
+    var base = _qaInspBaseScore(s);
+    var high = base < 80 || s.status === '停业整顿'
+      || (open && (open.level === '较重' || open.level === '重大'
+        || (open.status === '待整改' && today > open.dueDay)));
+    var freq = high ? QAINSP_FREQ.high : QAINSP_FREQ.normal;
+    monthlyNeed += high ? 1 : 0.5;
+    var last = lastByStore[String(s.id)];
+    var nextDue = last == null ? today : last + freq;
+    var rec = lastRecByStore[String(s.id)] || null;
+    return {
+      storeId: s.id, name: s.name || '门店', city: s.city || '',
+      status: s.status || '营业中',
+      risk: high ? '高风险' : '普通', freqDays: freq,
+      freqText: high ? '每月查一次' : '每两个月查一次',
+      baseScore: Math.round(base),
+      lastDay: last == null ? null : last,
+      lastText: last == null ? '还没查过' : _qaInspDate(last) + '查过'
+        + (rec ? '（' + rec.score + ' 分 · ' + (QAINSP_LEVEL_TEXT[rec.level] || rec.level) + '）' : ''),
+      lastScore: rec ? rec.score : null,
+      nextDueDay: nextDue, nextDueText: _qaInspDate(nextDue),
+      dueInDays: nextDue - today,
+      planOverdue: nextDue < today,
+      openIssueId: open ? open.id : null,
+      canDispatch: !(rec && rec.day === today),
+    };
+  }).sort(function (a, b) {
+    return (a.dueInDays - b.dueInDays)
+      || ((b.risk === '高风险') - (a.risk === '高风险'));
+  });
+  var issues = (st.issues || []).filter(function (x) { return x && x.status !== '已关闭'; })
+    .map(function (x) { return _qaInspIssueView(x, today); })
+    .sort(function (a, b) { return b.overdueDays - a.overdueDays || a.dueDay - b.dueDay; });
+  var capacityToday = insp.onDuty;
+  return {
+    ok: true, day: today, dateText: _qaInspDate(today),
+    inspectors: insp.onDuty, inspectorQuota: insp.quota,
+    capacityToday: capacityToday, usedToday: usedToday,
+    leftToday: Math.max(0, capacityToday - usedToday),
+    patrolFee: (typeof QA_PARAMS !== 'undefined') ? QA_PARAMS.patrolCostPerStore : 0,
+    monthlyCapacity: insp.onDuty * QAINSP_WORKDAYS,
+    monthlyNeed: Math.round(monthlyNeed * 10) / 10,
+    plan: plan, issues: issues,
+    dueCount: plan.filter(function (p) { return p.dueInDays <= 0; }).length,
+    overdueCount: issues.filter(function (x) { return x.overdueDays > 0; }).length,
+    stopLine: QAINSP_STOP_LINE,
+  };
+}
+/* 亲手派巡检：先看巡检员今天还跑不跑得过来，再走原来那本账
+ * 扣差旅与送检费、下问题单；查完把期限、责任人、检查项落单。
+ * 被拦（没人手、现金不够、大事聚合满线没确认）整笔不动。 */
+function qaInspDispatch(storeId, opts) {
+  if (storeId && typeof storeId === 'object') { opts = storeId; storeId = null; }
+  opts = opts || {};
+  if (!_qaInspReady()) return { ok: false, reason: '质量安全中心的账眼下打不开，稍后再试。' };
+  var store = _qaInspStore(storeId);
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再派巡检。' };
+  var info = qaInspInfo();
+  if (info.leftToday <= 0) {
+    return { ok: false, reason: 'capacity',
+      text: '巡检员在岗 ' + info.inspectors + ' 人，今天已经跑了 ' + info.usedToday
+        + ' 家，一人一天一家（含差旅与抽样送检），今天派不出去了。明天再派，或先给质量安全中心补巡检员。' };
+  }
+  var row = info.plan.find(function (p) { return String(p.storeId) === String(storeId); });
+  if (row && !row.canDispatch) {
+    return { ok: false, reason: 'dup',
+      text: (store.name || '这家店') + '今天已经查过了，结果摆在下面，明天再查才有新情况。' };
+  }
+  var r = qaRunPatrol(storeId, opts);
+  if (!r.ok) {
+    if (!r.reason || r.reason === 'cash' || r.reason === 'dup' || r.reason === 'closed') {
+      r.text = r.reason === 'cash' ? '账上现金不够这一趟巡检的差旅与送检费，先缓一缓。'
+        : r.reason === 'dup' ? (store.name || '这家店') + '今天已经查过了，明天再查才有新情况。'
+        : r.reason === 'closed' ? (store.name || '这家店') + '已经关了，不用再巡检。'
+        : '这一趟巡检没派出去，什么都没动。';
+    }
+    return r;
+  }
+  var today = _qaInspDay();
+  var rec = (r.records || [])[0] || null;
+  var issue = (r.issues || [])[0] || null;
+  if (issue && rec) _qaInspStampIssue(issue, store, today, rec.score);
+  var text = '巡检员去了' + (store.name || '门店') + '，查出 ' + (rec ? rec.score : '—')
+    + ' 分（' + (rec ? QAINSP_LEVEL_TEXT[rec.level] : '') + '），差旅与送检花了 '
+    + _qaInspMoney(r.cost) + '。'
+    + (issue
+      ? (issue.level === '重大'
+        ? '致命问题，当场停业整改，责任人' + issue.qaOwner + '，复查通过才能开门。'
+        : '问题单已下，责任人' + issue.qaOwner + '，限' + _qaInspDate(issue.dueDay) + '前改完，改完复查销项。')
+      : '检查项逐项过关，不用整改，下次按计划再来。');
+  return { ok: true, cost: r.cost, record: rec,
+    issue: issue ? _qaInspIssueView(issue, today) : null, text: text };
+}
+/* 按计划派到期店：先高风险、逾期久的，一天最多派巡检员在岗
+ * 的人数；哪家被拦就停在哪家，前面派成的照常算。 */
+function qaInspDispatchDue(opts) {
+  opts = opts || {};
+  if (!_qaInspReady()) return { ok: false, reason: '质量安全中心的账眼下打不开，稍后再试。' };
+  var info = qaInspInfo();
+  var due = info.plan.filter(function (p) { return p.dueInDays <= 0 && p.canDispatch; });
+  if (!due.length) return { ok: false, reason: 'none', text: '眼下没有到期的店，按计划还没轮到下一轮。' };
+  if (info.leftToday <= 0) {
+    return { ok: false, reason: 'capacity',
+      text: '巡检员在岗 ' + info.inspectors + ' 人，今天已经跑满了，明天再按计划派。' };
+  }
+  var done = [], blocked = null;
+  for (var i = 0; i < due.length && done.length < info.leftToday; i++) {
+    var r = qaInspDispatch(due[i].storeId, opts);
+    if (!r.ok) { blocked = r; break; }
+    done.push(r);
+  }
+  if (!done.length) return blocked || { ok: false, reason: 'none' };
+  return { ok: true, dispatched: done.length,
+    cost: done.reduce(function (n, r) { return n + r.cost; }, 0),
+    results: done, blocked: blocked,
+    text: '按计划派了 ' + done.length + ' 家店的巡检，差旅与送检一共花了 '
+      + _qaInspMoney(done.reduce(function (n, r) { return n + r.cost; }, 0)) + '。'
+      + (blocked ? '下一家没派成：' + (blocked.text || blocked.reason || '') : '') };
+}
+/* 催整改：还没开改的当场开改（整改费走原来那本账），改完的
+ * 日子不许拖过整改期限；已经在改/等复查的，催办责任人，一天
+ * 只催一次，不重复下任务。 */
+function qaInspUrge(issueId) {
+  if (!_qaInspReady()) return { ok: false, reason: '质量安全中心的账眼下打不开，稍后再试。' };
+  var today = _qaInspDay();
+  qaInspTick(today);
+  var peek = (qaState(false).issues || []).find(function (x) { return x.id === issueId; });
+  if (!peek) return { ok: false, reason: '没找到这张问题单，先刷新再催。' };
+  _qaInspCleanIssue(peek);
+  if (peek.status === '已关闭') return { ok: false, reason: '这张问题单已经销项了，不用再催。' };
+  if (peek.status === '待整改') {
+    var r = qaFixIssue(issueId);
+    if (!r.ok) {
+      return { ok: false, reason: r.reason,
+        text: r.reason === 'cash'
+          ? '账上现金不够整改' + peek.storeName + '，问题单原样挂着，先把钱凑齐。'
+          : '整改没开成，问题单原样挂着。' };
+    }
+    var issue = r.issue;
+    _qaInspCleanIssue(issue);
+    if (!issue.qaOwner) issue.qaOwner = _qaInspOwnerOf(_qaInspStore(issue.storeId));
+    if (issue.level !== '重大' && issue.fixDueDay != null) {
+      issue.fixDueDay = Math.min(issue.fixDueDay, Math.max(issue.dueDay, today + 1));
+    }
+    return { ok: true, started: true, cost: r.cost,
+      issue: _qaInspIssueView(issue, today),
+      text: peek.storeName + '开改了，责任人' + issue.qaOwner + '，整改花了 '
+        + _qaInspMoney(r.cost) + '，' + _qaInspDate(issue.fixDueDay)
+        + '改完请人复查，复查通过才销项。' };
+  }
+  if (peek.qaUrgeDay === today) {
+    return { ok: false, reason: 'urged',
+      text: '今天已经催过' + peek.storeName + '了，责任人' + (peek.qaOwner || '店长') + '那边有数，明天再催。' };
+  }
+  peek.qaUrgeDay = today;
+  var text = '催了' + peek.storeName + '的整改：责任人' + (peek.qaOwner || '店长')
+    + (peek.status === '待复查' ? '，改已经改完，就等请人复查销项，别拖。'
+      : '，' + _qaInspDate(peek.fixDueDay || peek.dueDay) + '前要改完，拖过期限要通报扣分。');
+  _qaInspFeed(text);
+  _qaInspTask(peek.storeName + '食安整改催办', '质量安全中心', '孙丽',
+    peek.fixDueDay || peek.dueDay, { qaIssueId: peek.id });
+  return { ok: true, started: false, cost: 0,
+    issue: _qaInspIssueView(peek, today), text: text };
+}
+/* 复查销项：复查费与判分走原来那本账；通过销项，没过问题
+ * 升级一档、期限重新起算，升到致命档当场停业整顿。 */
+function qaInspRecheck(issueId) {
+  if (!_qaInspReady()) return { ok: false, reason: '质量安全中心的账眼下打不开，稍后再试。' };
+  var today = _qaInspDay();
+  qaInspTick(today);
+  var peek = (qaState(false).issues || []).find(function (x) { return x.id === issueId; });
+  if (!peek) return { ok: false, reason: '没找到这张问题单，先刷新再复查。' };
+  if (peek.status !== '待复查') {
+    return { ok: false, reason: 'status',
+      text: '这张问题单现在是' + peek.status + '，还没到复查这一步，复查费一分没花。' };
+  }
+  var levelBefore = peek.level;
+  var r = qaRecheckIssue(issueId);
+  if (!r.ok) {
+    return { ok: false, reason: r.reason,
+      text: r.reason === 'cash' ? '账上现金不够请人复查，问题单原样挂着。' : '复查没办成，问题单原样挂着。' };
+  }
+  var issue = r.issue;
+  _qaInspCleanIssue(issue);
+  if (r.passed) {
+    return { ok: true, passed: true, score: r.score, cost: r.cost,
+      reopened: !!r.reopened, issue: _qaInspIssueView(issue, today),
+      text: issue.storeName + '复查通过（' + r.score + ' 分），问题单销项'
+        + (r.reopened ? '，门店恢复营业' : '') + '。' };
+  }
+  var up = { '一般': '较重', '较重': '重大', '重大': '重大' }[levelBefore] || levelBefore;
+  issue.level = up;
+  issue.dueDay = today + (QAINSP_DUE_DAYS[up] || 0);
+  issue.qaEscDue = null;
+  if (!issue.qaOwner) issue.qaOwner = _qaInspOwnerOf(_qaInspStore(issue.storeId));
+  var store = _qaInspStore(issue.storeId);
+  var stopped = false;
+  if (up === '重大' && store && store.status !== '停业整顿') {
+    store.status = '停业整顿'; stopped = true;
+  }
+  var text = issue.storeName + '复查没过（' + r.score + ' 分），问题从'
+    + QAINSP_LEVEL_TEXT[levelBefore] + '升级为' + QAINSP_LEVEL_TEXT[up]
+    + '，责任人' + issue.qaOwner
+    + (up === '重大' ? '，当场停业整顿，改完复查通过才能开门。'
+      : '，限' + _qaInspDate(issue.dueDay) + '前再改一轮。');
+  _qaInspFeed(text);
+  _qaInspTask(issue.storeName + '食安复查没过，升级整改', '质量安全中心', '孙丽',
+    issue.dueDay, { qaIssueId: issue.id });
+  return { ok: true, passed: false, score: r.score, cost: r.cost,
+    upgraded: up !== levelBefore, levelBefore: levelBefore, level: up,
+    stopped: stopped, issue: _qaInspIssueView(issue, today), text: text };
+}
+/* 严重逾期停业整顿：停业损失满线，须老板亲手拍板（大事门同
+ * 口径——先探查不记账，没确认店照常开；董事会那道没过的，
+ * 亲手确认也放不了行）。 */
+function qaInspStopStore(issueId, opts) {
+  opts = opts || {};
+  if (!_qaInspReady()) return { ok: false, reason: '质量安全中心的账眼下打不开，稍后再试。' };
+  var today = _qaInspDay();
+  qaInspTick(today);
+  var issue = (qaState(false).issues || []).find(function (x) { return x.id === issueId; });
+  if (!issue) return { ok: false, reason: '没找到这张问题单，先刷新再办。' };
+  _qaInspCleanIssue(issue);
+  var view = _qaInspIssueView(issue, today);
+  var store = _qaInspStore(issue.storeId);
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表。' };
+  if (store.status === '停业整顿') {
+    return { ok: false, reason: 'stopped', text: issue.storeName + '已经停业整顿了，不用再停一次。' };
+  }
+  if (!view.canStop) {
+    return { ok: false, reason: 'not-severe',
+      text: issue.storeName + '这张单还没到停业整顿的地步：严重问题逾期两天还不开改，才建议停业。先催整改。' };
+  }
+  var loss = view.stopLoss;
+  var gate = null;
+  try {
+    if (typeof _qaInspectMajorGate === 'function') {
+      gate = _qaInspectMajorGate(
+        opts.founderConfirmed === true ? opts : { probe: true }, loss, '停业整顿');
+    }
+  } catch (e) { gate = null; }
+  if (gate && gate.ok === false) {
+    if (opts.founderConfirmed === true
+        && typeof _qaInspectGateRollback === 'function') {
+      try { _qaInspectGateRollback(opts); } catch (e) {}
+    }
+    gate.text = gate.reason;
+    return gate;
+  }
+  if (opts.founderConfirmed !== true) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      amountYuan: loss,
+      reason: issue.storeName + '严重问题逾期 ' + view.overdueDays
+        + ' 天还不开改，质量安全中心建议停业整顿。停业少赚的钱约 '
+        + _qaInspMoney(loss) + '，满了要你亲手拍板的那条线。确认停业整顿吗？',
+      text: issue.storeName + '停业整顿须你亲手拍板，没确认之前店照常开。' };
+  }
+  store.status = '停业整顿';
+  issue.qaStopDay = today;
+  if (!issue.qaOwner) issue.qaOwner = _qaInspOwnerOf(store);
+  var text = issue.storeName + '停业整顿：' + QAINSP_LEVEL_TEXT[issue.level]
+    + '逾期 ' + view.overdueDays + ' 天还不开改，质量安全中心行使停业否决权，责任人'
+    + issue.qaOwner + '，整改复查通过才能开门。';
+  _qaInspFeed(text);
+  _qaInspTask(issue.storeName + '停业整顿整改', '质量安全中心', '孙丽',
+    today + 3, { qaIssueId: issue.id });
+  try {
+    if (typeof _qaInspectGateCommit === 'function') _qaInspectGateCommit(opts);
+  } catch (e) {}
+  return { ok: true, stopped: true, loss: loss,
+    issue: _qaInspIssueView(issue, today), text: text };
+}
+function qaInspHTML(info) {
+  info = info && info.ok ? info : qaInspInfo();
+  if (!info.ok) {
+    return '<h4>门店食安巡检计划</h4><div style="font-size:12px;color:var(--mut);font-weight:700">'
+      + _qaInspEsc(info.reason) + '</div>';
+  }
+  var planRows = info.plan.map(function (p) {
+    var pill = p.risk === '高风险' ? '<span class="pill warn">高风险 · 每月查</span>'
+      : '<span class="pill">普通 · 双月查</span>';
+    var due = p.dueInDays < 0
+      ? '<b style="color:#FF9D9D">计划逾期 ' + (-p.dueInDays) + ' 天，该查了</b>'
+      : p.dueInDays === 0 ? '<b style="color:#F5C86B">今天到期</b>'
+      : '下次' + p.nextDueText + '查';
+    return '<div class="kvR"><span><b>' + _qaInspEsc(p.name) + '</b> ' + pill
+      + '<br><small style="color:var(--mut)">' + _qaInspEsc(p.status) + ' · 卫生底子 '
+      + p.baseScore + ' 分 · ' + _qaInspEsc(p.lastText) + ' · ' + due + '</small></span>'
+      + (p.canDispatch && info.leftToday > 0
+        ? '<button class="actBtn" data-qainsp="dispatch:' + _qaInspEsc(p.storeId)
+          + '">派巡检 ' + _qaInspMoney(info.patrolFee) + '</button>'
+        : '<span style="color:var(--mut);font-size:12px;font-weight:800">'
+          + (p.canDispatch ? '今天巡检员跑满了' : '今天查过了') + '</span>')
+      + '</div>';
+  }).join('');
+  var issueRows = info.issues.length ? info.issues.map(function (x) {
+    var pillCls = x.level === '一般' ? ' mid' : ' warn';
+    var items = x.items.length
+      ? x.items.filter(function (it) { return !it.ok; }).map(function (it) {
+          return _qaInspEsc(it.name) + '：' + _qaInspEsc(it.text)
+            + '（' + QAINSP_LEVEL_TEXT[it.level] + '）';
+        }).join('；') || '检查项逐项过关'
+      : x.findings.map(_qaInspEsc).join('；');
+    var btns = '';
+    if (x.status === '待整改') {
+      btns += '<button class="actBtn red" data-qainsp="urge:' + _qaInspEsc(x.id)
+        + '">催整改 · 开改 ' + _qaInspMoney(x.fixCost) + '</button>';
+    } else if (x.canUrge) {
+      btns += '<button class="actBtn blue" data-qainsp="urge:' + _qaInspEsc(x.id) + '">催整改</button>';
+    }
+    if (x.canRecheck) {
+      btns += '<button class="actBtn" data-qainsp="recheck:' + _qaInspEsc(x.id)
+        + '">复查销项 ' + _qaInspMoney(x.recheckCost) + '</button>';
+    }
+    if (x.canStop) {
+      btns += '<button class="actBtn red" data-qainsp="stop:' + _qaInspEsc(x.id)
+        + '">停业整顿</button>';
+    }
+    return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>'
+      + _qaInspEsc(x.storeName) + ' · ' + _qaInspEsc(x.source) + '查出 ' + x.score + ' 分</span>'
+      + '<span class="pill' + pillCls + '">' + x.levelText + '</span>'
+      + '<span class="pill mid">' + x.status + '</span>'
+      + '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">' + btns + '</span></div>'
+      + '<div class="rc">' + items + '。责任人' + _qaInspEsc(x.owner)
+      + (x.level === '重大' && x.storeStatus === '停业整顿'
+        ? '，门店已停业整顿，改完复查通过才能开门。'
+        : '，限' + x.dueText + '前改完，改完复查销项。')
+      + (x.overdueDays > 0
+        ? '<b style="color:#FF9D9D">已逾期 ' + x.overdueDays + ' 天'
+          + (x.escalated ? '，已通报运营管理中心并扣了健康分' : '') + '。</b>'
+        : '')
+      + '</div></div>';
+  }).join('')
+    : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">眼下没有待整改的问题单。按计划派巡检，查出问题会在这里限期整改、复查销项。</div>';
+  return '<h4>门店食安巡检计划</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">'
+    + info.dateText + ' · 孙丽排的计划：高风险店每月查一次，普通店每两个月查一次。'
+    + '巡检员编制 ' + info.inspectorQuota + ' 人、在岗 ' + info.inspectors
+    + ' 人，一人一天跑一家（含差旅与抽样送检），今天已跑 ' + info.usedToday
+    + ' 家、还能派 ' + info.leftToday + ' 家；一个月能跑约 ' + info.monthlyCapacity
+    + ' 家，计划每月要跑约 ' + info.monthlyNeed + ' 家'
+    + (info.monthlyCapacity >= info.monthlyNeed ? '，排得过来。' : '，排不过来，得补巡检员或先紧着高风险店。')
+    + '查出的问题一般限 7 天、严重限 3 天改完，致命问题当场停业整改；'
+    + '逾期没开改通报运营管理中心并扣门店健康分，严重逾期建议停业整顿、须你亲手拍板。</div>'
+    + (info.dueCount > 0 && info.leftToday > 0
+      ? '<div style="margin-bottom:8px"><button class="actBtn" data-qainsp="dispatchDue">按计划派到期店（'
+        + info.dueCount + ' 家到期，今天最多派 ' + info.leftToday + ' 家）</button></div>'
+      : '')
+    + planRows
+    + '<h4 style="margin-top:14px">待整改清单'
+    + (info.overdueCount ? '（' + info.overdueCount + ' 张已逾期）' : '') + '</h4>'
+    + issueRows
+    + '<div id="qaInspMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>';
+}
+function qaInspBind(el, redraw) {
+  if (!el || typeof el.querySelectorAll !== 'function') return;
+  var msg = function (r) {
+    var m = el.querySelector('#qaInspMsg');
+    if (m && r) m.textContent = (r.ok ? '✔ ' : '') + (r.text || r.reason || '');
+    return !!(r && r.ok);
+  };
+  var ask = function (text) {
+    try {
+      if (typeof window !== 'undefined' && window
+          && typeof window.confirm === 'function') return !!window.confirm(text);
+    } catch (e) {}
+    return false;
+  };
+  var retry = function (fn) {
+    var r = fn(null);
+    if (r && !r.ok && r.needFounderConfirm && ask(r.reason)) {
+      r = fn({ founderConfirmed: true });
+    }
+    return r;
+  };
+  el.querySelectorAll('[data-qainsp]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var parts = String(b.dataset.qainsp || '').split(':');
+      var act = parts[0], id = parts.slice(1).join(':');
+      var r = null;
+      if (act === 'dispatch') r = retry(function (o) { return qaInspDispatch(id, o); });
+      else if (act === 'dispatchDue') r = retry(function (o) { return qaInspDispatchDue(o); });
+      else if (act === 'urge') r = qaInspUrge(id);
+      else if (act === 'recheck') r = qaInspRecheck(id);
+      else if (act === 'stop') r = retry(function (o) { return qaInspStopStore(id, o); });
+      if (msg(r) && typeof redraw === 'function') redraw();
+    });
+  });
+}
+/* 质量安全中心工作台首页摆这张卡：计划、各店评分、待整改与
+ * 逾期提醒都在眼前，派巡检、催整改、复查销项、停业整顿
+ * 都能亲手办。 */
+function wbQaInspCard(el, d) {
+  if (!d || d.id !== 'qa' || !_qaInspReady()) return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px" id="qaInspCard"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#qaInspCard');
+  var draw = function () {
+    box.innerHTML = qaInspHTML();
+    qaInspBind(box, draw);
+  };
+  draw();
 }

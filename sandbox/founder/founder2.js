@@ -816,6 +816,11 @@ function _fdr2TeamScore(team) {
 function _fdr2Quality(life, team) {
   var housing = _fdr2InList(FDR2_PARAMS.housing, life.housingTier);
   var q = (housing ? housing.quality : 55) * 0.4 + _fdr2TeamScore(team) * 0.3 + life.energy * 0.2 + Math.min(30, life.hobbyPoints) / 3;
+  /* 家里装修布置只进这一处：没应用过恒 0，奢华舒适合算封顶
+   * -3..+8 分（homeDecorQualityBonus 只读派生，不另开通道） */
+  try {
+    if (typeof homeDecorQualityBonus === 'function') q += homeDecorQualityBonus();
+  } catch (e) {}
   return Math.max(0, Math.min(100, Math.round(q)));
 }
 function _fdr2SocialScore(life, team) {

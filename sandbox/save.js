@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.07';
+var TWIN_GAME_VERSION = 'v3.08';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -219,7 +219,7 @@ var _SAVE_KNOWN_KEYS = [
   'governance', 'csr', 'guide', 'pace', 'monthreport', 'region',
   'scfinance', 'overseas', 'capops', 'riskmgmt', 'groupfin',
   'taxfile', 'summit', 'abtest', 'immersion', 'decorTemplates',
-  'hqDecor', 'hqDecorTemplates',
+  'hqDecor', 'hqDecorTemplates', 'homeDecor', 'homeDecorTemplates',
 ];
 function _saveStripUnknownKeys(obj) {
   if (!obj || typeof obj !== 'object') return 0;
@@ -295,6 +295,75 @@ function _saveCleanHqDecorTemplates(v) {
     var clean = {};
     if (typeof t.name === 'string' && t.name.trim()) clean.name = t.name.trim().slice(0, 24);
     clean.items = t.items;
+    if (typeof t.savedDay === 'number' && isFinite(t.savedDay) && t.savedDay > 0) {
+      clean.savedDay = Math.min(Math.floor(t.savedDay), 36500);
+    }
+    out.push(clean);
+  }
+  return out;
+}
+/* v3.08 创始人房产装修清洗（恢复与构建共用）：按资产 id 分开
+ * 存，只保形状与量——键认安全资产 id（原型键丢弃），每套房
+ * items 是数组且件数不超别墅楼面格数 420，家具字段白名单
+ * （uid/id/x/z/rot），已付造价与应用日子封顶；家具摆得合不
+ * 合规矩由进屋时再洗（homeDecorEnsure）。模板最多 12 套，
+ * 记着是哪档房子。清洗幂等，坏条目丢弃不崩。 */
+function _saveCleanHomeItems(items) {
+  var out = [];
+  for (var i = 0; i < items.length && i < 2000 && out.length < 420; i++) {
+    var it = items[i];
+    if (!_saveIsObj(it) || typeof it.id !== 'string' ||
+        !it.id || it.id.length > 64) continue;
+    if (typeof it.x !== 'number' || !isFinite(it.x) ||
+        typeof it.z !== 'number' || !isFinite(it.z)) continue;
+    var clean = {};
+    if ((typeof it.uid === 'string' && it.uid && it.uid.length <= 64) ||
+        (typeof it.uid === 'number' && isFinite(it.uid))) {
+      clean.uid = it.uid;
+    }
+    clean.id = it.id;
+    clean.x = Math.floor(it.x);
+    clean.z = Math.floor(it.z);
+    clean.rot = (it.rot === 90 || it.rot === 180 || it.rot === 270) ? it.rot : 0;
+    out.push(clean);
+  }
+  return out;
+}
+function _saveCleanHomeDecor(v) {
+  if (!_saveIsObj(v)) return null;
+  var out = {};
+  var keys = Object.keys(v);
+  for (var i = 0; i < keys.length && i < 200; i++) {
+    var k = keys[i];
+    if (!k || k.length > 64 || k === '__proto__' ||
+        k === 'constructor' || k === 'prototype') continue;
+    if (Object.keys(out).length >= 64) break;
+    var d = v[k];
+    if (!_saveIsObj(d) || !Array.isArray(d.items) || d.items.length > 420) continue;
+    var clean = { items: _saveCleanHomeItems(d.items) };
+    if (typeof d.paidCost === 'number' && isFinite(d.paidCost) && d.paidCost >= 0) {
+      clean.paidCost = Math.min(Math.round(d.paidCost), 5000000);
+    }
+    if (typeof d.appliedDay === 'number' && isFinite(d.appliedDay) && d.appliedDay > 0) {
+      clean.appliedDay = Math.min(Math.floor(d.appliedDay), 36500);
+    }
+    out[k] = clean;
+  }
+  return out;
+}
+var _SAVE_HOME_TIERS = ['apartment', 'seed', 'flat', 'villa'];
+function _saveCleanHomeDecorTemplates(v) {
+  if (!Array.isArray(v)) return null;
+  var out = [];
+  for (var i = 0; i < v.length && i < 100 && out.length < 12; i++) {
+    var t = v[i];
+    if (!_saveIsObj(t) || !Array.isArray(t.items) || t.items.length > 420) continue;
+    var clean = {};
+    if (typeof t.name === 'string' && t.name.trim()) {
+      clean.name = t.name.trim().slice(0, 24);
+    }
+    if (_SAVE_HOME_TIERS.indexOf(t.tierId) >= 0) clean.tierId = t.tierId;
+    clean.items = _saveCleanHomeItems(t.items);
     if (typeof t.savedDay === 'number' && isFinite(t.savedDay) && t.savedDay > 0) {
       clean.savedDay = Math.min(Math.floor(t.savedDay), 36500);
     }
@@ -644,6 +713,20 @@ function _saveTrimPayloadArrays(payload) {
       if (!hqTplClean) { delete g.hqDecorTemplates; applied.push('hq-decor-templates'); }
       else if (_saveDecorTemplatesChanged(g.hqDecorTemplates, hqTplClean)) {
         g.hqDecorTemplates = hqTplClean; applied.push('hq-decor-templates');
+      }
+    }
+    if (g.homeDecor !== undefined) {
+      var homeClean = _saveCleanHomeDecor(g.homeDecor);
+      if (!homeClean) { delete g.homeDecor; applied.push('home-decor'); }
+      else if (JSON.stringify(g.homeDecor) !== JSON.stringify(homeClean)) {
+        g.homeDecor = homeClean; applied.push('home-decor');
+      }
+    }
+    if (g.homeDecorTemplates !== undefined) {
+      var homeTplClean = _saveCleanHomeDecorTemplates(g.homeDecorTemplates);
+      if (!homeTplClean) { delete g.homeDecorTemplates; applied.push('home-decor-templates'); }
+      else if (_saveDecorTemplatesChanged(g.homeDecorTemplates, homeTplClean)) {
+        g.homeDecorTemplates = homeTplClean; applied.push('home-decor-templates');
       }
     }
     if (_saveIsObj(g.inventory)) {
@@ -1159,6 +1242,14 @@ function twinSaveRestorePayload(payload, opts) {
         !Array.isArray(g.hqDecorTemplates)) {
       notePartial('domain:hqDecorTemplates');
     }
+    if (g.homeDecor !== undefined && g.homeDecor !== null &&
+        !_saveIsObj(g.homeDecor)) {
+      notePartial('domain:homeDecor');
+    }
+    if (g.homeDecorTemplates !== undefined && g.homeDecorTemplates !== null &&
+        !Array.isArray(g.homeDecorTemplates)) {
+      notePartial('domain:homeDecorTemplates');
+    }
   }
   /* ① 时钟先拨到存档天数，再种子基线：缺失域用种子值补齐。
    * 活状态 time 本身被写坏时先换回普通对象，种子才落得下去。 */
@@ -1393,6 +1484,33 @@ function twinSaveRestorePayload(payload, opts) {
       }
     } catch (e) { notePartial('domain:hqDecorTemplates:restore-threw'); try { delete GAME.state.hqDecorTemplates; } catch (e2) {} }
   } else { try { delete GAME.state.hqDecorTemplates; } catch (e) {} }
+  /* v3.08 创始人房产装修摆法与模板：按资产 id 分开存，以存档
+   * 为准，有则清洗后恢复，无键/整键写坏清残留（没应用过的
+   * 房子照原样住，生活品质分不动），format 仍为 1。 */
+  if (g && _saveIsObj(g.homeDecor)) {
+    try {
+      var homeKept = _saveCleanHomeDecor(g.homeDecor);
+      if (homeKept) {
+        GAME.state.homeDecor = _saveClone(homeKept);
+        if (JSON.stringify(g.homeDecor) !== JSON.stringify(homeKept)) {
+          notePartial('domain:homeDecor:cleaned');
+        }
+        if (typeof homeDecorEnsure === 'function') homeDecorEnsure();
+      } else {
+        delete GAME.state.homeDecor;
+        notePartial('domain:homeDecor:cleaned');
+      }
+    } catch (e) { notePartial('domain:homeDecor:restore-threw'); try { delete GAME.state.homeDecor; } catch (e2) {} }
+  } else { try { delete GAME.state.homeDecor; } catch (e) {} }
+  if (g && Array.isArray(g.homeDecorTemplates)) {
+    try {
+      var homeTplKept = _saveCleanHomeDecorTemplates(g.homeDecorTemplates);
+      GAME.state.homeDecorTemplates = _saveClone(homeTplKept);
+      if (_saveDecorTemplatesChanged(g.homeDecorTemplates, homeTplKept)) {
+        notePartial('domain:homeDecorTemplates:cleaned');
+      }
+    } catch (e) { notePartial('domain:homeDecorTemplates:restore-threw'); try { delete GAME.state.homeDecorTemplates; } catch (e2) {} }
+  } else { try { delete GAME.state.homeDecorTemplates; } catch (e) {} }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;
