@@ -1358,7 +1358,11 @@
       var festBtn = t && t.closest ? t.closest('[data-dyn-fest]') : null;
       var trajBtn = t && t.closest ? t.closest('[data-dyn-traj]') : null;
       var lmLabelBtn = t && t.closest ? t.closest('[data-dyn-lm-label]') : null;
-      if (lmLabelBtn && !lmLabelBtn.disabled) {
+      var lmSeenBtn = t && t.closest ? t.closest('[data-dyn-lm-seen]') : null;
+      if (lmSeenBtn && !lmSeenBtn.disabled) {
+        landmarkSeenToggle(lmSeenBtn.getAttribute('data-dyn-lm-seen'));
+        if (typeof opts.rerender === 'function') opts.rerender();
+      } else if (lmLabelBtn && !lmLabelBtn.disabled) {
         landmarkLabelSet(lmLabelBtn.getAttribute('data-dyn-lm-label'));
         try { if (typeof window !== 'undefined' && window.LANDMARKS && window.LANDMARKS.refreshLabels) window.LANDMARKS.refreshLabels(); } catch (e) {}
         if (typeof opts.rerender === 'function') opts.rerender();
@@ -1877,7 +1881,13 @@
        西山龙门是崖壁石窟（龙门门坊高 2.83 米、石窟崖壁段
        长约 66.5 米），没有单体建筑高度——heightM 暂按崖壁
        段长 66.5 米取示意体量，heightKnown 为假，名牌上只写
-       暂缺与段长，不把 66.5 米说成建筑高。 */
+       暂缺与段长，不把 66.5 米说成建筑高。
+     v3.04 再扩围大连、沈阳、哈尔滨、福州各两处（大连裕景
+     中心/大连广播电视塔、辽宁广播电视塔/市府恒隆广场、
+     龙塔/圣索菲亚教堂、福州世茂国际中心/白塔），口径与
+     预算上限照旧，名牌开关兼容新城；同批加地标「看过」
+     标记（只记当次打开游戏期间、不落存档、不改经营数值）。
+     星海广场华表已于 2016 年拆除，不收录冒充现存地标。 */
     '郑州': [
       { id: 'zz-zhongyuan-tower', name: '中原福塔', lngLat: [113.7228, 34.7247], heightM: 388, footprintM: 72, form: 'steel-lattice-tower-pod', tone: '#C9D2D8', litTone: '#F2C14E',
         profile: [[0, 1], [0.3, 0.62], [0.6, 0.42], [0.66, 0.58], [0.7, 0.5], [0.78, 0.18], [1, 0.03]] },
@@ -1901,6 +1911,47 @@
         profile: [[0, 1], [0.55, 0.92], [0.8, 0.98], [1, 0.85]] },
       { id: 'km-xishan-longmen', name: '西山龙门', lngLat: [102.6390, 24.9522], heightM: 66.5, heightKnown: false, heightNote: '高度暂缺，石窟崖壁段长约66.5米', footprintM: 48, form: 'cliff-grotto-pavilion', tone: '#8E9A7E', litTone: '#FFC978',
         profile: [[0, 1], [0.35, 0.9], [0.65, 0.78], [0.88, 0.62], [1, 0.4]] }
+    ],
+    /* v3.04 再扩围四城（坐标/高度为公开通行数值，WGS-84 四位小数，
+       2026-12-15 联网核对维基百科、CTBUH 等公开条目）：
+       大连裕景中心建筑高 383.2 米（另有 383.45 米口径、天线尖
+       388 米，取建筑高不取尖顶）；大连广播电视塔高 190.5 米，
+       立在绿山上，山高不计入塔高，塔楼在近塔顶处鼓出。大连
+       尚不在城市中心表里，地标编排先收录。
+       沈阳辽宁广播电视塔（彩电塔）高 305.5 米，六层塔楼在
+       187–215.3 米（约六成至七成高处，剖面在该处鼓出）、最大
+       直径 43.9 米（footprintM 取整 44）；市府恒隆广场取已建成
+       的 1 号楼 350.6 米（384 米是停工的 2 号楼，不冒充已建成）。
+       哈尔滨龙塔（黑龙江广播电视塔）高 336 米，观光层在
+       181–206 米（约五成半高处鼓出）；圣索菲亚教堂通高
+       53.35 米（至十字架顶），占地 721 平方米（footprintM 取
+       约 27），洋葱头穹顶剖面中上段鼓出，不装航空障碍灯。
+       福州世茂国际中心高 273 米；白塔（报恩定光多宝塔）七层
+       八角、高 41 米（明嘉靖重建现存塔身），白灰外墙，古塔
+       不装航空障碍灯。 */
+    '大连': [
+      { id: 'dl-eton-place', name: '大连裕景中心', lngLat: [121.6244, 38.9175], heightM: 383.2, footprintM: 60, form: 'stepped-spire-tower', tone: '#9FB6C9', litTone: '#FFD98A',
+        profile: [[0, 1], [0.5, 0.86], [0.82, 0.68], [0.94, 0.5], [1, 0.22]] },
+      { id: 'dl-tv-tower', name: '大连广播电视塔', lngLat: [121.6275, 38.9051], heightM: 190.5, footprintM: 36, form: 'lattice-sightseeing-tower', tone: '#B8C4CC', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.45, 0.45], [0.85, 0.38], [0.92, 0.75], [0.97, 0.58], [1, 0.1]] }
+    ],
+    '沈阳': [
+      { id: 'sy-liaoning-tv-tower', name: '辽宁广播电视塔', lngLat: [123.4279, 41.7804], heightM: 305.5, footprintM: 44, form: 'concrete-tv-tower-pod', tone: '#C9D2D8', litTone: '#F2C14E',
+        profile: [[0, 1], [0.45, 0.42], [0.61, 0.72], [0.7, 0.72], [0.76, 0.3], [1, 0.05]] },
+      { id: 'sy-forum66', name: '市府恒隆广场', lngLat: [123.4275, 41.7994], heightM: 350.6, footprintM: 64, form: 'fin-tower', tone: '#A8BCD0', litTone: '#FFD98A',
+        profile: [[0, 1], [0.55, 0.88], [0.88, 0.7], [1, 0.52]] }
+    ],
+    '哈尔滨': [
+      { id: 'heb-dragon-tower', name: '龙塔', lngLat: [126.6744, 45.7458], heightM: 336, footprintM: 44, form: 'steel-lattice-dragon-tower', tone: '#B8C4CC', litTone: '#F2C14E',
+        profile: [[0, 1], [0.4, 0.48], [0.54, 0.7], [0.61, 0.7], [0.68, 0.32], [1, 0.04]] },
+      { id: 'heb-saint-sophia', name: '圣索菲亚教堂', lngLat: [126.6213, 45.7682], heightM: 53.35, footprintM: 27, aspect: 1.2, form: 'onion-dome-cathedral', tone: '#9C4A38', litTone: '#FFC978',
+        profile: [[0, 1], [0.35, 0.9], [0.55, 0.62], [0.68, 0.78], [0.82, 0.45], [1, 0.06]] }
+    ],
+    '福州': [
+      { id: 'fz-shimao-center', name: '福州世茂国际中心', lngLat: [119.3064, 26.0687], heightM: 273, footprintM: 56, form: 'curved-sail-tower', tone: '#8FB4D6', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.5, 0.88], [0.85, 0.66], [1, 0.38]] },
+      { id: 'fz-white-pagoda', name: '白塔', lngLat: [119.3008, 26.0808], heightM: 41, footprintM: 14, form: 'octagonal-pagoda', tone: '#E4DFD2', litTone: '#FFC978',
+        profile: [[0, 1], [0.18, 0.9], [0.36, 0.8], [0.54, 0.7], [0.72, 0.6], [0.88, 0.48], [1, 0.14]] }
     ]
   };
   var LANDMARK_MAX_SITES = 4;       /* 每城地标上限：广州既有 4 处即封顶，不放宽 */
@@ -2003,6 +2054,36 @@
       visible: plan.labels.visible, items: plan.labels.items,
       note: plan.note };
   }
+  /* v3.04 地标「看过」标记（本版 UI 交互一项）：面板上每处地标
+     旁可点「标记看过」，看过几处一目了然，切城各算各的。只记
+     在当次打开游戏期间，不落存档、不改任何经营数值；id 必须
+     是已收录地标，认不出的 id 不记。 */
+  var landmarkSeenIds = {};
+  function landmarkKnownId(id) {
+    if (typeof id !== 'string' || !id) return false;
+    for (var c in LANDMARK_CITIES) {
+      if (!Object.prototype.hasOwnProperty.call(LANDMARK_CITIES, c)) continue;
+      var rows = LANDMARK_CITIES[c];
+      for (var i = 0; i < rows.length; i++) if (rows[i].id === id) return true;
+    }
+    return false;
+  }
+  function landmarkSeenToggle(id) {
+    if (!landmarkKnownId(id)) return null;
+    if (landmarkSeenIds[id]) delete landmarkSeenIds[id];
+    else landmarkSeenIds[id] = true;
+    return { id: id, seen: !!landmarkSeenIds[id] };
+  }
+  function landmarkSeenPlan(o) {
+    var plan = landmarkPlan(o);
+    var items = plan.sites.map(function (s) {
+      return { id: s.id, name: s.name, seen: !!landmarkSeenIds[s.id] };
+    });
+    return { city: plan.city, known: plan.known, total: items.length,
+      seen: items.filter(function (it) { return it.seen; }).length,
+      items: items };
+  }
+  function landmarkSeenClear() { landmarkSeenIds = {}; }
   function landmarkLabelHTML(o) {
     var plan = landmarkLabelPlan(o);
     var html = '<div class="dyn-sec"><h4>城里的地标</h4>';
@@ -2010,6 +2091,13 @@
       return html + '<p>' + esc(plan.city) + '的地标还没收录，地图上先不摆别城的地标。</p></div>';
     }
     html += '<p>' + plan.items.map(function (it) { return esc(it.text); }).join('；') + '。</p>';
+    var seenPlan = landmarkSeenPlan(o);
+    html += '<p>' + esc(plan.city) + '的地标看过 ' + seenPlan.seen + '/' + seenPlan.total + ' 处' +
+      (seenPlan.seen === seenPlan.total ? '，都看过了。' : '。') + '</p>';
+    html += '<p>' + seenPlan.items.map(function (it) {
+      return '<button data-dyn-lm-seen="' + esc(it.id) + '">' +
+        (it.seen ? esc(it.name) + '看过了 ✓' : '标记看过' + esc(it.name)) + '</button>';
+    }).join(' ') + '</p>';
     html += '<p><button data-dyn-lm-label="' + (plan.visible ? 'off' : 'on') + '">' +
       (plan.visible ? '收起地标名牌' : '在地图上挂地标名牌') + '</button></p>';
     return html + '</div>';
@@ -2089,7 +2177,9 @@
     bridgePlan: bridgePlan, waterfrontPlan: waterfrontPlan, facadeMaterialPlan: facadeMaterialPlan,
     landmarkPlan: landmarkPlan,
     landmarkLabelPlan: landmarkLabelPlan, landmarkLabelHTML: landmarkLabelHTML,
-    landmarkLabelSet: landmarkLabelSet, landmarkLabelMode: landmarkLabelMode };
+    landmarkLabelSet: landmarkLabelSet, landmarkLabelMode: landmarkLabelMode,
+    landmarkSeenToggle: landmarkSeenToggle, landmarkSeenPlan: landmarkSeenPlan,
+    landmarkSeenClear: landmarkSeenClear };
   root.DynCity = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   /* 日推进自订阅（与其它系统同一通道）；GAME 不在场时只留纯演算。 */

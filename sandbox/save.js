@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.03';
+var TWIN_GAME_VERSION = 'v3.04';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。

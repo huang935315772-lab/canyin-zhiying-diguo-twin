@@ -19,6 +19,12 @@
 // 霓虹灯管字/金属立体字四种，店名现写在招牌上（离线程序画字，
 // 不贴外部素材）；字面挂发光记号，亮度随招牌档次与时段氛围走，
 // 夜宵最亮。无 canvas 时只留板面与边框灯管，房间照样建得出。
+// 门店面积分档（v3.04）：房间按店面宽深建，小店/标准店/大店/
+// 旗舰店的墙面装饰、吊灯排、临街面都随大小缩放，墨绿招牌、
+// 原木、暖白与黄铜的品牌样子四档一致；地面嵌出后厨出品、
+// 堂食、等位临街的分区界线，包间区有地面边框与顶梁，大店
+// 与旗舰店门外多一片外摆木平台。分区细节都在地面与墙面上，
+// 不挡老板自由摆家具。标准店 14×10 与从前同一副样子。
 // 画风：写实拟真、高饱和明快、柔和光影、现代感；木地板 / 墨绿卡座 / 原木桌 / 玻璃幕墙 / 吊灯绿植。
 // 全部程序化几何 + MeshStandardMaterial，离线无外部素材/字体：木纹、大理石、皮革、
 // 织物、墙面与地板纹理都由离屏 canvas 现画并缓存画布（上限 8 张），每件模型从缓存
@@ -2600,6 +2606,10 @@ var Decor3DModels = (function () {
     }
     var cols = dim(opts.cols, 14), rows = dim(opts.rows, 10);
     var W = cols, D = rows, H = 3.4;
+    var sx = W / 14, sz = D / 10;   // 装饰位置随店面大小缩放，标准店为 1
+    var kitchenRows = dim(opts.kitchenRows, 2);
+    var frontRows = dim(opts.frontRows, 2);
+    var tierId = (typeof opts.tier === 'string') ? opts.tier : 'standard';
     var g = new THREE.Group();
     g.name = 'decor3d_room';
     var P = palette(THREE);
@@ -2612,6 +2622,9 @@ var Decor3DModels = (function () {
     var signPlan = signStylePlan(opts.signStyle, opts.storeName);
     g.userData.signStyle = signPlan.id;
     g.userData.storeName = signPlan.storeName;
+    g.userData.tier = tierId;
+    g.userData.cols = cols;
+    g.userData.rows = rows;
     function wallMat(w, h) { return P.wallStyleTex(plan.wall, w, h); }
     function wainscotMat(w, h) {
       if (plan.wall.wainscot === 'green') return P.leather(0x174a33, w, h);
@@ -2664,34 +2677,91 @@ var Decor3DModels = (function () {
     }));
     g.add(grid);
 
+    /* 分区地面（v3.04）：后厨出品区一层浅青瓷砖面、黄铜线
+     * 标出出品口，堂食中间一块墨绿边框地毯，等位临街区一
+     * 条暖色地垫带；都在地面上，不挡摆家具。包间区另有
+     * 地面边框与一圈顶梁，坐在里面像个小包间。 */
+    var kitchenBand = B(g, THREE, P.mat(0xa8bfb0, 0.55), W - 0.1, 0.014,
+      kitchenRows - 0.08, 0, 0.008, -D / 2 + kitchenRows / 2);
+    kitchenBand.castShadow = false;
+    var passLine = B(g, THREE, P.brass, W - 0.4, 0.02, 0.07,
+      0, 0.014, -D / 2 + kitchenRows);
+    passLine.castShadow = false;
+    var rugW = Math.max(3, W - 5), rugD = Math.max(2.4, D - kitchenRows - frontRows - 1.6);
+    var rugZ = -D / 2 + kitchenRows + (D - kitchenRows - frontRows) / 2;
+    var rug = B(g, THREE, P.mat(0x2a6b4c, 0.95), rugW, 0.012, rugD, 0, 0.007, rugZ);
+    rug.castShadow = false;
+    var rugIn = B(g, THREE, P.mat(0xf0e4cc, 0.95), rugW - 0.36, 0.014, rugD - 0.36,
+      0, 0.009, rugZ);
+    rugIn.castShadow = false;
+    var frontBand = B(g, THREE, P.mat(0xd9b98a, 0.9), W - 0.1, 0.012,
+      frontRows - 0.12, 0, 0.007, D / 2 - frontRows / 2);
+    frontBand.castShadow = false;
+    /* 出品口暖灯（大店与旗舰店）：一排黄铜小吊灯照着出品
+     * 台，菜端出来是热的；小店标准店出品口靠吊灯排照亮，
+     * 不另加灯，画面不臃肿。 */
+    if (tierId === 'large' || tierId === 'flagship') {
+      var passLampN = Math.max(3, Math.round(W / 4.5));
+      for (i = 0; i < passLampN; i++) {
+        x = -W / 2 + (i + 0.5) * (W / passLampN);
+        pendantLamp(g, THREE, P, x, -D / 2 + kitchenRows - 0.45, 2.28, H - 0.2, P.brass);
+      }
+    }
+    var pz = (opts.privateZone && typeof opts.privateZone === 'object')
+      ? opts.privateZone : null;
+    if (pz && pz.w > 0 && pz.d > 0) {
+      var pcx = pz.x + pz.w / 2 - W / 2, pcz = pz.z + pz.d / 2 - D / 2;
+      var pFloor = B(g, THREE, P.mat(0x8a5a3a, 0.85), pz.w - 0.08, 0.016,
+        pz.d - 0.08, pcx, 0.01, pcz);
+      pFloor.castShadow = false;
+      B(g, THREE, P.brass, pz.w, 0.022, 0.06, pcx, 0.016, pcz - pz.d / 2 + 0.03)
+        .castShadow = false;
+      B(g, THREE, P.brass, 0.06, 0.022, pz.d, pcx - pz.w / 2 + 0.03, 0.016, pcz)
+        .castShadow = false;
+      /* 包间顶梁与垂帘边：只在头顶，不挡人进出与摆家具 */
+      B(g, THREE, P.woodDark, pz.w, 0.14, 0.12, pcx, H - 0.32, pcz - pz.d / 2);
+      B(g, THREE, P.woodDark, 0.12, 0.14, pz.d, pcx - pz.w / 2, H - 0.32, pcz);
+      for (i = 0; i < Math.floor(pz.w / 0.45); i++) {
+        CY(g, THREE, P.brass, 0.012, 0.012, 0.5,
+          pcx - pz.w / 2 + 0.3 + i * 0.45, H - 0.64, pcz - pz.d / 2, 6)
+          .castShadow = false;
+      }
+      pendantLamp(g, THREE, P, pcx, pcz, 2.3, H - 0.25, P.greenDeep);
+    }
+
     // 后墙（-z）：暖白 + 木饰面墙裙 + 菜单牌 + 层架
     B(g, THREE, wallMat(W, H), W + 0.4, H, 0.2, 0, H / 2, -D / 2 - 0.1);
     B(g, THREE, wainscotMat(W, 1.05), W, 1.05, 0.05, 0, 0.525, -D / 2 + 0.025);
     B(g, THREE, P.woodDark, W, 0.06, 0.07, 0, 1.08, -D / 2 + 0.03);
     B(g, THREE, P.woodDark, W, 0.12, 0.06, 0, 0.06, -D / 2 + 0.03);              // 踢脚线
     if (plan.wall.panelTrim) {                                                    // 墨绿墙板黄铜线框
+      var trimHalf = Math.min(1.15, W / 10 - 0.25);
       for (i = 0; i < 5; i++) {
-        x = -5.6 + i * 2.8;
-        B(g, THREE, P.brass, 0.035, 1.7, 0.03, x - 1.15, 2.25, -D / 2 + 0.02);
-        B(g, THREE, P.brass, 0.035, 1.7, 0.03, x + 1.15, 2.25, -D / 2 + 0.02);
-        B(g, THREE, P.brass, 2.34, 0.035, 0.03, x, 3.1, -D / 2 + 0.02);
-        B(g, THREE, P.brass, 2.34, 0.035, 0.03, x, 1.4, -D / 2 + 0.02);
+        x = -W / 2 + (i + 0.5) * (W / 5);
+        B(g, THREE, P.brass, 0.035, 1.7, 0.03, x - trimHalf, 2.25, -D / 2 + 0.02);
+        B(g, THREE, P.brass, 0.035, 1.7, 0.03, x + trimHalf, 2.25, -D / 2 + 0.02);
+        B(g, THREE, P.brass, trimHalf * 2 + 0.04, 0.035, 0.03, x, 3.1, -D / 2 + 0.02);
+        B(g, THREE, P.brass, trimHalf * 2 + 0.04, 0.035, 0.03, x, 1.4, -D / 2 + 0.02);
       }
     }
     if (plan.wall.slats) {                                                        // 原木格栅上后墙
-      for (i = 0; i < 36; i++) {
+      var slatN = Math.max(12, Math.round(W / 14 * 36));
+      for (i = 0; i < slatN; i++) {
         B(g, THREE, i % 2 ? P.woodLight : P.wood, 0.09, 2.25, 0.05,
-          -6.65 + i * 0.38, 2.22, -D / 2 + 0.03);
+          -W / 2 + 0.35 + i * ((W - 0.7) / Math.max(1, slatN - 1)),
+          2.22, -D / 2 + 0.03);
       }
     }
     var mTex = menuTexture(THREE);
-    [-4.4, -2.2, 2.2, 4.4].forEach(function (mx) {
-      B(g, THREE, P.woodDark, 1.7, 1.15, 0.05, mx, 2.35, -D / 2 + 0.05);
+    var menuW = Math.min(1.7, W / 8);
+    [-4.4, -2.2, 2.2, 4.4].forEach(function (mx0) {
+      var mx = mx0 * sx;
+      B(g, THREE, P.woodDark, menuW, 1.15, 0.05, mx, 2.35, -D / 2 + 0.05);
       if (mTex) {
         PLANE(g, THREE, new THREE.MeshStandardMaterial({ map: mTex, roughness: 0.7 }),
-          1.58, 1.03, mx, 2.35, -D / 2 + 0.082);
+          menuW - 0.12, 1.03, mx, 2.35, -D / 2 + 0.082);
       } else {
-        B(g, THREE, P.greenDeep, 1.58, 1.03, 0.02, mx, 2.35, -D / 2 + 0.07);
+        B(g, THREE, P.greenDeep, menuW - 0.12, 1.03, 0.02, mx, 2.35, -D / 2 + 0.07);
       }
     });
     // 后墙中央字牌
@@ -2701,7 +2771,7 @@ var Decor3DModels = (function () {
       PLANE(g, THREE, new THREE.MeshStandardMaterial({ map: sTex, roughness: 0.65 }),
         2.2, 0.82, 0, 2.5, -D / 2 + 0.085);
     }
-    B(g, THREE, P.woodDark, 5.6, 0.05, 0.3, 0, 1.62, -D / 2 + 0.17);             // 后墙层架
+    B(g, THREE, P.woodDark, Math.min(5.6, W - 2), 0.05, 0.3, 0, 1.62, -D / 2 + 0.17); // 后墙层架
     for (i = 0; i < 6; i++) bottle(g, THREE, P, -2.3 + i * 0.42, 1.645, -D / 2 + 0.17,
       [0x2c6e3e, 0xb87347, 0x8a2f3a, 0x2e8b8b, 0xf2b134, 0x27435f][i], 0.95);
     for (i = 0; i < 4; i++) ICO(g, THREE, i % 2 ? P.leaf2 : P.leaf1, 0.13,
@@ -2730,14 +2800,16 @@ var Decor3DModels = (function () {
     B(g, THREE, wainscotMat(D, 1.05), 0.05, 1.05, D, W / 2 - 0.025, 0.525, 0);
     B(g, THREE, P.woodDark, 0.07, 0.06, D, W / 2 - 0.03, 1.08, 0);
     for (i = 0; i < 16; i++) {
-      B(g, THREE, P.woodLight, 0.035, 1.5, 0.07, W / 2 - 0.03, 2.35, -3.4 + i * 0.24);
+      B(g, THREE, P.woodLight, 0.035, 1.5, 0.07, W / 2 - 0.03, 2.35,
+        (-3.4 + i * 0.24) * sz);
     }
     [[-1.6, 0x2a7d57], [0.4, 0xe0a93e], [2.4, 0xc25e3a]].forEach(function (art) {
-      B(g, THREE, P.woodDark, 0.05, 1.05, 0.8, W / 2 - 0.06, 2.2, art[0] + 2.2);
-      B(g, THREE, P.mat(art[1], 0.85), 0.02, 0.92, 0.68, W / 2 - 0.09, 2.2, art[0] + 2.2);
-      SP(g, THREE, P.cream, 0.16, W / 2 - 0.11, 2.35, art[0] + 2.2, 0.25, 1, 1);
+      B(g, THREE, P.woodDark, 0.05, 1.05, 0.8, W / 2 - 0.06, 2.2, (art[0] + 2.2) * sz);
+      B(g, THREE, P.mat(art[1], 0.85), 0.02, 0.92, 0.68, W / 2 - 0.09, 2.2, (art[0] + 2.2) * sz);
+      SP(g, THREE, P.cream, 0.16, W / 2 - 0.11, 2.35, (art[0] + 2.2) * sz, 0.25, 1, 1);
     });
-    [-3.2, 0, 3.2].forEach(function (lz) {
+    [-3.2, 0, 3.2].forEach(function (lz0) {
+      var lz = lz0 * sz;
       CY(g, THREE, P.brass, 0.015, 0.015, 0.24, W / 2 - 0.14, 2.95, lz, 8, 0, 0, Math.PI / 2);
       CY(g, THREE, P.brass, 0.05, 0.1, 0.13, W / 2 - 0.28, 2.88, lz, 16);
       SP(g, THREE, P.bulb, 0.035, W / 2 - 0.28, 2.83, lz).castShadow = false;
@@ -2749,7 +2821,9 @@ var Decor3DModels = (function () {
     /* 门头招牌（v3.02）：板面/边框照选中的样子，店名写在字面
      * 上；字面挂发光记号，原亮度随招牌档次、再乘时段倍率，
      * 夜宵最亮。板宽随店名长短走，长名不挤字。 */
-    var signW = signPlan.boardWidth, signH = signPlan.boardHeight;
+    var signScale = cols <= 10 ? 0.8 : cols <= 14 ? 1 : cols <= 18 ? 1.25 : 1.5;
+    var signW = Math.min(signPlan.boardWidth * signScale, W - 1.5);
+    var signH = signPlan.boardHeight * (cols > 14 ? 1.12 : 1);
     var signY = H - 0.25, signZ = fz + 0.21;
     if (signPlan.depthPlate) {                                                    // 金属字的立体底板
       B(g, THREE, P.mat(0x8a6d2f, 0.32, 0.85, { envMapIntensity: 1.0 }),
@@ -2839,7 +2913,8 @@ var Decor3DModels = (function () {
     B(g, THREE, P.woodDark, 2.3, 0.04, 0.7, 0, 0.02, fz - 0.45);                  // 入口地垫
     B(g, THREE, P.green, 2.1, 0.045, 0.55, 0, 0.025, fz - 0.45);
     // 玻璃幕墙上的斜射高光：街面天光在玻璃上滑过去的样子
-    [[-4.6, 0.1], [-2.4, 0.07], [2.6, 0.09], [4.8, 0.06]].forEach(function (st) {
+    [[-4.6, 0.1], [-2.4, 0.07], [2.6, 0.09], [4.8, 0.06]].forEach(function (st0) {
+      var st = [st0[0] * sx, st0[1]];
       var streakMat = new THREE.MeshBasicMaterial({
         color: 0xeaf7ff, transparent: true, opacity: st[1],
         depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
@@ -2858,23 +2933,43 @@ var Decor3DModels = (function () {
       B(g, THREE, P.wood, 0.13, 0.16, D, x, H - 0.08, 0);
     }
     B(g, THREE, P.wood, W, 0.16, 0.13, 0, H - 0.08, -D / 2 + 0.4);
-    [-4.5, -1.5, 1.5, 4.5].forEach(function (lx) {
-      pendantLamp(g, THREE, P, lx, -1.6, 2.42, H - 0.24, P.greenDeep);
-      pendantLamp(g, THREE, P, lx + 0.75, 1.8, 2.5, H - 0.24, P.brass);
-    });
+    for (x = -W / 2 + 2.5; x < W / 2 - 1; x += 3) {
+      pendantLamp(g, THREE, P, x, -1.6 * sz, 2.42, H - 0.24, P.greenDeep);
+      pendantLamp(g, THREE, P, x + 0.75, 1.8 * sz, 2.5, H - 0.24, P.brass);
+    }
     // 轨道射灯
-    CY(g, THREE, P.black, 0.02, 0.02, W - 3, 0, H - 0.32, -3.6, 8, 0, 0, Math.PI / 2);
-    for (i = 0; i < 6; i++) {
-      x = -4.6 + i * 1.85;
-      CY(g, THREE, P.black, 0.045, 0.06, 0.16, x, H - 0.42, -3.6, 12, 0.5);
-      SP(g, THREE, P.bulb, 0.032, x, H - 0.5, -3.55).castShadow = false;
+    CY(g, THREE, P.black, 0.02, 0.02, W - 3, 0, H - 0.32, -3.6 * sz, 8, 0, 0, Math.PI / 2);
+    var trackN = Math.max(4, Math.round(W / 14 * 6));
+    for (i = 0; i < trackN; i++) {
+      x = -4.6 * sx + i * (9.2 * sx / Math.max(1, trackN - 1));
+      CY(g, THREE, P.black, 0.045, 0.06, 0.16, x, H - 0.42, -3.6 * sz, 12, 0.5);
+      SP(g, THREE, P.bulb, 0.032, x, H - 0.5, -3.55 * sz).castShadow = false;
     }
 
     // 窗外：人行道 + 街道 + 绿植示意
     var walk = B(g, THREE, P.mat(0xcac2b4, 0.95), W + 3, 0.14, 2.4, 0, -0.13, fz + 1.35);
     walk.castShadow = false;
-    for (i = 0; i < 9; i++) {
+    for (i = 0; i < Math.ceil((W + 2) / 2); i++) {
       B(g, THREE, P.mat(0xb5ab99, 0.95), 0.04, 0.012, 2.3, -W / 2 - 1 + i * 2, -0.055, fz + 1.35).castShadow = false;
+    }
+    /* 大店与旗舰店门外一片外摆木平台（v3.04）：临街摆桌椅
+     * 吹风吃饭的地方，边上花箱围着，串灯挂在头顶 */
+    if (tierId === 'large' || tierId === 'flagship') {
+      var deck = B(g, THREE, P.wood, W - 3, 0.09, 1.9, 0, -0.1, fz + 1.3);
+      deck.castShadow = false;
+      for (i = 0; i < Math.floor((W - 3) / 0.95); i++) {
+        B(g, THREE, P.woodDark, 0.035, 0.012, 1.84,
+          -(W - 3) / 2 + 0.5 + i * 0.95, -0.05, fz + 1.3).castShadow = false;
+      }
+      [-1, 1].forEach(function (side) {
+        CY(g, THREE, P.black, 0.03, 0.035, 2.5, side * (W / 2 - 1.7), 1.2, fz + 2.1, 8);
+      });
+      var bulbN = Math.floor(W / 1.5);
+      for (i = 0; i <= bulbN; i++) {
+        var bx = -(W - 3.4) / 2 + i * ((W - 3.4) / Math.max(1, bulbN));
+        var sag = Math.sin(i / Math.max(1, bulbN) * Math.PI) * 0.28;
+        SP(g, THREE, P.bulb, 0.04, bx, 2.42 - sag, fz + 2.1).castShadow = false;
+      }
     }
     var road = B(g, THREE, P.mat(0x4a5058, 0.95), W + 14, 0.1, 3.4, 0, -0.18, fz + 4.3);
     road.castShadow = false;
@@ -2883,26 +2978,26 @@ var Decor3DModels = (function () {
     }
     B(g, THREE, P.mat(0xf2d13c, 0.8), W + 14, 0.012, 0.12, 0, -0.125, fz + 2.75).castShadow = false;
     // 门口花箱 + 行道树
-    [-3.4, 3.4].forEach(function (px) {
+    [-3.4 * sx, 3.4 * sx].forEach(function (px) {
       B(g, THREE, P.woodDark, 1.7, 0.45, 0.55, px, 0.16, fz + 0.75);
       for (i = 0; i < 4; i++) {
         ICO(g, THREE, i % 2 ? P.leaf2 : P.leaf1, 0.2, px - 0.6 + i * 0.4, 0.52, fz + 0.75, 1.15, 0.8, 1, i);
       }
     });
-    [-6.2, 6.2].forEach(function (tx) {
+    [-6.2 * sx, 6.2 * sx].forEach(function (tx) {
       CY(g, THREE, P.terra, 0.42, 0.34, 0.55, tx, 0.2, fz + 1.5, 18);
       CY(g, THREE, P.woodDeep, 0.05, 0.075, 1.5, tx, 1.2, fz + 1.5, 10);
       foliage(g, THREE, P, tx, 2.35, fz + 1.5, 1.5);
     });
     // 街灯
-    [-5.2, 5.2].forEach(function (lx) {
+    [-5.2 * sx, 5.2 * sx].forEach(function (lx) {
       CY(g, THREE, P.black, 0.035, 0.045, 3.1, lx, 1.5, fz + 2.35, 10);
       CY(g, THREE, P.black, 0.025, 0.025, 0.8, lx, 3.05, fz + 2.7, 8, Math.PI / 2.6);
       SP(g, THREE, P.bulb, 0.09, lx, 3.18, fz + 3.0).castShadow = false;
     });
     // 左窗外绿化带
     B(g, THREE, P.mat(0x6fae62, 1), 1.6, 0.12, D, -W / 2 - 1.1, -0.14, 0).castShadow = false;
-    for (i = 0; i < 5; i++) {
+    for (i = 0; i < Math.floor(D / 2); i++) {
       ICO(g, THREE, i % 2 ? P.leaf1 : P.leaf2, 0.42, -W / 2 - 1.1, 0.25, -D / 2 + 1 + i * 2, 1.1, 0.8, 1.1, i);
     }
 

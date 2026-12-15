@@ -77,6 +77,24 @@ var CAP_LISTED_PARAMS = {
   placementFounderLockDays: 540, // 创始人/控股股东认购限售18个月
   placementHistCap: 40,
   placementLockCap: 80,
+  cbFeePct: 1.5,              // 可转债承销保荐费约募资总额1.5%（净额中扣除）
+  cbLeadTradingDays: 10,      // 预案披露后经股东大会审议，约10个交易日后可发行
+  cbValidDays: 360,           // 批文有效期约12个月，逾期未发行方案作废
+  cbConvertFromDays: 180,     // 发行结束满6个月后进入转股期（按自然日近似）
+  cbMaxMktCapPct: 30,         // 未转股余额上限：发行前总市值的30%（董事会预案规模上限）
+  cbMinYuan: 1000000,         // 单次发行下限 ¥100万，按 ¥1万整数倍发行
+  cbRedeemWindowDays: 30,     // 强赎：连续30个交易日中至少15日收盘价≥转股价130%
+  cbRedeemCountDays: 15,
+  cbRedeemPct: 130,
+  cbPutWindowDays: 30,        // 回售：最后两个计息年度连续30个交易日收盘价<转股价70%
+  cbPutPct: 70,
+  cbRedeemNoticeTradingDays: 15, // 强赎公告后约15个交易日为赎回登记日
+  cbRevisePct: 85,            // 下修：连续30个交易日中至少15日收盘价<转股价85%可提议下修
+  cbReviseCountDays: 15,
+  cbReviseCooldownDays: 180,  // 两次下修至少间隔6个月
+  cbAutoConvertPct: 3,        // 强赎临近时持有人每月自发转股约未转股面值的3%
+  cbPureBondYieldPct: 3.5,    // 纯债价值折现收益率（同评级普通公司债量级）
+  cbHistCap: 40,
 };
 /* 发行时机构配售名册（虚构机构名，确定性分配；权重为占新股比例，余下为公众股东） */
 var CAP_LISTED_INSTITUTIONS = [
@@ -87,7 +105,7 @@ var CAP_LISTED_INSTITUTIONS = [
 ];
 var CAP_LISTED_SHOCK = { // 公告对次一交易日股价的冲击（因果通道，幅度封顶 ±9%）
   '分红': 0.015, '回购': 0.025, '质押': -0.010, '解押': 0.005, '减持': -0.030, '增持': 0.025, '送转': 0.010,
-  '定增': -0.015, '解禁': -0.005,
+  '定增': -0.015, '解禁': -0.005, '可转债': -0.010,
   '业绩预增': 0.050, '业绩预减': -0.050, '重大合同': 0.030, '处罚': -0.060,
   '定期报告': 0, '上市公告': 0, '停牌': 0, '复牌': 0.005, '股东大会': 0, '其他': 0,
 };
@@ -620,6 +638,7 @@ function capListedNormalize(st) {
    * 的部分；上市前没有溢价记录的出资不编造。旧档没有这一键时按发行
    * 记录补齐；已有值只清洗不重算，转增扣减后不会被种子冲回。 */
   _capListedPlacementClean(st, L, today); // 定增方案/历史/限售批次清洗；未上市删键恒不触发
+  _capListedCbClean(st, L, today); // 可转债方案/存续债券/历史清洗；未上市删键恒不触发
   if (_capListedIsListed(st)) {
     var reserveSeedC = Math.max(0, L.netRaiseC - L.newShares * CAP_LISTED_PARAMS.faceValueC);
     /* 定增溢价同样进资本公积：上限须含历次定增净额扣面值的部分，
@@ -627,10 +646,14 @@ function capListedNormalize(st) {
     var placementPremiumC = (L.placementHist || []).reduce(function (s, x) {
       return s + Math.max(0, x.reserveAddC || 0);
     }, 0);
+    /* 可转债转股溢价同样进资本公积：上限须含已转股部分转入公积的
+     * 金额，否则清洗会把真溢价钳掉 */
+    var cbPremiumC = (L.cbHist || []).concat(L.cbBonds || [])
+      .reduce(function (s, x) { return s + Math.max(0, x.convertedReserveC || 0); }, 0);
     if (typeof L.capitalReserveC !== 'number' || !isFinite(L.capitalReserveC))
       L.capitalReserveC = reserveSeedC;
     L.capitalReserveC = _capClamp(Math.round(L.capitalReserveC), 0,
-      Math.max(reserveSeedC, L.netRaiseC) + placementPremiumC);
+      Math.max(reserveSeedC, L.netRaiseC) + placementPremiumC + cbPremiumC);
     L.priceAdjFactor = _capClamp(_capListedNum(L.priceAdjFactor, 1), 1, 1000);
     if (!L.bonusPlan || typeof L.bonusPlan !== 'object' || Array.isArray(L.bonusPlan)) L.bonusPlan = null;
     if (L.bonusPlan) {
@@ -1371,6 +1394,9 @@ function capListedTick() { // 日推进入口：补齐到今天的日线、到�
   if (L.buybackPlan && day > L.buybackPlan.expireDay
       && !_capListedIsHalted(L, day) && !_capListedSensitivePeriod())
     _capListedBuybackExpire(st, L);
+  /* 可转债：批文到期终止、付息、强赎登记日结算、到期兑付。
+   * 付息与兑付是到期义务，不因停牌/窗口期停付；终止公告等窗口结束 */
+  _capListedCbTick(st, L, day);
   /* 送转实施公告提前发：预案后约7个交易日、除权日前披露登记日与除权日 */
   if (L.bonusPlan && !L.bonusPlan.implAnnounced && day < L.bonusPlan.exDay
       && day >= capAddTradingDays(L.bonusPlan.day, 7)) {
@@ -3340,6 +3366,20 @@ function _capListedBonusImplement(st, L, exDay) {
   (L.placementLocks || []).forEach(function (x) {
     x.shares = scale(x.shares); x.priceC = adjPx(x.priceC || 0);
   });
+  /* 可转债转股价同比例除权下调：预案/存续债券/历史一处不漏，
+   * 债券面值与募资规模不变，转股可得股数同比例增加 */
+  if (L.cbPlan) {
+    L.cbPlan.convPriceC = adjPx(L.cbPlan.convPriceC);
+    L.cbPlan.avg20C = adjPx(L.cbPlan.avg20C || 0);
+    L.cbPlan.avg1C = adjPx(L.cbPlan.avg1C || 0);
+    L.cbPlan.floorC = Math.max(L.cbPlan.avg20C, L.cbPlan.avg1C);
+    if (L.cbPlan.convPriceC < L.cbPlan.floorC) L.cbPlan.convPriceC = L.cbPlan.floorC;
+  }
+  (L.cbBonds || []).concat(L.cbHist || []).forEach(function (x) {
+    x.convPriceC = adjPx(x.convPriceC);
+    x.avg20C = adjPx(x.avg20C || 0); x.avg1C = adjPx(x.avg1C || 0);
+    x.floorC = Math.max(x.avg20C, x.avg1C);
+  });
   (L.institutions || []).forEach(function (x) { x.shares0 = scale(x.shares0); });
   /* 成本批次摊薄：每批股数同比例增、总成本不变，取整差落最大一批，
    * 合计恒等于除权后的创始人持股 */
@@ -4853,6 +4893,1433 @@ function _capListedPlacementUnlockDue(st, L, day) {
   });
 }
 
+/* ================= 可转换公司债券（v3.04） =================
+ * 按真实 A 股向不特定对象发行可转债规则：董事会审议通过后披露
+ * 发行预案，尚需股东大会审议，批文有效期约 12 个月；初始转股
+ * 价格不低于募集说明书公告日前 20 个交易日交易均价（成交总额/
+ * 成交总量）与前 1 个交易日交易均价中的较高者，发行实施时按
+ * 当日下限复核、预案转股价低于下限的自动上调到下限。期限
+ * 3–6 年，票面利率逐年递增（阶梯见 CAP_LISTED_CB_RATES），
+ * 每年付息一次，到期按面值加最后一期利息兑付。发行规模上限
+ * 为未转股余额不超过发行前总市值的 30%（董事会预案口径）。
+ * 评级与担保在预案里明说：主体与债项信用等级 AA-，控股股东
+ * 提供连带责任保证担保。停牌与定期报告披露前窗口期不披露
+ * 预案、不实施发行、不发强赎公告；在途预案或存续债券未了结
+ * 不能再发新一期（同时只存续一期，明说简化）。
+ * 发行落账：募资总额扣承销保荐费（约 1.5%）的净额真进公司
+ * 现金，债券面值记公司负债（accounts.corp.bondLiabC 单一出口，
+ * 与行情页已知负债同一本账），净资产只因发行费用减少、不因
+ * 募资虚增。存续期付息真扣公司现金，现金不够记欠息、宽裕后
+ * 补付并公告。发行结束满 6 个月后进入转股期：持有人转股真增
+ * 总股本与流通股，注册资本按面值增、转股面值超面值部分进
+ * 资本公积，不足一股的面值现金兑付；创始人股数与成本批次不
+ * 动，占比被摊薄明说、跨 50%/30% 警示。每股收益与股价基本面
+ * 锚都读转股后总股本这一处同源重算，不另加溢价、不双计。
+ * 强赎条款：转股期内股价连续 30 个交易日中至少 15 日收盘价
+ * 不低于转股价 130%，公司可公告赎回，登记日股价高于转股价
+ * 时持有人转股了结、否则按面值加应计利息赎回。回售条款：
+ * 最后两个计息年度股价连续 30 个交易日收盘价低于转股价 70%，
+ * 持有人可按面值加应计利息回售，每个计息年度一次。送转除权
+ * 时转股价同比例下调（见送转一节）。大事门：预案按发行规模
+ * 过股权变动大事门，发行与强赎公告过创始人聚合门；校验失败
+ * 或入账失败整笔拒绝零副作用、过门账回滚。 */
+var CAP_LISTED_CB_RATES = { // 票面利率阶梯（%/年，逐年递增）
+  3: [0.30, 0.60, 1.00],
+  4: [0.20, 0.40, 0.80, 1.20],
+  5: [0.20, 0.40, 0.60, 1.00, 1.50],
+  6: [0.20, 0.40, 0.60, 0.80, 1.20, 1.60],
+};
+function _capListedCbAvgC(L, beforeDay) {
+  var bars = (L.bars || []).filter(function (b) { return b.d < beforeDay; });
+  var avgOf = function (list) {
+    var amtC = 0, vol = 0;
+    list.forEach(function (b) {
+      vol += b.v || 0;
+      amtC += (b.amtC > 0 ? b.amtC : (b.v || 0) * (b.c || 0));
+    });
+    return vol > 0 ? Math.round(amtC / vol) : 0;
+  };
+  var last20 = bars.slice(-20), last1 = bars.slice(-1);
+  var avg20C = last20.length >= 20 ? avgOf(last20) : 0;
+  var avg1C = last1.length >= 1 ? avgOf(last1) : 0;
+  return { bars: bars.length, avg20C: avg20C, avg1C: avg1C,
+    floorC: Math.max(avg20C, avg1C) };
+}
+function _capListedCbRatesTxt(termYears) {
+  return (CAP_LISTED_CB_RATES[termYears] || [])
+    .map(function (r, i) { return '第' + (i + 1) + '年' + r.toFixed(2) + '%'; })
+    .join('、');
+}
+function _capListedCbOutstandingC(L) {
+  return (L.cbBonds || []).reduce(function (s, x) { return s + (x.faceC || 0); }, 0);
+}
+function _capListedCbSyncLiab(st, L) { // 负债单一出口：未转股面值就是债券负债
+  if (!st.accounts) st.accounts = {};
+  if (!st.accounts.corp) st.accounts.corp = {};
+  st.accounts.corp.bondLiabC = _capListedCbOutstandingC(L);
+}
+function _capListedCbClean(st, L, today) {
+  if (!_capListedIsListed(st)) { // 未上市恒不触发、开局零变化
+    delete L.cbPlan; delete L.cbBonds; delete L.cbHist;
+    return;
+  }
+  var amtCap = 1000000000000000;
+  var cleanCommon = function (raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    var day = _capListedStrictInt(raw.day);
+    var amountYuan = _capListedStrictInt(raw.amountYuan);
+    var termYears = _capListedStrictInt(raw.termYears);
+    var convPriceC = _capListedStrictInt(raw.convPriceC);
+    var avg20C = _capListedStrictInt(raw.avg20C);
+    var avg1C = _capListedStrictInt(raw.avg1C);
+    if (!(day >= L.listDay && !(today > 0 && day > today)
+        && amountYuan >= CAP_LISTED_PARAMS.cbMinYuan
+        && amountYuan % 10000 === 0 && amountYuan * 100 <= amtCap
+        && CAP_LISTED_CB_RATES[termYears]
+        && convPriceC > CAP_LISTED_PARAMS.faceValueC && convPriceC <= 10000000
+        && avg20C > 0 && avg1C > 0))
+      return null;
+    var floorC = Math.max(avg20C, avg1C);
+    /* 转股价拿公告日前20/1日均价复核：坏数据把转股价写低了不认
+     * （送转除权取整差 1 分内认原账）；已下修过的债券转股价本就
+     * 低于发行时下限，认下修记录不误杀 */
+    if (convPriceC < floorC - 1
+        && !(_capListedStrictInt(raw.reviseCount) > 0)) return null;
+    var grossC = amountYuan * 100;
+    var feeC = Math.round(grossC * CAP_LISTED_PARAMS.cbFeePct / 100);
+    return { day: day, amountYuan: amountYuan, termYears: termYears,
+      convPriceC: convPriceC, avg20C: avg20C, avg1C: avg1C, floorC: floorC,
+      purpose: CAP_LISTED_PLACEMENT_PURPOSES.indexOf(raw.purpose) >= 0
+        ? raw.purpose : '补充流动资金',
+      grossC: grossC, feeC: feeC, netC: grossC - feeC };
+  };
+  var plan = cleanCommon(L.cbPlan);
+  if (plan) {
+    var rawPlan = L.cbPlan;
+    var issueFromDay = _capListedStrictInt(rawPlan.issueFromDay);
+    var expireDay = _capListedStrictInt(rawPlan.expireDay);
+    if (!(issueFromDay > plan.day)) issueFromDay = plan.day + 14;
+    if (!(expireDay > issueFromDay))
+      expireDay = plan.day + CAP_LISTED_PARAMS.cbValidDays;
+    plan.issueFromDay = issueFromDay;
+    plan.expireDay = expireDay;
+  }
+  L.cbPlan = plan;
+  var cleanBond = function (raw, isHist) {
+    var b = cleanCommon(raw);
+    if (!b) return null;
+    var faceC = _capListedStrictInt(raw.faceC);
+    if (!(faceC >= 0 && faceC <= b.grossC)) return null;
+    if (!isHist && !(faceC > 0)) return null; // 已了结的只进历史
+    b.id = (typeof raw.id === 'string' && raw.id) ? raw.id.slice(0, 40) : '';
+    if (!b.id) return null;
+    b.faceC = faceC;
+    b.convertFromDay = b.day + CAP_LISTED_PARAMS.cbConvertFromDays;
+    b.maturityDay = b.day + b.termYears * 365;
+    b.couponIdx = _capClamp(_capListedStrictInt(raw.couponIdx) || 0, 0, b.termYears);
+    b.convertedFaceC = Math.min(b.grossC,
+      Math.max(0, _capListedStrictInt(raw.convertedFaceC) || 0));
+    b.convertedShares = Math.max(0, _capListedStrictInt(raw.convertedShares) || 0);
+    b.convertedReserveC = Math.min(amtCap,
+      Math.max(0, _capListedStrictInt(raw.convertedReserveC) || 0));
+    b.redeemedFaceC = Math.min(b.grossC,
+      Math.max(0, _capListedStrictInt(raw.redeemedFaceC) || 0));
+    b.paidCouponC = Math.min(amtCap,
+      Math.max(0, _capListedStrictInt(raw.paidCouponC) || 0));
+    b.owedCouponC = Math.min(amtCap,
+      Math.max(0, _capListedStrictInt(raw.owedCouponC) || 0));
+    b.netYuan = Math.round(b.netC / 100);
+    b.redeemNoticeDay = Math.max(0, _capListedStrictInt(raw.redeemNoticeDay) || 0);
+    b.redeemDay = Math.max(0, _capListedStrictInt(raw.redeemDay) || 0);
+    if (!(b.redeemNoticeDay >= b.convertFromDay
+        && !(today > 0 && b.redeemNoticeDay > today)
+        && b.redeemDay > b.redeemNoticeDay
+        && b.redeemDay - b.redeemNoticeDay <= 90)) {
+      b.redeemNoticeDay = 0; b.redeemDay = 0;
+    }
+    b.putUsedYear = _capClamp(_capListedStrictInt(raw.putUsedYear) || 0, 0, b.termYears);
+    /* 持有人结构/配售/评级/募资进度（旧档债券按发行日确定性补齐，
+     * 不编造已发生的转股与付息，只补条款性字段） */
+    var allotSeed = Math.abs((b.day * 37 + b.amountYuan / 10000) % 100);
+    b.holderOrigPct = _capClamp(_capListedNum(raw.holderOrigPct, 35 + allotSeed % 25), 0, 90);
+    b.holderInstPct = _capClamp(_capListedNum(raw.holderInstPct, 25 + allotSeed % 20), 0, 90);
+    if (b.holderOrigPct + b.holderInstPct > 95) {
+      b.holderOrigPct = 45; b.holderInstPct = 35;
+    }
+    b.holderPublicPct = Math.round((100 - b.holderOrigPct - b.holderInstPct) * 100) / 100;
+    b.subscribeMultiple = _capClamp(_capListedNum(raw.subscribeMultiple, 8 + allotSeed % 40), 1, 500);
+    b.rating = ['AA-', 'A+', 'A', 'A-'].indexOf(raw.rating) >= 0 ? raw.rating : 'AA-';
+    b.ratingOutlook = ['稳定', '负面', '正面'].indexOf(raw.ratingOutlook) >= 0
+      ? raw.ratingOutlook : '稳定';
+    b.ratingReviewIdx = _capClamp(_capListedStrictInt(raw.ratingReviewIdx) || 0, 0, b.termYears);
+    b.proceedsUsedPct = _capClamp(_capListedNum(raw.proceedsUsedPct, 0), 0, 100);
+    b.lastUseReportDay = Math.max(0, _capListedStrictInt(raw.lastUseReportDay) || 0);
+    b.reviseCount = Math.max(0, _capListedStrictInt(raw.reviseCount) || 0);
+    b.lastReviseDay = Math.max(0, _capListedStrictInt(raw.lastReviseDay) || 0);
+    b.redeemWarnDay = Math.max(0, _capListedStrictInt(raw.redeemWarnDay) || 0);
+    b.putWarnDay = Math.max(0, _capListedStrictInt(raw.putWarnDay) || 0);
+    b.lastAutoConvertDay = Math.max(b.convertFromDay,
+      _capListedStrictInt(raw.lastAutoConvertDay) || 0);
+    b.maturityOwed = raw.maturityOwed === true && !isHist;
+    b.redeemOwed = raw.redeemOwed === true && !isHist && b.redeemDay > 0;
+    if (isHist) {
+      b.status = ['全部转股', '强赎转股', '强赎赎回', '回售了结', '到期兑付',
+        '期限届满未实施', '终止实施'].indexOf(raw.status) >= 0
+        ? raw.status : '到期兑付';
+      b.endDay = _capListedStrictInt(raw.endDay);
+      if (!(b.endDay >= b.day && !(today > 0 && b.endDay > today))) return null;
+      if (b.status === '期限届满未实施' || b.status === '终止实施') {
+        b.faceC = 0; b.netYuan = 0;
+      }
+    }
+    return b;
+  };
+  L.cbBonds = (Array.isArray(L.cbBonds) ? L.cbBonds : [])
+    .map(function (raw) { return cleanBond(raw, false); })
+    .filter(function (x) { return !!x; }).slice(-4);
+  L.cbHist = (Array.isArray(L.cbHist) ? L.cbHist : [])
+    .map(function (raw) { return cleanBond(raw, true); })
+    .filter(function (x) { return !!x; })
+    .slice(-CAP_LISTED_PARAMS.cbHistCap);
+  _capListedCbSyncLiab(st, L);
+}
+function _capListedCbTriggerStats(L, bond) {
+  var bars = (L.bars || []).slice(-CAP_LISTED_PARAMS.cbRedeemWindowDays);
+  var redeemCount = 0, putCount = 0, reviseCount = 0;
+  bars.forEach(function (b) {
+    if (bond && b.c * 100 >= bond.convPriceC * CAP_LISTED_PARAMS.cbRedeemPct)
+      redeemCount++;
+    if (bond && b.c * 100 < bond.convPriceC * CAP_LISTED_PARAMS.cbPutPct)
+      putCount++;
+    if (bond && b.c * 100 < bond.convPriceC * CAP_LISTED_PARAMS.cbRevisePct)
+      reviseCount++;
+  });
+  return { bars: bars.length, redeemCount: redeemCount, putCount: putCount,
+    reviseCount: reviseCount };
+}
+function _capListedCbYearIdx(bond, day) { // 当前计息年度（1起）
+  return _capClamp(Math.floor((day - bond.day) / 365) + 1, 1, bond.termYears);
+}
+function _capListedCbAccruedC(bond, day) { // 本计息年度应计利息（面值×当年票面×天数/365）
+  var year = _capListedCbYearIdx(bond, day);
+  var rate = CAP_LISTED_CB_RATES[bond.termYears][year - 1];
+  var days = _capClamp(day - (bond.day + (year - 1) * 365), 0, 365);
+  return Math.round(bond.faceC * rate / 100 * days / 365);
+}
+/* 债券行情读数（每张面值¥100）：转股价值=100/转股价×正股价，
+ * 纯债价值=剩余票息与本金按同评级普通公司债收益率折现，
+ * 估算价格取两者较高者加剩余期限时间价值；溢价率与股债性
+ * 随正股价联动，持有人转股意愿也读这一处。 */
+function _capListedCbMarketFigures(st, bond, day) {
+  var priceC = _capListedLastPriceC(st);
+  var convValueC = bond.convPriceC > 0
+    ? Math.round(10000 / bond.convPriceC * priceC) : 0;
+  var rates = CAP_LISTED_CB_RATES[bond.termYears];
+  var yieldPct = CAP_LISTED_PARAMS.cbPureBondYieldPct
+    + (bond.rating === 'AA-' ? 0 : bond.rating === 'A+' ? 0.6
+      : bond.rating === 'A' ? 1.2 : 2.0);
+  var pureBondC = 0;
+  for (var i = bond.couponIdx; i < bond.termYears; i++) {
+    var payDay = bond.day + (i + 1) * 365;
+    var years = Math.max(0, (payDay - day) / 365);
+    var cfC = 10000 * rates[i] / 100 + (i === bond.termYears - 1 ? 10000 : 0);
+    pureBondC += cfC / Math.pow(1 + yieldPct / 100, years);
+  }
+  pureBondC = Math.round(pureBondC);
+  var yearsLeft = Math.max(0, (bond.maturityDay - day) / 365);
+  var timeValuePct = Math.min(12, yearsLeft * 2.5);
+  var cbPriceC = Math.round(Math.max(convValueC, pureBondC)
+    * (1 + timeValuePct / 100));
+  var premiumPct = convValueC > 0
+    ? Math.round((cbPriceC / convValueC - 1) * 10000) / 100 : null;
+  var parity = convValueC >= 13000 ? '股性强（转股价值已高出面值三成）'
+    : convValueC >= 9000 ? '股债平衡'
+    : '债性强（主要靠票息与到期兑付）';
+  return { priceC: priceC, convValueC: convValueC, pureBondValueC: pureBondC,
+    cbPriceC: cbPriceC, premiumPct: premiumPct, parity: parity,
+    yearsLeft: Math.round(yearsLeft * 100) / 100 };
+}
+function _capListedCbReviseFloorC(st, L, day) {
+  var avg = _capListedCbAvgC(L, day);
+  var netAssetsC = _capListedNetAssetsC();
+  var bvpsC = netAssetsC != null && L.sharesTotal > 0
+    ? Math.ceil(netAssetsC / L.sharesTotal) : 0;
+  return { avg20C: avg.avg20C, avg1C: avg.avg1C, bvpsC: bvpsC,
+    floorC: Math.max(avg.avg20C, avg.avg1C, bvpsC, CAP_LISTED_PARAMS.faceValueC + 1) };
+}
+function _capListedCbBondView(st, L, bond) {
+  if (!bond) return null;
+  var day = capDay();
+  var stats = _capListedCbTriggerStats(L, bond);
+  var year = _capListedCbYearIdx(bond, day);
+  var mkt = _capListedCbMarketFigures(st, bond, day);
+  var reviseFloor = _capListedCbReviseFloorC(st, L, day);
+  var reviseEligible = !bond.redeemNoticeDay && day < bond.maturityDay
+    && stats.bars >= 30 && stats.reviseCount >= CAP_LISTED_PARAMS.cbReviseCountDays
+    && reviseFloor.floorC < bond.convPriceC
+    && (!bond.lastReviseDay
+      || day - bond.lastReviseDay >= CAP_LISTED_PARAMS.cbReviseCooldownDays);
+  var redeemEligible = day >= bond.convertFromDay && !bond.redeemNoticeDay
+    && stats.bars >= CAP_LISTED_PARAMS.cbRedeemWindowDays
+    && stats.redeemCount >= CAP_LISTED_PARAMS.cbRedeemCountDays;
+  var putEligible = day >= bond.maturityDay - 730 && day < bond.maturityDay
+    && stats.bars >= CAP_LISTED_PARAMS.cbPutWindowDays
+    && stats.putCount >= CAP_LISTED_PARAMS.cbPutWindowDays
+    && bond.putUsedYear !== year;
+  var nextCouponDay = bond.couponIdx < bond.termYears
+    ? bond.day + (bond.couponIdx + 1) * 365 : 0;
+  return { id: bond.id, day: bond.day, dateLabel: _capListedDateLabel(bond.day),
+    amountYuan: bond.amountYuan, faceC: bond.faceC,
+    termYears: bond.termYears, ratesPct: CAP_LISTED_CB_RATES[bond.termYears].slice(),
+    convPriceC: bond.convPriceC, avg20C: bond.avg20C, avg1C: bond.avg1C,
+    floorC: bond.floorC, purpose: bond.purpose,
+    grossC: bond.grossC, feeC: bond.feeC, netC: bond.netC, netYuan: bond.netYuan,
+    convertFromDay: bond.convertFromDay,
+    convertFromDateLabel: _capListedDateLabel(bond.convertFromDay),
+    maturityDay: bond.maturityDay,
+    maturityDateLabel: _capListedDateLabel(bond.maturityDay),
+    nextCouponDay: nextCouponDay,
+    nextCouponDateLabel: nextCouponDay ? _capListedDateLabel(nextCouponDay) : '',
+    couponIdx: bond.couponIdx, paidCouponC: bond.paidCouponC,
+    owedCouponC: bond.owedCouponC,
+    convertedFaceC: bond.convertedFaceC, convertedShares: bond.convertedShares,
+    redeemedFaceC: bond.redeemedFaceC,
+    redeemNoticeDay: bond.redeemNoticeDay, redeemDay: bond.redeemDay,
+    redeemDateLabel: bond.redeemDay ? _capListedDateLabel(bond.redeemDay) : '',
+    putUsedYear: bond.putUsedYear, maturityOwed: !!bond.maturityOwed,
+    redeemOwed: !!bond.redeemOwed,
+    priceC: mkt.priceC, convValueC: mkt.convValueC,
+    pureBondValueC: mkt.pureBondValueC, cbPriceC: mkt.cbPriceC,
+    premiumPct: mkt.premiumPct, parity: mkt.parity, yearsLeft: mkt.yearsLeft,
+    holderOrigPct: bond.holderOrigPct, holderInstPct: bond.holderInstPct,
+    holderPublicPct: bond.holderPublicPct,
+    subscribeMultiple: bond.subscribeMultiple,
+    allotRatePct: Math.round(100 / bond.subscribeMultiple * 100) / 100,
+    rating: bond.rating, ratingOutlook: bond.ratingOutlook,
+    proceedsUsedPct: bond.proceedsUsedPct,
+    reviseCount: stats.reviseCount, reviseTimes: bond.reviseCount,
+    reviseFloorC: reviseFloor.floorC, reviseBvpsC: reviseFloor.bvpsC,
+    reviseEligible: reviseEligible,
+    convSharesIfAll: Math.floor(bond.faceC / bond.convPriceC),
+    redeemCount: stats.redeemCount, redeemBars: stats.bars,
+    putCount: stats.putCount,
+    canConvert: day >= bond.convertFromDay && day <= bond.maturityDay,
+    redeemEligible: redeemEligible, putEligible: putEligible,
+    status: bond.maturityOwed ? '到期未兑付'
+      : bond.redeemOwed ? '强赎待兑付'
+      : bond.redeemNoticeDay ? '已公告强赎'
+      : day < bond.convertFromDay ? '存续期（未到转股期）' : '转股期' };
+}
+function _capListedCbPlanView(plan) {
+  if (!plan) return null;
+  var day = capDay();
+  return { day: plan.day, dateLabel: _capListedDateLabel(plan.day),
+    issueFromDay: plan.issueFromDay,
+    issueFromDateLabel: _capListedDateLabel(plan.issueFromDay),
+    expireDay: plan.expireDay, expireDateLabel: _capListedDateLabel(plan.expireDay),
+    amountYuan: plan.amountYuan, termYears: plan.termYears,
+    ratesPct: CAP_LISTED_CB_RATES[plan.termYears].slice(),
+    convPriceC: plan.convPriceC, avg20C: plan.avg20C, avg1C: plan.avg1C,
+    floorC: plan.floorC, purpose: plan.purpose,
+    grossC: plan.grossC, feeC: plan.feeC, netC: plan.netC,
+    stage: day < plan.issueFromDay ? '股东大会审议中'
+      : day <= plan.expireDay ? '可发行' : '批文已到期' };
+}
+function _capListedCbHistView(st, L) {
+  return (L.cbHist || []).slice().reverse().map(function (x) {
+    var v = _capListedCbBondView(st, L, x);
+    v.status = x.status; v.endDay = x.endDay;
+    v.endDateLabel = _capListedDateLabel(x.endDay);
+    delete v.canConvert; delete v.redeemEligible; delete v.putEligible;
+    return v;
+  });
+}
+function _capListedCbBlockReason(st, L, mode) {
+  if (!_capListedIsListed(st)) return '公司还没挂牌上市，可转债要等上市之后';
+  var day = capDay();
+  if (day < L.listDay) return '还没到挂牌交易日（' + _capListedDateLabel(L.listDay) + '），可转债先等挂牌';
+  if (_capListedIsHalted(L, day)) return '股票停牌中，可转债预案、发行与强赎公告都等复牌再办';
+  var sens = _capListedSensitivePeriod();
+  if (sens) return '正处' + sens.label + '披露前窗口期，窗口期内不能披露可转债预案、也不能实施发行';
+  if (mode === 'propose') {
+    if (L.cbPlan) return '上一套可转债方案已在' + _capListedDateLabel(L.cbPlan.day)
+      + '披露，批文到' + _capListedDateLabel(L.cbPlan.expireDay)
+      + '；这一套没走完，不能再发新方案';
+    if ((L.cbBonds || []).length) return '上一期可转债还在存续（未转股面值 '
+      + capMoneyC(_capListedCbOutstandingC(L)) + '），了结之前不能再发新一期';
+    var avg = _capListedCbAvgC(L, day);
+    if (!(avg.avg20C > 0)) return '挂牌后交易日还不够20个，募集说明书公告日前20个交易日均价算不出来，转股价下限没法核定，先等交易满20个交易日';
+  }
+  if (mode === 'execute') {
+    if (!L.cbPlan) return '还没有生效的可转债方案：先经董事会审议并披露预案，才能发行';
+    if (day < L.cbPlan.issueFromDay) return '预案还在股东大会审议中，'
+      + _capListedDateLabel(L.cbPlan.issueFromDay) + '起才能发行';
+    if (day > L.cbPlan.expireDay) return '批文已在'
+      + _capListedDateLabel(L.cbPlan.expireDay) + '到期，不能再发行';
+  }
+  return '';
+}
+function _capListedCbAfterFigures(st, L, amountYuan, convPriceC, netYuan) {
+  var totalBefore = L.sharesTotal;
+  var convShares = Math.floor(amountYuan * 100 / convPriceC);
+  var totalAfter = totalBefore + convShares;
+  var founderShares = _capListedFounderShares(st);
+  var fin = _capListedFin();
+  var netAssetsC = _capListedNetAssetsC();
+  var feeC = amountYuan * 100 - netYuan * 100;
+  var cashBeforeC = (typeof capCompanyCashYuan === 'function'
+    ? capCompanyCashYuan() : 0) * 100;
+  return { sharesTotalBefore: totalBefore, convSharesIfAll: convShares,
+    sharesTotalAfterIfAll: totalAfter,
+    floatBefore: L.sharesFloat, floatAfterIfAll: L.sharesFloat + convShares,
+    founderShares: founderShares,
+    founderPctBefore: Math.round(_capListedNum(st.equityStruct.founderPct, 0) * 100) / 100,
+    founderPctAfterIfAll: Math.round(founderShares / totalAfter * 10000) / 100,
+    epsBeforeC: Math.round(fin.net12C / totalBefore * 100) / 100,
+    epsAfterIfAllC: Math.round(fin.net12C / totalAfter * 100) / 100,
+    bvpsBeforeC: netAssetsC != null
+      ? Math.round(netAssetsC / totalBefore * 100) / 100 : null,
+    bvpsAfterIssueC: netAssetsC != null
+      ? Math.round((netAssetsC - feeC) / totalBefore * 100) / 100 : null,
+    netAssetsC: netAssetsC, net12C: fin.net12C,
+    anchorBeforeC: _capListedAnchorC(st),
+    anchorAfterIfAllC: fin.net12C > 0
+      ? Math.max(1, Math.round(fin.net12C * CAP_LISTED_PARAMS.anchorPE / totalAfter))
+      : _capListedAnchorC(st),
+    cashBeforeC: cashBeforeC, cashAfterC: cashBeforeC + netYuan * 100,
+    liabBeforeC: _capListedCbOutstandingC(L),
+    liabAfterC: _capListedCbOutstandingC(L) + amountYuan * 100 };
+}
+function _capListedCbCalc(st, L, input, calcOpts) {
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    return { valid: false, reason: '先填发行规模、期限、转股价格与募资用途' };
+  calcOpts = calcOpts || {};
+  var day = capDay();
+  var avg = calcOpts.benchmark
+    ? calcOpts.benchmark : _capListedCbAvgC(L, day);
+  var floorC = avg.floorC;
+  var amountYuan = _capListedInputNum(input.amountYuan);
+  var termYears = input.termYears == null ? 6 : _capListedInputNum(input.termYears);
+  var convPriceC = input.convPriceC == null ? floorC
+    : _capListedInputNum(input.convPriceC);
+  var purpose = input.purpose == null ? '扩店' : input.purpose;
+  if (!isFinite(amountYuan) || Math.floor(amountYuan) !== amountYuan
+      || amountYuan < CAP_LISTED_PARAMS.cbMinYuan || amountYuan % 10000 !== 0)
+    return { valid: false, reason: '发行规模要填 ¥100万起、按 ¥1万整数倍的金额' };
+  if (!isFinite(termYears) || !CAP_LISTED_CB_RATES[termYears])
+    return { valid: false, reason: '期限选 3 年、4 年、5 年或 6 年' };
+  if (!isFinite(convPriceC) || Math.floor(convPriceC) !== convPriceC
+      || !(convPriceC > 0))
+    return { valid: false, reason: '转股价格要填正数（每股多少元）' };
+  if (floorC > 0 && convPriceC < floorC)
+    return { valid: false, reason: '初始转股价格不能低于募集说明书公告日前20个交易日均价 '
+      + capPriceC(avg.avg20C) + ' 元与前1个交易日均价 ' + capPriceC(avg.avg1C)
+      + ' 元中的较高者，即每股不低于 ' + capPriceC(floorC) + ' 元' };
+  if (CAP_LISTED_PLACEMENT_PURPOSES.indexOf(purpose) < 0)
+    return { valid: false, reason: '募资用途要选真实去向：扩店、中央厨房、偿债或补充流动资金' };
+  var priceNowC = _capListedLastPriceC(st);
+  var mktCapC = priceNowC * L.sharesTotal;
+  var maxAmountYuan = Math.floor((mktCapC * CAP_LISTED_PARAMS.cbMaxMktCapPct / 100
+    - _capListedCbOutstandingC(L)) / 100 / 10000) * 10000;
+  var grossC = amountYuan * 100;
+  var feeC = Math.round(grossC * CAP_LISTED_PARAMS.cbFeePct / 100);
+  var netC = grossC - feeC;
+  var netYuan = Math.round(netC / 100);
+  var blockers = [], warnings = [];
+  if (amountYuan > maxAmountYuan)
+    blockers.push('发行规模超过上限：未转股余额不能超过发行前总市值的30%，即最多再发 '
+      + capMoneyC(Math.max(0, maxAmountYuan) * 100) + '，这套方案超了');
+  var pctSum = _capListedNum(st.equityStruct.publicPct, 0);
+  CAP_LISTED_EQUITY_KEYS.forEach(function (kv) {
+    pctSum += Math.max(0, _capListedNum(st.equityStruct[kv[0]], 0));
+  });
+  if (pctSum > 100.01)
+    blockers.push('股权登记对不上（各方持股合计超过 100%），先把股权账核清再发可转债');
+  if (priceNowC > 0 && convPriceC > priceNowC * 1.3)
+    warnings.push('转股价 ' + capPriceC(convPriceC) + ' 元比现价 ' + capPriceC(priceNowC)
+      + ' 元高出三成多，股价不涨上去持有人不会转股，到期要真金白银兑付');
+  var after = _capListedCbAfterFigures(st, L, amountYuan, convPriceC, netYuan);
+  warnings = warnings.concat(_capListedPlacementControlNote({
+    founderPctBefore: after.founderPctBefore,
+    founderPctAfter: after.founderPctAfterIfAll }));
+  return { valid: true, feasible: blockers.length === 0, blockers: blockers,
+    warnings: warnings, amountYuan: amountYuan, termYears: termYears,
+    ratesPct: CAP_LISTED_CB_RATES[termYears].slice(),
+    convPriceC: convPriceC, avg20C: avg.avg20C, avg1C: avg.avg1C,
+    floorC: floorC, purpose: purpose, grossC: grossC, feeC: feeC,
+    netC: netC, netYuan: netYuan, priceNowC: priceNowC,
+    mktCapC: mktCapC, maxAmountYuan: maxAmountYuan, after: after,
+    issueFromDay: capAddTradingDays(day, CAP_LISTED_PARAMS.cbLeadTradingDays),
+    expireDay: day + CAP_LISTED_PARAMS.cbValidDays };
+}
+function _capListedCbNote(c) {
+  var a = c.after;
+  return '发行 ' + c.termYears + ' 年期可转换公司债券 ' + capMoneyC(c.grossC)
+    + '（未转股余额上限为发行前总市值的30%，最多 ' + capMoneyC(Math.max(0, c.maxAmountYuan) * 100)
+    + '），票面利率逐年递增：' + _capListedCbRatesTxt(c.termYears)
+    + '，每年付息一次、到期按面值加最后一期利息兑付；初始转股价 '
+    + capPriceC(c.convPriceC) + ' 元/股（不低于募集说明书公告日前20个交易日均价 '
+    + capPriceC(c.avg20C) + ' 元与前1个交易日均价 ' + capPriceC(c.avg1C)
+    + ' 元中的较高者 ' + capPriceC(c.floorC) + ' 元）。募资扣承销保荐费 '
+    + capMoneyC(c.feeC) + ' 后净额 ' + capMoneyC(c.netYuan * 100)
+    + ' 进公司现金（现金 ' + capMoneyC(a.cashBeforeC) + '→' + capMoneyC(a.cashAfterC)
+    + '），用途：' + c.purpose + '；债券面值记公司负债（债券负债 '
+    + capMoneyC(a.liabBeforeC) + '→' + capMoneyC(a.liabAfterC)
+    + '），净资产不因募资虚增，只因发行费用减少'
+    + (a.bvpsBeforeC != null ? '，每股净资产 ' + capPriceC(a.bvpsBeforeC)
+        + ' 元→' + capPriceC(a.bvpsAfterIssueC) + ' 元' : '')
+    + '。主体与债项信用等级 AA-，控股股东提供连带责任保证担保。'
+    + '发行结束满6个月后进入转股期，全部转股将新增 ' + a.convSharesIfAll.toLocaleString()
+    + ' 股上市流通，总股本 ' + a.sharesTotalBefore.toLocaleString() + ' 股→'
+    + a.sharesTotalAfterIfAll.toLocaleString() + ' 股，你的持股 '
+    + a.founderShares.toLocaleString() + ' 股不动、占比 ' + a.founderPctBefore
+    + '%→' + a.founderPctAfterIfAll + '%（被摊薄），每股收益 '
+    + capPriceC(a.epsBeforeC) + ' 元→' + capPriceC(a.epsAfterIfAllC)
+    + ' 元。转股期内股价连续30个交易日中至少15日收盘价不低于转股价130%，'
+    + '公司可公告强赎；最后两个计息年度股价连续30个交易日收盘价低于转股价70%，'
+    + '持有人可按面值加应计利息回售';
+}
+function capListedCbInfo() {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { listed: false, plan: null, bond: null, hist: [],
+      reason: '公司还没挂牌上市，可转债要等上市之后',
+      note: '上市之后公司才能发行可转换公司债券募资' };
+  capListedTick(); L = capListedNormalize(st);
+  var day = capDay();
+  var avg = _capListedCbAvgC(L, day);
+  var block = _capListedCbBlockReason(st, L, 'propose');
+  var execBlock = _capListedCbBlockReason(st, L, 'execute');
+  var priceC = _capListedLastPriceC(st);
+  var maxAmountYuan = Math.floor((priceC * L.sharesTotal
+    * CAP_LISTED_PARAMS.cbMaxMktCapPct / 100
+    - _capListedCbOutstandingC(L)) / 100 / 10000) * 10000;
+  var suggestYuan = Math.max(CAP_LISTED_PARAMS.cbMinYuan,
+    Math.min(Math.floor(priceC * L.sharesTotal * 0.10 / 100 / 10000) * 10000,
+      Math.max(0, maxAmountYuan)));
+  return { listed: true, code: L.code, sharesTotal: L.sharesTotal,
+    sharesFloat: L.sharesFloat, priceC: priceC,
+    cashC: (typeof capCompanyCashYuan === 'function' ? capCompanyCashYuan() : 0) * 100,
+    founderShares: _capListedFounderShares(st),
+    founderPct: Math.round(_capListedNum(st.equityStruct.founderPct, 0) * 100) / 100,
+    avg20C: avg.avg20C, avg1C: avg.avg1C, floorC: avg.floorC,
+    maxAmountYuan: maxAmountYuan,
+    outstandingC: _capListedCbOutstandingC(L),
+    purposes: CAP_LISTED_PLACEMENT_PURPOSES.slice(),
+    terms: [3, 4, 5, 6],
+    plan: _capListedCbPlanView(L.cbPlan),
+    bond: (L.cbBonds && L.cbBonds.length)
+      ? _capListedCbBondView(st, L, L.cbBonds[0]) : null,
+    hist: _capListedCbHistView(st, L),
+    canPropose: !block, blockReason: block,
+    canExecute: !execBlock, execBlockReason: execBlock,
+    suggest: { amountYuan: suggestYuan, termYears: 6,
+      convPriceC: avg.floorC, purpose: '扩店' },
+    note: '初始转股价不低于募集说明书公告日前20个交易日均价与前1个交易日均价中的较高者，'
+      + '票面利率逐年递增、每年付息，发行结束满6个月后可转股；募资净额进公司现金、'
+      + '面值记负债，净资产不虚增。主体与债项信用等级 AA-，控股股东连带责任保证担保。'
+      + '停牌与定期报告披露前窗口期不披露预案、不实施发行。全部转股后你的占比会被摊薄' };
+}
+function capListedCbPreview(input) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，可转债要等上市之后' };
+  capListedTick(); L = capListedNormalize(st);
+  var c = _capListedCbCalc(st, L, input);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  c.ok = true;
+  c.blockReason = _capListedCbBlockReason(st, L, 'propose');
+  c.gateReason = '';
+  if (typeof _capMajorGate === 'function') {
+    var gate = _capMajorGate('equity', c.amountYuan, { probe: true });
+    if (gate) c.gateReason = gate.reason;
+  }
+  c.note = _capListedCbNote(c)
+    + (c.warnings.length ? '；注意：' + c.warnings.join('；') : '')
+    + (c.blockers.length ? '；办不了：' + c.blockers.join('；') : '')
+    + (c.blockReason ? '；眼下也不能披露：' + c.blockReason : '')
+    + (c.gateReason ? '；大事那边还没过：' + c.gateReason : '');
+  return c;
+}
+function capListedCbPropose(input, opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，这套方案先不披露' };
+  opts = opts || {};
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，可转债要等上市之后' };
+  capListedTick(); L = capListedNormalize(st);
+  var block = _capListedCbBlockReason(st, L, 'propose');
+  if (block) return { ok: false, reason: block };
+  var c = _capListedCbCalc(st, L, input);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  if (!c.feasible) return { ok: false, reason: c.blockers.join('；') };
+  if (typeof _capMajorGate === 'function') {
+    var gate = _capMajorGate('equity', c.amountYuan, opts);
+    if (gate) return gate; // 被拦零副作用：方案不落、公告不发
+  }
+  var day = capDay();
+  L.cbPlan = { day: day, issueFromDay: c.issueFromDay, expireDay: c.expireDay,
+    amountYuan: c.amountYuan, termYears: c.termYears,
+    convPriceC: c.convPriceC, avg20C: c.avg20C, avg1C: c.avg1C,
+    floorC: c.floorC, purpose: c.purpose,
+    grossC: c.grossC, feeC: c.feeC, netC: c.netC };
+  if (typeof _capConsumeMajor === 'function') _capConsumeMajor('equity', c.amountYuan);
+  capListedDisclose('可转债', '行无疆公开发行可转换公司债券预案公告',
+    '董事会审议通过公开发行可转换公司债券预案：发行规模 ' + capMoneyC(c.grossC)
+    + '（未转股余额不超过发行前总市值的30%），期限 ' + c.termYears
+    + ' 年，票面利率逐年递增：' + _capListedCbRatesTxt(c.termYears)
+    + '，每年付息一次，到期按面值加最后一期利息兑付。初始转股价格 '
+    + capPriceC(c.convPriceC) + ' 元/股，不低于募集说明书公告日前20个交易日交易均价 '
+    + capPriceC(c.avg20C) + ' 元与前1个交易日交易均价 ' + capPriceC(c.avg1C)
+    + ' 元中的较高者；发行实施时按当日下限复核，低于下限的自动上调。'
+    + '募资扣承销保荐费后净额约 ' + capMoneyC(c.netYuan * 100) + '，募资用途为'
+    + c.purpose + '，债券面值记公司负债，净资产不因募资虚增。'
+    + '主体与债项信用等级 AA-，控股股东提供连带责任保证担保。'
+    + '发行结束满6个月后进入转股期，全部转股将新增 '
+    + c.after.convSharesIfAll.toLocaleString() + ' 股，创始人持股占比由 '
+    + c.after.founderPctBefore + '% 摊薄到约 ' + c.after.founderPctAfterIfAll
+    + '%，每股收益由 ' + capPriceC(c.after.epsBeforeC) + ' 元摊薄到约 '
+    + capPriceC(c.after.epsAfterIfAllC) + ' 元。转股期内股价连续30个交易日中'
+    + '至少15日收盘价不低于转股价130%，公司有权公告赎回；最后两个计息年度'
+    + '股价连续30个交易日收盘价低于转股价70%，持有人有权按面值加应计利息回售。'
+    + '预案尚需股东大会审议，批文有效期至' + _capListedDateLabel(c.expireDay) + '。',
+    { shock: -0.01 });
+  capEmit('cb-plan');
+  return { ok: true, plan: _capListedCbPlanView(L.cbPlan), preview: c,
+    reason: '可转债预案已披露：' + _capListedCbNote(c)
+      + '。股东大会审议后约10个交易日可发行（'
+      + _capListedDateLabel(c.issueFromDay) + '起），批文到'
+      + _capListedDateLabel(c.expireDay) + '；预案一披露，市场先按潜在摊薄定价' };
+}
+function _capListedCbExecCalc(st, L) {
+  var plan = L.cbPlan, day = capDay();
+  var avg = _capListedCbAvgC(L, day);
+  var finalConvC = Math.max(plan.convPriceC, avg.floorC);
+  var c = _capListedCbCalc(st, L, { amountYuan: plan.amountYuan,
+    termYears: plan.termYears, convPriceC: finalConvC, purpose: plan.purpose },
+    { benchmark: avg });
+  if (c.valid) {
+    c.planConvPriceC = plan.convPriceC;
+    c.convAdjusted = finalConvC > plan.convPriceC;
+  }
+  return c;
+}
+function capListedCbExecPreview() {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，可转债要等上市之后' };
+  capListedTick(); L = capListedNormalize(st);
+  var block = _capListedCbBlockReason(st, L, 'execute');
+  if (block) return { ok: false, reason: block };
+  var c = _capListedCbExecCalc(st, L);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  c.ok = true;
+  c.gateReason = '';
+  if (typeof _capFounderGate === 'function') {
+    var gate = _capFounderGate('equity', c.amountYuan, { probe: true });
+    if (gate) c.gateReason = gate.reason;
+  }
+  c.note = '发行预览：' + _capListedCbNote(c)
+    + (c.convAdjusted ? '；预案转股价 ' + capPriceC(c.planConvPriceC)
+        + ' 元已低于发行时下限，初始转股价上调到 ' + capPriceC(c.convPriceC) + ' 元' : '')
+    + (c.warnings.length ? '；注意：' + c.warnings.join('；') : '')
+    + (c.blockers.length ? '；办不了：' + c.blockers.join('；') : '')
+    + (c.gateReason ? '；大事那边还没过：' + c.gateReason : '');
+  return c;
+}
+function capListedCbExecute(opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，这次发行先不办' };
+  opts = opts || {};
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，不能发行可转债' };
+  capListedTick(); L = capListedNormalize(st);
+  var block = _capListedCbBlockReason(st, L, 'execute');
+  if (block) return { ok: false, reason: block };
+  var plan = L.cbPlan, day = capDay();
+  var c = _capListedCbExecCalc(st, L);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  if (!c.feasible) return { ok: false, reason: c.blockers.join('；') };
+  if (typeof _capFounderGate === 'function') {
+    var gate = _capFounderGate('equity', c.amountYuan, opts);
+    if (gate) return gate;
+  }
+  var earned = false;
+  try {
+    earned = (typeof _capCompanyEarnYuan === 'function')
+      ? _capCompanyEarnYuan(c.netYuan, '可转债募资到账（已扣承销保荐费）')
+      : !!(GAME.mut.money.earn(c.netYuan, '可转债募资到账（已扣承销保荐费）'));
+  } catch (e) { earned = false; }
+  if (!earned) {
+    if (typeof governanceMajorGateRollback === 'function')
+      governanceMajorGateRollback(opts);
+    return { ok: false, reason: '募资款没能进公司账户，这次发行整笔停下，方案与负债一分不动' };
+  }
+  if (typeof governanceMajorGateCommit === 'function')
+    governanceMajorGateCommit(opts);
+  var bond = { id: 'CB' + day + '-' + (++L.seq), day: day,
+    amountYuan: c.amountYuan, termYears: c.termYears,
+    convPriceC: c.convPriceC, avg20C: c.avg20C, avg1C: c.avg1C,
+    floorC: c.floorC, purpose: c.purpose, grossC: c.grossC, feeC: c.feeC,
+    netC: c.netC, netYuan: c.netYuan, faceC: c.grossC,
+    convertFromDay: day + CAP_LISTED_PARAMS.cbConvertFromDays,
+    maturityDay: day + c.termYears * 365, couponIdx: 0,
+    convertedFaceC: 0, convertedShares: 0, convertedReserveC: 0,
+    redeemedFaceC: 0, paidCouponC: 0, owedCouponC: 0,
+    redeemNoticeDay: 0, redeemDay: 0, putUsedYear: 0,
+    maturityOwed: false, redeemOwed: false,
+    /* 配售结构：转股价相对现价越低、规模相对市值越小，认购越踊跃；
+     * 原股东优先配售占大头，余下机构与公众网上申购 */
+    subscribeMultiple: _capClamp(Math.round(36
+      * (c.priceNowC > 0 ? c.priceNowC / c.convPriceC : 1)
+      * (c.maxAmountYuan > 0 ? Math.sqrt(c.maxAmountYuan / c.amountYuan) : 1)), 2, 220),
+    holderOrigPct: 0, holderInstPct: 0, holderPublicPct: 0,
+    rating: 'AA-', ratingOutlook: '稳定', ratingReviewIdx: 0,
+    proceedsUsedPct: 0, lastUseReportDay: day,
+    reviseCount: 0, lastReviseDay: 0, redeemWarnDay: 0, putWarnDay: 0,
+    lastAutoConvertDay: day + CAP_LISTED_PARAMS.cbConvertFromDays };
+  bond.holderOrigPct = _capClamp(Math.round(38 + 24 / Math.sqrt(bond.subscribeMultiple)), 30, 65);
+  bond.holderInstPct = _capClamp(Math.round(34 - 10 / Math.sqrt(bond.subscribeMultiple)), 15, 45);
+  bond.holderPublicPct = 100 - bond.holderOrigPct - bond.holderInstPct;
+  if (!Array.isArray(L.cbBonds)) L.cbBonds = [];
+  L.cbBonds.push(bond);
+  L.cbPlan = null;
+  _capListedCbSyncLiab(st, L);
+  var eq = st.equityStruct;
+  if (!Array.isArray(eq.history)) eq.history = [];
+  eq.history.push({ day: day, kind: '可转债发行',
+    note: '发行 ' + c.termYears + ' 年期可转债 ' + capMoneyC(c.grossC)
+      + '，转股价 ' + capPriceC(c.convPriceC) + ' 元，募资净额 '
+      + capMoneyC(c.netYuan * 100) + ' 用于' + c.purpose
+      + '，面值记公司负债，' + _capListedDateLabel(bond.convertFromDay) + '起可转股' });
+  if (eq.history.length > 200) eq.history.splice(0, eq.history.length - 200);
+  try { _capLedger(st, 'company', '可转债募资', c.netYuan * 100,
+    '发行 ' + c.termYears + ' 年期可转换公司债券 ' + capMoneyC(c.grossC)
+    + '，扣承销保荐费 ' + capMoneyC(c.feeC) + '，净额到账用于' + c.purpose
+    + '，面值记债券负债', L.code); } catch (e) {}
+  capListedDisclose('可转债', '行无疆公开发行可转换公司债券发行公告',
+    '可转债发行完成：发行规模 ' + capMoneyC(c.grossC) + '，期限 ' + c.termYears
+    + ' 年，票面利率逐年递增：' + _capListedCbRatesTxt(c.termYears)
+    + '，每年付息一次，到期日 ' + _capListedDateLabel(bond.maturityDay)
+    + '按面值加最后一期利息兑付。初始转股价格 ' + capPriceC(c.convPriceC)
+    + ' 元/股，不低于募集说明书公告日前20个交易日交易均价 ' + capPriceC(c.avg20C)
+    + ' 元与前1个交易日交易均价 ' + capPriceC(c.avg1C) + ' 元中的较高者'
+    + (c.convAdjusted ? '（预案转股价 ' + capPriceC(c.planConvPriceC)
+        + ' 元低于发行时下限，已上调到下限）' : '')
+    + '。募资总额 ' + capMoneyC(c.grossC) + '，扣承销保荐费 ' + capMoneyC(c.feeC)
+    + '，募资净额 ' + capMoneyC(c.netYuan * 100) + ' 已进公司账户，用于'
+    + c.purpose + '；债券面值记公司负债，净资产不因募资虚增。'
+    + '主体与债项信用等级 AA-，控股股东提供连带责任保证担保。'
+    + '本次发行认购倍数约 ' + bond.subscribeMultiple + ' 倍，网上中签率约 '
+    + (Math.round(100 / bond.subscribeMultiple * 100) / 100)
+    + '%；持有人结构：原股东优先配售 ' + bond.holderOrigPct + '%、机构投资者 '
+    + bond.holderInstPct + '%、公众投资者 ' + bond.holderPublicPct
+    + '%，募集资金进专户、按用途进度披露使用情况。转股期自'
+    + _capListedDateLabel(bond.convertFromDay) + '起，全部转股将新增 '
+    + c.after.convSharesIfAll.toLocaleString() + ' 股上市流通，创始人占比由 '
+    + c.after.founderPctBefore + '% 摊薄到约 ' + c.after.founderPctAfterIfAll + '%。',
+    { shock: -0.005 });
+  capEmit('cb-issue');
+  return { ok: true, bond: _capListedCbBondView(st, L, bond),
+    amountYuan: c.amountYuan, termYears: c.termYears,
+    convPriceC: c.convPriceC, planConvPriceC: c.planConvPriceC,
+    convAdjusted: c.convAdjusted, grossC: c.grossC, feeC: c.feeC,
+    netC: c.netC, netYuan: c.netYuan, purpose: c.purpose,
+    cashYuan: (typeof capCompanyCashYuan === 'function') ? capCompanyCashYuan() : null,
+    bondLiabC: st.accounts.corp.bondLiabC,
+    sharesTotal: L.sharesTotal, sharesFloat: L.sharesFloat,
+    founderPct: c.after.founderPctBefore,
+    reason: '可转债发行完成：' + capMoneyC(c.grossC) + '、' + c.termYears
+      + ' 年期，转股价 ' + capPriceC(c.convPriceC) + ' 元，募资净额 '
+      + capMoneyC(c.netYuan * 100) + ' 已进公司现金（承销保荐费 '
+      + capMoneyC(c.feeC) + ' 已扣除），用于' + c.purpose
+      + '；面值记公司负债，净资产不虚增。'
+      + _capListedDateLabel(bond.convertFromDay) + '起持有人可转股，全部转股你的占比 '
+      + c.after.founderPctBefore + '%→' + c.after.founderPctAfterIfAll + '%' };
+}
+function _capListedCbFinalizePlan(st, L, status, endDay, shock) {
+  var plan = L.cbPlan;
+  if (!plan) return null;
+  var rec = { id: 'CBP' + plan.day + '-' + (++L.seq), day: plan.day,
+    endDay: endDay, status: status, amountYuan: plan.amountYuan,
+    termYears: plan.termYears, convPriceC: plan.convPriceC,
+    avg20C: plan.avg20C, avg1C: plan.avg1C, floorC: plan.floorC,
+    purpose: plan.purpose, grossC: plan.grossC, feeC: plan.feeC,
+    netC: plan.netC, netYuan: 0, faceC: 0, couponIdx: 0,
+    convertedFaceC: 0, convertedShares: 0, convertedReserveC: 0,
+    redeemedFaceC: 0, paidCouponC: 0, owedCouponC: 0,
+    redeemNoticeDay: 0, redeemDay: 0, putUsedYear: 0 };
+  if (!Array.isArray(L.cbHist)) L.cbHist = [];
+  L.cbHist.push(rec);
+  if (L.cbHist.length > CAP_LISTED_PARAMS.cbHistCap)
+    L.cbHist.splice(0, L.cbHist.length - CAP_LISTED_PARAMS.cbHistCap);
+  L.cbPlan = null;
+  capListedDisclose('可转债',
+    status === '期限届满未实施' ? '行无疆可转换公司债券批文到期终止公告'
+      : '行无疆可转换公司债券终止公告',
+    '原可转债方案（发行 ' + capMoneyC(plan.grossC) + '、' + plan.termYears
+    + ' 年期，转股价 ' + capPriceC(plan.convPriceC) + ' 元，募资用于' + plan.purpose + '）'
+    + (status === '期限届满未实施'
+      ? '批文已于' + _capListedDateLabel(plan.expireDay) + '到期仍未发行，经董事会审议终止实施'
+      : '经董事会审议终止实施')
+    + '，总股本、公司现金与负债一分不动。之后可以再披露新方案。',
+    { shock: shock, day: Math.min(endDay, capDay()) });
+  capEmit('cb-cancel');
+  return rec;
+}
+function capListedCbCancel(opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，这套方案先不终止' };
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，没有可转债方案可终止' };
+  capListedTick(); L = capListedNormalize(st);
+  if (!L.cbPlan) return { ok: false, reason: '眼下没有在途的可转债方案' };
+  if (_capListedIsHalted(L, capDay()))
+    return { ok: false, reason: '股票停牌中，终止公告等复牌再发' };
+  var sens = _capListedSensitivePeriod();
+  if (sens) return { ok: false, reason: '正处' + sens.label
+    + '披露前窗口期，终止公告等定期报告披露后再发' };
+  var rec = _capListedCbFinalizePlan(st, L, '终止实施', capDay(), 0.005);
+  return { ok: true, hist: _capListedCbHistView(st, L)[0],
+    reason: '可转债方案已终止并公告，总股本、现金与负债一分不动，之后可以再披露新方案' };
+}
+function _capListedCbSpendYuan(yuan, why) {
+  try {
+    return (typeof _capCompanySpendYuan === 'function')
+      ? _capCompanySpendYuan(yuan, why)
+      : !!(GAME.mut.money.spend(yuan, why));
+  } catch (e) { return false; }
+}
+function _capListedCbCashYuan() {
+  return (typeof capCompanyCashYuan === 'function') ? capCompanyCashYuan() : 0;
+}
+/* 转股落账单一出口：总股本/流通/注册资本/公积/各方占比一次改完，
+ * EPS 与基本面锚随后都读新总股本，不另算一笔。创始人股数与
+ * 成本批次不动。调用前须已把不足一股的现金兑付处理完。 */
+function _capListedCbApplyConversion(st, L, bond, amountC, shares, residualC) {
+  var eq = st.equityStruct, totalBefore = L.sharesTotal;
+  var holderShares = {}, othersShares = 0;
+  CAP_LISTED_EQUITY_KEYS.forEach(function (kv) {
+    holderShares[kv[0]] = Math.round(totalBefore
+      * _capClamp(_capListedNum(eq[kv[0]], 0), 0, 100) / 100);
+    othersShares += holderShares[kv[0]];
+  });
+  var publicSharesBefore = Math.max(0, totalBefore - othersShares);
+  var founderBefore = _capListedFounderShares(st);
+  var founderPctBefore = Math.round(_capListedNum(eq.founderPct, 0) * 100) / 100;
+  var fin = _capListedFin();
+  var epsBeforeC = Math.round(fin.net12C / totalBefore * 100) / 100;
+  var anchorBeforeC = _capListedAnchorC(st);
+  var reserveBeforeC = L.capitalReserveC || 0;
+  var reserveAddC = Math.max(0, amountC - residualC
+    - shares * CAP_LISTED_PARAMS.faceValueC);
+  var totalAfter = totalBefore + shares;
+  L.sharesTotal = totalAfter;
+  L.sharesFloat = Math.min(totalAfter, L.sharesFloat + shares);
+  L.sharesOld = totalAfter - L.newShares;
+  eq.regCapitalC = _capListedInt(eq.regCapitalC, 0)
+    + shares * CAP_LISTED_PARAMS.faceValueC;
+  L.capitalReserveC = reserveBeforeC + reserveAddC;
+  holderShares.bondholderPct = (holderShares.bondholderPct || 0) + shares;
+  CAP_LISTED_EQUITY_KEYS.forEach(function (kv) {
+    eq[kv[0]] = Math.round(holderShares[kv[0]] / totalAfter * 10000000000) / 100000000;
+  });
+  eq.publicPct = Math.round(publicSharesBefore / totalAfter * 10000000000) / 100000000;
+  bond.faceC -= amountC;
+  bond.convertedFaceC += amountC;
+  bond.convertedShares += shares;
+  bond.convertedReserveC += reserveAddC;
+  _capListedCbSyncLiab(st, L);
+  return { sharesTotalBefore: totalBefore, sharesTotalAfter: totalAfter,
+    floatAfter: L.sharesFloat, founderShares: founderBefore,
+    founderPctBefore: founderPctBefore,
+    founderPctAfter: Math.round(founderBefore / totalAfter * 10000) / 100,
+    epsBeforeC: epsBeforeC,
+    epsAfterC: Math.round(fin.net12C / totalAfter * 100) / 100,
+    anchorBeforeC: anchorBeforeC, anchorAfterC: _capListedAnchorC(st),
+    reserveBeforeC: reserveBeforeC, reserveAfterC: L.capitalReserveC,
+    reserveAddC: reserveAddC };
+}
+function _capListedCbFinalizeBond(st, L, bond, status, endDay) {
+  L.cbBonds = (L.cbBonds || []).filter(function (x) { return x !== bond; });
+  var rec = { id: bond.id, day: bond.day, endDay: endDay, status: status,
+    amountYuan: bond.amountYuan, termYears: bond.termYears,
+    convPriceC: bond.convPriceC, avg20C: bond.avg20C, avg1C: bond.avg1C,
+    floorC: bond.floorC, purpose: bond.purpose, grossC: bond.grossC,
+    feeC: bond.feeC, netC: bond.netC, netYuan: bond.netYuan, faceC: 0,
+    couponIdx: bond.couponIdx, convertedFaceC: bond.convertedFaceC,
+    convertedShares: bond.convertedShares,
+    convertedReserveC: bond.convertedReserveC,
+    redeemedFaceC: bond.redeemedFaceC, paidCouponC: bond.paidCouponC,
+    owedCouponC: bond.owedCouponC, redeemNoticeDay: bond.redeemNoticeDay,
+    redeemDay: bond.redeemDay, putUsedYear: bond.putUsedYear,
+    holderOrigPct: bond.holderOrigPct, holderInstPct: bond.holderInstPct,
+    holderPublicPct: bond.holderPublicPct,
+    subscribeMultiple: bond.subscribeMultiple,
+    rating: bond.rating, ratingOutlook: bond.ratingOutlook,
+    ratingReviewIdx: bond.ratingReviewIdx,
+    proceedsUsedPct: bond.proceedsUsedPct,
+    lastUseReportDay: bond.lastUseReportDay,
+    reviseCount: bond.reviseCount, lastReviseDay: bond.lastReviseDay,
+    redeemWarnDay: bond.redeemWarnDay, putWarnDay: bond.putWarnDay,
+    lastAutoConvertDay: bond.lastAutoConvertDay };
+  if (!Array.isArray(L.cbHist)) L.cbHist = [];
+  L.cbHist.push(rec);
+  if (L.cbHist.length > CAP_LISTED_PARAMS.cbHistCap)
+    L.cbHist.splice(0, L.cbHist.length - CAP_LISTED_PARAMS.cbHistCap);
+  _capListedCbSyncLiab(st, L);
+  return rec;
+}
+function capListedCbConvert(amountYuan, opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，这次转股先不办' };
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，没有可转债可转股' };
+  capListedTick(); L = capListedNormalize(st);
+  var bond = (L.cbBonds || [])[0];
+  if (!bond) return { ok: false, reason: '眼下没有存续的可转债' };
+  var day = capDay();
+  if (_capListedIsHalted(L, day))
+    return { ok: false, reason: '股票停牌中，转股股份没法上市流通，等复牌再转' };
+  if (day < bond.convertFromDay)
+    return { ok: false, reason: '还没到转股期：发行结束满6个月后（'
+      + _capListedDateLabel(bond.convertFromDay) + '起）持有人才能转股' };
+  if (day > bond.maturityDay)
+    return { ok: false, reason: '可转债已在' + _capListedDateLabel(bond.maturityDay)
+      + '到期，不能再转股，等到期兑付' };
+  amountYuan = _capListedInputNum(amountYuan);
+  if (!isFinite(amountYuan) || Math.floor(amountYuan) !== amountYuan
+      || amountYuan < 100 || amountYuan % 100 !== 0)
+    return { ok: false, reason: '转股面值要填 ¥100 整数倍的正数' };
+  var amountC = amountYuan * 100;
+  if (amountC > bond.faceC)
+    return { ok: false, reason: '未转股面值只剩 ' + capMoneyC(bond.faceC)
+      + '，转股面值不能超过这个数' };
+  var shares = Math.floor(amountC / bond.convPriceC);
+  if (!(shares > 0))
+    return { ok: false, reason: '按转股价 ' + capPriceC(bond.convPriceC)
+      + ' 元算，这点面值还换不到 1 股，多转一点' };
+  var residualC = amountC - shares * bond.convPriceC;
+  var residualYuan = Math.round(residualC / 100);
+  if (residualYuan > 0) {
+    if (_capListedCbCashYuan() < residualYuan)
+      return { ok: false, reason: '不足一股的面值要现金兑付 '
+        + capMoneyC(residualYuan * 100) + '，公司现金不够，这次转股整笔停下' };
+    if (!_capListedCbSpendYuan(residualYuan, '可转债转股不足一股面值现金兑付'))
+      return { ok: false, reason: '现金兑付没划出去，这次转股整笔停下，股本与债券一分不动' };
+  }
+  var lotsBefore = JSON.stringify(L.costLots || []);
+  var a = _capListedCbApplyConversion(st, L, bond, amountC, shares, residualYuan * 100);
+  var done = bond.faceC <= 0;
+  if (done) _capListedCbFinalizeBond(st, L, bond, '全部转股', day);
+  var eq = st.equityStruct;
+  if (!Array.isArray(eq.history)) eq.history = [];
+  eq.history.push({ day: day, kind: '可转债转股',
+    note: '面值 ' + capMoneyC(amountC) + ' 按转股价 ' + capPriceC(bond.convPriceC)
+      + ' 元转成 ' + shares.toLocaleString() + ' 股上市流通，总股本 '
+      + a.sharesTotalBefore.toLocaleString() + ' 股→' + a.sharesTotalAfter.toLocaleString()
+      + ' 股，创始人占比 ' + a.founderPctBefore + '%→' + a.founderPctAfter + '%' });
+  if (eq.history.length > 200) eq.history.splice(0, eq.history.length - 200);
+  capListedDisclose('可转债', '行无疆可转换公司债券转股公告',
+    '持有人将面值 ' + capMoneyC(amountC) + ' 的可转债按转股价格 '
+    + capPriceC(bond.convPriceC) + ' 元/股转成 ' + shares.toLocaleString()
+    + ' 股，新增股份上市流通'
+    + (residualYuan > 0 ? '，不足一股的面值 ' + capMoneyC(residualYuan * 100)
+        + ' 已现金兑付' : '')
+    + '。总股本由 ' + a.sharesTotalBefore.toLocaleString() + ' 股增至 '
+    + a.sharesTotalAfter.toLocaleString() + ' 股，流通股增至 '
+    + a.floatAfter.toLocaleString() + ' 股，注册资本相应增加，溢价部分计入资本公积；'
+    + '未转股面值剩 ' + capMoneyC(Math.max(0, bond.faceC)) + '，债券负债同步减少。'
+    + '每股收益由 ' + capPriceC(a.epsBeforeC) + ' 元摊薄到 ' + capPriceC(a.epsAfterC)
+    + ' 元；创始人持股 ' + a.founderShares.toLocaleString() + ' 股不动，占比由 '
+    + a.founderPctBefore + '% 变为 ' + a.founderPctAfter + '%。',
+    { shock: -0.005 });
+  capEmit('cb-convert');
+  var control = _capListedPlacementControlNote(a);
+  return { ok: true, amountYuan: amountYuan, shares: shares,
+    convPriceC: bond.convPriceC, residualYuan: residualYuan,
+    faceAfterC: Math.max(0, bond.faceC), done: done,
+    sharesTotalBefore: a.sharesTotalBefore, sharesTotalAfter: a.sharesTotalAfter,
+    floatAfter: a.floatAfter, founderShares: a.founderShares,
+    founderPctBefore: a.founderPctBefore, founderPctAfter: a.founderPctAfter,
+    epsBeforeC: a.epsBeforeC, epsAfterC: a.epsAfterC,
+    anchorBeforeC: a.anchorBeforeC, anchorAfterC: a.anchorAfterC,
+    capitalReserveBeforeC: a.reserveBeforeC,
+    capitalReserveAfterC: a.reserveAfterC,
+    bondLiabC: st.accounts.corp.bondLiabC,
+    costLotsUnchanged: JSON.stringify(L.costLots || []) === lotsBefore,
+    reason: '转股完成：面值 ' + capMoneyC(amountC) + ' 转成 ' + shares.toLocaleString()
+      + ' 股上市流通，总股本增至 ' + a.sharesTotalAfter.toLocaleString()
+      + ' 股，你的持股不动、占比 ' + a.founderPctBefore + '%→' + a.founderPctAfter + '%'
+      + (control.length ? '（' + control.join('；') + '）' : '')
+      + '，每股收益 ' + capPriceC(a.epsBeforeC) + ' 元→' + capPriceC(a.epsAfterC)
+      + ' 元，未转股面值剩 ' + capMoneyC(Math.max(0, bond.faceC)) };
+}
+function capListedCbRedeemNotice(opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，强赎公告先不发' };
+  opts = opts || {};
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，没有可转债可强赎' };
+  capListedTick(); L = capListedNormalize(st);
+  var bond = (L.cbBonds || [])[0];
+  if (!bond) return { ok: false, reason: '眼下没有存续的可转债' };
+  var day = capDay();
+  if (_capListedIsHalted(L, day))
+    return { ok: false, reason: '股票停牌中，强赎公告等复牌再发' };
+  var sens = _capListedSensitivePeriod();
+  if (sens) return { ok: false, reason: '正处' + sens.label
+    + '披露前窗口期，强赎公告等定期报告披露后再发' };
+  if (bond.redeemNoticeDay)
+    return { ok: false, reason: '强赎公告已在' + _capListedDateLabel(bond.redeemNoticeDay)
+      + '披露，赎回登记日 ' + _capListedDateLabel(bond.redeemDay) + '，不用重复公告' };
+  var view = _capListedCbBondView(st, L, bond);
+  if (!view.redeemEligible)
+    return { ok: false, reason: '还没触发强赎条款：转股期内股价连续30个交易日中至少15日'
+      + '收盘价不低于转股价130%（' + capPriceC(Math.round(bond.convPriceC * 1.3))
+      + ' 元）才能公告赎回，眼下近30个交易日里达标 ' + view.redeemCount + ' 日' };
+  if (typeof _capFounderGate === 'function') {
+    var gate = _capFounderGate('equity', Math.ceil(bond.faceC / 100), opts);
+    if (gate) return gate;
+  }
+  bond.redeemNoticeDay = day;
+  bond.redeemDay = capAddTradingDays(day, CAP_LISTED_PARAMS.cbRedeemNoticeTradingDays);
+  capListedDisclose('可转债', '行无疆提前赎回可转换公司债券公告',
+    '公司股票在转股期内连续30个交易日中已有 ' + view.redeemCount
+    + ' 个交易日收盘价不低于转股价格 ' + capPriceC(bond.convPriceC)
+    + ' 元的130%（' + capPriceC(Math.round(bond.convPriceC * 1.3))
+    + ' 元），触发有条件赎回条款。董事会决定行使提前赎回权：赎回登记日 '
+    + _capListedDateLabel(bond.redeemDay) + '，未转股面值 ' + capMoneyC(bond.faceC)
+    + '；登记日收盘价高于转股价的，持有人转股了结，登记日仍未转股的按面值加'
+    + '应计利息赎回。持有人请在登记日前决定转股还是等赎回。',
+    { shock: -0.01 });
+  capEmit('cb-redeem-notice');
+  return { ok: true, redeemCount: view.redeemCount,
+    redeemDay: bond.redeemDay,
+    redeemDateLabel: _capListedDateLabel(bond.redeemDay),
+    faceC: bond.faceC, convPriceC: bond.convPriceC,
+    reason: '强赎公告已披露：近30个交易日达标 ' + view.redeemCount
+      + ' 日，赎回登记日 ' + _capListedDateLabel(bond.redeemDay)
+      + '；登记日股价高于转股价 ' + capPriceC(bond.convPriceC)
+      + ' 元持有人就转股了结（你的占比会被摊薄），否则公司按面值加应计利息赎回 '
+      + capMoneyC(bond.faceC) };
+}
+/* 下修转股价格：股价连续30个交易日中至少15日收盘价低于转股价
+ * 85%，董事会可提议下修、股东大会审议通过后生效；下修后的转股
+ * 价格不低于股东大会前20/1个交易日均价与最近一期每股净资产
+ * 中的最高者。下修让转股更容易、回售压力减轻，但全部转股新增
+ * 股数变多、创始人摊薄加重，明说。两次下修至少间隔6个月。 */
+function capListedCbReviseDown(newPriceC, opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，下修先不办' };
+  opts = opts || {};
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，没有可转债可下修' };
+  capListedTick(); L = capListedNormalize(st);
+  var bond = (L.cbBonds || [])[0];
+  if (!bond) return { ok: false, reason: '眼下没有存续的可转债' };
+  var day = capDay();
+  if (_capListedIsHalted(L, day))
+    return { ok: false, reason: '股票停牌中，下修公告等复牌再发' };
+  var sens = _capListedSensitivePeriod();
+  if (sens) return { ok: false, reason: '正处' + sens.label
+    + '披露前窗口期，下修公告等定期报告披露后再发' };
+  var view = _capListedCbBondView(st, L, bond);
+  if (!view.reviseEligible)
+    return { ok: false, reason: '还没触发下修条款：股价连续30个交易日中至少15日'
+      + '收盘价低于转股价85%（' + capPriceC(Math.round(bond.convPriceC * 0.85))
+      + ' 元）董事会才能提议下修，眼下近30个交易日里达标 ' + view.reviseCount + ' 日'
+      + (bond.lastReviseDay && day - bond.lastReviseDay < CAP_LISTED_PARAMS.cbReviseCooldownDays
+        ? '，且距上次下修还不到6个月' : '')
+      + (view.reviseFloorC >= bond.convPriceC
+        ? '，且下修底线 ' + capPriceC(view.reviseFloorC) + ' 元已不低于现转股价，下修空间没了' : '') };
+  var floor = _capListedCbReviseFloorC(st, L, day);
+  var targetC = newPriceC == null ? floor.floorC : _capListedInputNum(newPriceC);
+  if (!isFinite(targetC) || Math.floor(targetC) !== targetC || !(targetC > 0))
+    return { ok: false, reason: '下修后的转股价格要填正数（每股多少元）' };
+  if (targetC >= bond.convPriceC)
+    return { ok: false, reason: '下修后的转股价格要低于现转股价 '
+      + capPriceC(bond.convPriceC) + ' 元' };
+  if (targetC < floor.floorC)
+    return { ok: false, reason: '下修后的转股价格不能低于股东大会前20个交易日均价 '
+      + capPriceC(floor.avg20C) + ' 元、前1个交易日均价 ' + capPriceC(floor.avg1C)
+      + ' 元与最近一期每股净资产 ' + capPriceC(floor.bvpsC)
+      + ' 元中的最高者，即每股不低于 ' + capPriceC(floor.floorC) + ' 元' };
+  if (typeof _capFounderGate === 'function') {
+    var gate = _capFounderGate('equity', Math.ceil(bond.faceC / 100), opts);
+    if (gate) return gate;
+  }
+  var oldC = bond.convPriceC;
+  var sharesBefore = Math.floor(bond.faceC / oldC);
+  bond.convPriceC = targetC;
+  bond.reviseCount = (bond.reviseCount || 0) + 1;
+  bond.lastReviseDay = day;
+  bond.putWarnDay = 0; // 下修后回售触发重新计数提示
+  var sharesAfter = Math.floor(bond.faceC / targetC);
+  var founderShares = _capListedFounderShares(st);
+  var founderPctAfter = Math.round(founderShares
+    / (L.sharesTotal + sharesAfter) * 10000) / 100;
+  capListedDisclose('可转债', '行无疆向下修正可转换公司债券转股价格公告',
+    '公司股票连续30个交易日中已有 ' + view.reviseCount
+    + ' 个交易日收盘价低于转股价格 ' + capPriceC(oldC) + ' 元的85%，触发转股价格'
+    + '向下修正条款。董事会提议、股东大会审议通过：转股价格由 ' + capPriceC(oldC)
+    + ' 元/股下修为 ' + capPriceC(targetC) + ' 元/股，不低于股东大会前20个交易日均价 '
+    + capPriceC(floor.avg20C) + ' 元、前1个交易日均价 ' + capPriceC(floor.avg1C)
+    + ' 元与最近一期每股净资产 ' + capPriceC(floor.bvpsC) + ' 元中的最高者。'
+    + '下修后未转股面值 ' + capMoneyC(bond.faceC) + ' 全部转股将新增 '
+    + sharesAfter.toLocaleString() + ' 股（下修前 ' + sharesBefore.toLocaleString()
+    + ' 股），创始人占比全部转股后约摊薄到 ' + founderPctAfter
+    + '%；持有人转股意愿增强，回售压力减轻。这是本期可转债第 '
+    + bond.reviseCount + ' 次下修。',
+    { shock: -0.005 });
+  capEmit('cb-revise');
+  return { ok: true, oldConvPriceC: oldC, convPriceC: targetC,
+    floorC: floor.floorC, reviseCount: view.reviseCount,
+    reviseTimes: bond.reviseCount, sharesIfAllBefore: sharesBefore,
+    sharesIfAllAfter: sharesAfter, founderPctAfterIfAll: founderPctAfter,
+    reason: '转股价已下修：' + capPriceC(oldC) + ' 元→' + capPriceC(targetC)
+      + ' 元，全部转股新增股份 ' + sharesBefore.toLocaleString() + ' 股→'
+      + sharesAfter.toLocaleString() + ' 股，你的占比全部转股后约 '
+      + founderPctAfter + '%；持有人转股意愿增强、回售压力减轻' };
+}
+function capListedCbPut(amountYuan, opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，这次回售先不办' };
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，没有可转债可回售' };
+  capListedTick(); L = capListedNormalize(st);
+  var bond = (L.cbBonds || [])[0];
+  if (!bond) return { ok: false, reason: '眼下没有存续的可转债' };
+  var day = capDay();
+  var view = _capListedCbBondView(st, L, bond);
+  if (!view.putEligible)
+    return { ok: false, reason: '还没触发回售条款：最后两个计息年度股价连续30个交易日'
+      + '收盘价低于转股价70%（' + capPriceC(Math.round(bond.convPriceC * 0.7))
+      + ' 元），持有人才能按面值加应计利息回售，眼下近30个交易日里低于该价 '
+      + view.putCount + ' 日' + (bond.putUsedYear === _capListedCbYearIdx(bond, day)
+        ? '，且本计息年度回售权已用过' : '') };
+  amountYuan = _capListedInputNum(amountYuan);
+  if (!isFinite(amountYuan) || Math.floor(amountYuan) !== amountYuan
+      || amountYuan < 100 || amountYuan % 100 !== 0)
+    return { ok: false, reason: '回售面值要填 ¥100 整数倍的正数' };
+  var amountC = amountYuan * 100;
+  if (amountC > bond.faceC)
+    return { ok: false, reason: '未转股面值只剩 ' + capMoneyC(bond.faceC)
+      + '，回售面值不能超过这个数' };
+  var accruedC = Math.round(_capListedCbAccruedC(bond, day) * amountC / bond.faceC);
+  var payYuan = Math.round((amountC + accruedC) / 100);
+  if (_capListedCbCashYuan() < payYuan)
+    return { ok: false, reason: '回售要付面值加应计利息 ' + capMoneyC(payYuan * 100)
+      + '，公司现金只有 ' + capMoneyC(_capListedCbCashYuan() * 100)
+      + '，不够，这次回售整笔停下' };
+  if (!_capListedCbSpendYuan(payYuan, '可转债回售兑付（面值加应计利息）'))
+    return { ok: false, reason: '回售款没划出去，这次回售整笔停下，债券与现金一分不动' };
+  bond.faceC -= amountC;
+  bond.redeemedFaceC += amountC;
+  bond.putUsedYear = _capListedCbYearIdx(bond, day);
+  _capListedCbSyncLiab(st, L);
+  var done = bond.faceC <= 0;
+  if (done) _capListedCbFinalizeBond(st, L, bond, '回售了结', day);
+  try { _capLedger(st, 'company', '可转债回售', -payYuan * 100,
+    '持有人回售面值 ' + capMoneyC(amountC) + '，付应计利息 '
+    + capMoneyC(accruedC), L.code); } catch (e) {}
+  capListedDisclose('可转债', '行无疆可转换公司债券回售公告',
+    '公司股票在最后两个计息年度连续30个交易日收盘价低于转股价格 '
+    + capPriceC(bond.convPriceC) + ' 元的70%，触发回售条款。持有人回售面值 '
+    + capMoneyC(amountC) + '，公司按面值加应计利息 ' + capMoneyC(accruedC)
+    + ' 兑付 ' + capMoneyC(payYuan * 100) + '，款项已从公司账户划出；未转股面值剩 '
+    + capMoneyC(Math.max(0, bond.faceC)) + '，总股本不变。',
+    { shock: -0.01 });
+  capEmit('cb-put');
+  return { ok: true, amountYuan: amountYuan, accruedC: accruedC,
+    payYuan: payYuan, faceAfterC: Math.max(0, bond.faceC), done: done,
+    bondLiabC: st.accounts.corp.bondLiabC,
+    reason: '回售兑付完成：面值 ' + capMoneyC(amountC) + ' 加应计利息 '
+      + capMoneyC(accruedC) + '，共付 ' + capMoneyC(payYuan * 100)
+      + '，未转股面值剩 ' + capMoneyC(Math.max(0, bond.faceC)) + '，总股本不变' };
+}
+/* 存续期生活事件：预计触发强赎/回售提示公告、年度跟踪评级、
+ * 募集资金使用进度、强赎临近时持有人自发转股。提示与评级是
+ * 披露事项，停牌/窗口期顺延；付息兑付不受影响（见日推进）。 */
+function _capListedCbLifeEvents(st, L, bond, day) {
+  var stats = _capListedCbTriggerStats(L, bond);
+  var canDisclose = !_capListedIsHalted(L, day) && !_capListedSensitivePeriod();
+  if (canDisclose && !bond.redeemNoticeDay && day >= bond.convertFromDay
+      && stats.redeemCount >= 10
+      && day - (bond.redeemWarnDay || 0) >= 30) {
+    bond.redeemWarnDay = day;
+    capListedDisclose('可转债', '行无疆预计触发可转换公司债券赎回条款提示公告',
+      '公司股票近30个交易日中已有 ' + stats.redeemCount
+      + ' 个交易日收盘价不低于转股价格 ' + capPriceC(bond.convPriceC)
+      + ' 元的130%（' + capPriceC(Math.round(bond.convPriceC * 1.3))
+      + ' 元），预计将触发有条件赎回条款（连续30个交易日中至少15日达标）。'
+      + '触发后董事会将决定是否行使提前赎回权，持有人请留意转股与赎回安排；'
+      + '未转股面值 ' + capMoneyC(bond.faceC) + '，转股价值每张约 '
+      + capMoneyC(_capListedCbMarketFigures(st, bond, day).convValueC) + '。',
+      { shock: -0.005, day: day });
+    capEmit('cb-redeem-warn');
+  }
+  if (canDisclose && day >= bond.maturityDay - 730 && day < bond.maturityDay
+      && stats.putCount >= 20 && day - (bond.putWarnDay || 0) >= 30) {
+    bond.putWarnDay = day;
+    capListedDisclose('可转债', '行无疆预计触发可转换公司债券回售条款提示公告',
+      '公司股票近30个交易日中已有 ' + stats.putCount
+      + ' 个交易日收盘价低于转股价格 ' + capPriceC(bond.convPriceC)
+      + ' 元的70%（' + capPriceC(Math.round(bond.convPriceC * 0.7))
+      + ' 元），本期可转债已进入最后两个计息年度，预计将触发回售条款'
+      + '（连续30个交易日均低于该价）。触发后持有人有权按面值加应计利息回售，'
+      + '公司已按未转股面值 ' + capMoneyC(bond.faceC) + ' 预备兑付资金安排。',
+      { shock: -0.005, day: day });
+    capEmit('cb-put-warn');
+  }
+  var yearIdx = Math.floor((day - bond.day) / 365);
+  if (canDisclose && yearIdx > (bond.ratingReviewIdx || 0)
+      && yearIdx < bond.termYears && day < bond.maturityDay) {
+    bond.ratingReviewIdx = yearIdx;
+    var fin = _capListedFin();
+    var nextCouponC = Math.round(bond.faceC
+      * CAP_LISTED_CB_RATES[bond.termYears][Math.min(yearIdx, bond.termYears - 1)] / 100);
+    var coverage = nextCouponC > 0 ? fin.net12C / nextCouponC : 0;
+    var oldRating = bond.rating;
+    if (bond.owedCouponC > 0 || bond.maturityOwed) {
+      bond.rating = oldRating === 'AA-' ? 'A+' : oldRating === 'A+' ? 'A' : 'A-';
+      bond.ratingOutlook = '负面';
+    } else if (coverage >= 3) {
+      bond.rating = 'AA-'; bond.ratingOutlook = '稳定';
+    } else {
+      bond.ratingOutlook = '负面';
+    }
+    capListedDisclose('可转债', '行无疆可转换公司债券跟踪评级公告',
+      '评级机构完成本期可转债年度跟踪评级：主体与债项信用等级维持/调整为 '
+      + bond.rating + '，评级展望' + bond.ratingOutlook
+      + '（上次 ' + oldRating + '）。近12个月净利润 ' + capMoneyC(fin.net12C)
+      + '，对下一期票息 ' + capMoneyC(nextCouponC) + ' 的覆盖倍数约 '
+      + (Math.round(coverage * 10) / 10) + ' 倍'
+      + (bond.owedCouponC > 0 ? '，且有欠息 ' + capMoneyC(bond.owedCouponC) + ' 未付' : '')
+      + '；控股股东连带责任保证担保继续有效，未转股面值 '
+      + capMoneyC(bond.faceC) + '。',
+      { shock: bond.ratingOutlook === '负面' ? -0.01 : 0, day: day });
+    capEmit('cb-rating');
+  }
+  if (canDisclose && day - (bond.lastUseReportDay || bond.day) >= 180
+      && bond.proceedsUsedPct < 100 && day < bond.maturityDay) {
+    bond.lastUseReportDay = day;
+    var elapsed = day - bond.day;
+    bond.proceedsUsedPct = Math.min(100,
+      Math.max(bond.proceedsUsedPct, Math.round(elapsed / 540 * 100)));
+    capListedDisclose('可转债', '行无疆募集资金使用进度公告',
+      '本期可转债募集资金净额 ' + capMoneyC(bond.netYuan * 100) + ' 用于'
+      + bond.purpose + '，截至' + _capListedDateLabel(day) + '已使用约 '
+      + bond.proceedsUsedPct + '%（约 '
+      + capMoneyC(Math.round(bond.netYuan * bond.proceedsUsedPct / 100) * 100)
+      + '），剩余资金在募集资金专户存放；项目进度与预案披露一致，'
+      + '不存在变更募集资金用途的情形。',
+      { shock: 0, day: day });
+    capEmit('cb-proceeds');
+  }
+}
+/* 强赎临近时持有人自发转股：股价站上转股价130%且近30日达标
+ * 满15日后，机构与原股东持有人每月约转掉未转股面值的3%，
+ * 真增股本流通、创始人摊薄，公告明说。停牌中不转。 */
+function _capListedCbAutoConvert(st, L, bond, day) {
+  if (day < bond.convertFromDay || day > bond.maturityDay) return;
+  if (bond.redeemNoticeDay) return; // 已公告强赎的登记日统一结算
+  if (_capListedIsHalted(L, day)) return;
+  if (day - (bond.lastAutoConvertDay || bond.convertFromDay) < 30) return;
+  var stats = _capListedCbTriggerStats(L, bond);
+  var priceC = _capListedLastPriceC(st);
+  if (stats.redeemCount < CAP_LISTED_PARAMS.cbRedeemCountDays
+      || priceC * 100 < bond.convPriceC * CAP_LISTED_PARAMS.cbRedeemPct) return;
+  var amountYuan = Math.floor(bond.faceC / 100
+    * CAP_LISTED_PARAMS.cbAutoConvertPct / 100 / 100) * 100;
+  if (amountYuan < 100) return;
+  bond.lastAutoConvertDay = day;
+  var amountC = amountYuan * 100;
+  var shares = Math.floor(amountC / bond.convPriceC);
+  if (!(shares > 0)) return;
+  var residualC = amountC - shares * bond.convPriceC;
+  var residualYuan = Math.round(residualC / 100);
+  if (residualYuan > 0 && _capListedCbCashYuan() >= residualYuan)
+    _capListedCbSpendYuan(residualYuan, '可转债持有人自发转股不足一股现金兑付');
+  else residualYuan = 0;
+  var a = _capListedCbApplyConversion(st, L, bond, amountC, shares,
+    residualYuan * 100);
+  var done = bond.faceC <= 0;
+  if (done) _capListedCbFinalizeBond(st, L, bond, '全部转股', day);
+  capListedDisclose('可转债', '行无疆可转换公司债券转股公告',
+    '股价已站上转股价格 ' + capPriceC(bond.convPriceC) + ' 元的130%（现价 '
+    + capPriceC(priceC) + ' 元），机构与原股东持有人自发转股：面值 '
+    + capMoneyC(amountC) + ' 转成 ' + shares.toLocaleString()
+    + ' 股上市流通，总股本增至 ' + a.sharesTotalAfter.toLocaleString()
+    + ' 股，流通股增至 ' + a.floatAfter.toLocaleString()
+    + ' 股；未转股面值剩 ' + capMoneyC(Math.max(0, bond.faceC))
+    + '。创始人持股不动、占比由 ' + a.founderPctBefore + '% 变为 '
+    + a.founderPctAfter + '%，每股收益摊薄到 ' + capPriceC(a.epsAfterC) + ' 元。',
+    { shock: -0.005, day: day });
+  capEmit('cb-auto-convert');
+}
+/* 日推进：批文到期终止、欠息补付、到期付息、强赎登记日结算、
+ * 到期兑付。付息与兑付是到期义务，停牌/窗口期照付；现金不够
+ * 记欠账、宽裕后自动补付，同一笔不重复扣。 */
+function _capListedCbTick(st, L, day) {
+  if (!_capListedIsListed(st)) return;
+  if (L.cbPlan && day > L.cbPlan.expireDay
+      && !_capListedIsHalted(L, day) && !_capListedSensitivePeriod())
+    _capListedCbFinalizePlan(st, L, '期限届满未实施', L.cbPlan.expireDay, 0.005);
+  var bond = (L.cbBonds || [])[0];
+  if (!bond) return;
+  _capListedCbLifeEvents(st, L, bond, day);
+  bond = (L.cbBonds || [])[0];
+  if (!bond) return;
+  var rates = CAP_LISTED_CB_RATES[bond.termYears];
+  var payCash = function (payYuan, why) {
+    if (!(payYuan > 0)) return true;
+    if (_capListedCbCashYuan() < payYuan) return false;
+    return _capListedCbSpendYuan(payYuan, why);
+  };
+  /* 欠息补付（强赎/到期结算会把欠息一并算，先处理那两条） */
+  var settleDay = bond.redeemDay && day >= bond.redeemDay;
+  var matured = day >= bond.maturityDay;
+  if (bond.owedCouponC > 0 && !settleDay && !matured) {
+    var owedYuan = Math.round(bond.owedCouponC / 100);
+    if (payCash(owedYuan, '可转债补付欠息')) {
+      bond.paidCouponC += bond.owedCouponC;
+      var owedC = bond.owedCouponC;
+      bond.owedCouponC = 0;
+      capListedDisclose('可转债', '行无疆可转换公司债券付息公告',
+        '此前欠付的可转债利息 ' + capMoneyC(owedC)
+        + ' 已补付，款项已从公司账户划出；未转股面值 ' + capMoneyC(bond.faceC) + '。',
+        { shock: 0, day: day });
+      capEmit('cb-coupon');
+    }
+  }
+  if (settleDay) {
+    var priceC = _capListedLastPriceC(st);
+    if (priceC > bond.convPriceC && !bond.redeemOwed) {
+      /* 登记日股价高于转股价：持有人转股了结，不拿现金赎回 */
+      var amountC = bond.faceC;
+      var shares = Math.floor(amountC / bond.convPriceC);
+      var residualC = amountC - shares * bond.convPriceC;
+      var residualYuan = Math.round(residualC / 100);
+      if (residualYuan > 0 && !payCash(residualYuan, '可转债强赎转股不足一股现金兑付'))
+        bond.owedCouponC += residualYuan * 100;
+      var a = _capListedCbApplyConversion(st, L, bond, amountC, shares,
+        residualYuan * 100);
+      _capListedCbFinalizeBond(st, L, bond, '强赎转股', day);
+      capListedDisclose('可转债', '行无疆可转换公司债券赎回结果公告',
+        '赎回登记日收盘价 ' + capPriceC(priceC) + ' 元高于转股价格 '
+        + capPriceC(bond.convPriceC) + ' 元，持有人将未转股面值 ' + capMoneyC(amountC)
+        + ' 全部转成 ' + shares.toLocaleString() + ' 股上市流通，公司无需现金赎回。'
+        + '总股本增至 ' + a.sharesTotalAfter.toLocaleString() + ' 股，流通股增至 '
+        + a.floatAfter.toLocaleString() + ' 股，债券负债清零；每股收益由 '
+        + capPriceC(a.epsBeforeC) + ' 元摊薄到 ' + capPriceC(a.epsAfterC)
+        + ' 元，创始人持股不动、占比由 ' + a.founderPctBefore + '% 变为 '
+        + a.founderPctAfter + '%。本期可转债了结。',
+        { shock: -0.005, day: day });
+      capEmit('cb-redeem-convert');
+      return;
+    }
+    var redeemPayC = bond.faceC + _capListedCbAccruedC(bond, day)
+      + bond.owedCouponC;
+    var redeemYuan = Math.round(redeemPayC / 100);
+    if (payCash(redeemYuan, '可转债强赎赎回兑付（面值加应计利息）')) {
+      var faceC0 = bond.faceC, owed0 = bond.owedCouponC;
+      bond.redeemedFaceC += bond.faceC;
+      bond.paidCouponC += redeemPayC - bond.faceC;
+      bond.owedCouponC = 0;
+      bond.faceC = 0;
+      _capListedCbFinalizeBond(st, L, bond, '强赎赎回', day);
+      try { _capLedger(st, 'company', '可转债强赎', -redeemYuan * 100,
+        '赎回面值 ' + capMoneyC(faceC0) + ' 加应计利息与欠息', L.code); } catch (e) {}
+      capListedDisclose('可转债', '行无疆可转换公司债券赎回结果公告',
+        '赎回登记日仍未转股的面值 ' + capMoneyC(faceC0)
+        + ' 已按面值加应计利息' + (owed0 > 0 ? '及欠息 ' + capMoneyC(owed0) : '')
+        + '赎回，共付 ' + capMoneyC(redeemYuan * 100)
+        + '，款项已从公司账户划出，债券负债清零，总股本不变。本期可转债了结。',
+        { shock: 0, day: day });
+      capEmit('cb-redeem-pay');
+    } else if (!bond.redeemOwed) {
+      bond.redeemOwed = true;
+      capListedDisclose('可转债', '行无疆可转换公司债券赎回兑付提示公告',
+        '赎回登记日已到，应付赎回款 ' + capMoneyC(redeemYuan * 100)
+        + '，公司现金眼下不够，赎回款欠付中；现金宽裕后立即兑付，'
+        + '控股股东连带责任保证担保继续有效。',
+        { shock: -0.03, day: day });
+      capEmit('cb-redeem-owed');
+    }
+    return;
+  }
+  if (matured) {
+    var dueCouponC = bond.owedCouponC;
+    for (var i = bond.couponIdx; i < bond.termYears; i++)
+      dueCouponC += Math.round(bond.faceC * rates[i] / 100);
+    var payC = bond.faceC + dueCouponC;
+    var payYuan = Math.round(payC / 100);
+    if (payCash(payYuan, '可转债到期兑付（面值加最后一期利息）')) {
+      var faceC1 = bond.faceC;
+      bond.redeemedFaceC += bond.faceC;
+      bond.paidCouponC += dueCouponC;
+      bond.owedCouponC = 0;
+      bond.couponIdx = bond.termYears;
+      bond.faceC = 0;
+      _capListedCbFinalizeBond(st, L, bond, '到期兑付', day);
+      try { _capLedger(st, 'company', '可转债到期兑付', -payYuan * 100,
+        '兑付面值 ' + capMoneyC(faceC1) + ' 加利息 ' + capMoneyC(dueCouponC),
+        L.code); } catch (e) {}
+      capListedDisclose('可转债', '行无疆可转换公司债券到期兑付公告',
+        '本期可转债已到期：未转股面值 ' + capMoneyC(faceC1)
+        + ' 加最后一期利息等共 ' + capMoneyC(dueCouponC) + '，合计兑付 '
+        + capMoneyC(payYuan * 100) + '，款项已从公司账户划出，债券负债清零，'
+        + '总股本不变。本期可转债了结。',
+        { shock: 0, day: day });
+      capEmit('cb-maturity');
+    } else if (!bond.maturityOwed) {
+      bond.maturityOwed = true;
+      capListedDisclose('可转债', '行无疆可转换公司债券到期兑付提示公告',
+        '本期可转债已到期，应付面值加利息 ' + capMoneyC(payYuan * 100)
+        + '，公司现金眼下不够，到期兑付欠付中；现金宽裕后立即兑付，'
+        + '控股股东连带责任保证担保继续有效。',
+        { shock: -0.03, day: day });
+      capEmit('cb-maturity-owed');
+    }
+    return;
+  }
+  /* 存续期付息：每个计息年度末付当年票面利息（最后一期随到期兑付） */
+  while (bond.couponIdx < bond.termYears - 1
+      && day >= bond.day + (bond.couponIdx + 1) * 365) {
+    var idx = bond.couponIdx;
+    var couponC = Math.round(bond.faceC * rates[idx] / 100);
+    var couponYuan = Math.round(couponC / 100);
+    bond.couponIdx = idx + 1;
+    if (payCash(couponYuan, '可转债付息')) {
+      bond.paidCouponC += couponC;
+      capListedDisclose('可转债', '行无疆可转换公司债券付息公告',
+        '本期可转债第' + (idx + 1) + '个计息年度利息到期：未转股面值 '
+        + capMoneyC(bond.faceC) + ' 按票面利率 ' + rates[idx].toFixed(2)
+        + '% 付息 ' + capMoneyC(couponYuan * 100)
+        + '，款项已从公司账户划出。',
+        { shock: 0, day: Math.min(bond.day + (idx + 1) * 365, day) });
+      capEmit('cb-coupon');
+    } else {
+      bond.owedCouponC += couponC;
+      capListedDisclose('可转债', '行无疆可转换公司债券付息提示公告',
+        '本期可转债第' + (idx + 1) + '个计息年度利息 ' + capMoneyC(couponC)
+        + ' 到期，公司现金眼下不够，利息欠付中；现金宽裕后补付，'
+        + '控股股东连带责任保证担保继续有效。',
+        { shock: -0.02, day: Math.min(bond.day + (idx + 1) * 365, day) });
+      capEmit('cb-coupon-owed');
+    }
+  }
+  _capListedCbAutoConvert(st, L, bond, day);
+}
+
 /* ================= 注册入口（集成组拼接后自动生效，守卫式） ================= */
 function capListedInstall() {
   try {
@@ -4930,6 +6397,20 @@ function capListedInstall() {
       GAME.mut.capital.listedPlacementPropose = capListedPlacementPropose;
       GAME.mut.capital.listedPlacementExecute = capListedPlacementExecute;
       GAME.mut.capital.listedPlacementCancel = capListedPlacementCancel;
+    }
+    if (GAME.sel && !GAME.sel.capListedCbInfo) {
+      GAME.sel.capListedCbInfo = capListedCbInfo;
+      GAME.sel.capListedCbPreview = capListedCbPreview;
+      GAME.sel.capListedCbExecPreview = capListedCbExecPreview;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.listedCbPropose) {
+      GAME.mut.capital.listedCbPropose = capListedCbPropose;
+      GAME.mut.capital.listedCbExecute = capListedCbExecute;
+      GAME.mut.capital.listedCbCancel = capListedCbCancel;
+      GAME.mut.capital.listedCbConvert = capListedCbConvert;
+      GAME.mut.capital.listedCbRedeemNotice = capListedCbRedeemNotice;
+      GAME.mut.capital.listedCbPut = capListedCbPut;
+      GAME.mut.capital.listedCbReviseDown = capListedCbReviseDown;
     }
     if (typeof GAME.on === 'function' && !GAME._capListedHook) {
       GAME._capListedHook = true;

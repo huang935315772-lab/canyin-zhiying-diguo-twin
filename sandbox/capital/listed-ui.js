@@ -1412,6 +1412,355 @@ function _lstBindPlacement(body, st, el, B, d) {
     });
   }
 }
+/* 可转换公司债券：方案填写与实时预览、实施进度、转股/强赎/回售。
+ * 预览只改画面不落账；披露/发行/强赎先确认把规则与后果说清，
+ * 退居二线大事须亲手拍板时再确认一次带确认重办。 */
+function _lstCbInfo() {
+  try { if (typeof capListedCbInfo === 'function') return capListedCbInfo() || null; } catch (e) {}
+  return null;
+}
+function _lstCbRatesTxt(rates) {
+  return (rates || []).map(function (r, i) {
+    return '第' + (i + 1) + '年' + Number(r).toFixed(2) + '%';
+  }).join('、');
+}
+function _lstCbPreviewHtml(p) {
+  if (!p || !p.ok)
+    return _lstEsc((p && p.reason) || '填发行规模、期限、转股价格与募资用途，这里当场算预计募资、全部转股后的摊薄占比与每股收益变化。');
+  var a = p.after || {};
+  return '<b style="color:#F5C86B">方案预览</b><br>' +
+    '发行 ' + _lstEsc(p.termYears) + ' 年期可转债 <b>' + _lstMoneyC(p.grossC) +
+    '</b>（未转股余额上限为发行前总市值的30%，最多 ' +
+    _lstMoneyC(Math.max(0, p.maxAmountYuan || 0) * 100) + '），票面利率逐年递增：' +
+    _lstEsc(_lstCbRatesTxt(p.ratesPct)) + '，每年付息、到期按面值加最后一期利息兑付<br>' +
+    '初始转股价 <b>' + _lstPriceC(p.convPriceC) + ' 元/股</b>（不低于募集说明书公告日前20个交易日均价 ' +
+    _lstPriceC(p.avg20C) + ' 元与前1个交易日均价 ' + _lstPriceC(p.avg1C) +
+    ' 元中的较高者 ' + _lstPriceC(p.floorC) + ' 元）' +
+    (p.convAdjusted ? '（预案转股价 ' + _lstPriceC(p.planConvPriceC) +
+      ' 元低于发行时下限，已上调到下限）' : '') + '<br>' +
+    '募资扣承销保荐费 ' + _lstMoneyC(p.feeC) + ' 后净额 <b>' +
+    _lstMoneyC(p.netYuan * 100) + '</b> 进公司现金（' + _lstMoneyC(a.cashBeforeC) +
+    ' → ' + _lstMoneyC(a.cashAfterC) + '），用途：' + _lstEsc(p.purpose) +
+    '；面值记公司负债（' + _lstMoneyC(a.liabBeforeC) + ' → ' +
+    _lstMoneyC(a.liabAfterC) + '），净资产不虚增<br>' +
+    '主体与债项信用等级 AA-，控股股东提供连带责任保证担保。发行结束满6个月后可转股，' +
+    '全部转股新增 ' + _lstShares(a.convSharesIfAll) + ' 股上市流通，总股本 ' +
+    _lstShares(a.sharesTotalBefore) + ' → ' + _lstShares(a.sharesTotalAfterIfAll) + '<br>' +
+    '你的持股 ' + _lstShares(a.founderShares) + ' 股不动，占比 ' +
+    _lstPct(a.founderPctBefore) + ' → <b>' + _lstPct(a.founderPctAfterIfAll) +
+    '</b>（被摊薄）；每股收益 ' + _lstPriceC(a.epsBeforeC) + ' 元 → <b>' +
+    _lstPriceC(a.epsAfterIfAllC) + ' 元</b>' +
+    (p.warnings && p.warnings.length
+      ? '<br><span style="color:#F5C86B">注意：' + _lstEsc(p.warnings.join('；')) + '</span>' : '') +
+    (p.blockers && p.blockers.length
+      ? '<br><span style="color:#FF9D9D">办不了：' + _lstEsc(p.blockers.join('；')) + '</span>' : '') +
+    (p.blockReason
+      ? '<br><span style="color:#FF9D9D">眼下也不能披露：' + _lstEsc(p.blockReason) + '</span>' : '') +
+    (p.gateReason
+      ? '<br><span style="color:#FF9D9D">大事那边还没过：' + _lstEsc(p.gateReason) + '</span>' : '');
+}
+function _lstCbHtml(info) {
+  var h = '<div class="miniCard glass" style="margin-top:10px"><h4>可转换公司债券</h4>';
+  if (!info || !info.listed)
+    return h + _lstEmpty('上市之后公司才能发行可转换公司债券募资，持有人将来可以把债券转成股份。') + '</div>';
+  h += _lstKv('总股本 / 流通股', _lstShares(info.sharesTotal) + ' / ' + _lstShares(info.sharesFloat)) +
+    _lstKv('公司现金', _lstMoneyC(info.cashC)) +
+    _lstKv('你的持股', _lstShares(info.founderShares) + '（' + _lstPct(info.founderPct) +
+      '，转股后占比会被摊薄）') +
+    _lstKv('转股价下限', _lstNum(info.floorC) > 0
+      ? _lstPriceC(info.floorC) + ' 元（募集说明书公告日前20个交易日均价 ' +
+        _lstPriceC(info.avg20C) + ' 元与前1个交易日均价 ' + _lstPriceC(info.avg1C) +
+        ' 元中的较高者，最多发行 ' + _lstMoneyC(Math.max(0, info.maxAmountYuan || 0) * 100) + '）'
+      : '交易日还不够20个，均价暂算不出来');
+  var inpStyle = 'style="width:96px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"';
+  if (info.bond) {
+    var b = info.bond;
+    h += _lstKv('存续债券', _lstEsc(b.status) + ' · 未转股面值 ' + _lstMoneyC(b.faceC) +
+        '（发行 ' + _lstMoneyC(b.grossC) + '，' + b.termYears + ' 年期，' +
+        _lstEsc(b.maturityDateLabel) + '到期）') +
+      _lstKv('票面利率', _lstEsc(_lstCbRatesTxt(b.ratesPct)) + '，每年付息' +
+        (b.nextCouponDateLabel ? '，下一付息日 ' + _lstEsc(b.nextCouponDateLabel) : '') +
+        (b.owedCouponC > 0 ? '，欠息 ' + _lstMoneyC(b.owedCouponC) + ' 待补付' : '')) +
+      _lstKv('转股', '转股价 ' + _lstPriceC(b.convPriceC) + ' 元，' +
+        _lstEsc(b.convertFromDateLabel) + '起可转股，全部转股新增 ' +
+        _lstShares(b.convSharesIfAll) + ' 股上市流通' +
+        (b.convertedShares > 0 ? '；已转股 ' + _lstShares(b.convertedShares) : '')) +
+      _lstKv('强赎条款', '近30个交易日收盘价不低于转股价130%的有 ' + b.redeemCount +
+        ' 日（连续30个交易日中至少15日可公告强赎）' +
+        (b.redeemDay ? '；已公告强赎，赎回登记日 ' + _lstEsc(b.redeemDateLabel) : '')) +
+      _lstKv('回售条款', '近30个交易日收盘价低于转股价70%的有 ' + b.putCount +
+        ' 日（最后两个计息年度连续30日触发，持有人可按面值加应计利息回售）') +
+      _lstKv('债券行情', '每张转股价值 ' + _lstMoneyC(b.convValueC) + '，纯债价值 ' +
+        _lstMoneyC(b.pureBondValueC) + '，估算价格 ' + _lstMoneyC(b.cbPriceC) +
+        (b.premiumPct != null ? '，转股溢价率 ' + b.premiumPct + '%' : '') +
+        '，' + _lstEsc(b.parity)) +
+      _lstKv('持有人结构', '原股东优先配售 ' + b.holderOrigPct + '%、机构投资者 ' +
+        b.holderInstPct + '%、公众投资者 ' + b.holderPublicPct + '%（发行时认购约 ' +
+        b.subscribeMultiple + ' 倍，中签率约 ' + b.allotRatePct + '%）') +
+      _lstKv('评级与募资', '主体与债项信用等级 ' + _lstEsc(b.rating) + '、展望' +
+        _lstEsc(b.ratingOutlook) + '，控股股东连带责任保证担保；募集资金已使用约 ' +
+        b.proceedsUsedPct + '%（用途：' + _lstEsc(b.purpose) + '）') +
+      _lstKv('下修条款', '近30个交易日收盘价低于转股价85%的有 ' + b.reviseCount +
+        ' 日（至少15日董事会可提议下修，下修底线 ' + _lstPriceC(b.reviseFloorC) +
+        ' 元' + (b.reviseTimes > 0 ? '，已下修 ' + b.reviseTimes + ' 次' : '') + '）');
+    h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+      '<label style="font-size:12.5px;font-weight:700">转股面值 ' +
+      '<input id="lstCbConvertWan" type="number" min="0" step="1" value="10" ' + inpStyle +
+      '> 万元</label>' +
+      '<button class="actBtn" id="lstCbConvertBtn" style="min-height:44px">持有人转股</button>' +
+      '<button class="actBtn" id="lstCbRedeemBtn" style="min-height:44px">公告强赎</button>' +
+      '<label style="font-size:12.5px;font-weight:700">回售面值 ' +
+      '<input id="lstCbPutWan" type="number" min="0" step="1" value="10" ' + inpStyle +
+      '> 万元</label>' +
+      '<button class="actBtn blue" id="lstCbPutBtn" style="min-height:44px">持有人回售</button>' +
+      '<label style="font-size:12.5px;font-weight:700">下修转股价 ' +
+      '<input id="lstCbRevisePrice" type="number" min="0" step="0.01" value="' +
+      (_lstNum(b.reviseFloorC) > 0 ? (_lstNum(b.reviseFloorC) / 100).toFixed(2) : '') +
+      '" ' + inpStyle + '> 元/股</label>' +
+      '<button class="actBtn blue" id="lstCbReviseBtn" style="min-height:44px">提议下修转股价</button>' +
+      '</div>';
+  } else if (info.plan) {
+    var plan = info.plan;
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:6px">' +
+      '已披露的方案：发行 ' + plan.termYears + ' 年期可转债 ' + _lstMoneyC(plan.grossC) +
+      '，转股价 ' + _lstPriceC(plan.convPriceC) + ' 元，票面利率 ' +
+      _lstEsc(_lstCbRatesTxt(plan.ratesPct)) + '，用途：' + _lstEsc(plan.purpose) +
+      '。主体与债项信用等级 AA-，控股股东连带责任保证担保。</div>' +
+      _lstKv('实施进度', _lstEsc(plan.stage) + '（' + _lstEsc(plan.issueFromDateLabel) +
+        '起可发行，批文到' + _lstEsc(plan.expireDateLabel) + '）') +
+      _lstKv('眼下能不能发行', info.canExecute
+        ? '可以发行，募资净额 ' + _lstMoneyC(plan.netC) + ' 将进公司现金、面值记负债'
+        : _lstEsc(info.execBlockReason || '眼下不能发行'));
+    h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+      '<button class="actBtn" id="lstCbExecBtn" style="min-height:44px">发行可转债</button>' +
+      '<button class="actBtn blue" id="lstCbCancelBtn" style="min-height:44px">终止方案</button>' +
+      '</div>' +
+      '<div id="lstCbExecPreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+      'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+      '发行前这里当场算募资净额、全部转股后的摊薄占比与每股收益变化。</div>';
+  } else {
+    var sg = info.suggest || {};
+    var amountWan = Math.max(0, Math.round((_lstNum(sg.amountYuan) || 0) / 10000));
+    var priceYuan = _lstNum(sg.convPriceC) > 0 ? (_lstNum(sg.convPriceC) / 100).toFixed(2) : '';
+    var purposeOpts = (info.purposes || []).map(function (x) {
+      return '<option value="' + _lstEsc(x) + '"' + (x === sg.purpose ? ' selected' : '') +
+        '>' + _lstEsc(x) + '</option>';
+    }).join('');
+    var termOpts = (info.terms || [3, 4, 5, 6]).map(function (x) {
+      return '<option value="' + x + '"' + (x === sg.termYears ? ' selected' : '') +
+        '>' + x + ' 年</option>';
+    }).join('');
+    h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+      '<label style="font-size:12.5px;font-weight:700">发行规模 ' +
+      '<input id="lstCbAmountWan" type="number" min="0" step="10" value="' + amountWan + '" ' + inpStyle +
+      '> 万元</label>' +
+      '<label style="font-size:12.5px;font-weight:700">期限 ' +
+      '<select id="lstCbTerm" ' + inpStyle + '>' + termOpts + '</select></label>' +
+      '<label style="font-size:12.5px;font-weight:700">转股价 ' +
+      '<input id="lstCbPrice" type="number" min="0" step="0.01" value="' + priceYuan + '" ' + inpStyle +
+      '> 元/股</label>' +
+      '<label style="font-size:12.5px;font-weight:700">募资用途 ' +
+      '<select id="lstCbPurpose" ' + inpStyle + '>' + purposeOpts + '</select></label>' +
+      '<button class="actBtn" id="lstCbBtn" style="min-height:44px">披露可转债预案</button></div>' +
+      '<div id="lstCbPreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+      'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+      '填发行规模、期限、转股价格与募资用途，这里当场算预计募资、全部转股后的摊薄占比与每股收益变化。</div>';
+  }
+  if (info.hist && info.hist.length) {
+    var last = info.hist[0];
+    h += _lstKv('最近一期可转债', _lstEsc(last.endDateLabel) + ' · ' + _lstEsc(last.status) +
+      '，发行 ' + _lstMoneyC(last.grossC) + '、' + last.termYears + ' 年期，转股价 ' +
+      _lstPriceC(last.convPriceC) + ' 元' +
+      (last.convertedShares > 0 ? '，已转股 ' + _lstShares(last.convertedShares) : ''));
+  }
+  h += '<div style="font-size:11.5px;color:var(--mut);line-height:1.7;margin-top:8px">' +
+    '初始转股价不低于募集说明书公告日前20个交易日均价与前1个交易日均价中的较高者，' +
+    '票面利率逐年递增、每年付息，发行结束满6个月后可转股；募资净额进公司现金、面值记负债，' +
+    '净资产不虚增。主体与债项信用等级 AA-，控股股东连带责任保证担保。' +
+    '转股期内股价连续30个交易日中至少15日不低于转股价130%可公告强赎；' +
+    '最后两个计息年度股价连续30个交易日低于转股价70%，持有人可回售；' +
+    '股价连续30个交易日中至少15日低于转股价85%，董事会可提议下修转股价。' +
+    '临近触发强赎或回售时公司发提示公告，评级机构每年跟踪评级，募集资金使用进度定期披露。' +
+    '停牌与定期报告披露前窗口期不披露预案、不实施发行。</div>' +
+    '<div id="lstCbMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function _lstBindCb(body, st, el, B, d) {
+  var msg = _lstQ(body, '#lstCbMsg');
+  var showMsg = function (text, ok) {
+    if (msg) { msg.textContent = text; msg.style.color = ok ? '#7BC98F' : '#FF9D9D'; }
+    _lstToast(text);
+  };
+  var readInput = function () {
+    var amountWan = parseFloat((_lstQ(body, '#lstCbAmountWan') || {}).value);
+    var priceYuan = parseFloat((_lstQ(body, '#lstCbPrice') || {}).value);
+    var term = parseInt((_lstQ(body, '#lstCbTerm') || {}).value, 10);
+    var input = {
+      amountYuan: isFinite(amountWan) ? Math.round(amountWan * 10000) : NaN,
+      termYears: isFinite(term) ? term : NaN,
+      purpose: (_lstQ(body, '#lstCbPurpose') || {}).value
+    };
+    if (isFinite(priceYuan) && priceYuan > 0) input.convPriceC = Math.round(priceYuan * 100);
+    return input;
+  };
+  var planBox = _lstQ(body, '#lstCbPreview');
+  var updatePlan = function () {
+    if (!planBox) return;
+    var p = null;
+    if (typeof capListedCbPreview === 'function') {
+      try { p = capListedCbPreview(readInput()); } catch (e) { p = null; }
+    }
+    planBox.innerHTML = _lstCbPreviewHtml(p);
+  };
+  ['#lstCbAmountWan', '#lstCbTerm', '#lstCbPrice', '#lstCbPurpose']
+    .forEach(function (sel) {
+      var inp = _lstQ(body, sel);
+      if (inp && inp.addEventListener) {
+        inp.addEventListener('input', updatePlan);
+        inp.addEventListener('change', updatePlan);
+      }
+    });
+  updatePlan();
+  var confirmRun = function (confirmText, run) {
+    if (!_lstConfirm(confirmText)) return;
+    var r = run(null);
+    if (r && !r.ok && r.needFounderConfirm
+        && _lstConfirm((r.reason || '这件大事得等老板亲自拍板。') +
+          '\n\n你确认亲手拍板办这件事吗？'))
+      r = run({ founderConfirmed: true });
+    if (!r || !r.ok) {
+      showMsg((r && r.reason) || '可转债的通道还没开通，稍后再试', false);
+      updatePlan();
+      return;
+    }
+    _lstToast(r.reason || '办好了');
+    capRenderListedMarket(body, st, el, B, d);
+  };
+  var planBtn = _lstQ(body, '#lstCbBtn');
+  if (planBtn && planBtn.addEventListener) {
+    planBtn.addEventListener('click', function () {
+      var input = readInput();
+      confirmRun('确认经董事会审议并披露可转债预案？\n发行规模 ' +
+        _lstMoneyC(isFinite(input.amountYuan) ? input.amountYuan * 100 : 0) +
+        '，募资用途：' + (input.purpose || '') +
+        '。预案一披露，市场先按潜在摊薄定价，披露了不能随意改。', function (opts) {
+        try {
+          if (typeof capListedCbPropose === 'function')
+            return capListedCbPropose(input, opts);
+        } catch (e) {}
+        return null;
+      });
+    });
+  }
+  var execBox = _lstQ(body, '#lstCbExecPreview');
+  if (execBox && typeof capListedCbExecPreview === 'function') {
+    var ep = null;
+    try { ep = capListedCbExecPreview(); } catch (e) { ep = null; }
+    execBox.innerHTML = ep && ep.ok ? _lstCbPreviewHtml(ep)
+      : _lstEsc((ep && ep.reason) || '发行前这里当场算募资净额、全部转股后的摊薄占比与每股收益变化。');
+  }
+  var execBtn = _lstQ(body, '#lstCbExecBtn');
+  if (execBtn && execBtn.addEventListener) {
+    execBtn.addEventListener('click', function () {
+      confirmRun('确认发行可转债？\n募资净额进公司现金、面值记公司负债，' +
+        '每年要付息，持有人将来转股会摊薄你的占比，这一步回不了头。', function (opts) {
+        try {
+          if (typeof capListedCbExecute === 'function')
+            return capListedCbExecute(opts);
+        } catch (e) {}
+        return null;
+      });
+    });
+  }
+  var cancelBtn = _lstQ(body, '#lstCbCancelBtn');
+  if (cancelBtn && cancelBtn.addEventListener) {
+    cancelBtn.addEventListener('click', function () {
+      if (!_lstConfirm('确认终止这套可转债方案并公告？\n终止后总股本、现金与负债一分不动，之后可以再披露新方案。')) return;
+      var r = null;
+      try {
+        if (typeof capListedCbCancel === 'function') r = capListedCbCancel();
+      } catch (e) { r = null; }
+      if (!r || !r.ok) {
+        showMsg((r && r.reason) || '可转债的通道还没开通，稍后再试', false);
+        return;
+      }
+      _lstToast(r.reason || '可转债方案已终止');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+  var wanAmount = function (sel) {
+    var wan = parseFloat((_lstQ(body, sel) || {}).value);
+    return isFinite(wan) ? Math.round(wan * 10000) : NaN;
+  };
+  var convertBtn = _lstQ(body, '#lstCbConvertBtn');
+  if (convertBtn && convertBtn.addEventListener) {
+    convertBtn.addEventListener('click', function () {
+      var amountYuan = wanAmount('#lstCbConvertWan');
+      if (!_lstConfirm('确认持有人转股？\n面值 ' +
+        _lstMoneyC(isFinite(amountYuan) ? amountYuan * 100 : 0) +
+        ' 转成股份上市流通，总股本真增，你的占比会被摊薄。')) return;
+      var r = null;
+      try {
+        if (typeof capListedCbConvert === 'function') r = capListedCbConvert(amountYuan);
+      } catch (e) { r = null; }
+      if (!r || !r.ok) {
+        showMsg((r && r.reason) || '可转债的通道还没开通，稍后再试', false);
+        return;
+      }
+      _lstToast(r.reason || '转股完成');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+  var redeemBtn = _lstQ(body, '#lstCbRedeemBtn');
+  if (redeemBtn && redeemBtn.addEventListener) {
+    redeemBtn.addEventListener('click', function () {
+      confirmRun('确认公告提前赎回（强赎）？\n登记日股价高于转股价持有人就转股了结、' +
+        '你的占比会被摊薄，否则公司按面值加应计利息赎回。', function (opts) {
+        try {
+          if (typeof capListedCbRedeemNotice === 'function')
+            return capListedCbRedeemNotice(opts);
+        } catch (e) {}
+        return null;
+      });
+    });
+  }
+  var putBtn = _lstQ(body, '#lstCbPutBtn');
+  if (putBtn && putBtn.addEventListener) {
+    putBtn.addEventListener('click', function () {
+      var amountYuan = wanAmount('#lstCbPutWan');
+      if (!_lstConfirm('确认持有人回售？\n公司按面值加应计利息兑付 ' +
+        _lstMoneyC(isFinite(amountYuan) ? amountYuan * 100 : 0) +
+        '，款项从公司现金划出，总股本不变。')) return;
+      var r = null;
+      try {
+        if (typeof capListedCbPut === 'function') r = capListedCbPut(amountYuan);
+      } catch (e) { r = null; }
+      if (!r || !r.ok) {
+        showMsg((r && r.reason) || '可转债的通道还没开通，稍后再试', false);
+        return;
+      }
+      _lstToast(r.reason || '回售兑付完成');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+  var reviseBtn = _lstQ(body, '#lstCbReviseBtn');
+  if (reviseBtn && reviseBtn.addEventListener) {
+    reviseBtn.addEventListener('click', function () {
+      var priceYuan = parseFloat((_lstQ(body, '#lstCbRevisePrice') || {}).value);
+      var newPriceC = isFinite(priceYuan) && priceYuan > 0
+        ? Math.round(priceYuan * 100) : null;
+      confirmRun('确认提议下修转股价格？\n下修后持有人转股更容易、回售压力减轻，' +
+        '但全部转股新增股份变多，你的占比摊薄更重。', function (opts) {
+        try {
+          if (typeof capListedCbReviseDown === 'function')
+            return capListedCbReviseDown(newPriceC, opts);
+        } catch (e) {}
+        return null;
+      });
+    });
+  }
+}
 function capRenderListedMarket(body, st, el, B, d) {
   if (!body) return false;
   var status = _lstStatus();
@@ -1449,12 +1798,14 @@ function capRenderListedMarket(body, st, el, B, d) {
   h += _lstBonusHtml(_lstBonusInfo());
   h += _lstBuybackHtml(_lstBuybackInfo());
   h += _lstPlacementHtml(_lstPlacementInfo());
+  h += _lstCbHtml(_lstCbInfo());
   h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
     _lstDisclosuresHtml() + _lstFlowHtml() + _lstCalendarHtml() + '</div>';
   body.innerHTML = h;
   _lstBindBonus(body, st, el, B, d);
   _lstBindBuyback(body, st, el, B, d);
   _lstBindPlacement(body, st, el, B, d);
+  _lstBindCb(body, st, el, B, d);
   _lstQA(body, '[data-lstperiod]').forEach(function (btn) {
     if (!btn.addEventListener) return;
     btn.addEventListener('click', function () {
