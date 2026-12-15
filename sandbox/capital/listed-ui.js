@@ -1268,7 +1268,11 @@ function _lstCreditHtml(bank) {
         + credit.rateQuote.lprPct.toFixed(2) + '% + 信用等级 ' + credit.rateQuote.grade
         + ' 加点 ' + credit.rateQuote.spreadPct.toFixed(2) + ' 个百分点）') : '') +
       (_lstNum(credit.marginCallC) ? '<div style="font-size:12.5px;line-height:1.8;color:#FF9D9D">' +
-        '占用已超过随市值浮动的额度，银行要求追加担保或提前还款 ' + _lstMoneyC(credit.marginCallC) + '。</div>' : '') +
+        _lstEsc((credit.marginCall && credit.marginCall.note)
+          || ('占用已超过随市值浮动的额度，银行要求追加担保或提前还款 '
+            + _lstMoneyC(credit.marginCallC) + '。')) + '</div>' : '') +
+      (_lstNum(credit.collateralCreditC) ? _lstKv('追加担保已抵超额',
+        _lstMoneyC(credit.collateralCreditC)) : '') +
       (_lstNum(credit.overdueC) ? '<div style="font-size:12.5px;line-height:1.8;color:#FF9D9D">' +
         '有 ' + _lstMoneyC(credit.overdueC) + ' 已逾期，罚息按原利率上浮 50% 计，信用等级已降到 D 级，新提款冻结。</div>' : '') +
       (Array.isArray(credit.loans) ? credit.loans.filter(function (x) { return x && x.status !== '已还清'; })
@@ -1316,7 +1320,21 @@ function _lstCreditHtml(bank) {
     '<input id="lstPledgePct" type="number" min="0" max="80" step="1" placeholder="如 10" ' +
     'style="width:76px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
     'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> %（累计不超过持股一半）</label>' +
-    '<button class="actBtn" id="lstPledgeBtn" style="min-height:44px">办理质押</button></div>' +
+    '<button class="actBtn" id="lstPledgeBtn" style="min-height:44px">办理质押</button>' +
+    (_lstNum(credit.marginCallC)
+      ? '<button class="actBtn blue" id="lstCollateralBtn" style="min-height:44px">追加担保质押（不提款）</button>'
+      : '') +
+    '</div>' +
+    (_lstNum(credit.marginCallC)
+      ? '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">'
+        + '追加担保只押股、不提款，个人账户不进钱；押入的股份按质押率抵超额，'
+        + '也可以在上面提前还款，或等股价回升。'
+        + (credit.marginCall && credit.marginCall.dueDateLabel
+          ? '请在' + _lstEsc(credit.marginCall.dueDateLabel) + '前补足，'
+            + '逾期未补足银行将冻结新提款，并按超额从个人账户强制提前还款（不扣公司现金）。'
+          : '')
+        + '</div>'
+      : '') +
     '<div id="lstCreditMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
 }
@@ -1546,6 +1564,33 @@ function capRenderFounderBank(body, st, el, B, d) {
         return;
       }
       var reason = (r && r.reason) || '质押没办成，稍后再试';
+      if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
+      _lstToast(reason);
+    });
+  }
+  var collateralBtn = _lstQ(body, '#lstCollateralBtn');
+  if (collateralBtn && collateralBtn.addEventListener) {
+    collateralBtn.addEventListener('click', function () {
+      var inp = _lstQ(body, '#lstPledgePct');
+      var pct = inp ? parseFloat(inp.value) : NaN;
+      var msg = _lstQ(body, '#lstCreditMsg');
+      if (!isFinite(pct) || pct <= 0) {
+        if (msg) { msg.textContent = '先填追加担保的比例，如 10 表示再押出持股的一成。'; msg.style.color = '#FF9D9D'; }
+        return;
+      }
+      if (!_lstConfirm('追加担保质押持股的 ' + pct + '%？\n只押股、不提款，个人账户不进钱；'
+        + '押入的股份按质押率抵超额，累计质押不超过持股一半。'
+        + '逾期未补足，银行将冻结新提款，并按超额从个人账户强制提前还款（不扣公司现金）。')) return;
+      var r = null;
+      if (typeof capFounderPledgeCollateral === 'function') {
+        try { r = capFounderPledgeCollateral(pct); } catch (e) { r = null; }
+      }
+      if (r && r.ok) {
+        _lstToast(r.reason || '追加担保办好了');
+        capRenderFounderBank(body, st, el, B, d);
+        return;
+      }
+      var reason = (r && r.reason) || '追加担保没办成，稍后再试';
       if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
       _lstToast(reason);
     });

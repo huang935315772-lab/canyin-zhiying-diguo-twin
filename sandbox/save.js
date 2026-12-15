@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.97';
+var TWIN_GAME_VERSION = 'v2.98';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -232,18 +232,46 @@ function _saveStripUnknownKeys(obj) {
 }
 /* v2.93 C1 摆法模板清洗（恢复与构建共用）：只认数组，最多扫
  * 100 条、留 12 套（与装修页模板上限同数），坏条目（非对象/
- * items 不是数组）丢弃；家具摆法本身合不合规矩由装修页打开时
- * 再洗，这里只保形状与量。动过返回清洗后数组，未动返回原样。 */
+ * items 不是数组/家具件数超过店堂格数）丢弃；家具摆法本身合
+ * 不合规矩由装修页打开时再洗，这里只保形状与量。
+ * v2.98 模板一并记墙面地面风格：只认装修页那八种（墙面四种、
+ * 地面四种，与 storeops/decor3d.js 风格目录同名），认不出的
+ * 那一面回开局样子，洗完是开局样子就不另存字段——没记风格的
+ * 旧模板与默认风格模板清洗后一模一样，存档不长个。名字截到
+ * 24 字，杂字段（含塞进来的原型键）不进存档，返回清洗后数组。 */
 var _SAVE_DECOR_TPL_CAP = 12;
+var _SAVE_DECOR_WALL_STYLES = ['warmPlaster', 'greenPanel', 'woodSlat', 'brandBrick'];
+var _SAVE_DECOR_FLOOR_STYLES = ['oakFloor', 'greyStone', 'checkerTile', 'darkWood'];
 function _saveCleanDecorTemplates(v) {
   if (!Array.isArray(v)) return null;
   var out = [];
   for (var i = 0; i < v.length && i < 100 && out.length < _SAVE_DECOR_TPL_CAP; i++) {
     var t = v[i];
-    if (!_saveIsObj(t) || !Array.isArray(t.items)) continue;
-    out.push(t);
+    if (!_saveIsObj(t) || !Array.isArray(t.items) || t.items.length > 140) continue;
+    var clean = {};
+    if (typeof t.name === 'string' && t.name.trim()) clean.name = t.name.trim().slice(0, 24);
+    clean.items = t.items;
+    if (typeof t.savedDay === 'number' && isFinite(t.savedDay) && t.savedDay > 0) {
+      clean.savedDay = Math.min(Math.floor(t.savedDay), 36500);
+    }
+    var rawStyle = _saveIsObj(t.style) ? t.style : {};
+    var wall = _SAVE_DECOR_WALL_STYLES.indexOf(rawStyle.wall) >= 0
+      ? rawStyle.wall : _SAVE_DECOR_WALL_STYLES[0];
+    var floor = _SAVE_DECOR_FLOOR_STYLES.indexOf(rawStyle.floor) >= 0
+      ? rawStyle.floor : _SAVE_DECOR_FLOOR_STYLES[0];
+    if (wall !== _SAVE_DECOR_WALL_STYLES[0] || floor !== _SAVE_DECOR_FLOOR_STYLES[0]) {
+      clean.style = { wall: wall, floor: floor };
+    }
+    out.push(clean);
   }
   return out;
+}
+/* 清洗前后是否动过（长度或内容）：构建与恢复据此决定要不要
+ * 写回清洗结果/标 partial；比不出来（坏到序列化不了）按动过算。 */
+function _saveDecorTemplatesChanged(before, after) {
+  if (!Array.isArray(before) || !Array.isArray(after)) return true;
+  if (before.length !== after.length) return true;
+  try { return JSON.stringify(before) !== JSON.stringify(after); } catch (e) { return true; }
 }
 /* 日汇总清洗（恢复与构建共用）：只留保留窗内日子，未来日
  * （串档）与坏条目丢弃，金额分口径封顶；动过返回 true。 */
@@ -566,7 +594,7 @@ function _saveTrimPayloadArrays(payload) {
     if (g.decorTemplates !== undefined) {
       var tplClean = _saveCleanDecorTemplates(g.decorTemplates);
       if (!tplClean) { delete g.decorTemplates; applied.push('decor-templates'); }
-      else if (tplClean.length !== g.decorTemplates.length) {
+      else if (_saveDecorTemplatesChanged(g.decorTemplates, tplClean)) {
         g.decorTemplates = tplClean; applied.push('decor-templates');
       }
     }
@@ -1280,7 +1308,7 @@ function twinSaveRestorePayload(payload, opts) {
     try {
       var tplKept = _saveCleanDecorTemplates(g.decorTemplates);
       GAME.state.decorTemplates = _saveClone(tplKept);
-      if (tplKept.length !== g.decorTemplates.length) notePartial('domain:decorTemplates:cleaned');
+      if (_saveDecorTemplatesChanged(g.decorTemplates, tplKept)) notePartial('domain:decorTemplates:cleaned');
     } catch (e) { notePartial('domain:decorTemplates:restore-threw'); try { delete GAME.state.decorTemplates; } catch (e2) {} }
   } else { try { delete GAME.state.decorTemplates; } catch (e) {} }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */

@@ -892,7 +892,12 @@
      集成组按返回值给既有图层上色定密度：rainCurtain 喂雨幕层、
      fog 喂远景雾、lightMul 喂天空与建筑光照、heatHaze 喂高温泛白、
      coldTint 喂寒潮冷色。密度随细节预算只降不升、全部封顶，
-     不新增图层请求。 */
+     不新增图层请求。
+     v2.98 高温/寒潮两档细化（只定色定强度，不动经营系数）：高温
+     雾比晴天更薄、天空偏暖（warmth 正），寒潮雾更厚、天空偏冷灰
+     （warmth 负）；晴天与坏天气值回退晴天，数值与从前一字不差。
+     各图层的波光/反光/亮窗细化在 mapRenderPlan 各子项里已含天气，
+     这里只作总览定色，勿与子项强度叠乘。 */
   function wxVisualPlan(o) {
     o = o || {};
     var wx = WX_NAME[o.weather] ? o.weather : 'sun';
@@ -900,11 +905,13 @@
     var dark = clamp(num(o.dark, 0), 0, 1);
     var rain = { sun: 0, cloud: 0, rain: 0.45, storm: 1, snow: 0.35, fog: 0.08, heat: 0, cold: 0 }[wx];
     var fog = wxOpsFactors(wx).fog;
+    var fogAdj = wx === 'heat' ? -0.05 : wx === 'cold' ? 0.05 : 0;
     return { weather: wx, name: WX_NAME[wx],
       rainCurtain: +clamp(rain * scale, 0, 1).toFixed(3),
       rainStreaks: Math.floor(1400 * scale * rain),
-      fogStrength: +clamp((0.12 + fog * 0.8) * (1 - dark * 0.25), 0.05, 0.95).toFixed(3),
+      fogStrength: +clamp((0.12 + fog * 0.8 + fogAdj) * (1 - dark * 0.25), 0.05, 0.95).toFixed(3),
       lightMul: +clamp({ sun: 1, cloud: 0.92, rain: 0.78, storm: 0.62, snow: 0.88, fog: 0.8, heat: 1.08, cold: 0.9 }[wx] * (1 - dark * 0.55), 0.25, 1.1).toFixed(3),
+      warmth: wx === 'heat' ? 0.6 : wx === 'cold' ? -0.6 : 0,
       heatHaze: wx === 'heat' ? +clamp(0.55 * scale, 0, 0.6).toFixed(3) : 0,
       coldTint: wx === 'cold' || wx === 'snow' ? 0.5 : 0,
       wetGround: wx === 'rain' || wx === 'storm' ? 0.85 : wx === 'snow' ? 0.4 : 0 };
@@ -1388,26 +1395,36 @@
       hardCaps: Object.assign({}, DETAIL_CAPS) };
   }
   /* ① 立面：层高约 3.1m 一层窗带；写字楼/酒店玻璃面密、住宅阳台窗疏一档；
-     白天蓝灰反光随高度与朝向散列分档，夜间亮窗率随繁荣度（有人气才亮）。 */
+     白天蓝灰反光随高度与朝向散列分档，夜间亮窗率随繁荣度（有人气才亮）。
+     v2.98 高温日照强、玻璃反光提一档；寒潮天光冷灰、建筑反光降一档，
+     入夜亮着的窗里暖光占比更高（屋里开着暖气灯火更暖），亮窗率本身
+     不动。晴天与坏天气值回退晴天，数值不变。 */
   function facadePlan(o) {
     o = o || {};
     var height = clamp(num(o.height, 18), 3, 320);
     var kind = o.kind || 'resi';
     var dark = clamp(num(o.dark, 0), 0, 1);
+    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
     var glass = kind === 'office' || kind === 'hotel' || kind === 'landmark' || height >= 90;
     var floors = Math.max(1, Math.round(height / 3.1));
     var colsPer10m = glass ? 3.2 : 2.1;
-    var reflect = clamp((glass ? 0.62 : 0.34) + hash01(o.id, 'refl') * 0.22 + Math.min(0.12, height / 900) - dark * 0.38, 0.04, 0.92);
+    var reflectAdj = wx === 'heat' ? 0.05 : wx === 'cold' ? -0.12 : 0;
+    var reflect = clamp((glass ? 0.62 : 0.34) + hash01(o.id, 'refl') * 0.22 + Math.min(0.12, height / 900) - dark * 0.38 + reflectAdj * (1 - dark * 0.5), 0.04, 0.92);
     var prosperity = clamp(num(o.prosperity, 50), 0, 100) / 100;
     return { kind: kind, height: height, floors: floors, glass: glass,
       windowRows: Math.max(1, Math.round(floors * scale)),
       colsPer10m: r3(colsPer10m * (0.7 + 0.3 * scale)),
       mullionSpacingM: r3(10 / colsPer10m),
       reflect: r3(reflect),
-      glassTone: glass ? (dark > 0.5 ? '#2E4A63' : '#7FA8C4') : (dark > 0.5 ? '#33465C' : '#A8BCC9'),
+      glassTone: dark > 0.5 ? (glass ? '#2E4A63' : '#33465C')
+        : wx === 'heat' ? (glass ? '#8FB8D4' : '#B4C6CE')
+        : wx === 'cold' ? (glass ? '#7496AE' : '#9DB0BC')
+        : (glass ? '#7FA8C4' : '#A8BCC9'),
       frameTone: dark > 0.5 ? '#1E2A38' : '#E8E6DE',
       litRatio: r3(dark * clamp(0.18 + prosperity * 0.5 + hash01(o.id, 'lit') * 0.14, 0, 0.85)),
+      litWarmShare: wx === 'cold' ? 0.78 : wx === 'heat' ? 0.48 : 0.55,
+      litTone: wx === 'cold' ? '#FFC978' : '#FFD98A',
       podiumBand: height >= 35 };
   }
   /* ① 屋顶：女儿墙一圈收边；水箱/空调机组按楼高与散列定有无与个数，
@@ -1428,35 +1445,42 @@
       unitTone: dark > 0.5 ? '#46525F' : '#C9CDCE' };
   }
   /* ② 道路：主干道车道虚线+双边线+斑马线，支路只边线；人行道浅铺装
-     与路缘石分开两档；夜间标线靠反光提亮，拥堵不压暗标线（看得清）。 */
+     与路缘石分开两档；夜间标线靠反光提亮，拥堵不压暗标线（看得清）。
+     v2.98 高温日头毒，标线反光提亮一档、泛暖白；寒潮标线照旧。 */
   function roadDetailPlan(o) {
     o = o || {};
     var kind = o.kind || 'major';
     var dark = clamp(num(o.dark, 0), 0, 1);
+    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
     var zoom = clamp(num(o.zoom, 14), 10, 18);
     var near = clamp((zoom - 12.8) / 2.2, 0, 1);
     var major = kind === 'major' || kind === 'highway';
     return { kind: kind,
       asphaltTone: dark > 0.5 ? '#2B3138' : (major ? '#8B9096' : '#A8ADB2'),
       laneDash: major, dashLenM: 3, dashGapM: 4.5,
-      markingOpacity: r3(clamp((0.35 + 0.6 * near) * (1 + dark * 0.12), 0, 0.98)),
-      markingTone: dark > 0.5 ? '#F2E9C8' : '#FFFFFF',
+      markingOpacity: r3(clamp((0.35 + 0.6 * near) * (1 + dark * 0.12) + (wx === 'heat' ? 0.08 * (1 - dark) : 0), 0, 0.98)),
+      markingTone: dark > 0.5 ? '#F2E9C8' : wx === 'heat' ? '#FFF6DE' : '#FFFFFF',
       edgeLine: true, crosswalk: major && zoom >= 13.6,
       sidewalkTone: dark > 0.5 ? '#3A434D' : '#D8D2C4',
       curbTone: dark > 0.5 ? '#2E3742' : '#B9B2A2',
       sidewalkWidthM: major ? 4.5 : 2.6 };
   }
   /* ③ 江面与桥梁：波光随日照强、阴雨雾弱，夜间转两岸灯倒影；
-     拉索级数随跨长（4–9 级台阶逼近斜线，与 v2.34 桥梁同做法）。 */
+     拉索级数随跨长（4–9 级台阶逼近斜线，与 v2.34 桥梁同做法）。
+     v2.98 高温江面波光更刺眼：glint 是波光亮度（晴天与 sparkle
+     同值、高温高一截、寒潮低一截），sparkle 与波光点数仍封顶
+     不超预算——只提亮度，不多画点。 */
   function riverPlan(o) {
     o = o || {};
     var dark = clamp(num(o.dark, 0), 0, 1);
     var wx = WX_NAME[o.weather] ? o.weather : 'sun';
-    var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22, heat: 1, cold: 0.5 }[wx];
+    var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22, heat: 1.18, cold: 0.42 }[wx];
     var span = clamp(num(o.spanM, 220), 40, 900);
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
-    return { waterTone: dark > 0.5 ? '#0F2C47' : '#478FB5',
+    return { waterTone: dark > 0.5 ? '#0F2C47' : wx === 'heat' ? '#4FA3C4' : wx === 'cold' ? '#3E7396' : '#478FB5',
       sparkle: r3(clamp((1 - dark) * wxMul, 0, 1)),
+      glint: r3(clamp((1 - dark) * wxMul, 0, 1.18)),
+      sparkleTone: wx === 'heat' ? '#FFF3D6' : wx === 'cold' ? '#D8E4EC' : '#FFFFFF',
       sparklePoints: Math.floor(DETAIL_CAPS.sparklePoints * scale * clamp((1 - dark) * wxMul, 0, 1)),
       reflection: r3(clamp(0.25 + dark * 0.55 + (wx === 'rain' || wx === 'storm' ? 0.12 : 0), 0, 0.95)),
       cableTiers: clamp(Math.round(span / 55) + 2, 4, 9),
@@ -1465,7 +1489,10 @@
       towerHeightM: Math.round(clamp(span * 0.22, 26, 120)) };
   }
   /* ④ 天空与远景雾：清晨/黄昏暖一档、正午通透蓝、夜间深蓝；
-     雨雾天雾更浓、远景楼群更淡，晴天只留一层薄雾托天际线。 */
+     雨雾天雾更浓、远景楼群更淡，晴天只留一层薄雾托天际线。
+     v2.98 高温天空更透亮偏暖、雾更薄、远景楼群更实；寒潮天空
+     偏冷灰、雾增厚、远景更淡。夜里天空照旧，只留雾的厚薄差。
+     晴天与坏天气值回退晴天，数值不变。 */
   function atmospherePlan(o) {
     o = o || {};
     var hour = ((num(o.hour, 12) % 24) + 24) % 24;
@@ -1473,42 +1500,66 @@
       : (hour >= 19 || hour < 5.5 ? 1 : hour >= 17.5 || hour < 7 ? 0.45 : 0);
     var wx = WX_NAME[o.weather] ? o.weather : 'sun';
     var warm = (hour >= 6 && hour < 8.5) || (hour >= 16.5 && hour < 19) ? 1 : 0;
-    var fogBase = { sun: 0.32, cloud: 0.45, rain: 0.62, storm: 0.72, snow: 0.58, fog: 0.92, heat: 0.26, cold: 0.5 }[wx];
+    var fogBase = { sun: 0.32, cloud: 0.45, rain: 0.62, storm: 0.72, snow: 0.58, fog: 0.92, heat: 0.2, cold: 0.56 }[wx];
+    var sky = dark > 0.6 ? '#0B1626'
+      : wx === 'heat' ? (warm ? '#8FC4E8' : '#74BCEC')
+      : wx === 'cold' ? (warm ? '#93AEC2' : '#7E9DB4')
+      : warm ? '#7FB2DE' : '#5FA8E6';
+    var horizon = dark > 0.6 ? '#16283E'
+      : wx === 'heat' ? (warm ? '#F6D9A8' : '#F6E3BE')
+      : wx === 'cold' ? (warm ? '#D8D2C2' : '#CBD8DF')
+      : warm ? '#F0D3A8' : '#D9E8F2';
+    var fogTone = dark > 0.6 ? '#132238'
+      : wx === 'heat' ? '#EFE0C2'
+      : wx === 'cold' ? '#C3D0D8'
+      : warm ? '#EBC9A0' : '#D3E2EC';
     return { hour: r3(hour), dark: dark, warm: warm, weather: wx,
-      skyTone: dark > 0.6 ? '#0B1626' : warm ? '#7FB2DE' : '#5FA8E6',
-      horizonTone: dark > 0.6 ? '#16283E' : warm ? '#F0D3A8' : '#D9E8F2',
-      fogTone: dark > 0.6 ? '#132238' : warm ? '#EBC9A0' : '#D3E2EC',
+      skyTone: sky,
+      horizonTone: horizon,
+      fogTone: fogTone,
       fogStrength: r3(clamp(fogBase * (1 - dark * 0.25), 0.1, 0.95)),
       skylineOpacity: r3(clamp(0.46 - fogBase * 0.22, 0.14, 0.46)),
-      atmosphereBlend: r3(clamp(0.62 - dark * 0.3 - (wx === 'fog' ? 0.18 : 0), 0.15, 0.7)) };
+      atmosphereBlend: r3(clamp(0.62 - dark * 0.3 - (wx === 'fog' ? 0.18 : 0)
+        + (wx === 'heat' ? 0.04 * (1 - dark) : wx === 'cold' ? -0.06 * (1 - dark) : 0), 0.15, 0.7)) };
   }
   /* ④ 绿化层次：林地深、草坪亮、行道树冠三档体积色，季节微调；
-     街区越红火行道树越密（与街区繁荣度同源，不另造绿化账）。 */
+     街区越红火行道树越密（与街区繁荣度同源，不另造绿化账）。
+     v2.98 高温日照下绿化略提饱和（saturation 晴天为 1、高温
+     1.12），树冠密度与株数不动、预算不涨；寒潮绿化照旧。 */
   function greenPlan(o) {
     o = o || {};
     var season = o.season || '夏';
     var dark = clamp(num(o.dark, 0), 0, 1);
+    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var heatDay = wx === 'heat' && dark <= 0.5;
     var prosperity = clamp(num(o.prosperity, 50), 0, 100) / 100;
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
     var seasonMul = { '春': 1.05, '夏': 1, '秋': 0.88, '冬': 0.74 }[season] || 1;
     return { season: season,
-      woodlandTone: dark > 0.5 ? '#1B2B22' : '#4E7D3A',
-      lawnTone: dark > 0.5 ? '#1D3020' : '#7FB069',
-      canopyTones: dark > 0.5 ? ['#22402A', '#2A4D30', '#1C3624'] : ['#5C9450', '#6FAE56', '#4E8547'],
+      woodlandTone: dark > 0.5 ? '#1B2B22' : heatDay ? '#478236' : '#4E7D3A',
+      lawnTone: dark > 0.5 ? '#1D3020' : heatDay ? '#86BC5A' : '#7FB069',
+      canopyTones: dark > 0.5 ? ['#22402A', '#2A4D30', '#1C3624']
+        : heatDay ? ['#55A047', '#74BC4E', '#478A3E'] : ['#5C9450', '#6FAE56', '#4E8547'],
+      saturation: heatDay ? 1.12 : 1,
       canopyDensity: r3(clamp((0.45 + prosperity * 0.45) * seasonMul * scale, 0.08, 1)),
       canopyBlobs: Math.floor(DETAIL_CAPS.canopyBlobs * scale * clamp((0.45 + prosperity * 0.45) * seasonMul, 0, 1)) };
   }
   /* ④ 招牌亮度：白天靠底色、入夜随繁荣度提亮加辉光，节日染庆典色；
-     封顶不刺眼，冷清街区招牌自然暗（与 streetProsperity.sign 同源）。 */
+     封顶不刺眼，冷清街区招牌自然暗（与 streetProsperity.sign 同源）。
+     v2.98 高温白天招牌反光提亮、带一层日照泛光，仍封顶不刺眼；
+     寒潮招牌照旧。 */
   function signPlan(o) {
     o = o || {};
     var dark = clamp(num(o.dark, 0), 0, 1);
+    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
     var prosperity = clamp(num(o.prosperity, 50), 0, 100);
     var sign = streetProsperity({ own: prosperity / 12, flow: 1, vacant: 1 - prosperity / 100 }).sign;
     var fest = !!o.festival;
     return { prosperity: prosperity,
-      brightness: r3(clamp(0.35 + sign * 0.4 + dark * sign * 0.35 + (fest ? 0.08 : 0), 0.2, 1)),
-      glow: r3(clamp(dark * sign * (fest ? 0.95 : 0.7), 0, 0.95)),
+      brightness: r3(clamp(0.35 + sign * 0.4 + dark * sign * 0.35 + (fest ? 0.08 : 0)
+        + (wx === 'heat' ? 0.06 * (1 - dark) : 0), 0.2, 1)),
+      glow: r3(clamp(dark * sign * (fest ? 0.95 : 0.7)
+        + (wx === 'heat' ? 0.12 * (1 - dark) * sign : 0), 0, 0.95)),
       palette: fest ? ['#D8433A', '#E8A33D', '#F2C14E'] : ['#3A7BD5', '#E4572E', '#2FA36B', '#E8A33D', '#7A5FA8'] };
   }
   /* ================= v2.95 地图渲染深化：滨江/桥梁/立面材质 =================
@@ -1539,7 +1590,8 @@
     var anchors = span >= 300 ? 6 : span >= 180 ? 4 : 2;
     if (scale < 0.45) anchors = Math.min(anchors, 4);
     var towers = span > 420 ? 2 : 1;
-    var fogMul = { sun: 1, cloud: 0.92, rain: 0.78, storm: 0.66, snow: 0.8, fog: 0.55, heat: 0.96, cold: 0.82 }[wx];
+    /* v2.98 高温雾薄、桥面对比与晴天同档；寒潮雾厚压对比照旧。 */
+    var fogMul = { sun: 1, cloud: 0.92, rain: 0.78, storm: 0.66, snow: 0.8, fog: 0.55, heat: 1, cold: 0.82 }[wx];
     var deckGlow = clamp(dark * (0.55 + prosperity * 0.45) * fogMul * (fest ? 1.15 : 1), 0, 1);
     return { spanM: Math.round(span), towers: towers,
       towerHeightM: Math.round(clamp(30 + span * 0.085, 40, 84)),
@@ -1565,13 +1617,17 @@
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
     var prosperity = clamp(num(o.prosperity, 50), 0, 100) / 100;
     var fest = !!o.festival;
-    var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22, heat: 1, cold: 0.5 }[wx];
+    /* v2.98 与 riverPlan 同口径：高温波光亮度（glint）提一截、
+       寒潮弱一截，波光点数与倒影栋数仍封顶，只提亮不多画。 */
+    var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22, heat: 1.18, cold: 0.42 }[wx];
     var sparkle = clamp((1 - dark) * wxMul, 0, 1);
     var reflection = clamp(0.22 + dark * (0.38 + prosperity * 0.3) + (wx === 'rain' || wx === 'storm' ? 0.1 : 0) + (fest ? dark * 0.08 : 0), 0, 0.95);
     var bands = scale < 0.4 ? 2 : 3;
     var reflectBuildings = Math.min(80, Math.floor(DETAIL_CAPS.reflectBands * scale / bands));
-    return { waterTone: dark > 0.5 ? '#0F2C47' : wx === 'fog' ? '#6E93AC' : wx === 'rain' || wx === 'storm' ? '#3E708C' : '#478FB5',
+    return { waterTone: dark > 0.5 ? '#0F2C47' : wx === 'fog' ? '#6E93AC' : wx === 'rain' || wx === 'storm' ? '#3E708C' : wx === 'heat' ? '#4FA3C4' : wx === 'cold' ? '#3E7396' : '#478FB5',
       sparkle: r3(sparkle),
+      glint: r3(clamp((1 - dark) * wxMul, 0, 1.18)),
+      sparkleTone: wx === 'heat' ? '#FFF3D6' : wx === 'cold' ? '#D8E4EC' : '#FFFFFF',
       sparklePoints: Math.floor(DETAIL_CAPS.sparklePoints * scale * sparkle),
       reflection: r3(reflection),
       reflectBuildings: reflectBuildings, reflectBandsPer: bands,
@@ -1588,7 +1644,9 @@
      商业与中高层）、涂料（住宅与低层）。玻璃白天蓝灰反光、晨昏吃
      暖光由地图侧太阳口径叠加，这里定基色与反光强度；石材暖灰、
      涂料米白，雨天三档都转湿润深一档，雾天向雾色收对比，雪天
-     涂料与石材泛白。夜间亮窗率随繁荣度，裙楼石材边随预算定宽。 */
+     涂料与石材泛白。夜间亮窗率随繁荣度，裙楼石材边随预算定宽。
+     v2.98 高温三档基色更透亮偏暖、反光提一档；寒潮基色转冷灰、
+     反光与对比降一档，入夜亮窗暖光占比更高（与 facadePlan 同口径）。 */
   function facadeMaterialPlan(o) {
     o = o || {};
     var dark = clamp(num(o.dark, 0), 0, 1);
@@ -1601,16 +1659,19 @@
       : (kind === 'hotel' || kind === 'commercial' || kind === 'retail' || height >= 35) ? 'stone' : 'coating';
     var wet = wx === 'rain' || wx === 'storm' ? 1 : 0;
     var tones = {
-      glass: dark > 0.5 ? '#2F4E6E' : wet ? '#5E8FB4' : '#8FB4D6',
-      stone: dark > 0.5 ? '#5A4A3E' : wet ? '#A98A6E' : '#C9A189',
-      coating: dark > 0.5 ? '#3A4656' : wx === 'snow' ? '#E4DFD2' : wet ? '#B8AE9C' : '#D3C8B8'
+      glass: dark > 0.5 ? '#2F4E6E' : wet ? '#5E8FB4' : wx === 'heat' ? '#9CC2DE' : wx === 'cold' ? '#7E9FB8' : '#8FB4D6',
+      stone: dark > 0.5 ? '#5A4A3E' : wet ? '#A98A6E' : wx === 'heat' ? '#D3AC8E' : wx === 'cold' ? '#B99B84' : '#C9A189',
+      coating: dark > 0.5 ? '#3A4656' : wx === 'snow' ? '#E4DFD2' : wet ? '#B8AE9C' : wx === 'heat' ? '#DCCFB9' : wx === 'cold' ? '#C6BFAE' : '#D3C8B8'
     };
     var reflectBase = { glass: 0.68, stone: 0.3, coating: 0.18 }[material];
+    var reflectAdj = wx === 'heat' ? 0.05 : wx === 'cold' ? -0.12 : 0;
     return { material: material, kind: kind, height: height,
       tone: tones[material], tones: tones,
-      reflect: r3(clamp(reflectBase + wet * 0.14 - dark * 0.34 - (wx === 'fog' ? 0.18 : 0), 0.03, 0.92)),
-      contrast: r3(clamp(1 - (wx === 'fog' ? 0.42 : wx === 'storm' ? 0.22 : 0), 0.5, 1)),
+      reflect: r3(clamp(reflectBase + wet * 0.14 - dark * 0.34 - (wx === 'fog' ? 0.18 : 0) + reflectAdj * (1 - dark * 0.5), 0.03, 0.92)),
+      contrast: r3(clamp(1 - (wx === 'fog' ? 0.42 : wx === 'storm' ? 0.22 : wx === 'cold' ? 0.08 : 0), 0.5, 1)),
       litRatio: r3(clamp(dark * (0.16 + prosperity * 0.52), 0, 0.85)),
+      litWarmShare: wx === 'cold' ? 0.78 : wx === 'heat' ? 0.48 : 0.55,
+      litTone: wx === 'cold' ? '#FFC978' : '#FFD98A',
       podiumTone: dark > 0.5 ? '#4A3E30' : '#9A7E62',
       podiumOpacity: r3(clamp(0.55 + scale * 0.4, 0, 0.95)),
       podiumWidthScale: r3(clamp(0.7 + scale * 0.5, 0.7, 1.2)) };
@@ -1637,17 +1698,19 @@
     var festRaw = o.festival !== undefined ? o.festival : festivalOf(Math.round(num(o.day, nowDay())));
     var fest = (festRaw && typeof festRaw === 'object' && typeof festRaw.name === 'string') ? festRaw : null;
     var festFlag = !!fest || festRaw === true;
+    /* v2.98 天气一路喂到立面/标线/绿化/招牌：高温寒潮两档在总编排
+       里真生效（此前这四项没接天气），晴天数值与从前一致。 */
     return { budget: budget, atmosphere: atmo,
-      facade: { office: facadePlan({ id: 'office', kind: 'office', height: 110, dark: dark, prosperity: prosperity, detailScale: budget.detailScale }),
-        resi: facadePlan({ id: 'resi', kind: 'resi', height: 54, dark: dark, prosperity: prosperity, detailScale: budget.detailScale }),
-        low: facadePlan({ id: 'low', kind: 'resi', height: 15, dark: dark, prosperity: prosperity, detailScale: budget.detailScale }) },
+      facade: { office: facadePlan({ id: 'office', kind: 'office', height: 110, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }),
+        resi: facadePlan({ id: 'resi', kind: 'resi', height: 54, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }),
+        low: facadePlan({ id: 'low', kind: 'resi', height: 15, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }) },
       roof: { high: roofPlan({ id: 'high', height: 110, dark: dark, detailScale: budget.detailScale }),
         mid: roofPlan({ id: 'mid', height: 45, dark: dark, detailScale: budget.detailScale }) },
-      road: { major: roadDetailPlan({ kind: 'major', dark: dark, zoom: budget.zoom }),
-        minor: roadDetailPlan({ kind: 'minor', dark: dark, zoom: budget.zoom }) },
+      road: { major: roadDetailPlan({ kind: 'major', dark: dark, weather: atmo.weather, zoom: budget.zoom }),
+        minor: roadDetailPlan({ kind: 'minor', dark: dark, weather: atmo.weather, zoom: budget.zoom }) },
       river: riverPlan({ dark: dark, weather: atmo.weather, spanM: o.spanM, detailScale: budget.detailScale }),
-      green: greenPlan({ season: o.season, dark: dark, prosperity: prosperity, detailScale: budget.detailScale }),
-      sign: signPlan({ dark: dark, prosperity: prosperity, festival: festFlag }),
+      green: greenPlan({ season: o.season, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }),
+      sign: signPlan({ dark: dark, weather: atmo.weather, prosperity: prosperity, festival: festFlag }),
       bridge: bridgePlan({ dark: dark, weather: atmo.weather, spanM: o.spanM, prosperity: prosperity, festival: festFlag, detailScale: budget.detailScale }),
       waterfront: waterfrontPlan({ dark: dark, weather: atmo.weather, prosperity: prosperity, festival: festFlag, detailScale: budget.detailScale }),
       facadeMaterial: { glass: facadeMaterialPlan({ kind: 'office', height: 110, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }),
