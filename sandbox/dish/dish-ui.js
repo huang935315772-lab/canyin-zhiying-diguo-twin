@@ -105,7 +105,32 @@ function _duiPreviewText(form) {
 /* ================= 动作分发（纯逻辑，无 DOM，可单测） =================
  * 每个动作先校验玩家输入，再调 GAME.mut.dishes.*；失败返回 {ok:false, reason}
  * （reason 是写给玩家看的一句话），成功返回 {ok:true, ...}。 */
+/* v3.10：亲手花研发钱的动作被大事门/试点规矩拦下时，把拦下
+ * 的原话带回界面；须老板亲手拍板的，附上可原样重试的一份，
+ * 界面确认后再带 founderConfirmed 重办，没确认一分不动。 */
 function dishUIAction(action, p) {
+  p = p || {};
+  var gated = ['start-research', 'start-trial', 'trial-decide', 'rework', 'deep-tasting',
+    'recipe-main-up', 'recipe-main-down', 'substitute-apply'].indexOf(action) >= 0;
+  var seq0 = 0;
+  try { var b0 = (typeof dishRdLastBlock === 'function') ? dishRdLastBlock() : null; seq0 = b0 ? b0.seq : 0; } catch (e) {}
+  var res = _dishUIActionInner(action, p);
+  if (gated && res && !res.ok) {
+    var blk = null;
+    try { blk = (typeof dishRdLastBlock === 'function') ? dishRdLastBlock() : null; } catch (e) {}
+    if (blk && blk.seq > seq0 && blk.reason) {
+      res.reason = blk.reason;
+      if (blk.needFounderConfirm) res.needFounderConfirm = true;
+    }
+    if (res.needFounderConfirm && !res.retry) {
+      var params = {};
+      Object.keys(p).forEach(function (k) { params[k] = p[k]; });
+      res.retry = { action: action, params: params };
+    }
+  }
+  return res;
+}
+function _dishUIActionInner(action, p) {
   p = p || {};
   try {
     /* 黑金试吃与上市拍板（v2.28）：账与闸门都在会员那边，这里只
@@ -140,15 +165,15 @@ function dishUIAction(action, p) {
       if (!(price > 0)) return { ok: false, reason: '先定个目标售价' };
       var recipe = (Array.isArray(p.recipe) && p.recipe.length) ? p.recipe : (p.mainInv ? [{ inv: p.mainInv, qty: 0.25 }] : null);
       if (!recipe) return { ok: false, reason: '先选一道主料' };
-      var startOpts = { name: name, cat: p.cat, mainInv: p.mainInv, recipe: recipe, price: price, difficulty: p.difficulty, budgetTier: p.budgetTier, leaderId: p.leaderId, topic: p.topic || null };
+      var startOpts = { name: name, cat: p.cat, mainInv: p.mainInv, recipe: recipe, price: price, difficulty: p.difficulty, budgetTier: p.budgetTier, leaderId: p.leaderId, topic: p.topic || null, founderConfirmed: !!p.founderConfirmed };
       var d = (p.deep && typeof m.deepStartResearch === 'function') ? m.deepStartResearch(startOpts) : m.startResearch(startOpts);
-      return d ? { ok: true, id: d.id, note: p.deep ? '立项了，研发组一步步做：试做、算成本、请客人试吃，再进店试卖。' : '' }
+      return d ? { ok: true, id: d.id, note: p.deep ? '立项了：先小试打样、算清食材钱，请客人试吃打分，过线再进试点店。' : '' }
         : { ok: false, reason: p.deep ? '立项没成功，研发组可能还没组起来或者钱不够付立项费' : '立项没成功，研发组可能还没组起来' };
     }
     if (action === 'start-trial') {
       var ids = (Array.isArray(p.storeIds) ? p.storeIds : []).slice(0, 3);
       if (!ids.length) return { ok: false, reason: '先挑一家店试卖' };
-      var t = m.startTrial(p.id, { storeIds: ids, days: p.days, trialPrice: p.trialPrice, acceptUnstable: !!p.acceptUnstable });
+      var t = m.startTrial(p.id, { storeIds: ids, days: p.days, trialPrice: p.trialPrice, acceptUnstable: !!p.acceptUnstable, founderConfirmed: !!p.founderConfirmed });
       return t ? { ok: true } : { ok: false, reason: '这道菜现在还不能试卖' };
     }
     if (action === 'stop-trial') return { ok: !!m.stopTrial(p.id), reason: '' };
@@ -156,7 +181,7 @@ function dishUIAction(action, p) {
       var ok = m.trialDecide(p.id, p.decision, { trialPrice: p.trialPrice });
       return ok ? { ok: true } : { ok: false, reason: '这一步现在做不了' };
     }
-    if (action === 'rework') return { ok: !!m.rework(p.id), reason: '' };
+    if (action === 'rework') return { ok: !!m.rework(p.id, { founderConfirmed: !!p.founderConfirmed }), reason: '' };
     if (action === 'rectify') return { ok: !!m.rectify(p.id), reason: '' };
     if (action === 'set-price') {
       var pr = Math.round(+p.price || 0);
@@ -224,7 +249,7 @@ function dishUIAction(action, p) {
       return pa.ok ? { ok: true, note: pa.note || '办好了。' } : { ok: false, reason: pa.reason };
     }
     if (action === 'deep-tasting') {
-      var dt = m.deepTasting(p.id, {});
+      var dt = m.deepTasting(p.id, { founderConfirmed: !!p.founderConfirmed });
       return dt.ok ? { ok: true, note: '请 ' + dt.servings + ' 位客人试吃，花了 ¥' + dt.fee.toLocaleString() + '，明天出反馈。' } : { ok: false, reason: dt.reason };
     }
     if (action === 'deep-abandon') {
@@ -232,11 +257,11 @@ function dishUIAction(action, p) {
       return da.ok ? { ok: true, note: '放弃了，已花的 ¥' + da.spent.toLocaleString() + ' 沉没。' } : { ok: false, reason: da.reason };
     }
     if (action === 'recipe-main-up' || action === 'recipe-main-down') {
-      var ra = m.recipeAdjust(p.id, { mainScale: action === 'recipe-main-up' ? 1.2 : 0.8 });
+      var ra = m.recipeAdjust(p.id, { mainScale: action === 'recipe-main-up' ? 1.2 : 0.8, founderConfirmed: !!p.founderConfirmed });
       return ra.ok ? { ok: true, note: '新配方试做中，明天生效，每份食材钱 ¥' + ra.costAfter + '。' } : { ok: false, reason: ra.reason };
     }
     if (action === 'substitute-apply') {
-      var sa = m.substituteApply(p.id, p.fromInv, p.toInv);
+      var sa = m.substituteApply(p.id, p.fromInv, p.toInv, { founderConfirmed: !!p.founderConfirmed });
       return sa.ok ? { ok: true, note: sa.note || '换好了，明天起按新配方卖。' } : { ok: false, reason: sa.reason };
     }
     if (action === 'cost-target') {
@@ -258,6 +283,15 @@ function dishUIAction(action, p) {
     if (action === 'elim-now') {
       var en = m.eliminateNow(p.id, {});
       return en.ok ? { ok: true, note: '下架了，菜单位子腾出来了。' } : { ok: false, reason: en.reason };
+    }
+    /* v3.10 评审复核与淘汰评审拍板 */
+    if (action === 'rd-recheck' || action === 'rd-price-fix') {
+      var rc = m.rdRecheck(p.id, action === 'rd-price-fix' ? { price: p.price } : {});
+      return rc.ok ? { ok: true, note: rc.note } : { ok: false, reason: rc.reason };
+    }
+    if (action === 'elim-review') {
+      var er = m.elimReviewDecide(p.id, p.decision, {});
+      return er.ok ? { ok: true, note: er.note } : { ok: false, reason: er.reason };
     }
     return { ok: false, reason: '不认识的操作' };
   } catch (e) { return { ok: false, reason: '出了点问题，稍后再试' }; }
@@ -291,7 +325,7 @@ function _duiResearchFormHTML() {
     '<select data-dui-field="leaderId" style="padding:7px 6px;font-size:13px">' + leaderOpts + '</select>' +
     '<button class="actBtn" data-dish-act="start-research">立项做这道菜</button>' +
     '<button class="actBtn" data-dish-act="start-research-deep">立项走全程</button></div>' +
-    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px">走全程的菜一步步来：试做、算成本、请客人试吃，再进店试卖，每一步都花钱花时间，客人说什么还能照着改。</div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px">走全程的菜先小试打样、算清食材钱，请客人试吃打分，过线才进 1–2 家试点店，卖得好再全店上市。</div>' +
     '<div id="duiPreview" style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">' + _duiEsc(preview) + '</div>' +
     '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px">做一道新菜要花 ¥' + budgetMin.toLocaleString() + '–¥' + budgetMax.toLocaleString() + '，' + cycleMin + '–' + cycleMax + ' 天出成品；花掉的钱走项目账，口味做砸了就沉没了。</div>';
 }
@@ -335,8 +369,11 @@ function _duiTrialFormHTML(dish) {
     return '<label style="font-size:12.5px;font-weight:700;margin-right:10px;white-space:nowrap"><input type="checkbox" data-dui-trial-store value="' + s.id + '"' + (i === 0 ? ' checked' : '') + '> ' + _duiEsc(s.name) + '</label>';
   }).join('');
   var accept = (dish.rd && dish.rd.result === '口味不稳') ? ' data-accept-unstable="1"' : '';
+  var isFlow = !!(dish.rd && dish.rd.flow);
   return '<div style="margin-top:8px;padding:8px;background:rgba(10,20,36,.35);border-radius:8px">' +
-    '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">挑 1–3 家店试卖' + (accept ? '（这道菜口味还不稳，试卖的分数可能会难看）' : '') + '</div>' +
+    '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">' +
+    (isFlow ? '挑 1–2 家试点店试卖，卖得好再全店推广' : '挑 1–3 家店试卖') +
+    (accept ? '（这道菜口味还不稳，试卖的分数可能会难看）' : '') + '</div>' +
     '<div style="margin-bottom:6px">' + boxes + '</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
     '<label style="font-size:12.5px;font-weight:700">卖几天 <select data-dui-trial-days style="padding:6px;font-size:13px"><option value="3">3 天</option><option value="4" selected>4 天</option><option value="5">5 天</option></select></label>' +
@@ -411,10 +448,46 @@ function _duiDeepBlockHTML(d) {
   var flow = rd.flow;
   var out = '';
   if (flow) {
-    out += '<div style="font-size:12.5px;font-weight:700;margin:6px 0">这道菜走到「' + _duiEsc(flow.phase || '在研') + '」这一步了';
+    var phaseLabel = (typeof DISH_RD2_PHASE_LABEL !== 'undefined' && DISH_RD2_PHASE_LABEL[flow.phase]) || flow.phase || '在研';
+    out += '<div style="font-size:12.5px;font-weight:700;margin:6px 0">这道菜走到「' + _duiEsc(phaseLabel) + '」这一步了';
     if (flow.costCheck) out += '；成本算过：每份食材钱 ¥' + flow.costCheck.unitCost + '，占售价 ' + Math.round(flow.costCheck.costRate * 100) + '%' +
       (flow.costCheck.level === '超标' ? '，超了老板定的线' : '，守得住');
     out += '。</div>';
+    /* v3.10 在研项目卡：评审三项分、食材钱与线、试点分店账、下一步 */
+    var proj = null;
+    try {
+      if (typeof dishRdProjectsView === 'function')
+        proj = dishRdProjectsView().projects.filter(function (x) { return x.dishId === d.id; })[0] || null;
+    } catch (e) {}
+    if (proj) {
+      if (proj.review) {
+        out += '<div style="font-size:12.5px;font-weight:700;margin:6px 0">内部试吃评审（' + _duiEsc(proj.review.dayText) +
+          '）：口味 ' + proj.review.taste + ' 分 · 出品稳定 ' + proj.review.stability +
+          ' 分 · 食材钱 ' + proj.review.costScore + ' 分，总分 ' + proj.review.total + '，' +
+          (proj.review.pass ? '过线了。' : '没过线（' + _duiEsc(proj.review.fails.join('、')) + '）。') + '</div>';
+      }
+      out += '<div style="font-size:12.5px;font-weight:700;margin:6px 0">每份食材钱 ¥' + proj.unitCost +
+        '，占售价 ' + Math.round(proj.costRate * 100) + '%，老板定的线 ' + Math.round(proj.redline * 100) + '%' +
+        (proj.costRate > proj.redline ? '，超线了：卖到 ¥' + proj.suggestedPrice + ' 或改配方，复核过线才能进试点店。' : '，守得住。') + '</div>';
+      if (proj.pilot && proj.pilot.byStore && proj.pilot.byStore.length) {
+        out += proj.pilot.byStore.map(function (b) {
+          return '<div style="font-size:12.5px;font-weight:700;margin:4px 0">试点店「' + _duiEsc(b.storeName) +
+            '」：已卖 ' + b.sold + ' 份、进账 ¥' + b.revenue.toLocaleString() +
+            (b.ratingAvg ? '，客人打 ' + b.ratingAvg + ' 分' : '') +
+            (b.repDelta < 0 ? '，差评把这家店口碑拉低了 ' + Math.abs(b.repDelta) + ' 分' : '') + '。</div>';
+        }).join('');
+      }
+      if (proj.next) out += '<div style="font-size:12.5px;font-weight:800;margin:6px 0">下一步：' + _duiEsc(proj.next.label) + '</div>';
+      var rdBtns = '';
+      if (proj.next && proj.next.key === 'price-fix') {
+        rdBtns += '<button class="actBtn" data-dish-act="rd-price-fix" data-price="' + proj.suggestedPrice +
+          '" data-dish-id="' + d.id + '" style="min-height:44px">按 ¥' + proj.suggestedPrice + ' 定价并复核</button>' +
+          '<button class="actBtn" data-dish-act="rd-recheck" data-dish-id="' + d.id + '" style="min-height:44px">不调价，重新复核</button>';
+      } else if (proj.review && !proj.review.pass && proj.next && proj.next.key === 'rework') {
+        rdBtns += '<button class="actBtn" data-dish-act="rework" data-dish-id="' + d.id + '" style="min-height:44px">回炉改配方</button>';
+      }
+      if (rdBtns) out += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">' + rdBtns + '</div>';
+    }
   }
   var fbHtml = '';
   try { if (typeof dishFeedbackHTML === 'function') fbHtml = dishFeedbackHTML(d.id); } catch (e) {}
@@ -541,6 +614,7 @@ function dishWorkbenchHTML() {
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜单想摆成什么样</h4>' + (typeof dishPlanHTML === 'function' ? dishPlanHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>食材钱守不守得住</h4>' + (typeof dishCostHTML === 'function' ? dishCostHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>卖不动的菜</h4>' + (typeof dishSlowHTML === 'function' ? dishSlowHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>上市后卖得怎么样</h4>' + (typeof dishRdTrackHTML === 'function' ? dishRdTrackHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品库</h4>' + _duiLibraryHTML() + '</div>' +
     '<div class="miniCard glass"><h4>研发组</h4>' + teamHtml + '</div>';
 }
@@ -711,8 +785,13 @@ function dishWorkbenchBind(el, d, mod) {
         res = dishUIAction('substitute-apply', { id: id, fromInv: t.getAttribute('data-from-inv'), toInv: t.getAttribute('data-to-inv') });
       } else if (act === 'deep-tasting' || act === 'deep-abandon' || act === 'feedback-apply' ||
                  act === 'recipe-main-up' || act === 'recipe-main-down' ||
-                 act === 'elim-start' || act === 'elim-cancel' || act === 'elim-now') {
+                 act === 'elim-start' || act === 'elim-cancel' || act === 'elim-now' ||
+                 act === 'rd-recheck') {
         res = dishUIAction(act, { id: id });
+      } else if (act === 'rd-price-fix') {
+        res = dishUIAction(act, { id: id, price: +t.getAttribute('data-price') || 0 });
+      } else if (act === 'elim-review') {
+        res = dishUIAction(act, { id: id, decision: t.getAttribute('data-decision') });
       } else if (act === 'tasting-start' || act === 'tasting-decide') {
         /* 先把要发生的事说清楚再动手（同菜品页试吃入口口径）；
          * 预检不过直接把原因摆在界面上，不弹确认。 */
@@ -744,6 +823,23 @@ function dishWorkbenchBind(el, d, mod) {
       }
     } catch (e) { res = { ok: false, reason: '出了点问题，稍后再试' }; }
     if (!res) return;
+    /* v3.10 大事门：须老板亲手拍板的，先把原话摆出来确认，
+     * 确认了带 founderConfirmed 原样重办；不确认一分不动。 */
+    if (!res.ok && res.needFounderConfirm && res.retry) {
+      var sure2 = false;
+      try {
+        if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') sure2 = !!window.confirm(res.reason);
+        else if (typeof confirm === 'function') sure2 = !!confirm(res.reason);
+      } catch (e) { sure2 = false; }
+      if (sure2) {
+        var retryParams = {};
+        Object.keys(res.retry.params || {}).forEach(function (k) { retryParams[k] = res.retry.params[k]; });
+        retryParams.founderConfirmed = true;
+        res = dishUIAction(res.retry.action, retryParams);
+      } else {
+        res = { ok: false, reason: '先不动它，没确认之前一分钱没花。' };
+      }
+    }
     if (res.ok) { rerender(); if (res.note) msg(res.note); }
     else if (res.reason) msg(res.reason);
   });

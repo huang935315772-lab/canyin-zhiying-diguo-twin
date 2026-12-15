@@ -25,6 +25,11 @@
 // 堂食、等位临街的分区界线，包间区有地面边框与顶梁，大店
 // 与旗舰店门外多一片外摆木平台。分区细节都在地面与墙面上，
 // 不挡老板自由摆家具。标准店 14×10 与从前同一副样子。
+// 营业高峰细节层（v3.10）：buildStoreDetails(THREE, opts) 程序化摆出
+// 桌面餐具摆台、菜单立牌、等位叫号屏、后厨蒸汽与灶火、玻璃幕墙外
+// 街道行人车流剪影；落点与件数由装修界面按高峰读数给，这里再封
+// 一次硬上限、预算只降不升。动画记号挂 userData.d3Detail
+// （steam/flames/movers），界面按帧推进、减少动态时静止、关闭释放。
 // 画风：写实拟真、高饱和明快、柔和光影、现代感；木地板 / 墨绿卡座 / 原木桌 / 玻璃幕墙 / 吊灯绿植。
 // 全部程序化几何 + MeshStandardMaterial，离线无外部素材/字体：木纹、大理石、皮革、
 // 织物、墙面与地板纹理都由离屏 canvas 现画并缓存画布（上限 8 张），每件模型从缓存
@@ -356,8 +361,9 @@ var Decor3DModels = (function () {
   function auxCanvas(key, w, h, paint) {
     if (_auxCanvasCache[key]) return _auxCanvasCache[key];
     var c = makeCanvas(w, h);
-    if (!c) return null;
-    var ctx = c.getContext('2d');
+    if (!c || typeof c.getContext !== 'function') return null;
+    var ctx = null;
+    try { ctx = c.getContext('2d'); } catch (e) { return null; }
     if (!ctx) return null;
     paint(ctx);
     if (Object.keys(_auxCanvasCache).length < 12) _auxCanvasCache[key] = c;
@@ -3004,8 +3010,264 @@ var Decor3DModels = (function () {
     return g;
   }
 
+  // ---------- 营业高峰细节层（v3.10） ----------
+  // 件数硬上限与装修界面预算同一口径：给多少都只摆到上限，
+  // budgetScale 只往下减（画面吃紧时降档），不往上加。
+  var DETAIL_CAPS = {
+    settings: 16, menuStands: 6, steam: 14, flames: 6,
+    streetPeople: 8, streetCars: 5
+  };
+  function detailCapOf(kind, given, scale) {
+    var cap = DETAIL_CAPS[kind] || 0;
+    var n = (typeof given === 'number' && isFinite(given)) ? Math.floor(given) : 0;
+    var s = (typeof scale === 'number' && isFinite(scale))
+      ? Math.max(0, Math.min(1, scale)) : 1;
+    return Math.max(0, Math.min(cap, Math.floor(Math.min(cap, n) * s)));
+  }
+  function cleanPoint(p) {
+    if (!p || typeof p !== 'object') return null;
+    function num(v, dft) {
+      return (typeof v === 'number' && isFinite(v))
+        ? Math.max(-40, Math.min(40, v)) : dft;
+    }
+    return { x: num(p.x, 0), y: num(p.y, 0.8), z: num(p.z, 0), ry: num(p.ry, 0) };
+  }
+  /* 叫号屏画面：墨绿底、奶油大字叫号、下面一行等位桌数，
+   * 离线现画，不贴外部素材。字只认一小段，坏输入回平常话。 */
+  function queueScreenTexture(THREE, screen) {
+    var call = String((screen && screen.callNumber) || 'A1')
+      .replace(/[^\w\u4e00-\u9fa5]/g, '').slice(0, 8) || 'A1';
+    var parties = (screen && typeof screen.waitingParties === 'number' &&
+      isFinite(screen.waitingParties))
+      ? Math.max(0, Math.min(99, Math.round(screen.waitingParties))) : 0;
+    var c = auxCanvas('queueScreen|' + call + '|' + parties, 512, 320, function (ctx) {
+      ctx.fillStyle = '#123d29'; ctx.fillRect(0, 0, 512, 320);
+      ctx.strokeStyle = '#c9a24b'; ctx.lineWidth = 6;
+      ctx.strokeRect(12, 12, 488, 296);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffd9b0';
+      ctx.font = '700 44px "PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.fillText('正在叫号', 256, 78);
+      ctx.fillStyle = '#7ff0c8';
+      ctx.font = '800 118px "PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.fillText(call, 256, 205);
+      ctx.fillStyle = '#f6efe3';
+      ctx.font = '600 40px "PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.fillText(parties > 0 ? '前面还有 ' + parties + ' 桌等位' : '进门就能落座', 256, 282);
+    });
+    if (!c) return null;
+    return toTexture(THREE, c);
+  }
+  function buildStoreDetails(THREE, opts) {
+    opts = (opts && typeof opts === 'object') ? opts : {};
+    var g = new THREE.Group();
+    g.name = 'decor3d_store_details';
+    var P = palette(THREE);
+    var scale = opts.budgetScale;
+    var cols = (typeof opts.cols === 'number' && isFinite(opts.cols))
+      ? Math.max(6, Math.min(30, opts.cols)) : 14;
+    var rows = (typeof opts.rows === 'number' && isFinite(opts.rows))
+      ? Math.max(6, Math.min(24, opts.rows)) : 10;
+    var anim = { steam: [], flames: [], movers: [], counts: {} };
+
+    /* 桌面餐具摆台：盘、菜、杯、餐具补到桌上，热闹又整齐。 */
+    var settings = (Array.isArray(opts.settings) ? opts.settings : [])
+      .map(cleanPoint).filter(Boolean)
+      .slice(0, detailCapOf('settings',
+        Array.isArray(opts.settings) ? opts.settings.length : 0, scale));
+    settings.forEach(function (p) {
+      /* 轻量摆台四件：餐盘、菜品、茶杯、筷子，件数压着走 */
+      var s = new THREE.Group();
+      s.position.set(p.x, p.y, p.z);
+      s.rotation.y = p.ry;
+      g.add(s);
+      CY(s, THREE, P.white, 0.12, 0.09, 0.02, 0, 0.01, 0, 18);
+      SP(s, THREE, P.mat(0xd97b3f, 0.8), 0.07, 0, 0.028, 0, 1, 0.45, 1);
+      CY(s, THREE, P.cream, 0.038, 0.03, 0.07, 0.18, 0.035, -0.07, 12);
+      B(s, THREE, P.woodDeep, 0.018, 0.008, 0.2, -0.17, 0.012, 0.02, 0, 0.12);
+    });
+    anim.counts.settings = settings.length;
+
+    /* 菜单立牌：木框 A 字牌，牌面是店里菜单的样子。 */
+    var stands = (Array.isArray(opts.menuStands) ? opts.menuStands : [])
+      .map(cleanPoint).filter(Boolean)
+      .slice(0, detailCapOf('menuStands',
+        Array.isArray(opts.menuStands) ? opts.menuStands.length : 0, scale));
+    var mTex = stands.length ? menuTexture(THREE) : null;
+    stands.forEach(function (p) {
+      var s = new THREE.Group();
+      s.position.set(p.x, p.y, p.z);
+      s.rotation.y = p.ry;
+      g.add(s);
+      B(s, THREE, P.woodDark, 0.24, 0.32, 0.018, 0, 0.16, 0, -0.16);
+      if (mTex) {
+        var faceMat = new THREE.MeshStandardMaterial({
+          map: mTex, emissiveMap: mTex, emissive: 0xffffff,
+          emissiveIntensity: 0.18, roughness: 0.6
+        });
+        faceMat.userData.d3Glow = 'bulb';
+        faceMat.userData.d3GlowBase = 0.18;
+        var face = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.28), faceMat);
+        face.position.set(0, 0.165, 0.016);
+        face.rotation.x = -0.16;
+        s.add(face);
+      }
+      B(s, THREE, P.woodDark, 0.24, 0.3, 0.014, 0, 0.15, -0.055, 0.3);
+      B(s, THREE, P.brass, 0.26, 0.02, 0.1, 0, 0.01, -0.01);
+    });
+    anim.counts.menuStands = stands.length;
+
+    /* 等位叫号屏：立杆 + 墨绿屏面，叫号大字朝着等位区。 */
+    anim.counts.queueScreen = 0;
+    if (opts.queueScreen && typeof opts.queueScreen === 'object') {
+      var qp = cleanPoint(opts.queueScreen);
+      if (qp) {
+        var q = new THREE.Group();
+        q.position.set(qp.x, 0, qp.z);
+        q.rotation.y = qp.ry;
+        g.add(q);
+        CY(q, THREE, P.black, 0.16, 0.2, 0.05, 0, 0.025, 0, 18);
+        CY(q, THREE, P.black, 0.028, 0.028, 1.25, 0, 0.66, 0, 10);
+        B(q, THREE, P.black, 0.78, 0.52, 0.06, 0, 1.52, 0);
+        B(q, THREE, P.brass, 0.82, 0.03, 0.07, 0, 1.8, 0);
+        var qTex = queueScreenTexture(THREE, opts.queueScreen);
+        if (qTex) {
+          var qMat = new THREE.MeshStandardMaterial({
+            map: qTex, emissiveMap: qTex, emissive: 0xffffff,
+            emissiveIntensity: 0.85, roughness: 0.35
+          });
+          qMat.userData.d3Glow = 'bulb';
+          qMat.userData.d3GlowBase = 0.85;
+          var qFace = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.46), qMat);
+          qFace.position.set(0, 1.52, 0.035);
+          q.add(qFace);
+        }
+        anim.counts.queueScreen = 1;
+      }
+    }
+
+    /* 后厨蒸汽：柔光小团往上冒，出餐越忙冒得越多。 */
+    var steamPts = (Array.isArray(opts.steam) ? opts.steam : [])
+      .map(cleanPoint).filter(Boolean)
+      .slice(0, detailCapOf('steam',
+        Array.isArray(opts.steam) ? opts.steam.length : 0, scale));
+    var sTex = steamPts.length ? glowTexture(THREE) : null;
+    steamPts.forEach(function (p, i) {
+      var puff;
+      if (sTex && THREE.Sprite && THREE.SpriteMaterial) {
+        var sm = new THREE.SpriteMaterial({
+          map: sTex, color: 0xeaf4ff, transparent: true, opacity: 0.16,
+          depthWrite: false
+        });
+        puff = new THREE.Sprite(sm);
+      } else {
+        puff = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10),
+          new THREE.MeshStandardMaterial({
+            color: 0xeaf4ff, transparent: true, opacity: 0.16,
+            roughness: 1, depthWrite: false
+          }));
+      }
+      puff.position.set(p.x, p.y, p.z);
+      puff.scale.set(0.42, 0.42, 1);
+      g.add(puff);
+      anim.steam.push({
+        o: puff, phase: (i * 0.37) % 1, baseY: p.y, baseScale: 0.42
+      });
+    });
+    anim.counts.steam = steamPts.length;
+
+    /* 灶火：蓝芯外包橙焰，火苗轻轻跳。 */
+    var flamePts = (Array.isArray(opts.flames) ? opts.flames : [])
+      .map(cleanPoint).filter(Boolean)
+      .slice(0, detailCapOf('flames',
+        Array.isArray(opts.flames) ? opts.flames.length : 0, scale));
+    flamePts.forEach(function (p, i) {
+      var fMat = new THREE.MeshStandardMaterial({
+        color: 0xff8a3a, emissive: 0xe85e12, emissiveIntensity: 1.6,
+        transparent: true, opacity: 0.88, roughness: 0.6
+      });
+      fMat.userData.d3Glow = 'bulb';
+      fMat.userData.d3GlowBase = 1.6;
+      var flame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.13, 0.3, 14), fMat);
+      flame.position.set(p.x, p.y + 0.12, p.z);
+      g.add(flame);
+      var core = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.18, 12),
+        new THREE.MeshStandardMaterial({
+          color: 0x7fc4ff, emissive: 0x2f7fd8, emissiveIntensity: 1.4,
+          transparent: true, opacity: 0.9, roughness: 0.6
+        }));
+      core.position.set(p.x, p.y + 0.07, p.z);
+      g.add(core);
+      anim.flames.push({ o: flame, phase: i * 1.7 });
+    });
+    anim.counts.flames = flamePts.length;
+
+    /* 玻璃幕墙外街道：行人剪影沿人行道过，车流在车道上
+     * 来回，夜里车灯亮起来。都是程序化剪影，不贴实景。 */
+    var walkZ = rows / 2 + 1.35;
+    var laneZ = [rows / 2 + 3.55, rows / 2 + 5.05];
+    var span = cols / 2 + 5;
+    var peopleN = detailCapOf('streetPeople', opts.streetPeople, scale);
+    var silhouette = P.mat(0x2c3e50, 0.9, 0, { transparent: true, opacity: 0.62 });
+    var coatColors = [0x2c3e50, 0x5a3a4a, 0x27435f, 0x3d4a3a, 0x4a3a2c];
+    for (var pi = 0; pi < peopleN; pi++) {
+      var person = new THREE.Group();
+      var coat = P.mat(coatColors[pi % coatColors.length], 0.9, 0,
+        { transparent: true, opacity: 0.66 });
+      capsule(person, THREE, coat, 0.16, 0.62, 0, 0.92, 0);
+      SP(person, THREE, silhouette, 0.13, 0, 1.52, 0);
+      B(person, THREE, silhouette, 0.09, 0.52, 0.09, -0.09, 0.28, 0);
+      B(person, THREE, silhouette, 0.09, 0.52, 0.09, 0.09, 0.28, 0);
+      if (pi % 3 === 0) B(person, THREE, P.mat(0xe0a93e, 0.85), 0.26, 0.34, 0.08, 0.3, 0.78, 0);
+      var dirP = pi % 2 ? -1 : 1;
+      person.position.set(-span + (pi * 3.7) % (span * 2), 0, walkZ + (pi % 3 - 1) * 0.42);
+      person.rotation.y = dirP > 0 ? Math.PI / 2 : -Math.PI / 2;
+      g.add(person);
+      anim.movers.push({
+        o: person, dir: dirP, speed: 0.55 + (pi % 4) * 0.09,
+        phase: pi * 3.7, minX: -span, maxX: span, bob: true
+      });
+    }
+    anim.counts.streetPeople = peopleN;
+    var carsN = detailCapOf('streetCars', opts.streetCars, scale);
+    var carColors = [0xc25e3a, 0x2e8b8b, 0xe8e2d4, 0x27435f, 0xe0a93e, 0x7a8699];
+    for (var ci2 = 0; ci2 < carsN; ci2++) {
+      var car = new THREE.Group();
+      var paint = P.mat(carColors[ci2 % carColors.length], 0.32, 0.35,
+        { envMapIntensity: 0.9 });
+      B(car, THREE, paint, 1.9, 0.42, 0.82, 0, 0.42, 0);
+      B(car, THREE, P.mat(0x1d2c3a, 0.18, 0.4), 1.0, 0.36, 0.74, -0.08, 0.78, 0);
+      [-0.62, 0.62].forEach(function (wx) {
+        [-0.4, 0.4].forEach(function (wz) {
+          CY(car, THREE, P.black, 0.17, 0.17, 0.09, wx, 0.17, wz, 14, Math.PI / 2);
+        });
+      });
+      if (opts.night) {
+        [-0.26, 0.26].forEach(function (hz) {
+          var lamp = SP(car, THREE, P.bulb, 0.055, 0.97, 0.46, hz);
+          lamp.castShadow = false;
+        });
+      }
+      var lane = ci2 % 2;
+      var dirC = lane ? -1 : 1;
+      car.position.set(-span + (ci2 * 5.3) % (span * 2), 0, laneZ[lane]);
+      car.rotation.y = dirC > 0 ? 0 : Math.PI;
+      g.add(car);
+      anim.movers.push({
+        o: car, dir: dirC, speed: 2.1 + (ci2 % 3) * 0.45,
+        phase: ci2 * 5.3, minX: -span, maxX: span, bob: false
+      });
+    }
+    anim.counts.streetCars = carsN;
+
+    g.userData.d3Detail = anim;
+    return g;
+  }
+
   return {
     build: build, buildRoom: buildRoom, buildPerson: buildPerson, ids: IDS,
+    buildStoreDetails: buildStoreDetails, detailCaps: DETAIL_CAPS,
     materialRecipe: materialRecipe, materialKinds: TEX_KINDS.slice(),
     textureRepeat: textureRepeat, textureCacheKey: textureCacheKey,
     textureCacheInfo: textureCacheInfo, clearTextureCache: clearTextureCache,

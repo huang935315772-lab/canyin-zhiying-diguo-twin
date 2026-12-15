@@ -54,6 +54,17 @@
  * 进门等位、收银点单、取餐上菜、堂食就餐的真实动线活动，
  * 端托盘的店员与刚进门的客人沿着走得通的路走，摆法把路
  * 堵死了就走不过去，与动线通畅度同一回事。
+ * 营业高峰（v3.10）：顶栏在昼夜四档外加一个「营业高峰」开关，
+ * 默认关着、进来与从前一模一样；打开后按这家店真实的日客流、
+ * 这套摆法的座位数与动线通畅度，看高峰时段店里的样子——
+ * 叫号屏正叫几号、等位区多少人、座位翻台快不快、后厨明档
+ * 出餐口堵不堵、服务员端菜跑多勤。动线摆得差，等位排得更长、
+ * 出餐口更堵，界面当场把原因说给老板听。纯视觉与只读派生：
+ * 不改经营数值、不扣钱、不进存档，关掉就回到平常样子。
+ * 细节密度（v3.10）：桌面摆台补齐、菜单立牌、等位叫号屏、
+ * 后厨蒸汽与灶火、玻璃幕墙外街道行人车流剪影，全是程序化
+ * 摆出来的，不贴实景图；件数有硬上限、只降不升，画面慢了
+ * 先减细节再停动作，关界面一并释放，减少动态时静止呈现。
  * 界面文案只写店里世界的事（摆什么、花多少钱、客人走得顺不顺），
  * 不写实现口径。就绪旗 DECOR3D_READY：函数声明会提升、var 初始化不会，
  * 守卫只认它。
@@ -433,6 +444,214 @@ function decor3dMoodOf(input) {
   out.door = (raw && typeof raw.door === 'number' && isFinite(raw.door))
     ? Math.round(_d3Clamp(raw.door, 0, 1)) : base.door;
   return out;
+}
+
+/* ================= 营业高峰（v3.10，纯视觉只读派生） =================
+ * 高峰时段占全天客流的份额随昼夜档走：午市最集中，清晨
+ * 分散些。份额与高峰时长是餐饮门店的常理口径（午市两小时
+ * 吃掉全天近四成），只用来把真实日客流摊到高峰那一小时，
+ * 不反过来改任何经营数值。 */
+var DECOR3D_PEAK_SHARE = { morning: 0.20, lunch: 0.38, dusk: 0.34, night: 0.30 };
+var DECOR3D_PEAK = {
+  peakHours: 2,              // 高峰按两小时摊
+  dwellHours: 0.85,          // 一桌客人从落座到离店约 51 分钟
+  partySize: 2.6,            // 平均一桌几位客人
+  queueCap: 24,              // 等位人数封顶（再多也只报到这里）
+  orderingCap: 8,            // 收银台前排队封顶
+  waitMinutesCap: 90,        // 预计等待封顶
+  dailyCap: 20000,           // 日客流读数封顶，坏档天价不放大高峰
+  /* 细节件数硬上限：摆台/立牌/蒸汽/灶火/街上行人/车流，
+   * 预算只降不升（见 decor3dPeakDetailBudget）。 */
+  detailCaps: {
+    settings: 16, menuStands: 6, steam: 14, flames: 6,
+    streetPeople: 8, streetCars: 5, queueScreen: 1,
+  },
+};
+
+/* 这家店真实的日客流读数：先认调用方给的数（界面预览与
+ * 测试走这里），再读经营结算那边今天预计来多少客人，
+ * 都读不到才按店里现有座位估一个平常日子，并把来源一并
+ * 交回，界面照来源说话、不把估的说成真的。坏数（负数、
+ * 读不出、天价）一律清洗，不放大高峰样子。 */
+function _d3DailyCustomers(store, metrics, opts) {
+  var given = opts && opts.dailyCustomers;
+  if (typeof given === 'number' && isFinite(given) && given >= 0) {
+    return { daily: Math.min(Math.round(given), DECOR3D_PEAK.dailyCap), source: 'given' };
+  }
+  try {
+    if (store && typeof SIM !== 'undefined' && SIM &&
+        typeof SIM.expectedTraffic === 'function') {
+      var v = SIM.expectedTraffic(store, _d3Day());
+      if (typeof v === 'number' && isFinite(v) && v >= 0) {
+        return { daily: Math.min(Math.round(v), DECOR3D_PEAK.dailyCap), source: 'today' };
+      }
+    }
+  } catch (e) { /* 经营那边还没接上就按座位估，不耽误看店 */ }
+  var seats = _d3Num(store && store.seats, 0);
+  if (!(seats > 0)) seats = (metrics && metrics.seats) || 0;
+  seats = Math.min(Math.max(0, seats), 400);
+  /* 每座每天约 4.5 位客人，与经营结算的需求基数同一口径。 */
+  return { daily: Math.round(seats * 4.5), source: 'seats' };
+}
+
+/* 营业高峰演算：日客流摊到高峰一小时，与这套摆法的座位
+ * 周转、动线通畅度、后厨灶台数对照，得出等位多少人、
+ * 叫号叫到几号、出餐口多忙、服务员端菜多勤。客流越大
+ * 排队越长；动线越差，客人落座越慢、出餐口越堵、等位
+ * 越长；座位越多，同样的客流排得越短。全部封顶，纯函数
+ * 不动店里一分一毫。opts.metrics 可传界面预览的测算，
+ * 不传就按 items 现算。 */
+function decor3dPeakOf(items, store, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var mood = decor3dMoodOf(opts.mood);
+  var m = (opts.metrics && typeof opts.metrics === 'object') ? opts.metrics
+    : decor3dMetrics(items, store);
+  var seats = Math.round(_d3Clamp(_d3Num(m.seats, 0), 0, 600));
+  var flow = _d3Clamp(_d3Num(m.flow, 87), 0, 100);
+  var turnover = _d3Clamp(_d3Num(m.turnover, 0), -0.2, 0.4);
+  var read = _d3DailyCustomers(store, m, opts);
+  var daily = read.daily;
+  var share = DECOR3D_PEAK_SHARE[mood.id] || DECOR3D_PEAK_SHARE.lunch;
+  var arrivals = daily * share / DECOR3D_PEAK.peakHours;   // 高峰一小时来多少人
+  /* 动线越顺客人落座离店越利落；翻台加成同样缩短占座时间。 */
+  var dwell = DECOR3D_PEAK.dwellHours *
+    (1.28 - 0.38 * flow / 100) / (1 + Math.max(-0.05, turnover));
+  var occupancy = seats > 0
+    ? _d3Clamp(arrivals * dwell / seats, 0, 1.6)
+    : (arrivals > 0 ? 1.6 : 0);
+  /* 座位坐到七成往上就开始有人等位；动线差时队伍散得慢，
+   * 同样的坐满程度排得更长。 */
+  var queueK = 1.75 - 0.85 * flow / 100;
+  var waiting = seats > 0
+    ? Math.round(seats * Math.max(0, occupancy - 0.70) * queueK)
+    : Math.round(arrivals * 0.5);
+  waiting = Math.round(_d3Clamp(waiting, 0, DECOR3D_PEAK.queueCap));
+  var waitingParties = Math.ceil(waiting / DECOR3D_PEAK.partySize);
+  /* 收银台前排队：来人越密、动线越堵，队排得越长。 */
+  var orderRate = 58 * (0.55 + 0.45 * flow / 100);
+  var ordering = Math.round(_d3Clamp(
+    arrivals / Math.max(8, orderRate) * 4 - 1.2, 0, DECOR3D_PEAK.orderingCap));
+  /* 后厨忙碌度：灶台烤箱明档越多出餐越快，动线差时端菜
+   * 的人在出品口前挤成一团，忙碌与拥堵一起往上走。 */
+  var stations = { stove: 0, oven: 0, mingdang: 0, prep: 0 };
+  (Array.isArray(items) ? items.slice(0, 400) : []).forEach(function (it) {
+    if (it && stations[it.id] != null &&
+        typeof it.x === 'number' && Math.floor(it.x) === it.x &&
+        typeof it.z === 'number' && Math.floor(it.z) === it.z) {
+      stations[it.id] += 1;
+    }
+  });
+  var kitchenRate = (16 + stations.stove * 26 + stations.oven * 12 +
+    stations.mingdang * 14 + stations.prep * 6) * (0.55 + 0.45 * flow / 100);
+  var kitchenLoad = arrivals / Math.max(8, kitchenRate);
+  var kitchenBusy = _d3Clamp(kitchenLoad, 0, 1);
+  var passCongestion = _d3Clamp(
+    kitchenLoad * (1.38 - 0.52 * flow / 100) - 0.28, 0, 1);
+  /* 翻台节奏：一小时能翻多少桌、预计等位多久。 */
+  var tablesPerHour = seats > 0
+    ? (seats / DECOR3D_PEAK.partySize) / Math.max(0.4, dwell) : 0;
+  var waitMinutes = waitingParties > 0 && tablesPerHour > 0
+    ? Math.round(_d3Clamp(waitingParties / tablesPerHour * 60, 1,
+        DECOR3D_PEAK.waitMinutesCap))
+    : 0;
+  /* 服务员端菜：一小时跑多少趟（按桌算），动线差时步子
+   * 慢下来、趟数却不减，画面上跑得更急。 */
+  var servedPerHour = Math.min(arrivals, seats > 0 ? seats / dwell : arrivals);
+  var serverTrips = Math.round(servedPerHour / DECOR3D_PEAK.partySize);
+  var serverPace = _d3Clamp(0.45 + kitchenBusy * 0.75, 0, 1.2);
+  var traySpeedFactor = _d3Clamp(
+    (0.78 + kitchenBusy * 0.55) * (0.72 + 0.28 * flow / 100), 0.6, 1.45);
+  /* 叫号屏：号牌随日子与这家店定，同一天进来叫的是同一号；
+   * 等位的桌数跟着排队走。 */
+  var callBase = 1 + (_d3HashNum('call:' + ((store && store.id) || 'store') +
+    ':' + _d3Day() + ':' + mood.id) % 40);
+  var level = waiting >= 14 || occupancy >= 1.15 ? '排长队'
+    : waiting >= 6 || occupancy >= 0.92 ? '火爆'
+    : waiting >= 1 || occupancy >= 0.72 ? '忙碌' : '平稳';
+  var reasons = [];
+  if (seats <= 0 && arrivals > 0) {
+    reasons.push('店里还没摆出座位，高峰来的客人只能站在门口等。');
+  }
+  if (flow < 65) {
+    reasons.push('动线通畅度只有 ' + Math.round(flow) +
+      '，客人进门到落座要绕路，端菜的人也挤在出品口，等位排得更长。');
+  } else if (flow < 80 && waiting > 0) {
+    reasons.push('动线通畅度 ' + Math.round(flow) +
+      ' 还能再顺些，通道宽一点，等位的人散得更快。');
+  }
+  if (occupancy >= 0.92 && seats > 0) {
+    reasons.push('高峰时段来的客人比座位周转得快，座位坐满了就得取号等位。');
+  }
+  if (kitchenBusy >= 0.85) {
+    reasons.push('后厨出餐口忙得转不开，灶台与明档再添一处，菜上得更快。');
+  }
+  if (!reasons.length) {
+    reasons.push(waiting > 0
+      ? '座位周转跟得上，等位的人一会儿就能落座。'
+      : '座位周转跟得上，高峰时段也不用排长队。');
+  }
+  return {
+    mood: mood.id, moodName: mood.name, level: level,
+    dailyCustomers: daily, source: read.source,
+    seats: seats, flow: Math.round(flow),
+    peakArrivalsPerHour: _d3R2(arrivals),
+    occupancy: _d3R4(_d3Clamp(occupancy, 0, 1.6)),
+    sitRatio: _d3R4(_d3Clamp(occupancy, 0, 1)),
+    waitingPeople: waiting, waitingParties: waitingParties,
+    orderingQueue: ordering, waitMinutes: waitMinutes,
+    callNumber: 'A' + callBase,
+    nextCallNumber: 'A' + (callBase + 1),
+    kitchenBusy: _d3R4(kitchenBusy),
+    passCongestion: _d3R4(passCongestion),
+    kitchenStations: stations,
+    tablesPerHour: _d3R2(tablesPerHour),
+    turnMinutes: Math.round(dwell * 60),
+    serverTripsPerHour: serverTrips,
+    serverPace: _d3R4(serverPace),
+    traySpeedFactor: _d3R4(traySpeedFactor),
+    reasons: reasons,
+  };
+}
+
+/* 细节预算：件数随高峰忙碌程度走，但永远不超过硬上限；
+ * scale 是画面吃紧时的降档（1 往下，只降不升，超界钳住），
+ * 降到 0 就只剩叫号屏一处。纯测算，建模那边还会再封一次顶。 */
+function decor3dPeakDetailBudget(peak, scale) {
+  var p = (peak && typeof peak === 'object') ? peak : {};
+  var busy = _d3Clamp(_d3Num(p.kitchenBusy, 0.4), 0, 1);
+  var occ = _d3Clamp(_d3Num(p.occupancy, 0.5), 0, 1.6);
+  var s = (typeof scale === 'number' && isFinite(scale))
+    ? _d3Clamp(scale, 0, 1) : 1;
+  var caps = DECOR3D_PEAK.detailCaps;
+  function n(cap, ratio) {
+    return Math.max(0, Math.min(cap, Math.floor(cap * ratio * s)));
+  }
+  return {
+    settings: n(caps.settings, 0.55 + 0.45 * Math.min(1, occ)),
+    menuStands: n(caps.menuStands, 0.75),
+    steam: n(caps.steam, 0.3 + 0.7 * busy),
+    flames: n(caps.flames, 0.35 + 0.65 * busy),
+    streetPeople: n(caps.streetPeople, 0.5 + 0.5 * Math.min(1, occ)),
+    streetCars: n(caps.streetCars, 0.5 + 0.5 * busy),
+    queueScreen: caps.queueScreen,
+    scale: s,
+  };
+}
+
+/* 清洗一份高峰读数给人物样子用：认不出的回 null（按平常
+ * 样子上人），字段逐项钳进合理范围，坏数不把人算飞。 */
+function _d3PeakClean(peak) {
+  if (!peak || typeof peak !== 'object' || Array.isArray(peak)) return null;
+  var anyFinite = ['waitingPeople', 'occupancy', 'kitchenBusy'].some(function (k) {
+    return typeof peak[k] === 'number' && isFinite(peak[k]);
+  });
+  if (!anyFinite) return null;
+  return {
+    sitRatio: _d3Clamp(_d3Num(peak.sitRatio, _d3Num(peak.occupancy, 0.7)), 0, 1),
+    waitingPeople: Math.round(_d3Clamp(_d3Num(peak.waitingPeople, 0), 0, DECOR3D_PEAK.queueCap)),
+    orderingQueue: Math.round(_d3Clamp(_d3Num(peak.orderingQueue, 0), 0, DECOR3D_PEAK.orderingCap)),
+    traySpeedFactor: _d3Clamp(_d3Num(peak.traySpeedFactor, 1), 0.6, 1.45),
+  };
 }
 
 /* 家具缩略图缓存：同一件家具只画一次，进出装修直接用现成的。 */
@@ -1520,8 +1739,14 @@ function _d3FrontTargets(plan, occ, valid) {
  * 按进门等位、收银点单、取餐上菜、堂食就餐的真实动线
  * 活动；端托盘的店员与刚进门的客人带一条沿空地走的路，
  * 摆法把路堵死就没有这条路。不给店按标准店算。 */
-function decor3dPeoplePlan(items, mood, store) {
+function decor3dPeoplePlan(items, mood, store, peak) {
   var moodP = decor3dMoodOf(mood);
+  /* 营业高峰（v3.10）：给了高峰读数（或 true 现算）就按
+   * 高峰样子上人——座位坐多满、等位站几位、收银排几位、
+   * 端菜跑多快都随读数走；不给与从前一模一样。 */
+  var peakP = peak === true
+    ? _d3PeakClean(decor3dPeakOf(items, store, { mood: moodP.id }))
+    : _d3PeakClean(peak);
   var plan = decor3dPlanOf(store);
   /* 摆法本身比店面还大时（大店模板先看看）按摆法占到的
    * 大小上人，封顶旗舰店，免得人被算到店外。 */
@@ -1640,8 +1865,12 @@ function decor3dPeoplePlan(items, mood, store) {
     });
   });
   seatCands.sort(function (a, b) { return a.score - b.score; });
-  var sitWant = Math.min(DECOR3D_ART.customerMax - 3,
-    Math.max(0, Math.round(totalSeats * 0.24 * moodP.sitRatio)));
+  /* 高峰时坐客按座位坐满程度来，并给排队、等位与端菜的
+   * 店员留位置，人数封顶照旧、端菜的人不被挤没。 */
+  var sitWant = peakP
+    ? Math.min(5, Math.round(6 * peakP.sitRatio))
+    : Math.min(DECOR3D_ART.customerMax - 3,
+        Math.max(0, Math.round(totalSeats * 0.24 * moodP.sitRatio)));
   var customers = 0;
   for (var si2 = 0; si2 < seatCands.length && customers < sitWant; si2++) {
     if (tooClose(seatCands[si2].person.x, seatCands[si2].person.z)) continue;
@@ -1652,8 +1881,12 @@ function decor3dPeoplePlan(items, mood, store) {
    * 门口进来一位 */
   var cashier = null;
   valid.forEach(function (it) { if (it.id === 'cashier' && !cashier) cashier = it; });
+  /* 高峰时收银台前的队随排队读数走（画面上最多站三位，
+   * 其余在叫号卡上数）；平常照时段样子。 */
+  var queueWant = peakP
+    ? Math.min(2, Math.ceil(peakP.orderingQueue / 3)) : moodP.queue;
   if (cashier) {
-    for (var qi = 0; qi < moodP.queue && customers < DECOR3D_ART.customerMax; qi++) {
+    for (var qi = 0; qi < queueWant && customers < DECOR3D_ART.customerMax; qi++) {
       var qw = toWorld(cashier, -0.55, 1.18 + qi * 0.78, Math.PI);
       /* 收银台贴着店门时队尾会排到店外，第二位起改在门边等位，
        * 人还是在店里；第一位照旧（午市样子不变）。 */
@@ -1680,8 +1913,35 @@ function decor3dPeoplePlan(items, mood, store) {
       customers += 1;
     }
   }
+  /* 高峰等位的人站在等位区与店门边（画面上最多两位，
+   * 人数读数在叫号卡上）；站不下就不硬塞，人数封顶照旧。 */
+  if (peakP && peakP.waitingPeople > 0) {
+    var waitWant = Math.min(2, Math.ceil(peakP.waitingPeople / 6));
+    var waitRowZ = plan.rows / 2 - 0.55;
+    var waitSpotsAll = [[-0.7, waitRowZ], [1.7, waitRowZ], [-1.9, waitRowZ],
+      [-3.1, waitRowZ], [2.9, waitRowZ]];
+    for (var wqi = 0; wqi < waitWant && customers < DECOR3D_ART.customerMax; wqi++) {
+      var placedWait = false;
+      for (var wsi = 0; wsi < waitSpotsAll.length && !placedWait; wsi++) {
+        var wsp = waitSpotsAll[wsi];
+        if (!cellFree(wsp[0], wsp[1]) || tooClose(wsp[0], wsp[1])) continue;
+        people.push({
+          role: 'customer', duty: 'floor', pose: 'stand',
+          x: wsp[0], z: wsp[1], rotY: Math.PI,
+          variant: _d3HashNum('peakwait:' + wqi + ':' + valid.length) % 30,
+          hold: wqi ? null : 'phone',
+          activity: 'waiting', activityName: '等位候餐', zone: 'front',
+        });
+        customers += 1;
+        placedWait = true;
+      }
+      if (!placedWait) break;
+    }
+  }
   var doorSpot = { x: 0.5, z: plan.rows / 2 - 0.55 };
   if (moodP.door && valid.length && customers < DECOR3D_ART.customerMax &&
+      /* 高峰时给端菜的店员留一个位置，进门的人不占满画面 */
+      (!peakP || people.length < DECOR3D_ART.peopleMax - 1) &&
       cellFree(doorSpot.x, doorSpot.z) && !tooClose(doorSpot.x, doorSpot.z)) {
     var doorPerson = {
       role: 'customer', duty: 'floor', pose: 'stand',
@@ -1696,7 +1956,8 @@ function decor3dPeoplePlan(items, mood, store) {
       _d3FrontTargets(plan, occ, valid), 3);
     if (doorRoute) {
       doorPerson.route = doorRoute;
-      doorPerson.speed = moodP.id === 'night' ? 0.55 : 0.8;
+      doorPerson.speed = (moodP.id === 'night' ? 0.55 : 0.8) *
+        (peakP ? _d3Clamp(1.15 - peakP.waitingPeople * 0.02, 0.7, 1.15) : 1);
     }
     people.push(doorPerson);
     customers += 1;
@@ -1724,7 +1985,7 @@ function decor3dPeoplePlan(items, mood, store) {
           _d3PassTargets(plan, occ, valid));
         if (trayRoute) {
           trayPerson.route = trayRoute;
-          trayPerson.speed = 0.85;
+          trayPerson.speed = _d3R4(0.85 * (peakP ? peakP.traySpeedFactor : 1));
         }
         people.push(trayPerson);
         break;
@@ -1775,6 +2036,7 @@ function openDecor3D(store) {
     selectedUid: null,
     snap: true, heat: false, roam: false,
     mood: DECOR3D_DEFAULT_MOOD,   // 时段氛围只记当次打开，不进存档
+    peak: false,                  // 营业高峰开关同理，默认关着进来零变化
     plan: decor3dPlanOf(store),   // 本店面积分档与店面大小
     undoStack: [], redoStack: [],
     closed: false,
@@ -1796,6 +2058,17 @@ function openDecor3D(store) {
     '.d3-moods{display:flex;align-items:center;gap:6px;flex-wrap:wrap}' +
     '.d3-moodlabel{color:#9fc6dd;font-size:13px}' +
     '.d3-moodbtn.on{background:linear-gradient(180deg,#f6c453,#e09a1f);border-color:#f6c453;color:#3a2703;font-weight:700}' +
+    '.d3-peakbtn{border-color:#8a4a2b;color:#ffd9b0}' +
+    '.d3-peakbtn.on{background:linear-gradient(180deg,#e86a3a,#c24a22);border-color:#ffb37a;color:#fff;font-weight:700}' +
+    '.d3-peakcard{position:absolute;z-index:5;left:14px;top:14px;width:252px;background:rgba(10,26,24,.92);' +
+    'border:1px solid #2e8b6e;border-radius:14px;padding:12px 14px;display:none;box-shadow:0 10px 28px rgba(0,0,0,.4)}' +
+    '.d3-peakcard h4{margin:0 0 4px;font-size:15px;color:#ffd9b0}' +
+    '.d3-peakcall{font-size:22px;font-weight:800;color:#7ff0c8;letter-spacing:1px;margin:2px 0 6px}' +
+    '.d3-peakrow{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;color:#bfe3d4;padding:2px 0}' +
+    '.d3-peakrow b{color:#fff}' +
+    '.d3-peakbar{height:6px;background:#173d33;border-radius:3px;overflow:hidden;margin:3px 0 6px}' +
+    '.d3-peakbar i{display:block;height:100%;background:linear-gradient(90deg,#35c48d,#f2c14e,#e86a3a)}' +
+    '.d3-peakwhy{font-size:12.5px;line-height:1.55;color:#ffe3b8;margin-top:7px;border-top:1px solid #24584a;padding-top:7px}' +
     '.d3-btn:disabled{opacity:.4;cursor:default}' +
     '.d3-main{flex:1;display:flex;min-height:0}' +
     '.d3-stage{flex:1;position:relative;min-width:0;background:radial-gradient(120% 100% at 50% 0%,#123152 0%,#081426 70%)}' +
@@ -1875,6 +2148,7 @@ function openDecor3D(store) {
       '<div class="d3-stage" id="d3Stage">' +
         '<div class="d3-vignette" id="d3Vignette"></div>' +
         '<div class="d3-loading" id="d3Loading">正在把店堂搬进来…</div>' +
+        '<div class="d3-peakcard" id="d3PeakCard" aria-live="polite"></div>' +
         '<div class="d3-hint" id="d3Hint"></div>' +
         '<div class="d3-selbar" id="d3Selbar"></div>' +
         '<div class="d3-toast" id="d3Toast"></div>' +
@@ -1951,8 +2225,52 @@ function openDecor3D(store) {
       b.onclick = function () { S.cat = b.getAttribute('data-cat'); renderTabs(); renderCards(); };
     });
   }
+  /* 营业高峰小卡：叫号屏正叫几号、等位多少人、座位坐多满、
+   * 后厨出餐口多忙、服务员端菜多勤，都按这家店今天的客流
+   * 与眼前这套摆法现算；摆法一变卡跟着变，原因写在卡上。 */
+  function currentPeak() {
+    return decor3dPeakOf(S.items, S.store, { mood: S.mood, metrics: metrics() });
+  }
+  function refreshPeakCard() {
+    var card = $('d3PeakCard');
+    if (!card) return;
+    if (!S.peak) { card.style.display = 'none'; card.innerHTML = ''; return; }
+    var p = currentPeak();
+    var busyWord = p.kitchenBusy >= 0.85 ? '忙得转不开'
+      : p.kitchenBusy >= 0.6 ? '热火朝天'
+      : p.kitchenBusy >= 0.35 ? '有条不紊' : '清闲';
+    var passWord = p.passCongestion >= 0.6 ? '出品口前挤着人'
+      : p.passCongestion >= 0.3 ? '出品口有些挤' : '出品口通畅';
+    card.style.display = 'block';
+    card.innerHTML =
+      '<h4>营业高峰 · ' + _d3Esc(p.moodName) + ' · ' + _d3Esc(p.level) + '</h4>' +
+      '<div class="d3-peakcall">叫号 ' + _d3Esc(p.callNumber) + ' 号</div>' +
+      '<div class="d3-peakrow"><span>等位</span><b>' +
+        (p.waitingPeople > 0
+          ? p.waitingParties + ' 桌 · ' + p.waitingPeople + ' 人，预计等约 ' +
+            p.waitMinutes + ' 分钟'
+          : '不用等，进门就能落座') + '</b></div>' +
+      '<div class="d3-peakrow"><span>收银台前</span><b>' +
+        (p.orderingQueue > 0 ? '排着 ' + p.orderingQueue + ' 位客人' : '没人排队') +
+        '</b></div>' +
+      '<div class="d3-peakrow"><span>座位</span><b>坐了约 ' +
+        Math.round(p.sitRatio * 100) + '%，一桌约 ' + p.turnMinutes +
+        ' 分钟翻台</b></div>' +
+      '<div class="d3-peakrow"><span>后厨出餐口</span><b>' + busyWord + '</b></div>' +
+      '<div class="d3-peakbar"><i style="width:' +
+        Math.round(p.kitchenBusy * 100) + '%"></i></div>' +
+      '<div class="d3-peakrow"><span>明档与出品口</span><b>' + passWord + '</b></div>' +
+      '<div class="d3-peakrow"><span>服务员端菜</span><b>一小时约跑 ' +
+        p.serverTripsPerHour + ' 趟</b></div>' +
+      '<div class="d3-peakrow"><span>今天的客人</span><b>' +
+        (p.source === 'seats'
+          ? '按 ' + p.seats + ' 个座位的平常日子看'
+          : '约 ' + p.dailyCustomers + ' 位到店') + '</b></div>' +
+      '<div class="d3-peakwhy">' + _d3Esc(p.reasons.join('')) + '</div>';
+  }
   /* 时段氛围切换钮：点哪档店堂立刻换成那时候的光影与人气，
-   * 选中那档亮起来；摆法、造价与店里经营都不动。 */
+   * 选中那档亮起来；摆法、造价与店里经营都不动。旁边是
+   * 「营业高峰」开关，打开看高峰时段店里排队叫号的样子。 */
   function renderMoods() {
     var wrap = $('d3Moods');
     if (!wrap) return;
@@ -1962,7 +2280,10 @@ function openDecor3D(store) {
       return '<button class="d3-btn d3-moodbtn' + (on ? ' on' : '') +
         '" data-mood="' + m.id + '" aria-pressed="' + (on ? 'true' : 'false') +
         '">' + _d3Esc(m.name) + '</button>';
-    }).join('');
+    }).join('') +
+      '<button class="d3-btn d3-peakbtn' + (S.peak ? ' on' : '') +
+      '" data-peak="1" aria-pressed="' + (S.peak ? 'true' : 'false') +
+      '">营业高峰</button>';
     Array.prototype.forEach.call(wrap.querySelectorAll('[data-mood]'), function (b) {
       b.onclick = function () {
         var id = b.getAttribute('data-mood');
@@ -1970,7 +2291,26 @@ function openDecor3D(store) {
         S.mood = decor3dMoodOf(id).id;
         renderMoods();
         if (sceneApi && sceneApi.setMood) sceneApi.setMood(S.mood);
+        refreshPeakCard();
         toast(decor3dMoodOf(S.mood).desc + '只是看看这时候的样子，摆法和价钱都不动。');
+      };
+    });
+    Array.prototype.forEach.call(wrap.querySelectorAll('[data-peak]'), function (b) {
+      b.onclick = function () {
+        S.peak = !S.peak;
+        renderMoods();
+        refreshPeakCard();
+        if (sceneApi && sceneApi.setPeak) sceneApi.setPeak(S.peak);
+        if (S.peak) {
+          var p = currentPeak();
+          toast('这是' + p.moodName + '高峰时段的样子：叫号屏正叫 ' + p.callNumber +
+            ' 号，' + (p.waitingPeople > 0
+              ? '等位区还有 ' + p.waitingParties + ' 桌在等。'
+              : '等位区没人，进门就能落座。') +
+            '摆法和价钱都不动，关掉就回到平常样子。');
+        } else {
+          toast('高峰时段的样子关掉了，店里回到平常时段。');
+        }
       };
     });
   }
@@ -2172,6 +2512,8 @@ function openDecor3D(store) {
       '<span>本次应用需补 <b class="gold">' + _d3Money(charged) + '</b></span>';
     root.querySelector('[data-act="undo"]').disabled = !S.undoStack.length;
     root.querySelector('[data-act="redo"]').disabled = !S.redoStack.length;
+    /* 摆法一变，高峰时排队叫号的样子当场跟着变。 */
+    refreshPeakCard();
   }
   function refreshHint() {
     var el = $('d3Hint');
@@ -2645,6 +2987,16 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   var heatGroup = new THREE.Group();
   heatGroup.visible = false;
   scene.add(heatGroup);
+  /* 细节层（v3.10）：桌面摆台、菜单立牌、叫号屏、后厨蒸汽
+   * 灶火、玻璃外街道行人车流。件数走预算封顶，画面慢了
+   * detailScale 只降不升，关界面整层释放。 */
+  var detailGroup = new THREE.Group();
+  scene.add(detailGroup);
+  var detailAnim = null;
+  var detailScale = 1;
+  function scenePeak() {
+    return decor3dPeakOf(S.items, S.store, { mood: mood.id });
+  }
 
   /* 释放兜底（v3.01 B4）：一处释放抛错不拦其余，关界面时
    * 画布上下文与贴图照样放得掉，反复进出不攒着占地方。 */
@@ -2688,7 +3040,8 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     peopleAnim = [];
     var M = (typeof Decor3DModels !== 'undefined') ? Decor3DModels : null;
     if (!M || typeof M.buildPerson !== 'function') return;
-    decor3dPeoplePlan(S.items, mood.id, S.store).forEach(function (p) {
+    decor3dPeoplePlan(S.items, mood.id, S.store,
+      S.peak ? scenePeak() : null).forEach(function (p) {
       var person = null;
       try { person = M.buildPerson(THREE, p); } catch (e) { person = null; }
       if (!person || !person.isObject3D) return;
@@ -2771,13 +3124,135 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     }
   }
 
+  /* 细节层落点（v3.10）：摆台补到桌上、立牌立在柜台与
+   * 桌边、叫号屏立在店门边等位区、蒸汽灶火在后厨灶台
+   * 明档上、行人车流在玻璃幕墙外的街道上。件数按高峰
+   * 忙碌程度与画面降档走预算，建模那边再封一次顶；
+   * 高峰关着时细节少些、街上清净些，平常样子不吵。 */
+  function buildDetails() {
+    clearGroup(detailGroup);
+    detailAnim = null;
+    var M = (typeof Decor3DModels !== 'undefined') ? Decor3DModels : null;
+    if (!M || typeof M.buildStoreDetails !== 'function') return;
+    var peak = scenePeak();
+    var budget = decor3dPeakDetailBudget(peak,
+      detailScale * (S.peak ? 1 : 0.55));
+    var settings = [], stands = [], steamPts = [], flamePts = [];
+    var tableIds = { booth4: 1, table2: 1, table4: 1, booth6: 1, boothRound: 1, outdoorSet: 1 };
+    var counterIds = { cashier: 1, display: 1, mingdang: 1, bar: 1, pickup: 1 };
+    S.items.forEach(function (item, idx) {
+      var ctr = cellCenter(item);
+      var ry = -((item.rot || 0) * Math.PI / 180);
+      if (tableIds[item.id] && settings.length < budget.settings) {
+        var off = (idx % 2 ? 0.3 : -0.3);
+        settings.push({ x: ctr.x + off, z: ctr.z + (idx % 3 - 1) * 0.16, y: 0.79, ry: ry + (idx % 2 ? Math.PI : 0) });
+        if (settings.length < budget.settings && (item.id === 'booth6' || item.id === 'booth4')) {
+          settings.push({ x: ctr.x - off, z: ctr.z - (idx % 3 - 1) * 0.16, y: 0.79, ry: ry + (idx % 2 ? 0 : Math.PI) });
+        }
+      }
+      if (stands.length < budget.menuStands &&
+          (counterIds[item.id] || (tableIds[item.id] && idx % 3 === 0))) {
+        stands.push({
+          x: ctr.x + ctr.w / 2 - 0.28, z: ctr.z + ctr.d / 2 - 0.24,
+          y: counterIds[item.id] ? 1.06 : 0.79, ry: ry + 0.35,
+        });
+      }
+      if (item.id === 'stove') {
+        flamePts.push({ x: ctr.x - 0.7, y: 0.98, z: ctr.z });
+        flamePts.push({ x: ctr.x + 0.55, y: 0.98, z: ctr.z });
+        steamPts.push({ x: ctr.x - 0.7, y: 1.25, z: ctr.z });
+        steamPts.push({ x: ctr.x + 0.55, y: 1.25, z: ctr.z });
+      } else if (item.id === 'oven' || item.id === 'mingdang' || item.id === 'prep') {
+        steamPts.push({ x: ctr.x, y: item.id === 'prep' ? 1.1 : 1.3, z: ctr.z });
+      }
+    });
+    /* 蒸汽按忙碌程度在几个出餐点上轮着冒，件数不超预算。 */
+    var steam = [];
+    for (var si = 0; si < budget.steam && steamPts.length; si++) {
+      var sp = steamPts[si % steamPts.length];
+      steam.push({ x: sp.x + ((si * 37) % 5 - 2) * 0.07, y: sp.y, z: sp.z + ((si * 53) % 5 - 2) * 0.06 });
+    }
+    var flames = flamePts.slice(0, budget.flames);
+    /* 叫号屏立在店门边：先试门边两位，摆着家具就往边上挪，
+     * 实在没地方就不立，卡上照样报叫号。 */
+    var screen = null;
+    if (S.peak && budget.queueScreen > 0) {
+      var occCells = Object.create(null);
+      S.items.forEach(function (item) {
+        var f = _d3Foot(item);
+        for (var dz = 0; dz < f.d; dz++) {
+          for (var dx = 0; dx < f.w; dx++) occCells[(item.x + dx) + ',' + (item.z + dz)] = true;
+        }
+      });
+      var candCells = [[plan.doorX[0] - 2, plan.doorZ], [plan.doorX[1] + 3, plan.doorZ],
+        [plan.doorX[0] - 3, plan.doorZ], [plan.doorX[1] + 2, plan.doorZ]];
+      for (var ci = 0; ci < candCells.length && !screen; ci++) {
+        var cx = candCells[ci][0], cz = candCells[ci][1];
+        if (cx < 0 || cx >= plan.cols || occCells[cx + ',' + cz]) continue;
+        screen = {
+          x: cx + 0.5 - plan.cols / 2, z: cz + 0.5 - plan.rows / 2, ry: 0.12,
+          callNumber: peak.callNumber, waitingParties: peak.waitingParties,
+          level: peak.level,
+        };
+      }
+    }
+    var streetMood = mood.id === 'morning' ? 0.5 : mood.id === 'night' ? 0.7
+      : mood.id === 'dusk' ? 0.9 : 1;
+    var g = null;
+    try {
+      g = M.buildStoreDetails(THREE, {
+        cols: plan.cols, rows: plan.rows,
+        settings: settings, menuStands: stands,
+        steam: steam, flames: flames, queueScreen: screen,
+        streetPeople: Math.round(budget.streetPeople * streetMood),
+        streetCars: Math.round(budget.streetCars * streetMood),
+        budgetScale: detailScale,
+        night: mood.id === 'night' || mood.id === 'dusk',
+      });
+    } catch (e) { g = null; }
+    if (!g || !g.isObject3D) return;
+    g.traverse(function (n) {
+      if (n.isMesh) { n.castShadow = false; n.receiveShadow = true; }
+    });
+    detailGroup.add(g);
+    detailAnim = (g.userData && g.userData.d3Detail) || null;
+  }
+  /* 细节动画：蒸汽往上冒、灶火轻轻跳、街上的人和车慢慢
+   * 过。减少动态时不调用，细节静止呈现；画面慢了先降
+   * 细节件数（见 renderOnce），再慢停动作。 */
+  function updateDetails(t) {
+    if (!detailAnim) return;
+    (detailAnim.steam || []).forEach(function (s) {
+      var f = (t * 0.22 + s.phase) % 1;
+      s.o.position.y = s.baseY + f * 0.75;
+      var sc = s.baseScale * (0.7 + f * 0.9);
+      s.o.scale.set(sc, sc, 1);
+      if (s.o.material) s.o.material.opacity = 0.20 * (1 - f) * (0.4 + f);
+    });
+    (detailAnim.flames || []).forEach(function (fl) {
+      var k = 1 + Math.sin(t * 11 + fl.phase) * 0.16 +
+        Math.sin(t * 23 + fl.phase * 2) * 0.08;
+      fl.o.scale.set(1, k, 1);
+      if (fl.o.material && typeof fl.o.material.emissiveIntensity === 'number') {
+        fl.o.material.emissiveIntensity = 1.6 + Math.sin(t * 13 + fl.phase) * 0.45;
+      }
+    });
+    (detailAnim.movers || []).forEach(function (mv) {
+      var span = mv.maxX - mv.minX;
+      if (!(span > 0)) return;
+      var x = mv.minX + ((t * mv.speed + mv.phase) % span);
+      mv.o.position.x = mv.dir > 0 ? x : mv.maxX - (x - mv.minX);
+      if (mv.bob) mv.o.position.y = Math.abs(Math.sin(t * 6 + mv.phase)) * 0.03;
+    });
+  }
+
   /* 时段氛围落到材质上：建模组给招牌/灯泡/光晕/光池/玻璃高光
    * 挂了记号（d3Glow + 原亮度、d3GlassBase 原色），这里按当前
    * 时段倍率调已有材质，不新建对象；同一材质只调一次。午市
    * 倍率全 1、玻璃不混色，样子与从前一模一样。 */
   function applyMoodMaterials() {
     var seen = [];
-    [room, furniture].forEach(function (rootObj) {
+    [room, furniture, detailGroup].forEach(function (rootObj) {
       if (!rootObj || !rootObj.traverse) return;
       rootObj.traverse(function (n) {
         if (!n.material) return;
@@ -2842,7 +3317,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
         'radial-gradient(115% 90% at 50% 42%,rgba(0,0,0,0) 58%,rgba(4,14,28,' +
         mood.vignette + ') 100%)';
     }
-    if (!skipPeople) buildPeople();
+    if (!skipPeople) { buildPeople(); buildDetails(); applyMoodMaterials(); }
     requestRender();
     return mood;
   }
@@ -2940,6 +3415,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       furniture.add(piece);
     });
     buildPeople();
+    buildDetails();
     refreshPendantLights();
     applyMoodMaterials();
     refreshSelection();
@@ -3295,18 +3771,24 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     rafId = null;
     if (disposed) return;
     updatePeople(performance.now() / 1000);
+    if (!reduceMotion) updateDetails(performance.now() / 1000);
     var t0 = performance.now();
     renderer.render(scene, camera);
-    /* 画面画得慢就先降人物动作帧率，再慢就停动作回到按需画，
-     * 摆店本身永远优先。 */
+    /* 画面画得慢就先减细节件数、再降人物动作帧率，再慢就
+     * 停动作回到按需画，摆店本身永远优先。细节只降不升。 */
     if (!idleStopped) {
       frameCostSum += performance.now() - t0;
       frameCostN += 1;
       if (frameCostN >= 5) {
         var avg = frameCostSum / frameCostN;
         frameCostSum = 0; frameCostN = 0;
-        if (avg > 60) idleStopped = true;
-        else if (avg > 34 && idleFps > 8) idleFps = 8;
+        if (avg > 60) {
+          idleStopped = true;
+          if (detailScale > 0.25) { detailScale = 0.25; buildDetails(); }
+        } else if (avg > 34) {
+          if (idleFps > 8) idleFps = 8;
+          if (detailScale > 0.5) { detailScale = 0.5; buildDetails(); }
+        }
       }
     }
     positionSelbar();
@@ -3324,7 +3806,8 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   function idleTick() {
     idleTimer = null;
     if (disposed || idleStopped || reduceMotion) return;
-    if (!document.hidden && peopleAnim.length && !S.roam && !thumbsPending) requestRender();
+    if (!document.hidden && (peopleAnim.length || detailAnim) &&
+        !S.roam && !thumbsPending) requestRender();
     idleTimer = setTimeout(idleTick, 1000 / idleFps);
   }
 
@@ -3364,6 +3847,17 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     /* 换时段氛围：只换光影与店里人气样子，见 applyMood。 */
     setMood: function (id) { return applyMood(id); },
     moodOf: function () { return decor3dMoodOf(mood.id); },
+    /* 营业高峰开关：打开按高峰样子上人并立起叫号屏，关掉
+     * 回到平常时段；摆法、造价、经营数值一概不动。 */
+    setPeak: function (on) {
+      S.peak = !!on;
+      buildPeople();
+      buildDetails();
+      applyMoodMaterials();
+      requestRender();
+      return scenePeak();
+    },
+    peakOf: function () { return scenePeak(); },
     makeThumbs: makeThumbs,
     refreshSelection: refreshSelection,
     updateGhost: updateGhost,
@@ -3397,6 +3891,8 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       peopleAnim = [];
       while (pendantLights.children.length) pendantLights.remove(pendantLights.children[0]);
       safeDispose(function () { clearGroup(heatGroup); });
+      safeDispose(function () { clearGroup(detailGroup); });
+      detailAnim = null;
       if (selBox) { scene.remove(selBox); safeDispose(function () { disposeObj(selBox); }); selBox = null; }
       if (ghost) { scene.remove(ghost); safeDispose(function () { disposeObj(ghost); }); ghost = null; }
       safeDispose(function () { disposeObj(room); });

@@ -36,6 +36,16 @@
  * 开启/拍板/反馈演算在 member.js（数值口径见其参数区 tasting*，
  * 本文件只留缺席兜底同值）。
  *
+ * v3.10 研发中心按真实连锁餐饮新品开发校准：走全程的菜依次过
+ * 立项→小试打样（试制真扣食材）→内部试吃评审（口味/出品稳定/
+ * 食材钱三项打分）→成本核算定价（食材钱超老板定的线不许进
+ * 试点，调价或改配方后复核）→1–2 家试点店试卖（分店销量与
+ * 打分真账，差评真扣试点店口碑一处、封顶）→评审上市全店推广
+ * 或淘汰；上市后长期垫底触发淘汰评审。立项承诺额与试吃/补贴/
+ * 回炉/改配方等玩家亲手花的钱进大事聚合口径（同其它部门，
+ * 近 30 天同类满 ¥10,000 那道门），被拦整笔不动。新品上市只经
+ * 既有销量归属与顾客打分影响来客，不另开加成。
+ *
  * 就绪旗：函数声明会提升、var 初始化不会——守卫只认 DISH_READY
  * （同 DELIV_READY 教训），本文件全部执行完才置 true。
  * 参数区位置：本文件头注释之后即参数区（DISH_* 常量），可调数值集中于此。
@@ -237,6 +247,22 @@ var DISH_DEEP_SUBSTITUTES = {
   '食用油（大豆）': [], '辣椒（干）': [], '花椒': [], '鸡精/调味包': [],
 };
 
+/* v3.10 新品开发评审与试点（真实连锁口径）：内部试吃三项打分
+ * 过线、食材钱守住老板定的线，才进 1–2 家试点店；试点差评只
+ * 扣试点店口碑一处且封顶；上市满四周、近两周长期垫底才触发
+ * 淘汰评审（清仓/下架/保留由老板拍板，不自动撤菜）。 */
+var DISH_RD2_PILOT_STORES_MAX = 2;     // 试点只选 1–2 家店
+var DISH_RD2_REVIEW_TOTAL_PASS = 62;   // 评审总分过线
+var DISH_RD2_REVIEW_TASTE_PASS = 55;   // 口味分过线
+var DISH_RD2_REVIEW_STABLE_PASS = 50;  // 出品稳定性过线
+var DISH_RD2_PILOT_REP_LINE = 4.0;     // 试点打分低于此线算差评，扣试点店口碑
+var DISH_RD2_PILOT_REP_DAY_CAP = 0.05; // 一家试点店一天最多扣 0.05 分
+var DISH_RD2_PILOT_REP_TOTAL_CAP = 0.3; // 一轮试点一家店累计最多扣 0.3 分
+var DISH_RD2_ELIM_ON_DAYS = 28;        // 上市满 28 天才谈长期垫底
+var DISH_RD2_ELIM_WINDOW = 14;         // 看近 14 天日均
+var DISH_RD2_ELIM_RATIO = 0.45;        // 不到菜单平均 45% 且垫底
+var DISH_RD2_ELIM_COOLDOWN = 14;       // 评审决定保留后 14 天不再提
+
 /* ---- 小工具（与 delivery.js 同风格） ---- */
 function _dishClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function _dishHash(s) { s = String(s == null ? '' : s); var h = 7; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
@@ -260,6 +286,67 @@ function _dishLedger(st, entry) {
   entry.day = dishNowDay();
   st.ledger.push(entry);
   if (st.ledger.length > 400) st.ledger.splice(0, st.ledger.length - 400);
+}
+/* v3.10 大事聚合门（同质量安全等部门口径）：研发立项承诺额、
+ * 试吃、试点补贴、回炉、改配方都是老板亲手拍板的投入，进
+ * 'invest' 同类累计——满线先上会、退居二线亲手拍板、近 30 天
+ * 同类加起来满 ¥10,000 也一样。被拦整笔不动；放行后真办成
+ * 才 commit 进聚合账，付款失败 rollback 撤凭据。董事会那份
+ * 不在场时退回只核创始人那道；两道都不在场照旧放行（开局
+ * 零变化）。阶段费是立项承诺额的预付，不重复过门、不双计。 */
+var _dishRdBlockLast = null, _dishRdBlockSeq = 0;
+function _dishRdBlock(block, what) {
+  if (!block) return null;
+  block.what = what || '';
+  block.day = dishNowDay();
+  block.seq = ++_dishRdBlockSeq;
+  _dishRdBlockLast = block;
+  return block;
+}
+function dishRdLastBlock() { return _dishRdBlockLast; }
+function _dishMajorGate(opts, cost, what) {
+  opts = opts || {};
+  cost = Math.round(+cost || 0);
+  if (!(cost > 0)) return null;
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try {
+      var r = governanceMajorExecuteGate('invest', cost, opts, { boardCheck: true, boardConsume: true });
+      return r ? _dishRdBlock(r, what) : null;
+    } catch (e) {
+      return _dishRdBlock({ ok: false, blockedBy: ['founder'], majorKind: 'invest', amountYuan: cost,
+        reason: '老板那边还没核对清楚，' + (what || '这笔研发钱') + '先放一放，核对完再办。' }, what);
+    }
+  }
+  if (opts.founderConfirmed) {
+    if (!opts.probe) { try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend('invest', cost); } catch (e) {} }
+    return null;
+  }
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn('invest', cost, opts.probe ? { probe: true } : undefined); } catch (e) {
+    return _dishRdBlock({ ok: false, blockedBy: ['founder'], majorKind: 'invest', amountYuan: cost,
+      reason: '老板那边还没核对清楚，' + (what || '这笔研发钱') + '先放一放，核对完再办。' }, what);
+  }
+  if (g && g.founderMustDecide) {
+    return _dishRdBlock({ ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: 'invest', amountYuan: cost,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan, totalYuan: g.totalYuan,
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' }, what);
+  }
+  if (!opts.probe) { try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend('invest', cost); } catch (e) {} }
+  return null;
+}
+function _dishMajorGateCommit(opts) {
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts || {}); } catch (e) {}
+}
+function _dishMajorGateRollback(opts) {
+  try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts || {}); } catch (e) {}
 }
 
 /* ================= 状态：GAME.state.dishes 唯一来源，懒种子（稿 §2） ================= */
@@ -312,6 +399,7 @@ function dishState() {
   _dishHealStoreOps(st); // v2.22：旧档缺 storeOps 补 {}，坏记录逐项修（招牌唯一/下架无招牌）
   _dishHealCombo(st); // v2.32：旧档缺 combo 补空套餐/四季菜单，坏记录逐项修
   _dishHealDeep(st); // v2.39：旧档缺 deep 补空方案/成本线/反馈/清仓，坏记录逐项修
+  _dishHealRd(st); // v3.10：评审/试点分店账/淘汰评审坏数据清洗，原型键不进账
   if (!Array.isArray(st.log)) st.log = [];
   if (typeof st.seq !== 'number') st.seq = st.library.length;
   if (typeof st.menuVer !== 'number') st.menuVer = 0;
@@ -485,6 +573,15 @@ function _dishHealDeep(st) {
   });
   if (!Array.isArray(dp.elimLog)) dp.elimLog = [];
   dp.elimLog = dp.elimLog.filter(function (r) { return r && r.dishId; }).slice(-30);
+  if (!dp.elimReview || typeof dp.elimReview !== 'object' || Array.isArray(dp.elimReview)) dp.elimReview = {};
+  Object.keys(dp.elimReview).forEach(function (did) {
+    var e = dp.elimReview[did];
+    if (did === '__proto__' || did === 'constructor' || did === 'prototype' ||
+        !e || typeof e !== 'object' || Array.isArray(e) ||
+        ['待评审', '已保留'].indexOf(e.status) < 0 || typeof e.day !== 'number') { delete dp.elimReview[did]; return; }
+    ['avgSold', 'menuAvg'].forEach(function (k) { if (typeof e[k] !== 'number' || !isFinite(e[k]) || e[k] < 0) e[k] = 0; });
+    if (typeof e.decidedDay !== 'number') e.decidedDay = 0;
+  });
   return dp;
 }
 /* 运行中取 deep（快路径下 dishState 不再自愈，这里只做廉价兜底） */
@@ -924,19 +1021,26 @@ function dishRectify(id) {
   return true;
 }
 /* 回炉再研（稿 §3②：+3 天 / ¥6,000–¥10,000 / 品质 +4–7 / 最多 2 次） */
-function dishRework(id) {
+function dishRework(id, opts) {
+  opts = opts || {};
   var dish = dishById(id), st = dishState();
   if (!dish || !dish.rd || dish.stage !== '研发中') return false;
   if (dish.rd.reworkCount >= DISH_REWORK_MAX) return false;
-  if (dish.rd.result !== '口味不稳' && dish.rd.result !== '食安否决待整改') return false;
+  /* v3.10：内部试吃评审口味/出品没过线，也能回炉改了再评审 */
+  var reviewFail = !!(dish.rd.flow && dish.rd.flow.review && !dish.rd.flow.review.pass &&
+    (dish.rd.flow.review.taste < DISH_RD2_REVIEW_TASTE_PASS ||
+     dish.rd.flow.review.stability < DISH_RD2_REVIEW_STABLE_PASS));
+  if (dish.rd.result !== '口味不稳' && dish.rd.result !== '食安否决待整改' && !reviewFail) return false;
   var cost = DISH_REWORK_COST_MIN + (dish.rd.difficulty - 1) * Math.floor((DISH_REWORK_COST_MAX - DISH_REWORK_COST_MIN) / 2);
-  if (!_dishSpend(cost, '菜品回炉再研：' + dish.name)) return false;
+  if (_dishMajorGate(opts, cost, '回炉再研「' + dish.name + '」')) return false;
+  if (!_dishSpend(cost, '菜品回炉再研：' + dish.name)) { _dishMajorGateRollback(opts); return false; }
+  _dishMajorGateCommit(opts);
   dish.rd.spent += cost;
   _dishLedger(st, { kind: 'rework', dishId: dish.id, amount: cost, paid: true, note: '第 ' + (dish.rd.reworkCount + 1) + ' 次回炉' });
   dish.rd.reworkCount++;
   dish.rd.reworkBoost = (dish.rd.reworkBoost || 0) + DISH_REWORK_Q_MIN + (_dishHash(dish.id + ':' + dish.rd.reworkCount) % (DISH_REWORK_Q_MAX - DISH_REWORK_Q_MIN + 1));
   dish.rd.daysLeft = DISH_REWORK_DAYS; dish.rd.result = '回炉中'; dish.rd.step = '研发';
-  if (dish.rd.flow) { dish.rd.flow.phase = '回炉'; dish.rd.flow.tastingDone = false; } // v2.39：回炉后重新试吃
+  if (dish.rd.flow) { dish.rd.flow.phase = '回炉'; dish.rd.flow.tastingDone = false; dish.rd.flow.review = null; } // v2.39：回炉后重新试吃；v3.10 旧评审作废
   return true;
 }
 /* v2.27 试吃反馈后回炉改配方：反馈待拍板时可回炉，+3 天、花
@@ -985,25 +1089,56 @@ function dishStartTrial(id, opts) {
   if (_tasteRec && (_tasteRec.phase === 'tasting' || _tasteRec.phase === 'presale')) return null; // 正在黑金试吃/分层试卖，不叠开店里试卖
   if (dish.stage !== '研发中' || (dish.rd.result !== '可试卖' && !(opts.acceptUnstable && dish.rd.result === '口味不稳'))) return null;
   if (dish.rd.qaVerdict === '否决') return null; // 评审不过不能上架试卖（稿 §3②/§1）
-  var storeIds = (Array.isArray(opts.storeIds) ? opts.storeIds : []).slice(0, DISH_TRIAL_STORES_MAX);
-  storeIds = storeIds.filter(function (sid) {
-    try { return !!(typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.sel.storeById(sid)); } catch (e) { return false; }
+  var seenSid = {}, storeIds = [];
+  (Array.isArray(opts.storeIds) ? opts.storeIds : []).forEach(function (sid) {
+    if (sid == null || seenSid[String(sid)]) return;
+    seenSid[String(sid)] = true;
+    try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.sel.storeById(sid)) storeIds.push(sid); } catch (e) {}
   });
   if (!storeIds.length) return null;
   var days = _dishClamp(Math.round(opts.days || 4), DISH_TRIAL_DAYS_MIN, DISH_TRIAL_DAYS_MAX);
   var trialPrice = Math.max(1, Math.round(opts.trialPrice || dish.price));
   /* v2.39 全流程菜：先试吃拿到反馈，才进店试卖；进店先付试卖补贴（真钱，
-   * 付不出就不开，零副作用）。没走全流程的菜照旧，不受影响。 */
+   * 付不出就不开，零副作用）。没走全流程的菜照旧，不受影响。
+   * v3.10 试点规矩：只选 1–2 家试点店；内部试吃评审没过线、
+   * 食材钱超老板定的线、试点价连食材钱都盖不住，都不许进店，
+   * 先调价或改配方复核。全部在花钱之前拦，零副作用。 */
   if (dish.rd.flow) {
+    if (storeIds.length > DISH_RD2_PILOT_STORES_MAX) {
+      _dishRdBlock({ ok: false, reason: '试点先选 1–2 家店，卖得好再全店推广。' }, '试点试卖「' + dish.name + '」');
+      return null;
+    }
     if (!dish.rd.flow.tastingDone) return null;
-    if (!_dishSpend(DISH_DEEP_TRIAL_SUBSIDY, '新菜试卖补贴：' + dish.name)) return null;
+    var review = dish.rd.flow.review;
+    if (!review || !review.pass) {
+      _dishRdBlock({ ok: false, reason: review
+        ? '内部试吃评审没过线（' + (review.fails || []).join('、') + '），先改好再进试点店。'
+        : '还没做内部试吃评审，先请人试吃打分。' }, '试点试卖「' + dish.name + '」');
+      return null;
+    }
+    var chkNow = dishCostCheck(dish.id);
+    if (chkNow && chkNow.costRate > chkNow.target) {
+      _dishRdBlock({ ok: false, reason: '食材钱占售价 ' + Math.round(chkNow.costRate * 100) +
+        '%，超了老板定的 ' + Math.round(chkNow.target * 100) + '% 线：调到 ¥' + chkNow.suggestedPrice +
+        ' 或改配方，复核过线再进试点店。' }, '试点试卖「' + dish.name + '」');
+      return null;
+    }
+    if (chkNow && trialPrice < chkNow.unitCost) {
+      _dishRdBlock({ ok: false, reason: '试点价 ¥' + trialPrice + ' 连每份食材钱 ¥' + chkNow.unitCost + ' 都盖不住，先把价定到食材钱以上。' }, '试点试卖「' + dish.name + '」');
+      return null;
+    }
+    if (_dishMajorGate(opts, DISH_DEEP_TRIAL_SUBSIDY, '试点补贴「' + dish.name + '」')) return null;
+    if (!_dishSpend(DISH_DEEP_TRIAL_SUBSIDY, '新菜试卖补贴：' + dish.name)) { _dishMajorGateRollback(opts); return null; }
+    _dishMajorGateCommit(opts);
     dish.rd.spent += DISH_DEEP_TRIAL_SUBSIDY;
     _dishLedger(st, { kind: 'deepTrialSubsidy', dishId: dish.id, amount: DISH_DEEP_TRIAL_SUBSIDY, paid: true, note: '进店试卖补贴' });
     dish.rd.flow.phase = '试卖';
+  } else {
+    storeIds = storeIds.slice(0, DISH_TRIAL_STORES_MAX);
   }
   dish.stage = '试卖中';
   dish.rd.step = '试卖中';
-  st.trials[dish.id] = { storeIds: storeIds, startDay: dishNowDay(), daysPlanned: days, trialPrice: trialPrice, days: [], status: '进行中', verdict: '' };
+  st.trials[dish.id] = { storeIds: storeIds, startDay: dishNowDay(), daysPlanned: days, trialPrice: trialPrice, days: [], status: '进行中', verdict: '', byStore: {}, extended: 0 };
   _dishFeed('「' + dish.name + '」开始在 ' + storeIds.length + ' 家店试卖，试卖价 ¥' + trialPrice + '，卖 ' + days + ' 天看结果。');
   return st.trials[dish.id];
 }
@@ -1025,14 +1160,44 @@ function dishTrialReport(id) {
   var soldOk = baseAvg > 0 ? (avgSold >= baseAvg * DISH_TRIAL_PASS_SOLD_RATIO) : soldSum > 0;
   var ratingOk = ratingAvg >= DISH_TRIAL_PASS_RATING;
   var verdict = (soldOk && ratingOk) ? '建议上架' : (!soldOk && !ratingOk) ? '建议放弃' : '只达一项，等老板裁决';
-  return { dishId: id, days: tr.days.length, avgSold: avgSold, ratingAvg: ratingAvg, revenue: revSum, baseAvg: _dishRound2(baseAvg * 10) / 10, soldOk: soldOk, ratingOk: ratingOk, verdict: verdict, status: tr.status };
+  /* v3.10 试点分店账：每家试点店卖了多少、客人打几分、差评扣
+   * 了这家店多少口碑，都是试卖落账时记下的真数拆开看，不另算。 */
+  var byStore = (tr.storeIds || []).map(function (sid) {
+    var b = (tr.byStore && tr.byStore[String(sid)]) || {};
+    var store = null;
+    try { store = GAME.sel.storeById(sid); } catch (e) {}
+    return {
+      storeId: sid, storeName: store ? store.name : '试点店',
+      sold: b.sold || 0, revenue: b.revenue || 0,
+      avgSold: Math.round((b.sold || 0) / n * 10) / 10,
+      ratingAvg: b.ratingCnt > 0 ? Math.round(b.ratingSum / b.ratingCnt * 100) / 100 : 0,
+      repDelta: Math.round((b.repDelta || 0) * 1000) / 1000,
+    };
+  });
+  return { dishId: id, days: tr.days.length, avgSold: avgSold, ratingAvg: ratingAvg, revenue: revSum, baseAvg: _dishRound2(baseAvg * 10) / 10, soldOk: soldOk, ratingOk: ratingOk, verdict: verdict, status: tr.status, byStore: byStore, storeIds: (tr.storeIds || []).slice() };
 }
 /* 试卖裁决（稿 §3③）：launch 上架 / extend 降价再试 2 天 / drop 放弃（配方留库） */
 function dishTrialDecide(id, action, opts) {
   opts = opts || {};
   var st = dishState(), dish = dishById(id), tr = st.trials[id];
   if (!dish || !tr || tr.status !== '待裁决') return false;
+  /* v3.10 上市评审：走全程的菜试点销量与打分双双不达标，
+   * 评审结论就是淘汰，不许直接全店推广（老板硬要上须明说
+   * override）；降价再试只给一次机会。没走全程的菜照旧。 */
+  if (dish.rd && dish.rd.flow && action !== 'drop') {
+    var repNow = dishTrialReport(id);
+    if (action === 'launch' && repNow && repNow.verdict === '建议放弃' && !opts.override) {
+      _dishRdBlock({ ok: false, reason: '试点评审没通过：日均卖 ' + repNow.avgSold + ' 份、客人打 ' +
+        repNow.ratingAvg + ' 分，两项都不达标，先淘汰或改配方重新走一遍。' }, '上市评审「' + dish.name + '」');
+      return false;
+    }
+    if (action === 'extend' && (tr.extended || 0) >= 1) {
+      _dishRdBlock({ ok: false, reason: '已经降价再试过一次了，这次评审定上市还是淘汰。' }, '上市评审「' + dish.name + '」');
+      return false;
+    }
+  }
   if (action === 'extend') {
+    tr.extended = (tr.extended || 0) + 1;
     tr.status = '进行中'; tr.daysPlanned += DISH_TRIAL_EXTEND_DAYS;
     if (opts.trialPrice) tr.trialPrice = Math.max(1, Math.round(opts.trialPrice));
     dish.stage = '试卖中';
@@ -1126,6 +1291,7 @@ function dishRetire(id) {
   /* v2.39：清仓中被直接下架，清仓记录一并收口；各店招牌标记清掉，
    * 不留一道下架菜还占着招牌位。 */
   if (st.deep && st.deep.elim && st.deep.elim[id]) delete st.deep.elim[id];
+  if (st.deep && st.deep.elimReview && st.deep.elimReview[id]) delete st.deep.elimReview[id]; // v3.10 下架即结案
   if (st.storeOps) Object.keys(st.storeOps).forEach(function (sid) {
     var e = st.storeOps[sid] && st.storeOps[sid][id];
     if (e && e.hero) e.hero = false;
@@ -1784,7 +1950,10 @@ function dishRecipeAdjust(id, opts) {
   if (dish.recipePending) return { ok: false, reason: '上一版配方还在试做，明天生效后再改' };
   var pre = dishRecipePreview(id, opts);
   if (!pre.ok) return pre;
-  if (!_dishSpend(pre.fee, '改配方试做：' + dish.name)) return { ok: false, reason: '钱不够付试做费 ¥' + pre.fee.toLocaleString() };
+  var gateBlock = _dishMajorGate(opts, pre.fee, '改配方试做「' + dish.name + '」');
+  if (gateBlock) return gateBlock;
+  if (!_dishSpend(pre.fee, '改配方试做：' + dish.name)) { _dishMajorGateRollback(opts); return { ok: false, reason: '钱不够付试做费 ¥' + pre.fee.toLocaleString() }; }
+  _dishMajorGateCommit(opts);
   _dishLedger(st, { kind: 'recipeAdjust', dishId: dish.id, amount: pre.fee, paid: true, note: '改配方试做一批' });
   dish.recipePending = {
     recipe: pre.recipe, applyDay: day + 1, fee: pre.fee,
@@ -1793,11 +1962,11 @@ function dishRecipeAdjust(id, opts) {
   _dishFeed('研发组在试做「' + dish.name + '」的新配方，明天起按新配方卖。');
   return { ok: true, dishId: dish.id, applyDay: day + 1, fee: pre.fee, qualityDelta: pre.qualityDelta, costAfter: pre.costAfter };
 }
-function dishSubstituteApply(id, fromInv, toInv) {
+function dishSubstituteApply(id, fromInv, toInv, opts) {
   var sugs = dishSubstituteSuggestions(id);
   var sug = sugs.filter(function (s) { return s.fromInv === fromInv && (!toInv || s.toInv === toInv); })[0];
   if (!sug) return { ok: false, reason: '这个换法省不下钱，先不动' };
-  var r = dishRecipeAdjust(id, { recipe: sug.recipe });
+  var r = dishRecipeAdjust(id, { recipe: sug.recipe, founderConfirmed: !!(opts && opts.founderConfirmed) });
   if (r.ok) r.note = sug.text + '，明天起按新配方卖。';
   return r;
 }
@@ -1811,6 +1980,15 @@ function _dishApplyRecipePending(st, dish, day) {
   if (dish.quality > 0) dish.quality = Math.round(_dishClamp(dish.quality + delta, DISH_Q_CLAMP_LO, DISH_Q_CLAMP_HI));
   else if (dish.rd) dish.rd.recipeAdj = (dish.rd.recipeAdj || 0) + delta; // 还在研：定格时一并算
   dish.costRate = dishCostRate(dish, day);
+  /* v3.10：还没上市的菜改了配方，旧的试吃评审就不算数了——
+   * 口味与出品都得按新配方重新请人试吃打分，不许拿旧分进试点。 */
+  if (dish.rd && dish.rd.flow && dish.rd.flow.review && st.menu.indexOf(dish.id) < 0) {
+    dish.rd.flow.review.stale = true;
+    dish.rd.flow.review.pass = false;
+    dish.rd.flow.tastingDone = false;
+    dish.rd.flow.tasting = null;
+    dish.rd.flow.phase = '试吃';
+  }
   if (!Array.isArray(dish.recipeHist)) dish.recipeHist = [];
   dish.recipeHist.push({
     day: day, from: oldRecipe, to: dish.recipe, qualityDelta: delta,
@@ -1861,14 +2039,34 @@ function _dishDeepDeductStock(st, dish, servings) {
 function dishDeepStartResearch(opts) {
   opts = opts || {};
   var st = dishState();
+  /* 立项前先记下会被 dishStartResearch 动到的三处，被大事门
+   * 拦下或立项费付不出时整笔撤回，不留半成品菜/项目/占用。 */
+  var projList = null, projLen = 0;
+  try { projList = GAME.state.projects.list; projLen = Array.isArray(projList) ? projList.length : 0; } catch (e) {}
+  var analyst = _dishTeamEmp(st, '数据支持');
+  var topicSeenBefore = analyst ? st.topicsSeen[analyst.id] : undefined;
   var dish = dishStartResearch(opts);
   if (!dish) return null;
+  function rollbackStart() {
+    st.library = st.library.filter(function (d) { return d.id !== dish.id; });
+    try { if (Array.isArray(projList)) while (projList.length > projLen) projList.shift(); } catch (e) {}
+    if (analyst) {
+      if (topicSeenBefore === undefined) delete st.topicsSeen[analyst.id];
+      else st.topicsSeen[analyst.id] = topicSeenBefore;
+    }
+  }
   _dishDeepFlowOf(dish);
   dish.rd.flow.phase = '立项';
+  /* v3.10：立项即承诺整笔研发钱（预算 85% 结清口径），先过
+   * 大事聚合门；后面的阶段费是这笔的预付，不重复过门。 */
+  var commitAmt = Math.round(dish.rd.budget * 0.85);
+  if (_dishMajorGate(opts, commitAmt, '立项做新菜「' + dish.name + '」')) { rollbackStart(); return null; }
   if (!_dishDeepChargePhase(st, dish, '立项')) {
-    st.library = st.library.filter(function (d) { return d.id !== dish.id; });
+    _dishMajorGateRollback(opts);
+    rollbackStart();
     return null;
   }
+  _dishMajorGateCommit(opts);
   dish.rd.flow.phase = '配方试制';
   dish.rd.step = '配方试制';
   return dish;
@@ -1919,7 +2117,10 @@ function dishDeepTasting(id, opts) {
   if (flow.tasting && !flow.tasting.doneDay) return { ok: false, reason: '已经在试吃了，明天出反馈' };
   var servings = _dishClamp(Math.round(opts.servings || DISH_DEEP_TASTING_SERVINGS), 20, 200);
   var fee = Math.round(DISH_DEEP_TASTING_FEE + servings * dishUnitCost(dish, day));
-  if (!_dishSpend(fee, '新菜试吃：' + dish.name)) return { ok: false, reason: '钱不够办试吃，要 ¥' + fee.toLocaleString() };
+  var tasteGate = _dishMajorGate(opts, fee, '请客人试吃「' + dish.name + '」');
+  if (tasteGate) return tasteGate;
+  if (!_dishSpend(fee, '新菜试吃：' + dish.name)) { _dishMajorGateRollback(opts); return { ok: false, reason: '钱不够办试吃，要 ¥' + fee.toLocaleString() }; }
+  _dishMajorGateCommit(opts);
   dish.rd.spent += fee;
   _dishLedger(st, { kind: 'deepTasting', dishId: dish.id, amount: fee, paid: true, note: '请 ' + servings + ' 位客人试吃' });
   _dishDeepDeductStock(st, dish, servings);
@@ -1933,11 +2134,73 @@ function _dishDeepTastingDone(st, dish, day) {
   if (!flow || !flow.tasting || flow.tasting.doneDay || day <= flow.tasting.startDay) return false;
   flow.tasting.doneDay = day;
   flow.tastingDone = true;
-  flow.phase = '试卖';
   var rep = _dishMakeFeedback(st, dish, '试吃', flow.tasting.servings, null);
   flow.tastingReportId = rep.id;
-  _dishFeed('「' + dish.name + '」试吃反馈出来了：' + rep.summary);
+  /* v3.10 内部试吃评审：口味/出品稳定/食材钱三项打分当场定，
+   * 过线才进试点店；没过线留在评审这一步，改好再来。 */
+  flow.review = _dishRdReviewCalc(st, dish, rep);
+  flow.phase = flow.review.pass ? '试卖' : '试吃';
+  _dishFeed('「' + dish.name + '」内部试吃评审出来了：口味 ' + flow.review.taste + ' 分、出品稳定 ' +
+    flow.review.stability + ' 分、食材钱 ' + flow.review.costScore + ' 分，总分 ' + flow.review.total +
+    (flow.review.pass ? '，过线了，可以挑试点店试卖。' : '，没过线（' + flow.review.fails.join('、') + '），先改好再评审。'));
   return true;
+}
+/* 评审打分（纯算式，可对账）：口味读试吃客人平均打分，出品
+ * 稳定读成品品质与难度/回炉/食安整改，食材钱读每份食材钱占
+ * 售价与老板定的线。红线就是老板定的食材钱线，超线一项否决。 */
+function _dishRdReviewCalc(st, dish, rep) {
+  var chk = dishCostCheck(dish.id) || { costRate: 0, target: DISH_DEEP_COST_TARGET_DEF, unitCost: 0, suggestedPrice: dish.price };
+  var taste = rep && rep.ratingAvg > 0
+    ? Math.round(_dishClamp(rep.ratingAvg / 5 * 100, 0, 100))
+    : Math.round(_dishClamp(dish.quality || 0, 0, 100));
+  var stability = Math.round(_dishClamp((dish.quality || 0) - (((dish.rd && dish.rd.difficulty) || 2) - 1) * 4 +
+    ((dish.rd && dish.rd.reworkCount) || 0) * 3 - (dish.rd && dish.rd.qaVerdict === '整改' ? 8 : 0), 0, 100));
+  var costScore = Math.round(_dishClamp(100 - Math.max(0, chk.costRate - 0.25) * 220, 15, 95));
+  var total = Math.round(taste * 0.45 + stability * 0.3 + costScore * 0.25);
+  var fails = [];
+  if (taste < DISH_RD2_REVIEW_TASTE_PASS) fails.push('口味没过线');
+  if (stability < DISH_RD2_REVIEW_STABLE_PASS) fails.push('出品不稳');
+  if (chk.costRate > chk.target) fails.push('食材钱超线');
+  if (total < DISH_RD2_REVIEW_TOTAL_PASS) fails.push('总分没过线');
+  return {
+    day: dishNowDay(), taste: taste, stability: stability, costScore: costScore, total: total,
+    pass: !fails.length, fails: fails, stale: false,
+    costRate: chk.costRate, redline: chk.target, unitCost: chk.unitCost, suggestedPrice: chk.suggestedPrice,
+  };
+}
+/* 成本核算定价后复核：调价（或食材行情回落）后只重算食材钱
+ * 一项与总分，口味/出品分沿用试吃那次的真分；改过配方则旧
+ * 评审已作废，必须重新试吃。opts.price 给了就先按这个价定。 */
+function dishRdRecheck(id, opts) {
+  opts = opts || {};
+  var st = dishState(), dish = dishById(id);
+  if (!dish || !dish.rd || !dish.rd.flow || !dish.rd.flow.review)
+    return { ok: false, reason: '还没做内部试吃评审，先请人试吃打分' };
+  var review = dish.rd.flow.review;
+  if (review.stale) return { ok: false, reason: '配方改过了，旧评审不算数，重新请客人试吃再打分' };
+  if (opts.price != null) {
+    var price = Math.round(+opts.price || 0);
+    if (!(price > 0)) return { ok: false, reason: '售价得是个正数' };
+    dishSetPrice(id, price);
+  }
+  var fresh = _dishRdReviewCalc(st, dish, { ratingAvg: review.taste * 5 / 100 });
+  fresh.taste = review.taste; fresh.stability = review.stability;
+  fresh.total = Math.round(fresh.taste * 0.45 + fresh.stability * 0.3 + fresh.costScore * 0.25);
+  fresh.fails = [];
+  if (fresh.taste < DISH_RD2_REVIEW_TASTE_PASS) fresh.fails.push('口味没过线');
+  if (fresh.stability < DISH_RD2_REVIEW_STABLE_PASS) fresh.fails.push('出品不稳');
+  if (fresh.costRate > fresh.redline) fresh.fails.push('食材钱超线');
+  if (fresh.total < DISH_RD2_REVIEW_TOTAL_PASS) fresh.fails.push('总分没过线');
+  fresh.pass = !fresh.fails.length;
+  dish.rd.flow.review = fresh;
+  dish.rd.flow.phase = fresh.pass ? '试卖' : '试吃';
+  _dishFeed('「' + dish.name + '」成本复核：每份食材钱 ¥' + fresh.unitCost + '，占售价 ' +
+    Math.round(fresh.costRate * 100) + '%（线 ' + Math.round(fresh.redline * 100) + '%），' +
+    (fresh.pass ? '评审过线了，可以挑试点店试卖。' : '还没过线（' + fresh.fails.join('、') + '）。'));
+  return { ok: true, dishId: id, review: fresh,
+    note: fresh.pass ? '复核过线了，挑 1–2 家试点店试卖吧。'
+      : '还没过线：' + fresh.fails.join('、') + '。食材钱占售价 ' + Math.round(fresh.costRate * 100) +
+        '%，卖到 ¥' + fresh.suggestedPrice + ' 或改配方再复核。' };
 }
 /* 中途放弃：花掉的钱沉没，配方留在菜品库。 */
 function dishDeepAbandon(id) {
@@ -2042,6 +2305,176 @@ function dishFeedbackApply(id) {
   return { ok: false, reason: '客人没什么挑的，照原样就行' };
 }
 
+/* v3.10 坏数据清洗：评审分、试点分店账只认合法形状，原型键
+ * 一律删掉不进账。只在读档/新档完整检查时跑。 */
+function _dishHealRd(st) {
+  var badKey = function (k) { return k === '__proto__' || k === 'constructor' || k === 'prototype'; };
+  if (st.trials && typeof st.trials === 'object') {
+    Object.keys(st.trials).forEach(function (did) {
+      if (badKey(did)) { delete st.trials[did]; return; }
+      var tr = st.trials[did];
+      if (!tr || typeof tr !== 'object' || Array.isArray(tr)) { delete st.trials[did]; return; }
+      if (!Array.isArray(tr.storeIds)) tr.storeIds = [];
+      if (!Array.isArray(tr.days)) tr.days = [];
+      if (!tr.byStore || typeof tr.byStore !== 'object' || Array.isArray(tr.byStore)) tr.byStore = {};
+      Object.keys(tr.byStore).forEach(function (sid) {
+        var b = tr.byStore[sid];
+        if (badKey(sid) || !b || typeof b !== 'object' || Array.isArray(b)) { delete tr.byStore[sid]; return; }
+        ['sold', 'revenue', 'ratingSum', 'ratingCnt'].forEach(function (k) {
+          if (typeof b[k] !== 'number' || !isFinite(b[k]) || b[k] < 0) b[k] = 0;
+        });
+        if (typeof b.repDelta !== 'number' || !isFinite(b.repDelta)) b.repDelta = 0;
+        b.repDelta = _dishClamp(b.repDelta, -DISH_RD2_PILOT_REP_TOTAL_CAP, 0);
+        if (typeof b.repDay !== 'number') b.repDay = 0;
+      });
+      if (typeof tr.extended !== 'number' || !(tr.extended >= 0)) tr.extended = 0;
+    });
+  }
+  (st.library || []).forEach(function (dish) {
+    var flow = dish && dish.rd && dish.rd.flow;
+    if (!flow || typeof flow !== 'object') return;
+    var rv = flow.review;
+    if (rv != null) {
+      if (!rv || typeof rv !== 'object' || Array.isArray(rv)) flow.review = null;
+      else {
+        ['taste', 'stability', 'costScore', 'total'].forEach(function (k) {
+          rv[k] = (typeof rv[k] === 'number' && isFinite(rv[k])) ? _dishClamp(Math.round(rv[k]), 0, 100) : 0;
+        });
+        ['costRate', 'redline', 'unitCost', 'suggestedPrice'].forEach(function (k) {
+          if (typeof rv[k] !== 'number' || !isFinite(rv[k]) || rv[k] < 0) rv[k] = 0;
+        });
+        if (!Array.isArray(rv.fails)) rv.fails = [];
+        rv.fails = rv.fails.filter(function (x) { return typeof x === 'string'; }).slice(0, 4);
+        rv.pass = !!rv.pass && !rv.fails.length && !rv.stale &&
+          rv.taste >= DISH_RD2_REVIEW_TASTE_PASS && rv.stability >= DISH_RD2_REVIEW_STABLE_PASS &&
+          rv.total >= DISH_RD2_REVIEW_TOTAL_PASS && !(rv.redline > 0 && rv.costRate > rv.redline);
+        rv.stale = !!rv.stale;
+        if (typeof rv.day !== 'number') rv.day = 0;
+      }
+    }
+  });
+  return st;
+}
+/* v3.10 上市后跟踪：上市满四周、近两周日均不到菜单平均
+ * 45% 且是菜单里垫底的那道，触发淘汰评审。只提评审、不自动
+ * 撤菜；老板决定保留后 14 天内不再提。读的是每日销量记录
+ * （hist），开局记录不够长，零变化。 */
+function _dishElimReviewTick(st, endDay) {
+  var dp = _dishDeep(st);
+  var menu = st.menu.map(function (id) { return dishById(id); }).filter(Boolean);
+  if (menu.length < 2) return;
+  function avgWindow(d) {
+    var rows = (d.hist || []).filter(function (h) { return h && typeof h.day === 'number' && h.day <= endDay && h.day > endDay - DISH_RD2_ELIM_WINDOW; });
+    if (rows.length < DISH_RD2_ELIM_WINDOW) return null;
+    return rows.reduce(function (n, h) { return n + (h.sold || 0); }, 0) / rows.length;
+  }
+  var avgs = menu.map(function (d) { return { dish: d, avg: avgWindow(d) }; })
+    .filter(function (x) { return x.avg != null; });
+  if (avgs.length < 2) return;
+  var menuAvg = avgs.reduce(function (n, x) { return n + x.avg; }, 0) / avgs.length;
+  if (!(menuAvg > 0)) return;
+  var bottom = avgs.slice().sort(function (a, z) { return a.avg - z.avg; })[0];
+  var dish = bottom.dish;
+  if (dish.stage === '爆款' || dish.onDay == null || endDay - dish.onDay < DISH_RD2_ELIM_ON_DAYS) return;
+  if (bottom.avg >= menuAvg * DISH_RD2_ELIM_RATIO) return;
+  if (dp.elim[dish.id]) return; // 已在清仓，不重复提
+  var prev = dp.elimReview[dish.id];
+  if (prev && prev.status === '待评审') return;
+  if (prev && prev.status === '已保留' && endDay - (prev.decidedDay || 0) < DISH_RD2_ELIM_COOLDOWN) return;
+  dp.elimReview[dish.id] = {
+    status: '待评审', day: endDay,
+    avgSold: Math.round(bottom.avg * 10) / 10, menuAvg: Math.round(menuAvg * 10) / 10, decidedDay: 0,
+  };
+  st.log.push({ day: endDay, text: '「' + dish.name + '」上市后长期垫底，研发组提请淘汰评审。' });
+  _dishFeed('「' + dish.name + '」上市满四周，近两周日均只卖 ' + Math.round(bottom.avg) +
+    ' 份（菜单平均 ' + Math.round(menuAvg) + ' 份），垫底了。研发组提请淘汰评审：清仓、直接下架，还是再留一阵子，老板拍板。');
+}
+/* 淘汰评审拍板：clear 七折清仓后下架 / retire 直接下架 /
+ * keep 再留一阵子（14 天内不再提）。走既有清仓/下架真账。 */
+function dishElimReviewDecide(id, decision, opts) {
+  opts = opts || {};
+  var st = dishState(), dp = _dishDeep(st), dish = dishById(id), day = dishNowDay();
+  var review = dp.elimReview[id];
+  if (!dish || !review || review.status !== '待评审')
+    return { ok: false, reason: '这道菜眼下没有待拍板的淘汰评审' };
+  if (decision === 'keep') {
+    review.status = '已保留'; review.decidedDay = day;
+    _dishFeed('「' + dish.name + '」淘汰评审决定再留一阵子，' + DISH_RD2_ELIM_COOLDOWN + ' 天内不再提。');
+    return { ok: true, dishId: id, decision: 'keep', note: '先留着，' + DISH_RD2_ELIM_COOLDOWN + ' 天内不再提淘汰。' };
+  }
+  if (decision === 'clear') {
+    var r = dishEliminateStart(id, { force: true });
+    if (!r.ok) return r;
+    delete dp.elimReview[id];
+    return { ok: true, dishId: id, decision: 'clear', endDay: r.endDay,
+      note: '七折清仓到 ' + _dishDateTxt(r.endDay) + '，之后下架腾位子。' };
+  }
+  if (decision === 'retire') {
+    var r2 = dishEliminateNow(id, { force: true });
+    if (!r2.ok) return r2;
+    return { ok: true, dishId: id, decision: 'retire', note: '下架了，菜单位子腾出来了。' };
+  }
+  return { ok: false, reason: '先定清仓、下架还是保留' };
+}
+/* 在研项目一览（只读）：每道走全程的菜走到哪一步、评审分、
+ * 食材钱与线、试点店卖得怎么样、下一步该干什么。开局没有
+ * 在研项目，返回空表，不落任何账。 */
+var DISH_RD2_PHASE_LABEL = { '立项': '立项', '配方试制': '小试打样', '成本核算': '成本核算定价',
+  '试吃': '内部试吃评审', '试卖': '试点试卖', '食安送审': '食品安全送审', '回炉': '回炉改配方',
+  '已上市': '全店上市', '已放弃': '已放弃', '研发失败': '研发失败' };
+function dishRdProjectsView() {
+  var st = dishState(), dp = _dishDeep(st), day = dishNowDay();
+  var projects = st.library.filter(function (d) {
+    return d.rd && d.rd.flow && d.stage !== '已下架';
+  }).map(function (d) {
+    var flow = d.rd.flow, review = flow.review || null;
+    var chk = dishCostCheck(d.id);
+    var tr = st.trials[d.id];
+    var pilot = tr ? dishTrialReport(d.id) : null;
+    var next = null;
+    if (d.stage === '试卖中') next = { key: 'pilot', label: '等试点卖完看评审' };
+    else if (d.rd.result === '试卖待裁决') next = { key: 'decide', label: '评审定上市还是淘汰' };
+    else if (st.menu.indexOf(d.id) >= 0) next = { key: 'track', label: '全店在卖，盯着销量' };
+    else if (d.rd.qaVerdict === '否决') next = { key: 'rectify', label: '先整改再送审' };
+    else if (d.rd.result === '在研' || d.rd.result === '回炉中' || d.rd.result === '整改中')
+      next = { key: 'wait', label: '研发组在做，还剩 ' + (d.rd.daysLeft || 0) + ' 天' };
+    else if (!flow.tastingDone) next = { key: 'tasting', label: '请客人试吃打分' };
+    else if (review && !review.pass && review.fails.indexOf('食材钱超线') >= 0 &&
+             review.taste >= DISH_RD2_REVIEW_TASTE_PASS && review.stability >= DISH_RD2_REVIEW_STABLE_PASS)
+      next = { key: 'price-fix', label: '调价或改配方后复核', price: chk ? chk.suggestedPrice : d.price };
+    else if (review && !review.pass) next = { key: 'rework', label: '回炉改配方再评审' };
+    else next = { key: 'pilot-pick', label: '挑 1–2 家试点店试卖' };
+    return {
+      dishId: d.id, name: d.name, cat: d.cat, price: d.price, stage: d.stage,
+      phase: flow.phase || '', phaseLabel: DISH_RD2_PHASE_LABEL[flow.phase] || flow.phase || '在研',
+      result: d.rd.result, quality: d.quality || 0,
+      budget: d.rd.budget || 0, spent: d.rd.spent || 0,
+      startText: _dishDateTxt(d.rd.startDay || day),
+      review: review ? {
+        taste: review.taste, stability: review.stability, costScore: review.costScore,
+        total: review.total, pass: review.pass, fails: (review.fails || []).slice(),
+        dayText: review.day ? _dishDateTxt(review.day) : '',
+      } : null,
+      unitCost: chk ? chk.unitCost : 0, costRate: chk ? chk.costRate : 0,
+      redline: chk ? chk.target : dp.costTarget, suggestedPrice: chk ? chk.suggestedPrice : d.price,
+      pilot: pilot ? {
+        status: tr.status, days: pilot.days, daysPlanned: tr.daysPlanned,
+        avgSold: pilot.avgSold, ratingAvg: pilot.ratingAvg, verdict: pilot.verdict,
+        byStore: pilot.byStore,
+      } : null,
+      next: next,
+    };
+  });
+  var elimReviews = Object.keys(dp.elimReview).filter(function (id) {
+    return dp.elimReview[id].status === '待评审';
+  }).map(function (id) {
+    var d = dishById(id), e = dp.elimReview[id];
+    return { dishId: id, name: d ? d.name : id, avgSold: e.avgSold, menuAvg: e.menuAvg,
+      dayText: _dishDateTxt(e.day), onText: d && d.onDay != null ? _dishDateTxt(d.onDay) : '' };
+  });
+  return { day: day, dateText: _dishDateTxt(day), projects: projects, elimReviews: elimReviews };
+}
+
 /* ---- ⑥ 滞销淘汰 ---- */
 function dishSlowSellers() {
   var st = dishState(), dp = _dishDeep(st), day = dishNowDay();
@@ -2109,6 +2542,7 @@ function _dishDeepDayStep(st, day, endDay) {
     _dishApplyRecipePending(st, dish, day);
     _dishDeepTastingDone(st, dish, day);
   });
+  _dishElimReviewTick(st, endDay); // v3.10 上市后长期垫底提淘汰评审
   Object.keys(dp.elim).forEach(function (did) {
     var e = dp.elim[did];
     if (endDay < e.endDay) return;
@@ -2770,6 +3204,25 @@ function _dishBookStoreDay(st, store, alloc, day) {
       var rec = tr.days.filter(function (d) { return d.day === day; })[0];
       if (!rec) { rec = { day: day, sold: 0, ratingSum: 0, ratingCnt: 0, revenue: 0 }; tr.days.push(rec); }
       rec.sold += sold; rec.ratingSum += r * cnt; rec.ratingCnt += cnt; rec.revenue += sold * price;
+      /* v3.10 试点分店账 + 差评口碑：这家试点店的销量/进账/
+       * 打分拆开记（是上面试卖总账的拆分，不另算一份）；客人
+       * 打分低于 4 分，这家店口碑真往下掉，一天最多 0.05、
+       * 一轮试点累计最多 0.3，只动这家店的口碑一处。 */
+      if (!tr.byStore || typeof tr.byStore !== 'object') tr.byStore = {};
+      var bs = tr.byStore[String(store.id)];
+      if (!bs) bs = tr.byStore[String(store.id)] = { sold: 0, revenue: 0, ratingSum: 0, ratingCnt: 0, repDelta: 0, repDay: 0 };
+      bs.sold += sold; bs.revenue += sold * price; bs.ratingSum += r * cnt; bs.ratingCnt += cnt;
+      if (r < DISH_RD2_PILOT_REP_LINE && bs.repDay !== day && typeof store.rating === 'number') {
+        bs.repDay = day;
+        var drop = Math.min(DISH_RD2_PILOT_REP_DAY_CAP,
+          (DISH_RD2_PILOT_REP_LINE - r) * 0.05 * Math.min(1, sold / 50),
+          Math.max(0, DISH_RD2_PILOT_REP_TOTAL_CAP + (bs.repDelta || 0)));
+        if (drop > 0) {
+          drop = Math.round(drop * 1000) / 1000;
+          store.rating = Math.max(2.5, Math.round((store.rating - drop) * 1000) / 1000);
+          bs.repDelta = Math.round(((bs.repDelta || 0) - drop) * 1000) / 1000;
+        }
+      }
     }
     /* 库存消耗（稿 §5）：销量 × 用量扣影子库存，stockUse 记当日数值 */
     (dish.recipe || []).forEach(function (rp) {
@@ -3534,6 +3987,26 @@ function dishSlowHTML(interactive) {
   }).join('') +
   '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">清仓这几天按七折卖，卖掉的份数和进账照实记；到期自动下架，位子腾给新菜。</div>';
 }
+/* v3.10 上市后跟踪卡：长期垫底的菜摆在这里等老板拍板，
+ * 没触发评审时只说一句现状，不编数。 */
+function dishRdTrackHTML(interactive) {
+  var v = dishRdProjectsView();
+  if (!v.elimReviews.length)
+    return '<div style="font-size:12.5px;font-weight:700">上市满四周的菜都在盯着销量，眼下没有长期垫底、要提淘汰评审的。</div>';
+  return v.elimReviews.map(function (r) {
+    var btns = '';
+    if (interactive) {
+      btns = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
+        '<button class="actBtn" data-dish-act="elim-review" data-decision="clear" data-dish-id="' + _dishEsc(r.dishId) + '" style="min-height:44px">七折清仓后下架</button>' +
+        '<button class="actBtn" data-dish-act="elim-review" data-decision="retire" data-dish-id="' + _dishEsc(r.dishId) + '" style="min-height:44px">直接下架腾位子</button>' +
+        '<button class="actBtn" data-dish-act="elim-review" data-decision="keep" data-dish-id="' + _dishEsc(r.dishId) + '" style="min-height:44px">再留一阵子</button></div>';
+    }
+    return '<div style="padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.08)"><b>' + _dishEsc(r.name) + '</b>' +
+      ' <span class="pill warn">淘汰评审待拍板</span>' +
+      '<div style="font-size:12.5px;font-weight:700;margin:4px 0">' + _dishEsc(r.onText) + '上市，近两周日均只卖 ' +
+      r.avgSold + ' 份，菜单平均 ' + r.menuAvg + ' 份，长期垫底。' + _dishEsc(r.dayText) + '研发组提请评审。</div>' + btns + '</div>';
+  }).join('');
+}
 function dishFeedbackHTML(id) {
   var st = dishState(), dp = _dishDeep(st);
   var rep = dp.feedbackReports.filter(function (r) { return r.dishId === id; }).slice(-1)[0];
@@ -3555,6 +4028,7 @@ function dishPanelHTML() {
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜单想摆成什么样</h4>' + dishPlanHTML(false) + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>食材钱守不守得住</h4>' + dishCostHTML(false) + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>卖不动的菜</h4>' + dishSlowHTML(false) + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>上市后卖得怎么样</h4>' + dishRdTrackHTML(false) + '</div>' +
     '<div class="miniCard glass"><h4>菜品库</h4>' + dishLibraryHTML() + '</div></div>';
 }
 /* 门店详情「本店菜单」卡（稿 §9）：本店今日各菜销量前五 + 限量/售罄标记 */
@@ -3688,6 +4162,8 @@ var DISHES = {
   substituteSuggestions: dishSubstituteSuggestions, substituteApply: dishSubstituteApply,
   feedbackReport: dishFeedbackReport, feedbackApply: dishFeedbackApply,
   slowSellers: dishSlowSellers, eliminateStart: dishEliminateStart,
+  rdProjects: dishRdProjectsView, rdRecheck: dishRdRecheck, rdLastBlock: dishRdLastBlock,
+  elimReviewDecide: dishElimReviewDecide, rdTrackHTML: dishRdTrackHTML,
   eliminateCancel: dishEliminateCancel, eliminateNow: dishEliminateNow,
   planHTML: dishPlanHTML, costHTML: dishCostHTML, slowHTML: dishSlowHTML, feedbackHTML: dishFeedbackHTML,
   panelHTML: dishPanelHTML, teamHTML: dishTeamHTML, topicsHTML: dishTopicsHTML,
@@ -3716,13 +4192,14 @@ try {
     GAME.sel.dishRecipePreview = function (id, opts) { return dishRecipePreview(id, opts); };
     GAME.sel.dishSlowSellers = function () { return dishSlowSellers(); };
     GAME.sel.dishFeedback = function (id) { return dishFeedbackReport(id); };
+    GAME.sel.dishRdProjects = function () { return dishRdProjectsView(); };
     GAME.mut.dishes = {
       startResearch: function (opts) { var d = dishStartResearch(opts); if (d) { try { GAME._bump(); GAME.emit('dishes', { type: 'startResearch', id: d.id }); } catch (e) {} } return d; },
       finishResearch: function (id) { var d = dishById(id); return d ? dishFinishResearch(d) : null; },
       startTrial: function (id, opts) { var t = dishStartTrial(id, opts); if (t) { try { GAME._bump(); GAME.emit('dishes', { type: 'startTrial', id: id }); } catch (e) {} } return t; },
       stopTrial: function (id) { return dishStopTrial(id); },
       trialDecide: function (id, action, opts) { return dishTrialDecide(id, action, opts); },
-      rework: function (id) { return dishRework(id); },
+      rework: function (id, opts) { return dishRework(id, opts); },
       rectify: function (id) { return dishRectify(id); },
       setPrice: function (id, price) { return dishSetPrice(id, price); },
       launch: function (id, opts) { var d = dishLaunch(id, opts); if (d) { try { GAME._bump(); GAME.emit('dishes', { type: 'launch', id: id }); } catch (e) {} } return d; },
@@ -3748,11 +4225,13 @@ try {
       deepAbandon: function (id) { return dishDeepAbandon(id); },
       recipeAdjust: function (id, opts) { return dishRecipeAdjust(id, opts); },
       setCostTarget: function (rate) { return dishCostTargetSet(rate); },
-      substituteApply: function (id, fromInv, toInv) { return dishSubstituteApply(id, fromInv, toInv); },
+      substituteApply: function (id, fromInv, toInv, opts) { return dishSubstituteApply(id, fromInv, toInv, opts); },
       feedbackApply: function (id) { return dishFeedbackApply(id); },
       eliminateStart: function (id, opts) { return dishEliminateStart(id, opts); },
       eliminateCancel: function (id) { return dishEliminateCancel(id); },
       eliminateNow: function (id, opts) { return dishEliminateNow(id, opts); },
+      rdRecheck: function (id, opts) { return dishRdRecheck(id, opts); },
+      elimReviewDecide: function (id, decision, opts) { return dishElimReviewDecide(id, decision, opts); },
     };
   }
 } catch (e) {}
