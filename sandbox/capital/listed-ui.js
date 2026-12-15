@@ -864,8 +864,12 @@ function _lstHoldingsHtml(bank) {
     return h + _lstEmpty('持股明细还没送到，稍后再看。') + '</div>';
   var totalShares = 0;
   rows.forEach(function (r) { totalShares += _lstNum(r && r.shares) || 0; });
+  var cb = bank.costBasis;
   h += '<div style="font-size:12.5px;color:var(--mut);margin-bottom:6px">下表合计 ' +
-    _lstShares(totalShares) + '（含员工持股平台与期权预留，不全是创始人本人的），锁定期内的股份卖不了，也转不出去。</div>' +
+    _lstShares(totalShares) + '（含员工持股平台与期权预留，不全是创始人本人的），锁定期内的股份卖不了，也转不出去。' +
+    (cb && _lstNum(cb.avgCostC) != null
+      ? '你自己的股份平均成本 ' + _lstPriceC(cb.avgCostC) + ' 元/股，成本合计 ' + _lstMoneyC(cb.totalCostC) + '。'
+      : '') + '</div>' +
     '<div style="overflow-x:auto"><table class="tbl"><tr><th>股份</th><th>数量</th>' +
     '<th>市值</th><th>解禁</th><th>状态</th></tr>' +
     rows.map(function (r) {
@@ -979,6 +983,72 @@ function _lstDividendsHtml(bank) {
     '持股满一年再分红，个人所得税有减免；拿不准的，先问财务再动手。</div></div>';
   return h;
 }
+/* 持股成本账：平均成本、逐批明细与口径说明（只读数，不算钱） */
+function _lstCostBasisHtml(bank) {
+  var cb = bank.costBasis;
+  if (!cb || !Array.isArray(cb.lots) || !cb.lots.length) return '';
+  var h = '<h4 style="margin-top:12px">你的持股成本账</h4>' +
+    _lstKv('平均成本', _lstPriceC(cb.avgCostC) + ' 元/股') +
+    _lstKv('成本合计', _lstMoneyC(cb.totalCostC) + '（' + _lstShares(cb.shares) + '）') +
+    '<div style="overflow-x:auto"><table class="tbl"><tr><th>取得</th><th>来源</th>' +
+    '<th>股数</th><th>每股成本</th><th>成本</th></tr>' +
+    cb.lots.map(function (x) {
+      return '<tr><td style="white-space:nowrap">' +
+        _lstEsc(x.dateLabel || _lstDateFull(x.day)) + '</td><td>' + _lstEsc(x.source || '—') +
+        '</td><td style="white-space:nowrap">' + _lstShares(x.shares) +
+        '</td><td style="white-space:nowrap">' + _lstPriceC(x.perShareC) + ' 元</td>' +
+        '<td style="white-space:nowrap">' + _lstMoneyC(x.costC) + '</td></tr>';
+    }).join('') + '</table></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);line-height:1.7;margin-top:6px">' +
+    '卖出时先卖最早拿到的股份，成本逐批核销，个税按卖价减成本与费用后的所得算。' +
+    '创始出资那一批按注册资本与持股比例核定（每股面值 1 元）；后来注资的股份' +
+    '按个人账户的注资流水逐笔入账，没有流水的出资不编造。押出去的股份不核销' +
+    '成本，分红也不改成本。</div>';
+  return h;
+}
+/* 减持预计：股数/方式一变就重算，只改画面不落账 */
+function _lstReducePreviewHtml(p) {
+  if (!p || !p.ok)
+    return _lstEsc((p && p.reason) || '填打算卖的股数，这里当场算预计成交额、税费与税后净额。');
+  return '<b style="color:#F5C86B">预计（按当前股价）</b><br>' +
+    '卖 ' + _lstShares(p.shares) + ' × ' + _lstPriceC(p.priceC) + ' 元' +
+    (p.method === 'block' ? '（大宗折价 ' + _lstNum(p.discountPct).toFixed(2) + '%）' : '') +
+    '，成交额 <b>' + _lstMoneyC(p.grossC) + '</b><br>' +
+    '佣金 ' + _lstMoneyC(p.commissionC) + ' · 印花税 ' + _lstMoneyC(p.stampC) +
+    ' · 过户费 ' + _lstMoneyC(p.transferC) + '<br>' +
+    '核销成本 ' + _lstMoneyC(p.costC) + '（先卖最早拿到的，平均 ' +
+    _lstPriceC(p.avgCostC) + ' 元/股）<br>' +
+    '个人所得税 <b>' + _lstMoneyC(p.taxC) + '</b>（转让所得 20%）<br>' +
+    '税后净额 <b style="color:#7BC98F">' + _lstMoneyC(p.netC) + '</b> 进个人账户' +
+    (p.exceedsHolding ? '<br><span style="color:#FF9D9D">填的股数超过你的全部持股，成交时会被拦下。</span>' : '');
+}
+function _lstBindReducePreview(body, bank) {
+  var box = _lstQ(body, '#lstReducePreview');
+  if (!box) return;
+  var plan = bank.reduceWindow && bank.reduceWindow.plan;
+  var update = function () {
+    var sellInp = _lstQ(body, '#lstSellShares');
+    var planInp = _lstQ(body, '#lstReduceShares');
+    var methodInp = _lstQ(body, '#lstReduceMethod');
+    var raw = sellInp && sellInp.value !== '' ? sellInp.value
+      : (planInp ? planInp.value : '');
+    var shares = parseFloat(raw);
+    var method = plan ? plan.method : (methodInp ? methodInp.value : 'auction');
+    var p = null;
+    if (typeof capFounderReducePreview === 'function' && isFinite(shares) && shares > 0) {
+      try { p = capFounderReducePreview(shares, method); } catch (e) { p = null; }
+    }
+    box.innerHTML = _lstReducePreviewHtml(p);
+  };
+  ['#lstSellShares', '#lstReduceShares', '#lstReduceMethod'].forEach(function (sel) {
+    var inp = _lstQ(body, sel);
+    if (inp && inp.addEventListener) {
+      inp.addEventListener('input', update);
+      inp.addEventListener('change', update);
+    }
+  });
+  update();
+}
 function _lstReduceHtml(bank) {
   var w = bank.reduceWindow || {};
   var open = !!w.open;
@@ -998,11 +1068,12 @@ function _lstReduceHtml(bank) {
       + _lstShares(w.plan.soldShares || 0) + '、还剩 ' + _lstShares(w.plan.remainingShares) + '，' +
       (w.plan.canSellNow ? '已经可以开始卖' : w.plan.sellFromDateLabel + '起可以开始卖')
       + (w.plan.expireDateLabel ? '，计划到' + w.plan.expireDateLabel + '结束' : '')) : '') +
+    _lstCostBasisHtml(bank) +
     '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">' +
     '减持要提前 15 个交易日公开披露计划，披露了才能卖；卖多少、什么价卖，' +
     '市场都看着，减得急了股价先跌给你看。成交按当日股价，扣佣金、印花税、' +
-    '过户费，限售股转让所得按 20% 缴个人所得税，净额进个人账户；' +
-    '大宗交易受让方 6 个月内不得转让。</div>' +
+    '过户费；先卖最早拿到的股份、成本逐批核销，限售股转让所得按 20% 缴' +
+    '个人所得税，税后净额进个人账户；大宗交易受让方 6 个月内不得转让。</div>' +
     (w.plan ? '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
       '<label style="font-size:12.5px;font-weight:700">这次卖 ' +
       '<input id="lstSellShares" type="number" min="0" step="1000" placeholder="股数" ' +
@@ -1018,6 +1089,9 @@ function _lstReduceHtml(bank) {
     'border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:0 6px">' +
     '<option value="auction">集中竞价</option><option value="block">大宗交易</option></select>' +
     '<button class="actBtn" id="lstReduceBtn" style="min-height:44px">预披露减持计划</button></div>' +
+    '<div id="lstReducePreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+    'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+    '填打算卖的股数，这里当场算预计成交额、税费与税后净额。</div>' +
     '<div id="lstReduceMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
 }
@@ -1185,6 +1259,7 @@ function capRenderFounderBank(body, st, el, B, d) {
     _lstDividendsHtml(bank) + _lstReduceHtml(bank) + _lstCreditHtml(bank) + '</div>';
   body.innerHTML = h;
   _lstRaf(function () { _lstDrawAllocation(body, bank); });
+  _lstBindReducePreview(body, bank);
 
   var reduceBtn = _lstQ(body, '#lstReduceBtn');
   if (reduceBtn && reduceBtn.addEventListener) {
@@ -1226,8 +1301,14 @@ function capRenderFounderBank(body, st, el, B, d) {
         if (msg0) { msg0.textContent = '先填这次打算卖多少股。'; msg0.style.color = '#FF9D9D'; }
         return;
       }
-      if (!_lstConfirm('卖出 ' + _lstShares(shares) + '？\n成交按当日股价，扣佣金、印花税、过户费与限售股个税后进个人账户；' +
-        '进展公告一出，股价先承压。')) return;
+      var pv = null;
+      if (typeof capFounderReducePreview === 'function') {
+        try { pv = capFounderReducePreview(shares); } catch (e) { pv = null; }
+      }
+      if (!_lstConfirm('卖出 ' + _lstShares(shares) + '？\n成交按当日股价，扣佣金、印花税、过户费与限售股个税后进个人账户' +
+        (pv && pv.ok ? '；预计成交额 ' + _lstMoneyC(pv.grossC) + '、个税 ' + _lstMoneyC(pv.taxC) +
+          '、税后净额 ' + _lstMoneyC(pv.netC) : '') +
+        '；进展公告一出，股价先承压。')) return;
       var r = null;
       if (typeof capFounderReduceExecute === 'function') {
         try { r = capFounderReduceExecute(shares); } catch (e) { r = null; }

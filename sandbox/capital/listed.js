@@ -48,7 +48,8 @@ var CAP_LISTED_PARAMS = {
   reducePlanValidDays: 180,   // 减持计划实施期（自可卖日起 6 个月，期内不发新计划）
   reduceExecAnnualPct: 25,    // 董监高任职期间每年转让不超过其持股总数的 25%
   blockBuyerLockDays: 180,    // 大宗交易受让方 6 个月内不得转让
-  reduceCostBasisC: 100,      // 限售股原始成本按每股面值 ¥1 计（个税口径明示）
+  reduceCostBasisC: 100,      // 每股面值 ¥1：仅作创始出资起始批次的核定价（注册资本口径），不再一律当全部持股成本
+  costLotsCap: 60,            // 持股成本批次保留上限（超出合并最早批次，总股数与总成本不变）
   reduceIncomeTaxRate: 0.20,  // 限售股转让所得个税 20%（财产转让所得）
   creditLprBasePct: 3.00,     // 一年期 LPR 基准（随市场状态浮动，见利率演算）
   creditSpreadPct: { A: 0.80, B: 1.50, C: 2.50, D: 4.00 }, // 信用等级加点（百分点）
@@ -88,6 +89,192 @@ function _capListedFin() { // 近12月营收/净利润（capIpoFinancials 唯一
   try { return capIpoFinancials(); } catch (e) { return { months: 0, rev12C: 0, net12C: 0, net6C: 0 }; }
 }
 function _capListedRng(tag) { return _capRng(capSeed() + _capHash('listed|' + tag)); }
+
+/* ================= 创始人持股成本批次账（v2.95） =================
+ * 批次 = {day, source, shares, costC}：取得日期、来源、剩余股数、剩余
+ * 成本合计（分）。每股成本 = costC/shares 派生，不另存，避免送转摊薄
+ * 后两处对不上。减持按先进先出核销：先卖最早取得的股份——与限售股
+ * 解禁顺序一致、每批成本可逐笔核对；加权平均会把不同来源的成本
+ * 搅成一锅，批次明细就失去意义，故不用。
+ * 起始批次只用可核对的账：后续增资逐笔读个人账户「注资」流水
+ * （金额、日期都在账上，增资按注册资本口径增发、每股 ¥1）；其余
+ * 持股为创始出资，按注册资本与持股比例核定（每股面值 ¥1），界面
+ * 明说这一口径，绝不编造不存在的出资记录。受让等其他来源的批次
+ * 若已记在账上（存档里有），清洗后照常参与核销。
+ * 对账：批次股数合计恒等于当前创始人持股。注资新股由流水新增
+ * 批次；其他股权变动（期权池摊薄等）造成的差额从最新批次核销或
+ * 以「持股变动核定」批次补齐（按当时平均成本），小额取整差并入
+ * 最新批次。质押不消耗批次，分红不改成本（本公司没有送转股
+ * 入口；若将来有，须按比例增股数、总成本不变地摊薄每股成本）。
+ * 未上市不建账：开局与筹备期零变化，挂牌时才建立。 */
+function _capListedCostLidNum(x) {
+  var m = /^L(\d+)$/.exec(String((x && x.lid) || ''));
+  return m ? +m[1] : 0;
+}
+function _capListedCostInjections(st) { // 个人账户注资流水：真金白银的增资记录
+  return (Array.isArray(st.ledger) ? st.ledger : []).filter(function (x) {
+    return x && x.acct === 'founderBank' && x.kind === '注资'
+      && _capListedInt(x.deltaC, 0) < 0 && _capListedInt(x.day, 0) > 0;
+  }).map(function (x) {
+    var paidC = -_capListedInt(x.deltaC, 0);
+    return { lid: _capListedCostLidNum(x), day: _capListedInt(x.day, 0),
+      shares: Math.round(paidC / CAP_LISTED_PARAMS.faceValueC), costC: paidC };
+  }).filter(function (x) { return x.shares > 0; })
+    .sort(function (a, b) { return a.day - b.day || a.lid - b.lid; });
+}
+function _capListedCostMergeCap(lots) { // 超上限合并最早两批，总股数/总成本不变
+  while (lots.length > CAP_LISTED_PARAMS.costLotsCap) {
+    var a = lots[0], b = lots[1];
+    lots.splice(0, 2, { day: a.day, source: '早期出资合计',
+      shares: a.shares + b.shares, costC: a.costC + b.costC });
+  }
+  return lots;
+}
+function _capListedCostClean(st, L) {
+  var today = (typeof capDay === 'function') ? capDay() : 0;
+  if (!Array.isArray(L.costLots)) return null;
+  var lots = L.costLots.filter(function (x) {
+    return x && typeof x === 'object' && !Array.isArray(x);
+  }).map(function (x) {
+    var shares = Math.max(0, _capListedInt(x.shares, 0));
+    if (L.sharesTotal > 0) shares = Math.min(shares, L.sharesTotal);
+    var day = _capListedInt(x.day, 0);
+    if (!(day > 0) || (today > 0 && day > today)) day = L.listDay || today || 1;
+    return { day: day, source: String(x.source || '持股核定').slice(0, 24),
+      shares: shares,
+      costC: _capClamp(_capListedInt(x.costC, 0), 0, shares * 100000) }; // 每股成本封顶 ¥1000，防坏数据把税算没
+  }).filter(function (x) { return x.shares > 0; })
+    .sort(function (a, b) { return a.day - b.day; });
+  L.costLots = _capListedCostMergeCap(lots);
+  L.costInjectLid = Math.max(0, _capListedInt(L.costInjectLid, 0));
+  return L.costLots;
+}
+function _capListedCostTotals(lots) {
+  var shares = 0, costC = 0;
+  (lots || []).forEach(function (x) { shares += x.shares; costC += x.costC; });
+  return { shares: shares, costC: costC };
+}
+/* 先进先出核销测算（纯读数，不动批次）：预览与成交共用这一处 */
+function _capListedCostFifoQuote(lots, shares) {
+  var need = Math.max(0, Math.floor(_capListedNum(shares, 0)));
+  var detail = [], costC = 0, taken = 0;
+  for (var i = 0; i < (lots || []).length && need > 0; i++) {
+    var lot = lots[i], take = Math.min(lot.shares, need);
+    var c = take >= lot.shares ? lot.costC : Math.round(lot.costC * take / lot.shares);
+    detail.push({ day: lot.day, source: lot.source, shares: take, costC: c,
+      perShareC: take > 0 ? Math.round(c / take * 100) / 100 : 0 });
+    costC += c; taken += take; need -= take;
+  }
+  var tot = _capListedCostTotals(lots);
+  if (need > 0) { // 超出持股的部分按平均成本估（预览提示用，成交会被额度拦下）
+    var avg = tot.shares > 0 ? tot.costC / tot.shares : CAP_LISTED_PARAMS.faceValueC;
+    costC += Math.round(need * avg); taken += need;
+  }
+  return { shares: taken, costC: costC, detail: detail,
+    avgCostC: taken > 0 ? Math.round(costC / taken * 100) / 100 : 0,
+    remainingShares: Math.max(0, tot.shares - Math.min(taken, tot.shares)),
+    remainingCostC: Math.max(0, tot.costC - Math.min(costC, tot.costC)) };
+}
+function _capListedCostConsume(L, shares) { // 成交成功才真核销（先进先出）
+  var need = Math.max(0, Math.floor(_capListedNum(shares, 0)));
+  var lots = L.costLots || [];
+  while (need > 0 && lots.length) {
+    var lot = lots[0], take = Math.min(lot.shares, need);
+    lot.costC -= take >= lot.shares ? lot.costC : Math.round(lot.costC * take / lot.shares);
+    lot.shares -= take; need -= take;
+    if (lot.shares <= 0) lots.shift();
+  }
+  L.costLots = lots;
+}
+function _capListedCostSeed(st, L) { // 挂牌/旧档首次建立起始批次
+  var founderShares = Math.round(L.sharesTotal
+    * _capClamp(_capListedNum(st.equityStruct && st.equityStruct.founderPct, 0), 0, 100) / 100);
+  var soldTotal = (L.reductions || []).reduce(function (s, r) { return s + (r.shares || 0); }, 0);
+  var injections = _capListedCostInjections(st);
+  var injShares = injections.reduce(function (s, x) { return s + x.shares; }, 0);
+  var gross = founderShares + soldTotal; // 卖掉的先加回，核销顺序才对
+  var lots = [];
+  var foundingShares = Math.max(0, gross - injShares);
+  if (foundingShares > 0) {
+    var hist = (st.equityStruct && Array.isArray(st.equityStruct.history)) ? st.equityStruct.history : [];
+    var open = null;
+    hist.forEach(function (x) { if (!open && x && x.kind === '开局') open = x; });
+    lots.push({ day: (open && _capListedInt(open.day, 0) > 0) ? _capListedInt(open.day, 0) : (L.listDay || 1),
+      source: '创始出资', shares: foundingShares,
+      costC: foundingShares * CAP_LISTED_PARAMS.faceValueC });
+  }
+  var room = gross - foundingShares;
+  injections.forEach(function (x) {
+    if (room <= 0) return;
+    var take = Math.min(x.shares, room); room -= take;
+    lots.push({ day: x.day, source: '后续增资', shares: take,
+      costC: take >= x.shares ? x.costC : Math.round(x.costC * take / x.shares) });
+  });
+  lots.sort(function (a, b) { return a.day - b.day; });
+  L.costLots = lots;
+  if (soldTotal > 0) _capListedCostConsume(L, soldTotal); // 已减持的按先进先出先核销
+  /* 流水号基线取当前流水末尾：上市前没注资过也不能记 0，
+   * 否则上市后第一笔注资会被误判成旧账漏入批次 */
+  L.costInjectLid = Math.max(_capListedInt(st.ledgerSeq, 0),
+    injections.reduce(function (m, x) { return Math.max(m, x.lid); }, 0));
+  L.costLots = _capListedCostMergeCap(L.costLots);
+}
+function _capListedCostSync(st, L) { // 已上市才建账/对账；未上市恒不触发
+  if (!_capListedIsListed(st)) return null;
+  if (!Array.isArray(L.costLots)) _capListedCostSeed(st, L);
+  else {
+    _capListedCostClean(st, L);
+    var injections = _capListedCostInjections(st);
+    var maxLid = injections.reduce(function (m, x) { return Math.max(m, x.lid); }, 0);
+    if (!(L.costInjectLid > 0)) L.costInjectLid = maxLid; // 旧账没记流水号：不重复入账，差额走对账
+    else injections.forEach(function (x) { // 上市后新注资：逐笔新增批次
+      if (x.lid > L.costInjectLid) {
+        L.costLots.push({ day: x.day, source: '后续增资', shares: x.shares, costC: x.costC });
+        L.costInjectLid = x.lid;
+      }
+    });
+    L.costLots.sort(function (a, b) { return a.day - b.day; });
+  }
+  /* 与当前持股对账：合计恒等于创始人持股，卖出后剩余批次对得上 */
+  var founderShares = Math.round(L.sharesTotal
+    * _capClamp(_capListedNum(st.equityStruct && st.equityStruct.founderPct, 0), 0, 100) / 100);
+  var tot = _capListedCostTotals(L.costLots);
+  var diff = founderShares - tot.shares;
+  var tiny = Math.max(10, Math.round(L.sharesTotal * 0.0001)); // 持股比例取整差
+  if (diff < 0) { // 股权摊薄等非减持减少：从最新批次核销
+    var need = -diff;
+    while (need > 0 && L.costLots.length) {
+      var lot = L.costLots[L.costLots.length - 1];
+      var take = Math.min(lot.shares, need);
+      lot.costC -= take >= lot.shares ? lot.costC : Math.round(lot.costC * take / lot.shares);
+      lot.shares -= take; need -= take;
+      if (lot.shares <= 0) L.costLots.pop();
+    }
+  } else if (diff > 0 && diff <= tiny && L.costLots.length) {
+    var last = L.costLots[L.costLots.length - 1];
+    last.costC += Math.round(diff * (last.shares > 0 ? last.costC / last.shares : CAP_LISTED_PARAMS.faceValueC));
+    last.shares += diff;
+  } else if (diff > 0) {
+    var avgC = tot.shares > 0 ? tot.costC / tot.shares : CAP_LISTED_PARAMS.faceValueC;
+    L.costLots.push({ day: (typeof capDay === 'function' ? capDay() : L.listDay) || L.listDay || 1,
+      source: '持股变动核定', shares: diff, costC: Math.round(diff * avgC) });
+  }
+  L.costLots = _capListedCostMergeCap(L.costLots);
+  return L.costLots;
+}
+function _capListedCostSummary(st, L) {
+  var lots = _capListedCostSync(st, L) || [];
+  var tot = _capListedCostTotals(lots);
+  return { shares: tot.shares, totalCostC: tot.costC,
+    avgCostC: tot.shares > 0 ? Math.round(tot.costC / tot.shares * 100) / 100 : 0,
+    lots: lots.map(function (x) {
+      return { day: x.day, dateLabel: _capListedDateLabel(x.day), source: x.source,
+        shares: x.shares, costC: x.costC,
+        perShareC: x.shares > 0 ? Math.round(x.costC / x.shares * 100) / 100 : 0 };
+    }),
+    note: '卖出时先卖最早取得的股份，成本逐批核销；创始出资按注册资本与持股比例核定（每股面值 1 元），'
+      + '后续增资按个人账户注资流水逐笔入账，没有流水的出资不编造。质押不核销成本，分红不改成本。' };
+}
 
 /* ================= 1. 状态懒补齐 / 坏数据清洗 ================= */
 function capListedNormalize(st) {
@@ -205,7 +392,7 @@ function capListedNormalize(st) {
     if (!x || typeof x !== 'object') return false;
     x.day = _capListedInt(x.day, 0); x.shares = Math.max(0, _capListedInt(x.shares, 0));
     if (x.method !== 'block' && x.method !== 'auction') x.method = '';
-    ['priceC', 'grossC', 'feeC', 'taxC', 'netC'].forEach(function (k) {
+    ['priceC', 'grossC', 'feeC', 'taxC', 'netC', 'costC'].forEach(function (k) {
       x[k] = Math.max(0, _capListedInt(x[k], 0));
     });
     return x.day > 0 && x.shares > 0 && !(today > 0 && x.day > today);
@@ -267,6 +454,7 @@ function capListedNormalize(st) {
   if (!Array.isArray(L.reportedKeys)) L.reportedKeys = [];
   L.reportedKeys = L.reportedKeys.filter(function (x) { return typeof x === 'string'; }).slice(-120);
   L.lastAbnormalHaltDay = Math.max(0, _capListedInt(L.lastAbnormalHaltDay, 0));
+  _capListedCostSync(st, L); // 已上市：成本批次懒补齐/清洗/对账；未上市零变化
   return L;
 }
 
@@ -381,6 +569,7 @@ function capIpoGoListed() {
     return { name: x.name, shares0: Math.round(newShares * x.w) };
   });
   p.stage = '已上市'; p.listDay = listDay; p.code = code;
+  _capListedCostSync(st, L); // 挂牌即建持股成本批次账（创始出资核定 + 注资流水逐笔）
   if (Array.isArray(p.log)) p.log.push({ day: day, text: '发行申购缴款完成，募资净额 ' + capMoneyC(L.netRaiseC)
     + ' 已进公司账户（募资总额 ' + capMoneyC(raiseC) + '，承销保荐费 ' + capMoneyC(feeC) + ' 已在净额中扣除）' });
   try { _capLedger(st, 'company', '上市募资', L.netRaiseC,
@@ -1227,6 +1416,7 @@ function capFounderBank() {
       optionPoolShares: optionShares,
       pledgedShares: L.pledge.shares, pledgeLoanC: L.pledge.loanC,
     } : null,
+    costBasis: listed ? _capListedCostSummary(st, L) : null, // 未上市没有成本账，不假装有
     allocation: alloc,
     divTaxByYear: Object.keys(divByYear).sort().map(function (k) { return divByYear[k]; }),
     reduction: listed ? {
@@ -1250,7 +1440,7 @@ function capFounderBank() {
         soldShares: L.reducePlan.soldShares || 0,
         remainingShares: Math.max(0, L.reducePlan.shares - (L.reducePlan.soldShares || 0)),
         canSellNow: planCanSell } : null,
-      execNote: '成交按当日股价，扣佣金、印花税、过户费，限售股转让所得按 20% 缴个人所得税（原始成本按每股面值 1 元计）；大宗交易受让方 6 个月内不得转让',
+      execNote: '成交按当日股价，扣佣金、印花税、过户费；先卖最早取得的股份、成本逐批核销，限售股转让所得按 20% 缴个人所得税，税后净额进个人账户；大宗交易受让方 6 个月内不得转让',
       preDiscloseNote: '减持计划须提前 ' + CAP_LISTED_PARAMS.reducePreDiscloseTradingDays
         + ' 个交易日预披露；集中竞价任意连续90日不超过总股本1%，大宗交易不超过2%',
     } : { canReduce: false, reason: '公司还没挂牌上市，股份不能在二级市场减持' },
@@ -1420,6 +1610,60 @@ function capFounderCreditApply() {
     reason: '授信批下来了：额度 ' + capMoneyC(limitC) + '，按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定、随市值浮动，用到 ' + _capListedDateLabel(day + 365) + '；已质押融资会占用额度' };
 }
 
+/* 减持税费测算单一出口（v2.95）：预览与成交共用，保证预计与成交
+ * 一致。成本按批次先进先出核销测算，个税 =（成交额 − 核销成本
+ * − 交易费用）× 20%，亏损不退税。纯读数，不动批次、不动钱。 */
+function _capListedReduceCalc(st, L, shares, method) {
+  var lastPriceC = _capListedLastPriceC(st);
+  var discountPct = method === 'block'
+    ? Math.min(8, 2 + shares / L.sharesTotal * 100 * 1.5) : 0;
+  var priceC = Math.max(1, Math.round(lastPriceC * (1 - discountPct / 100)));
+  var grossC = priceC * shares;
+  var rules = (typeof CAP_PARAMS !== 'undefined' && CAP_PARAMS.rulesA) || {};
+  var commissionC = Math.max(_capListedInt(rules.commissionMinC, 500),
+    Math.round(grossC * _capListedNum(rules.commissionRate, 0.00025)));
+  var stampC = Math.round(grossC * _capListedNum(rules.stampRate, 0.0005));
+  var transferC = Math.round(grossC * _capListedNum(rules.transferRate, 0.00001));
+  var feeC = commissionC + stampC + transferC;
+  var fifo = _capListedCostFifoQuote(L.costLots || [], shares);
+  var gainC = Math.max(0, grossC - fifo.costC - feeC);
+  var taxC = Math.round(gainC * CAP_LISTED_PARAMS.reduceIncomeTaxRate);
+  return { shares: shares, method: method, lastPriceC: lastPriceC,
+    discountPct: Math.round(discountPct * 100) / 100, priceC: priceC, grossC: grossC,
+    commissionC: commissionC, stampC: stampC, transferC: transferC, feeC: feeC,
+    costC: fifo.costC, costDetail: fifo.detail, avgCostC: fifo.avgCostC,
+    gainC: gainC, taxC: taxC, netC: grossC - feeC - taxC,
+    remainingShares: fifo.remainingShares, remainingCostC: fifo.remainingCostC,
+    remainingAvgCostC: fifo.remainingShares > 0
+      ? Math.round(fifo.remainingCostC / fifo.remainingShares * 100) / 100 : 0 };
+}
+/* 减持预计（界面实时预览）：填股数、切换竞价/大宗即算预计成交额、
+ * 税费与税后净额；只测算不成交，批次与账户一分不动。 */
+function capFounderReducePreview(shares, method) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，股份没有市价，也没有成本账可算', costBasis: null };
+  shares = Math.floor(_capListedNum(shares, 0));
+  if (method !== 'block' && method !== 'auction')
+    method = L.reducePlan ? L.reducePlan.method : 'auction'; // 已披露计划的成交方式为准
+  var summary = _capListedCostSummary(st, L);
+  if (!(shares > 0))
+    return { ok: false, reason: '先填打算卖多少股，这里会算预计成交额、税费与税后净额',
+      method: method, costBasis: summary };
+  var calc = _capListedReduceCalc(st, L, shares, method);
+  calc.ok = true;
+  calc.costBasis = summary;
+  calc.exceedsHolding = shares > summary.shares;
+  calc.note = '按当前股价预计：成交额 ' + capMoneyC(calc.grossC) + '，佣金 ' + capMoneyC(calc.commissionC)
+    + '、印花税 ' + capMoneyC(calc.stampC) + '、过户费 ' + capMoneyC(calc.transferC)
+    + '，先卖最早取得的股份核销成本 ' + capMoneyC(calc.costC)
+    + '（平均 ' + capPriceC(calc.avgCostC) + ' 元/股），限售股个人所得税 ' + capMoneyC(calc.taxC)
+    + '（转让所得 20%），税后净额 ' + capMoneyC(calc.netC) + ' 进个人账户'
+    + (method === 'block' ? '；大宗交易按规模折价 ' + calc.discountPct + '%，受让方 6 个月内不得转让' : '')
+    + (calc.exceedsHolding ? '；注意：填的股数超过你的全部持股，成交时会被拦下' : '');
+  return calc;
+}
+
 /* v2.94 减持成交接真单：预披露计划窗口内真正卖出——90 日额度
  * （集中竞价 1% / 大宗 2%）、董监高年减持 25%、限售与窗口期、
  * 质押占比上限逐项拦；成交价按当日股价（大宗按规模折价、受让方
@@ -1472,19 +1716,10 @@ function capFounderReduceExecute(shares, method) {
     return { ok: false, reason: '卖完之后质押股份会超过你剩余持股的一半，银行不答应；先还一部分质押融资解押，再减持' };
   var lastPriceC = _capListedLastPriceC(st);
   if (!(lastPriceC > 0)) return { ok: false, reason: '按当前股价算不出成交价，先等行情恢复' };
-  var discountPct = plan.method === 'block'
-    ? Math.min(8, 2 + shares / L.sharesTotal * 100 * 1.5) : 0;
-  var priceC = Math.max(1, Math.round(lastPriceC * (1 - discountPct / 100)));
-  var grossC = priceC * shares;
-  var rules = (typeof CAP_PARAMS !== 'undefined' && CAP_PARAMS.rulesA) || {};
-  var commissionC = Math.max(_capListedInt(rules.commissionMinC, 500),
-    Math.round(grossC * _capListedNum(rules.commissionRate, 0.00025)));
-  var stampC = Math.round(grossC * _capListedNum(rules.stampRate, 0.0005));
-  var transferC = Math.round(grossC * _capListedNum(rules.transferRate, 0.00001));
-  var feeC = commissionC + stampC + transferC;
-  var gainC = Math.max(0, grossC - shares * CAP_LISTED_PARAMS.reduceCostBasisC - feeC);
-  var taxC = Math.round(gainC * CAP_LISTED_PARAMS.reduceIncomeTaxRate);
-  var netC = grossC - feeC - taxC;
+  var calc = _capListedReduceCalc(st, L, shares, plan.method);
+  var discountPct = calc.discountPct, priceC = calc.priceC, grossC = calc.grossC;
+  var commissionC = calc.commissionC, stampC = calc.stampC, transferC = calc.transferC;
+  var feeC = calc.feeC, costC = calc.costC, taxC = calc.taxC, netC = calc.netC;
   if (!(netC > 0)) return { ok: false, reason: '扣完税费到手不是正数，这笔先不卖' };
 
   var pctBefore = _capListedNum(st.equityStruct.founderPct, 0);
@@ -1502,15 +1737,17 @@ function capFounderReduceExecute(shares, method) {
   plan.soldShares = (plan.soldShares || 0) + shares;
   var planDone = plan.soldShares >= plan.shares;
   var planSoldTotal = plan.soldShares, planTotal = plan.shares;
+  _capListedCostConsume(L, shares); // 成交成功才核销成本批次（先进先出），拒绝路径不碰账
   L.reductions.push({ day: day, shares: shares, method: plan.method, priceC: priceC,
-    grossC: grossC, feeC: feeC, taxC: taxC, netC: netC });
+    grossC: grossC, feeC: feeC, costC: costC, taxC: taxC, netC: netC });
   if (L.reductions.length > 60) L.reductions.splice(0, L.reductions.length - 60);
   st.accounts.founder.bankC += netC; // 所得进个人账户，不进公司
   try { _capLedger(st, 'founderBank', '减持成交', netC,
     (plan.method === 'block' ? '大宗交易' : '集中竞价') + '卖出 ' + shares.toLocaleString() + ' 股×'
     + capPriceC(priceC) + ' 元，成交额 ' + capMoneyC(grossC) + '，扣佣金 ' + capMoneyC(commissionC)
     + '、印花税 ' + capMoneyC(stampC) + '、过户费 ' + capMoneyC(transferC)
-    + ' 与限售股个税 ' + capMoneyC(taxC) + ' 后到账', L.code); } catch (e) {}
+    + ' 与限售股个税 ' + capMoneyC(taxC) + ' 后到账（先卖最早取得的股份，核销成本 '
+    + capMoneyC(costC) + '）', L.code); } catch (e) {}
   if (planDone) L.reducePlan = null;
   var shock = -_capClamp(0.01 + shares / L.sharesTotal * 1.5, 0.01, 0.06)
     * (plan.method === 'block' ? 0.5 : 1);
@@ -1529,6 +1766,8 @@ function capFounderReduceExecute(shares, method) {
   return { ok: true, shares: shares, method: plan.method, priceC: priceC,
     discountPct: Math.round(discountPct * 100) / 100, grossC: grossC,
     commissionC: commissionC, stampC: stampC, transferC: transferC, feeC: feeC,
+    costC: costC, avgCostC: calc.avgCostC, costDetail: calc.costDetail,
+    remainingCostC: calc.remainingCostC, remainingAvgCostC: calc.remainingAvgCostC,
     taxC: taxC, netC: netC, founderSharesAfter: founderAfter,
     founderPctBefore: pctBefore, founderPctAfter: pctAfter,
     pledgePctOfHolding: founderAfter > 0 ? Math.round(L.pledge.shares / founderAfter * 10000) / 100 : 0,
@@ -1538,7 +1777,8 @@ function capFounderReduceExecute(shares, method) {
     reason: '成交了：卖出 ' + shares.toLocaleString() + ' 股×' + capPriceC(priceC) + ' 元，成交额 '
       + capMoneyC(grossC) + '，扣佣金 ' + capMoneyC(commissionC) + '、印花税 ' + capMoneyC(stampC)
       + '、过户费 ' + capMoneyC(transferC) + '、限售股个人所得税 ' + capMoneyC(taxC)
-      + '（转让所得 20%，原始成本按每股面值 1 元计），净额 ' + capMoneyC(netC)
+      + '（转让所得 20%；先卖最早取得的股份，核销成本 ' + capMoneyC(costC)
+      + '，平均 ' + capPriceC(calc.avgCostC) + ' 元/股），净额 ' + capMoneyC(netC)
       + ' 已进个人账户；持股降到 ' + pctAfter + '%' + controlNote
       + (plan.method === 'block' ? '；受让方 6 个月内不得转让' : '')
       + '。进展公告一出，股价先承压' };
@@ -1668,6 +1908,9 @@ function capListedInstall() {
     if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderReducePreclose) {
       GAME.mut.capital.founderReducePreclose = capFounderReducePreclose;
       GAME.mut.capital.founderCreditApply = capFounderCreditApply;
+    }
+    if (GAME.sel && !GAME.sel.capFounderReducePreview) {
+      GAME.sel.capFounderReducePreview = capFounderReducePreview;
     }
     if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderReduceExecute) {
       GAME.mut.capital.founderReduceExecute = capFounderReduceExecute;

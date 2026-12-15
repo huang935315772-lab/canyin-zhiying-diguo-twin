@@ -571,24 +571,82 @@
     const reflC = lerpC(lerpC('#BFD9EA', '#F2B25C', warmSun * 0.85), '#8A6A3A', dk);
     set('reflect', 'fill-color', reflC);
     set('reflect', 'fill-opacity', ['*', ['get', 'o'], +(0.3 + warmSun * 0.34 * (1 - dk) + dk * 0.16).toFixed(3)]);
-    /* v2.94 地图渲染再靠一档：读 DynCity.mapRenderPlan 编排（窗格反光/屋顶/
-       标线/江面波光/雾效/绿化/招牌）给既有图层定色与强度，细节预算封顶
-       只降不升；编排缺席时保持上面既有口径。 */
+    /* v2.94 地图渲染再靠一档 + v2.95 滨江/桥梁/立面材质深化：读
+       DynCity.mapRenderPlan 编排给既有图层定色与强度，细节预算封顶
+       只降不升；门店数与街区繁荣度读游戏真实账（无账时按 68 店
+       保守预算），编排缺席时保持上面既有口径。不新增图层/请求。 */
     try {
       if (typeof DynCity !== 'undefined' && DynCity.mapRenderPlan) {
-        const rp = DynCity.mapRenderPlan({ hour: dh, day: day, zoom: map.getZoom ? map.getZoom() : 14, stores: 68, prosperity: 62, weather: WXS[wxIdx] && WXS[wxIdx].k });
+        let rpStores = 68, rpPros = 62;
+        try {
+          const list = (G() && G().state && G().state.stores && Array.isArray(G().state.stores.list)) ? G().state.stores.list : [];
+          if (list.length) rpStores = list.filter(st => st && st.status !== '停业整顿' && st.status !== '已关闭').length;
+          rpPros = streetNow().score;
+        } catch (e) {}
+        const rp = DynCity.mapRenderPlan({ hour: dh, day: day, zoom: map.getZoom ? map.getZoom() : 14, stores: rpStores, prosperity: rpPros, weather: WXS[wxIdx] && WXS[wxIdx].k, season: curSeason });
         set('b3-sign', 'line-opacity', Math.min(0.98, 0.25 + rp.sign.brightness * 0.73));
         set('b3-sign', 'line-blur', rp.sign.glow * 1.7 * glowF);
         set('road-lane', 'line-opacity', rp.road.major.markingOpacity);
         set('road-lane', 'line-color', rp.road.major.markingTone);
         set('road-crossing', 'line-opacity', rp.road.major.crosswalk ? rp.road.major.markingOpacity * 0.85 : 0);
         set('road-sidewalk', 'line-color', rp.road.major.sidewalkTone);
-        set('reflect', 'fill-opacity', ['*', ['get', 'o'], +(0.18 + rp.river.sparkle * 0.42 + rp.river.reflection * 0.3).toFixed(3)]);
-        set('water-shine', 'line-opacity', 0.1 + rp.river.sparkle * 0.3);
         set('tree-canopy', 'fill-extrusion-opacity', 0.55 + rp.green.canopyDensity * 0.4);
         set('trees', 'circle-opacity', (0.5 + rp.green.canopyDensity * 0.42) * (1 - dk * 0.4));
         set('skyline', 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 11.8, 0, 12.4, rp.atmosphere.skylineOpacity, 13.8, rp.atmosphere.skylineOpacity * 0.9, 14.95, 0]);
         if (map.setSky) map.setSky({ 'sky-color': rp.atmosphere.skyTone, 'horizon-color': rp.atmosphere.horizonTone, 'fog-color': rp.atmosphere.fogTone, 'fog-ground-blend': 0.2 + rp.atmosphere.fogStrength * 0.35, 'horizon-fog-blend': 0.35 + rp.atmosphere.fogStrength * 0.3, 'atmosphere-blend': rp.atmosphere.atmosphereBlend });
+        /* v2.95 立面材质分档：玻璃幕墙/石材/涂料分别定 b3-* 基色
+           （玻璃再叠低太阳暖反射），裙楼石材边定色/透明度/宽度，
+           亮窗随繁荣度定 winlights 强度与半径，塔冠随材质分色。 */
+        if (rp.facadeMaterial) {
+          const fm = rp.facadeMaterial;
+          const glassTone = lerpC(lerpC(P.extOffice, fm.glass.tone, 0.35 + fm.glass.reflect * 0.55), '#E8A85C', warmSun * 0.24 * (1 - dk));
+          set('b3-office', 'fill-extrusion-color', shadeExpr(glassTone));
+          set('b3-landmark', 'fill-extrusion-color', shadeExpr(lerpC(shadeOf(glassTone, 0.84), '#DE9A4E', warmSun * 0.2 * (1 - dk))));
+          set('b3-hotel', 'fill-extrusion-color', shadeExpr(lerpC(P.extHotel, fm.stone.tone, 0.62)));
+          set('b3-comm', 'fill-extrusion-color', shadeExpr(lerpC(lerpC(P.extComm, fm.stone.tone, 0.45), '#DE8F24', 0.22 * (1 - dk))));
+          set('b3-resi', 'fill-extrusion-color', shadeExpr(lerpC(P.extResi, fm.coating.tone, 0.62)));
+          set('b3-base', 'fill-extrusion-color', baseRampExpr({ extBase: lerpC(P.extBase, fm.stone.tone, 0.4), extResi: lerpC(P.extResi, fm.coating.tone, 0.55), extOffice: glassTone, extLandmark: shadeOf(glassTone, 0.84) }));
+          set('blockmass', 'fill-extrusion-color', ['interpolate', ['linear'], ['get', 'h'], 8, lerpC(fm.coating.tone, '#2C3E55', dk * 0.7), 28, lerpC(lerpC(fm.coating.tone, fm.glass.tone, 0.45), '#364A63', dk * 0.7), 46, lerpC(fm.glass.tone, '#42597A', dk * 0.7)]);
+          set('b3-podium', 'line-color', ['match', ['get', 'kind_detail'], ['commercial', 'retail'], fm.stone.podiumTone, 'office', lerpC(fm.glass.tone, fm.stone.podiumTone, 0.55), 'hotel', fm.stone.podiumTone, lerpC(fm.coating.tone, fm.stone.podiumTone, 0.6)]);
+          set('b3-podium', 'line-opacity', fm.stone.podiumOpacity);
+          set('b3-podium', 'line-width', ['interpolate', ['linear'], ['zoom'], 13.8, 2.8 * fm.stone.podiumWidthScale, 15, 5.6 * fm.stone.podiumWidthScale, 16.5, 8.5 * fm.stone.podiumWidthScale]);
+          set('winlights', 'circle-opacity', Math.min(0.98, fm.glass.litRatio * (0.75 + 0.45 * glowF)));
+          set('winlights', 'circle-radius', ['interpolate', ['linear'], ['zoom'], 12, 1.6 * (0.8 + fm.glass.litRatio * 0.5), 14, 2.4 * (0.8 + fm.glass.litRatio * 0.5), 16, 3.4 * (0.8 + fm.glass.litRatio * 0.5)]);
+          set('crowns', 'fill-extrusion-color', ['match', ['get', 'k'],
+            0, lerpC(lerpC('#D9A84E', '#F2B25C', warmSun * 0.65), '#6E5630', dk),
+            1, lerpC(glassTone, '#2C4258', dk * 0.55),
+            2, lerpC(fm.stone.tone, '#4A3A2E', dk * 0.55),
+            lerpC(fm.coating.tone, '#3E4A58', dk * 0.55)]);
+        }
+        /* v2.95 滨江：江面色、倒影带强度与色、岸线波光/步道灯带
+           （water-shine 沿岸线光带）、堤岸收边（water-line）。 */
+        if (rp.waterfront) {
+          const wf = rp.waterfront;
+          const waterTone = lerpC(P.water, wf.waterTone, 0.65);
+          set('water', 'fill-color', waterTone); set('nat-water', 'fill-color', waterTone);
+          set('reflect', 'fill-color', lerpC(wf.reflectTone, reflC, 0.45));
+          set('reflect', 'fill-opacity', ['*', ['get', 'o'], +(0.14 + wf.sparkle * 0.36 + wf.reflection * 0.42).toFixed(3)]);
+          set('water-shine', 'line-color', lerpC(lerpC(waterTone, '#FFFFFF', 0.4), wf.promenadeTone, 0.35 + wf.promenadeGlow * 0.55));
+          set('water-shine', 'line-opacity', Math.min(0.85, 0.08 + wf.sparkle * 0.34 + wf.promenadeGlow * 0.38 * (layers.glow ? 1 : 0.35)));
+          set('water-shine', 'line-blur', wf.promenadeBlur);
+          set('water-shine', 'line-width', ['interpolate', ['linear'], ['zoom'], 11.5, 2.5 * (0.8 + wf.sparkle * 0.5 + wf.promenadeGlow * 0.4), 13, 4.5 * (0.8 + wf.sparkle * 0.5 + wf.promenadeGlow * 0.4), 15, 7 * (0.8 + wf.sparkle * 0.5 + wf.promenadeGlow * 0.4), 16.5, 10 * (0.8 + wf.sparkle * 0.5 + wf.promenadeGlow * 0.4)]);
+          set('water-line', 'line-color', wf.embankmentTone);
+          set('water-line', 'line-opacity', wf.embankmentOpacity);
+          set('water-line', 'line-width', ['interpolate', ['linear'], ['zoom'], 11, 0.9 * wf.embankmentWidthScale, 13, 1.5 * wf.embankmentWidthScale, 15, 2.2 * wf.embankmentWidthScale]);
+        }
+        /* v2.95 桥梁：桥面/桥塔/拉索/桥面灯带四类体量定色，拉索与
+           灯带辉光随「夜间灯光」开关同开同关（关时压回桥面色）。 */
+        if (rp.bridge) {
+          const bp = rp.bridge;
+          const cableC = lerpC(bp.cableTone, '#FFE9B8', bp.cableGlow * (layers.glow ? 0.7 : 0));
+          const deckLightC = layers.glow ? bp.deckLightTone : lerpC(bp.deckLightTone, bp.deckTone, dk * 0.65);
+          set('bridges', 'fill-extrusion-color', ['match', ['get', 't'],
+            0, bp.deckTone,
+            1, lerpC(bp.towerTone, '#F2C894', warmSun * 0.3 * (1 - dk)),
+            2, cableC,
+            3, deckLightC,
+            cableC]);
+        }
       }
     } catch (e) {}
     // 地名/徽章文字夜间多一圈柔光描边，与灯光同开同关
@@ -1824,7 +1882,17 @@
     const ctr = map.getCenter().toArray();
     const mPerLng = 111320 * Math.cos(ctr[1] * Math.PI / 180), mPerLat = 111320;
     const zBand = z < 12.6 ? 0 : z < 13.6 ? 1 : z < 14.6 ? 2 : 3;
-    const key = Math.round(ctr[0] * mPerLng / 400) + ':' + Math.round(ctr[1] * mPerLat / 400) + ':' + zBand + ':' + (cfg ? cfg.city : '');
+    /* v2.95 细节预算进几何：缩放/真实门店数定 detailScale（只降不升），
+       预算档变化才重建（进缓存键），昼夜/天气只改 paint 不重建几何。 */
+    const D95 = dyn();
+    let stores95 = 68;
+    try {
+      const list95 = (G() && G().state && G().state.stores && Array.isArray(G().state.stores.list)) ? G().state.stores.list : [];
+      if (list95.length) stores95 = list95.filter(st => st && st.status !== '停业整顿' && st.status !== '已关闭').length;
+    } catch (e) {}
+    const budget95 = (D95 && D95.detailBudget) ? D95.detailBudget({ zoom: z, stores: stores95 }) : null;
+    const scale95 = budget95 ? budget95.detailScale : 0.82;
+    const key = Math.round(ctr[0] * mPerLng / 400) + ':' + Math.round(ctr[1] * mPerLat / 400) + ':' + zBand + ':' + (cfg ? cfg.city : '') + ':' + scale95;
     if (key === lastSceneryKey) return;
     try {
       const cityCtr = cityCfg ? cityCfg.center : ctr;
@@ -1938,16 +2006,20 @@
           if (best) near.push({ b, best, bestD, score: b.h / (60 + bestD) });
         }
         near.sort((a, b) => b.score - a.score);
+        /* v2.95 倒影栋数/带数读 waterfrontPlan 预算（≤80 栋、带总数
+           ≤240，缩放拉远或门店多时只降不升） */
+        const wf95 = (D95 && D95.waterfrontPlan) ? D95.waterfrontPlan({ detailScale: scale95 }) : { reflectBuildings: 80, reflectBandsPer: 3 };
         const feats = [];
-        for (const { b, best } of near.slice(0, 80)) {
+        for (const { b, best } of near.slice(0, wf95.reflectBuildings)) {
           let vx = (best[0] - b.cx) * mPerLng, vy = (best[1] - b.cy) * mPerLat;
           const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl;
           const sx = best[0] + vx * 14 / mPerLng, sy = best[1] + vy * 14 / mPerLat;
           const len = Math.min(240, 50 + b.h * 0.9), wid = Math.max(14, Math.min(42, b.w * 0.55));
           const oBase = Math.min(1, b.h / 90);
           let done = 0;
-          const fracs = [0.42, 0.34, 0.24], os = [0.85, 0.5, 0.28];
-          for (let sIdx = 0; sIdx < 3; sIdx++) {
+          const fracs = wf95.reflectBandsPer >= 3 ? [0.42, 0.34, 0.24] : [0.55, 0.45];
+          const os = wf95.reflectBandsPer >= 3 ? [0.85, 0.5, 0.28] : [0.85, 0.45];
+          for (let sIdx = 0; sIdx < fracs.length; sIdx++) {
             const segLenM = len * fracs[sIdx], w2 = wid * (1 - sIdx * 0.18) / 2;
             const mx = sx + vx * (done + segLenM / 2) / mPerLng, my = sy + vy * (done + segLenM / 2) / mPerLat;
             if (!inPolys(waterPolys, mx, my)) break;
@@ -2019,31 +2091,57 @@
           ring.push(ring[0].slice());
           return ring;
         };
+        /* v2.95 桥梁几何读 bridgePlan：桥塔高/拉索级数与锚点/桥面
+           两侧灯带（t=3）按跨长与细节预算定；总量三重封顶——桥梁
+           体量≤预算 bridgeFeats（硬顶 650）、拉索段≤cableSegments
+           （硬顶 480）、灯带≤deckLightStrips（硬顶 20），只降不升。 */
+        const bridgeFeatCap = budget95 ? budget95.caps.bridgeFeats : 650;
+        const cableCap = budget95 ? budget95.caps.cableSegments : 480;
+        const deckLightCap = budget95 ? budget95.caps.deckLightStrips : 20;
+        let cableUsed = 0, deckLightUsed = 0;
+        const offsetCoords = (coords, offM) => coords.map((c, i) => {
+          const a = coords[Math.max(0, i - 1)], b = coords[Math.min(coords.length - 1, i + 1)];
+          let vx = (b[0] - a[0]) * mPerLng, vy = (b[1] - a[1]) * mPerLat;
+          const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl;
+          return [c[0] - vy * offM / mPerLng, c[1] + vx * offM / mPerLat];
+        });
         const feats = [];
         picked.forEach((sp, spIdx) => {
-          if (feats.length >= 650) return;
+          if (feats.length >= bridgeFeatCap) return;
+          const bp95 = (D95 && D95.bridgePlan) ? D95.bridgePlan({ spanM: sp.len, detailScale: scale95 })
+            : { towerHeightM: Math.max(40, Math.min(72, 34 + sp.len * 0.055)), cableTiers: 4, cableAnchors: 6, deckLightStrips: 2 };
           const deckW = sp.kind === 'highway' ? 17 : 13, deckTop = 8.6;
           feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [bufferLine(sp.coords, deckW)] }, properties: { base: 5, top: deckTop, t: 0 } });
-          if (spIdx >= 8 || sp.len < 150) return; // 短桥/排位靠后的桥只给桥面，不立塔
+          for (let ls = 0; ls < bp95.deckLightStrips && deckLightUsed < deckLightCap && feats.length < bridgeFeatCap; ls++) {
+            const off = (ls === 0 ? -1 : 1) * (deckW / 2 - 0.9);
+            feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [bufferLine(offsetCoords(sp.coords, off), 0.9)] }, properties: { base: deckTop, top: deckTop + 0.7, t: 3 } });
+            deckLightUsed++;
+          }
+          if (spIdx >= 8 || sp.len < 150) return; // 短桥/排位靠后的桥只给桥面与灯带，不立塔
           const seg = segLen(sp.coords);
-          const towerTop = Math.max(40, Math.min(72, 34 + sp.len * 0.055));
+          const towerTop = bp95.towerHeightM;
           const towerFracs = sp.len > 420 ? [0.33, 0.67] : [0.5];
+          const anchorOffs = bp95.cableAnchors >= 6 ? [-0.27, -0.18, -0.09, 0.09, 0.18, 0.27]
+            : bp95.cableAnchors >= 4 ? [-0.22, -0.11, 0.11, 0.22] : [-0.16, 0.16];
           for (const tf of towerFracs) {
+            if (feats.length >= bridgeFeatCap) break;
             const tp = pointAlongRaw(seg, seg.L * tf);
             const hs = 3.6;
             const sq = [[-hs, -hs], [hs, -hs], [hs, hs], [-hs, hs], [-hs, -hs]]
               .map(([x, y]) => [tp[0] + x / mPerLng, tp[1] + y / mPerLat]);
             feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [sq] }, properties: { base: 0, top: towerTop, t: 1 } });
-            for (const off of [-0.27, -0.18, -0.09, 0.09, 0.18, 0.27]) {
+            for (const off of anchorOffs) {
               const af = tf + off;
               if (af < 0.03 || af > 0.97) continue;
               const ap = pointAlongRaw(seg, seg.L * af);
-              for (let sIdx = 0; sIdx < 4 && feats.length < 650; sIdx++) {
-                const f0 = sIdx / 4, f1 = (sIdx + 1) / 4, fm = (f0 + f1) / 2;
+              const tiers = bp95.cableTiers;
+              for (let sIdx = 0; sIdx < tiers && feats.length < bridgeFeatCap && cableUsed < cableCap; sIdx++) {
+                const f0 = sIdx / tiers, f1 = (sIdx + 1) / tiers, fm = (f0 + f1) / 2;
                 const p0 = [tp[0] + (ap[0] - tp[0]) * f0, tp[1] + (ap[1] - tp[1]) * f0];
                 const p1 = [tp[0] + (ap[0] - tp[0]) * f1, tp[1] + (ap[1] - tp[1]) * f1];
                 const top = deckTop + (towerTop - deckTop) * (1 - fm);
                 feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [bufferLine([p0, p1], 1.7)] }, properties: { base: Math.max(deckTop, top - 1.5), top, t: 2 } });
+                cableUsed++;
               }
             }
           }

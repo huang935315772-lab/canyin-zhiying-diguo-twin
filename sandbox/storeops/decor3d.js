@@ -1345,13 +1345,20 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   heatGroup.visible = false;
   scene.add(heatGroup);
 
+  /* 放掉一整组东西：几何、材质和材质上挂的每张贴图（木纹/大理石/
+   * 皮革等表面贴图与它的凹凸层）都放，同一张不重复放。缩略图画完
+   * 一件放一件，摆法重建、关界面都走这里，不攒着占地方。 */
   function disposeObj(o) {
+    var seenTex = [], seenMat = [];
     o.traverse(function (n) {
       if (n.geometry) n.geometry.dispose();
       if (n.material) {
         (Array.isArray(n.material) ? n.material : [n.material]).forEach(function (m) {
-          if (m.map) m.map.dispose();
-          m.dispose();
+          ['map', 'bumpMap', 'roughnessMap', 'normalMap', 'emissiveMap', 'aoMap'].forEach(function (k) {
+            var t = m[k];
+            if (t && seenTex.indexOf(t) < 0) { seenTex.push(t); t.dispose(); }
+          });
+          if (seenMat.indexOf(m) < 0) { seenMat.push(m); m.dispose(); }
         });
       }
     });
@@ -1914,6 +1921,10 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       if (ghost) { scene.remove(ghost); disposeObj(ghost); ghost = null; }
       disposeObj(room);
       disposeObj(grid);
+      /* 表面纹理的画布缓存也一并放掉，下次打开再现画。 */
+      if (typeof Decor3DModels !== 'undefined' && Decor3DModels.clearTextureCache) {
+        try { Decor3DModels.clearTextureCache(); } catch (e) {}
+      }
       /* 灯光的阴影贴图与画布上下文一并放掉（v2.93 A11）：
        * 反复进出装修不攒着占地方，关了就真停。 */
       if (sun.shadow && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }

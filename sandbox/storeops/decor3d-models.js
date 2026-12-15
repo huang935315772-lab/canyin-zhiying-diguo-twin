@@ -4,7 +4,9 @@
 //   Decor3DModels.build(THREE, catItem)   -> THREE.Group（原点在占地中心，地面 y=0，+z 为正面，1 格 = 1 米）
 //   Decor3DModels.buildRoom(THREE, opts)  -> THREE.Group（原点在地面中心，x 向右，z 向前，入口在 +z 边）
 // 画风：写实拟真、高饱和明快、柔和光影、现代感；木地板 / 墨绿卡座 / 原木桌 / 玻璃幕墙 / 吊灯绿植。
-// 全部程序化几何 + MeshStandardMaterial，离线无外部纹理/字体（canvas 纹理为程序生成，缺失时自动降级）。
+// 全部程序化几何 + MeshStandardMaterial，离线无外部素材/字体：木纹、大理石、皮革、
+// 织物、墙面与地板纹理都由离屏 canvas 现画并缓存画布（上限 8 张），每件模型从缓存
+// 画布新建贴图，场景关闭时贴图与画布一并释放；无 canvas 时自动降级为纯色材质。
 var Decor3DModels = (function () {
   'use strict';
 
@@ -31,8 +33,52 @@ var Decor3DModels = (function () {
       }
       return mat(color, 0.08, 0.1, { transparent: true, opacity: opacity, depthWrite: false });
     }
+    // 带程序纹理的材质：kind 见 TEX_RECIPES，w/h 为表面大致米数，决定纹理重复尺度。
+    // 同一调色板内按 种类+颜色+重复 记忆；无 canvas 时降级纯色，不报错。
+    function texMat(kind, color, wMeters, hMeters) {
+      var recipe = TEX_RECIPES[kind];
+      if (!recipe) return mat(color == null ? 0xf6efe3 : color, 0.8);
+      var rep = textureRepeat(kind, wMeters, hMeters);
+      var key = 'tex|' + kind + '|' + color + '|' + rep.x + '|' + rep.y;
+      if (cache[key]) return cache[key];
+      var canvas = textureCanvas(kind);
+      if (!canvas || !THREE.CanvasTexture) {
+        cache[key] = mat(color, recipe.roughness, 0, { envMapIntensity: recipe.envMapIntensity });
+        return cache[key];
+      }
+      function layer(srgb) {
+        var t = new THREE.CanvasTexture(canvas);
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.repeat.set(rep.x, rep.y);
+        t.anisotropy = 4;
+        if (srgb && THREE.SRGBColorSpace && 'colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      }
+      var opts = {
+        color: color, map: layer(true), roughness: recipe.roughness, metalness: 0,
+        envMapIntensity: recipe.envMapIntensity
+      };
+      if (recipe.bump > 0) { opts.bumpMap = layer(false); opts.bumpScale = recipe.bump; }
+      var m;
+      if (recipe.clearcoat > 0 && THREE.MeshPhysicalMaterial) {
+        opts.clearcoat = recipe.clearcoat;
+        opts.clearcoatRoughness = recipe.clearcoatRoughness;
+        m = new THREE.MeshPhysicalMaterial(opts);
+      } else {
+        m = new THREE.MeshStandardMaterial(opts);
+      }
+      cache[key] = m;
+      return m;
+    }
     return {
       mat: mat,
+      texMat: texMat,
+      woodTop: function (w, d) { return texMat('wood', 0xe2b47c, w, d); },
+      woodPanel: function (w, h) { return texMat('wood', 0xc79a63, w, h); },
+      marbleTop: function (w, d) { return texMat('marble', 0xffffff, w, d); },
+      leather: function (color, w, h) { return texMat('leather', color, w, h); },
+      fabric: function (color, w, h) { return texMat('fabric', color, w, h); },
+      wallTex: function (w, h) { return texMat('wall', 0xf7efdd, w, h); },
       wood:      mat(0xcf9f63, 0.54, 0, { envMapIntensity: 0.55 }),   // 原木
       woodLight: mat(0xe8bc82, 0.5, 0, { envMapIntensity: 0.6 }),
       woodDark:  mat(0x8f5c33, 0.6),
@@ -143,45 +189,288 @@ var Decor3DModels = (function () {
     if (THREE.SRGBColorSpace && 'colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
-  function floorTexture(THREE, cols, rows) {
-    var c = makeCanvas(512, 512);
+  // ---------- 程序材质配方（纯数据，可单测） ----------
+  // 纹理画布以近白的明暗肌理为主，颜色由材质 color 乘出：同一张皮革/织物画布
+  // 能染出墨绿卡座、芥黄抱枕等不同颜色，缓存只需每类一张。
+  var TEX_RECIPES = {
+    wood:    { size: 512, repeatPerMeter: 0.7,  roughness: 0.5,  bump: 0.012,
+               clearcoat: 0.35, clearcoatRoughness: 0.35, envMapIntensity: 0.65, seed: 1103 },
+    marble:  { size: 512, repeatPerMeter: 0.45, roughness: 0.16, bump: 0.004,
+               clearcoat: 0.6, clearcoatRoughness: 0.18, envMapIntensity: 1.0, seed: 2207 },
+    leather: { size: 256, repeatPerMeter: 2.2,  roughness: 0.66, bump: 0.02,
+               clearcoat: 0.18, clearcoatRoughness: 0.5, envMapIntensity: 0.55, seed: 3313 },
+    fabric:  { size: 256, repeatPerMeter: 3.0,  roughness: 0.92, bump: 0.016,
+               clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.3, seed: 4421 },
+    wall:    { size: 256, repeatPerMeter: 0.35, roughness: 0.95, bump: 0.006,
+               clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.25, seed: 5531 },
+    floor:   { size: 512, repeatPerMeter: 0.5,  roughness: 0.34, bump: 0.01,
+               clearcoat: 0.55, clearcoatRoughness: 0.3, envMapIntensity: 0.9, seed: 6641 }
+  };
+  var TEX_KINDS = ['wood', 'marble', 'leather', 'fabric', 'wall', 'floor'];
+  var TEX_CACHE_MAX = 8;
+
+  function materialRecipe(kind) {
+    var r = TEX_RECIPES[kind];
+    if (!r) return null;
+    var out = { kind: kind };
+    for (var k in r) out[k] = r[k];
+    return out;
+  }
+  // 表面米数 -> 纹理重复次数：按配方密度换算，钳在 0.25–24，坏输入按 1 米算。
+  function textureRepeat(kind, wMeters, hMeters) {
+    var r = TEX_RECIPES[kind];
+    var per = r ? r.repeatPerMeter : 1;
+    function one(v) {
+      var m = (typeof v === 'number' && isFinite(v) && v > 0) ? v : 1;
+      var rep = Math.round(m * per * 4) / 4;              // 0.25 步进，限住材质变体数
+      return rep < 0.25 ? 0.25 : (rep > 24 ? 24 : rep);
+    }
+    return { x: one(wMeters), y: one(hMeters) };
+  }
+  function textureCacheKey(kind) {
+    return TEX_RECIPES[kind] ? 'decor3d-tex:' + kind + ':' + TEX_RECIPES[kind].size : null;
+  }
+
+  // 画布缓存：每类只画一次，缩略图与正场景共用画布、各建各的贴图；
+  // 贴图随模型释放，画布在场景关闭时由 clearTextureCache 一并放掉。
+  var _texCanvasCache = {};
+  function textureCacheInfo() {
+    var kinds = Object.keys(_texCanvasCache);
+    var bytes = 0;
+    kinds.forEach(function (k) {
+      var c = _texCanvasCache[k];
+      bytes += (c.width || 0) * (c.height || 0) * 4;
+    });
+    return { canvases: kinds.length, maxCanvases: TEX_CACHE_MAX, kinds: kinds, bytes: bytes };
+  }
+  var _auxCanvasCache = {};   // 招牌/菜单/光晕小图，上限 6 张
+  function auxCanvas(key, w, h, paint) {
+    if (_auxCanvasCache[key]) return _auxCanvasCache[key];
+    var c = makeCanvas(w, h);
     if (!c) return null;
     var ctx = c.getContext('2d');
     if (!ctx) return null;
-    var plankH = 64, tones = ['#b9854e', '#c29057', '#ac7a44', '#bd8a52', '#b37f49'];
-    for (var r = 0; r < 8; r++) {
-      ctx.fillStyle = tones[r % tones.length];
-      ctx.fillRect(0, r * plankH, 512, plankH);
-      // 木纹
-      ctx.strokeStyle = 'rgba(120,78,40,0.18)';
-      ctx.lineWidth = 1;
-      for (var i = 0; i < 7; i++) {
-        var gy = r * plankH + 6 + i * 8 + ((r * 13 + i * 7) % 5);
+    paint(ctx);
+    if (Object.keys(_auxCanvasCache).length < 6) _auxCanvasCache[key] = c;
+    return c;
+  }
+  function clearTextureCache() {
+    [_texCanvasCache, _auxCanvasCache].forEach(function (cache) {
+      Object.keys(cache).forEach(function (k) {
+        var c = cache[k];
+        try { c.width = 0; c.height = 0; } catch (e) {}
+        delete cache[k];
+      });
+    });
+  }
+  // 确定性伪随机：同一配方每次画出来一样，重复平铺不跳变。
+  function texRand(seed) {
+    var s = (seed >>> 0) || 1;
+    return function () {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+  // 圆点按九宫格补画，靠边的肌理平铺时不断口。
+  function texDot(ctx, size, x, y, r, fill) {
+    ctx.fillStyle = fill;
+    for (var dx = -1; dx <= 1; dx++) {
+      for (var dy = -1; dy <= 1; dy++) {
+        var px = x + dx * size, py = y + dy * size;
+        if (px < -r || px > size + r || py < -r || py > size + r) continue;
         ctx.beginPath();
-        ctx.moveTo(0, gy);
-        for (var x = 0; x <= 512; x += 64) ctx.lineTo(x, gy + Math.sin((x + r * 40) * 0.02) * 2);
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  function paintWood(ctx, size, rnd) {
+    ctx.fillStyle = '#f7efe2';
+    ctx.fillRect(0, 0, size, size);
+    var i, y;
+    for (i = 0; i < 46; i++) {                            // 宽幅色带
+      y = rnd() * size;
+      ctx.fillStyle = i % 2 ? 'rgba(196,144,88,0.10)' : 'rgba(255,252,246,0.14)';
+      ctx.fillRect(0, y, size, 6 + rnd() * 22);
+    }
+    for (i = 0; i < 90; i++) {                            // 木纹细线（正弦走线，平铺接得上）
+      var gy = rnd() * size, amp = 1 + rnd() * 3, phase = rnd() * 6.28;
+      ctx.strokeStyle = 'rgba(150,100,54,' + (0.10 + rnd() * 0.18).toFixed(3) + ')';
+      ctx.lineWidth = rnd() < 0.2 ? 2 : 1;
+      ctx.beginPath();
+      for (var x = 0; x <= size; x += 32) {
+        var yy = gy + Math.sin(x / size * 6.283 + phase) * amp;
+        if (x === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+      }
+      ctx.stroke();
+    }
+    for (i = 0; i < 5; i++) {                             // 木节
+      var kx = 40 + rnd() * (size - 80), ky = 40 + rnd() * (size - 80);
+      for (var ring = 4; ring >= 1; ring--) {
+        ctx.strokeStyle = 'rgba(140,92,48,' + (0.12 + (4 - ring) * 0.07).toFixed(3) + ')';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(kx, ky, ring * 5.5, ring * 3.2, 0.2, 0, Math.PI * 2);
         ctx.stroke();
       }
-      // 板缝 + 错缝接头
-      ctx.fillStyle = 'rgba(90,58,30,0.55)';
-      ctx.fillRect(0, r * plankH, 512, 2);
-      var joint = ((r * 197) % 512);
-      ctx.fillRect(joint, r * plankH, 2, plankH);
-      ctx.fillRect((joint + 256) % 512, r * plankH, 2, plankH);
+      texDot(ctx, size, kx, ky, 2.6, 'rgba(120,76,38,0.5)');
     }
-    var tex = toTexture(THREE, c);
+  }
+  function paintMarble(ctx, size, rnd) {
+    ctx.fillStyle = '#fbf8f1';
+    ctx.fillRect(0, 0, size, size);
+    var i;
+    for (i = 0; i < 26; i++) {                            // 云雾底色
+      texDot(ctx, size, rnd() * size, rnd() * size, 40 + rnd() * 110,
+        i % 2 ? 'rgba(219,208,188,0.10)' : 'rgba(255,255,255,0.16)');
+    }
+    for (i = 0; i < 9; i++) {                             // 石纹脉络：折线游走，补画平移份防断口
+      var pts = [], x = rnd() * size, y = -10, step = 26 + rnd() * 20;
+      while (y < size + 10) {
+        pts.push([x, y]);
+        x += (rnd() - 0.5) * 54;
+        y += step;
+      }
+      var gold = i % 4 === 3;
+      ctx.strokeStyle = gold ? 'rgba(186,152,92,0.30)' : 'rgba(138,132,120,0.34)';
+      ctx.lineWidth = gold ? 1 : 1 + rnd() * 1.6;
+      [[0, 0], [-size, 0], [size, 0]].forEach(function (off) {
+        ctx.beginPath();
+        pts.forEach(function (p, idx) {
+          if (idx === 0) ctx.moveTo(p[0] + off[0], p[1] + off[1]);
+          else ctx.lineTo(p[0] + off[0], p[1] + off[1]);
+        });
+        ctx.stroke();
+      });
+    }
+    for (i = 0; i < 160; i++) {
+      texDot(ctx, size, rnd() * size, rnd() * size, 0.8 + rnd() * 1.4, 'rgba(170,160,142,0.16)');
+    }
+  }
+  function paintLeather(ctx, size, rnd) {
+    ctx.fillStyle = '#f3f3f3';
+    ctx.fillRect(0, 0, size, size);
+    for (var i = 0; i < 620; i++) {                       // 荔枝纹颗粒：暗点 + 错位高光
+      var x = rnd() * size, y = rnd() * size, r = 2 + rnd() * 3.4;
+      texDot(ctx, size, x, y, r, 'rgba(40,40,40,' + (0.05 + rnd() * 0.08).toFixed(3) + ')');
+      texDot(ctx, size, x - r * 0.35, y - r * 0.4, r * 0.55, 'rgba(255,255,255,0.13)');
+    }
+    for (var j = 0; j < 14; j++) {                        // 细褶
+      var cy = rnd() * size;
+      ctx.strokeStyle = 'rgba(50,50,50,0.07)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (var px = 0; px <= size; px += 32) {
+        var yy = cy + Math.sin(px / size * 6.283 + j) * 3;
+        if (px === 0) ctx.moveTo(px, yy); else ctx.lineTo(px, yy);
+      }
+      ctx.stroke();
+    }
+  }
+  function paintFabric(ctx, size, rnd) {
+    ctx.fillStyle = '#f5f5f5';
+    ctx.fillRect(0, 0, size, size);
+    var p;
+    for (p = 0; p < size; p += 4) {                       // 经纬织纹
+      ctx.fillStyle = (p / 4) % 2 ? 'rgba(60,60,60,0.07)' : 'rgba(255,255,255,0.10)';
+      ctx.fillRect(p, 0, 2, size);
+      ctx.fillRect(0, p, size, 2);
+    }
+    for (var i = 0; i < 240; i++) {                       // 纱线毛羽
+      texDot(ctx, size, rnd() * size, rnd() * size, 0.9 + rnd() * 1.3,
+        i % 2 ? 'rgba(70,70,70,0.08)' : 'rgba(255,255,255,0.14)');
+    }
+  }
+  function paintWall(ctx, size, rnd) {
+    ctx.fillStyle = '#fbf7ee';
+    ctx.fillRect(0, 0, size, size);
+    var i;
+    for (i = 0; i < 30; i++) {                            // 抹灰云斑
+      texDot(ctx, size, rnd() * size, rnd() * size, 26 + rnd() * 70,
+        i % 2 ? 'rgba(226,212,188,0.12)' : 'rgba(255,255,255,0.18)');
+    }
+    for (i = 0; i < 420; i++) {                           // 细砂颗粒
+      texDot(ctx, size, rnd() * size, rnd() * size, 0.7 + rnd() * 1.1, 'rgba(180,164,138,0.10)');
+    }
+    ctx.fillStyle = 'rgba(190,172,142,0.20)';             // 墙板竖缝（平铺后约 0.9 米一道）
+    ctx.fillRect(0, 0, 2, size);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.fillRect(2, 0, 1, size);
+  }
+  function paintFloor(ctx, size, rnd) {
+    var plankH = size / 8;
+    var tones = ['#c08d54', '#c9955c', '#b9854e', '#c28e55', '#ba874f', '#c6925a'];
+    for (var r = 0; r < 8; r++) {
+      ctx.fillStyle = tones[r % tones.length];
+      ctx.fillRect(0, r * plankH, size, plankH);
+      for (var b = 0; b < 4; b++) {                       // 板内色带
+        ctx.fillStyle = b % 2 ? 'rgba(255,226,180,0.07)' : 'rgba(110,70,34,0.06)';
+        ctx.fillRect(0, r * plankH + rnd() * plankH, size, 4 + rnd() * 10);
+      }
+      for (var i = 0; i < 8; i++) {                       // 木纹
+        var gy = r * plankH + 5 + i * (plankH / 8) + rnd() * 4;
+        ctx.strokeStyle = 'rgba(116,74,38,' + (0.12 + rnd() * 0.14).toFixed(3) + ')';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (var x = 0; x <= size; x += 32) {
+          var yy = gy + Math.sin(x / size * 6.283 + r * 1.7 + i) * 1.8;
+          if (x === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+        }
+        ctx.stroke();
+      }
+      if (r % 3 === 1) {                                  // 偶有木节
+        var kx = 60 + rnd() * (size - 120), ky = r * plankH + plankH / 2;
+        ctx.strokeStyle = 'rgba(110,68,34,0.4)';
+        ctx.beginPath();
+        ctx.ellipse(kx, ky, 9, 5, 0.15, 0, Math.PI * 2);
+        ctx.stroke();
+        texDot(ctx, size, kx, ky, 2.4, 'rgba(96,58,28,0.55)');
+      }
+      ctx.fillStyle = 'rgba(255,238,205,0.20)';           // 板边倒角高光
+      ctx.fillRect(0, r * plankH + 2, size, 1.5);
+      ctx.fillStyle = 'rgba(84,52,26,0.6)';               // 板缝 + 错缝接头
+      ctx.fillRect(0, r * plankH, size, 2);
+      var joint = Math.floor(rnd() * size);
+      ctx.fillRect(joint, r * plankH, 2, plankH);
+      ctx.fillRect((joint + size / 2) % size, r * plankH, 2, plankH);
+    }
+  }
+  var TEX_PAINTERS = {
+    wood: paintWood, marble: paintMarble, leather: paintLeather,
+    fabric: paintFabric, wall: paintWall, floor: paintFloor
+  };
+  function textureCanvas(kind) {
+    var recipe = TEX_RECIPES[kind];
+    if (!recipe) return null;
+    if (_texCanvasCache[kind]) return _texCanvasCache[kind];
+    if (Object.keys(_texCanvasCache).length >= TEX_CACHE_MAX) return null;
+    var c = makeCanvas(recipe.size, recipe.size);
+    if (!c) return null;
+    var ctx = c.getContext('2d');
+    if (!ctx) return null;
+    TEX_PAINTERS[kind](ctx, recipe.size, texRand(recipe.seed));
+    _texCanvasCache[kind] = c;
+    return c;
+  }
+  function floorTexture(THREE, cols, rows) {
+    var canvas = textureCanvas('floor');
+    if (!canvas || !THREE.CanvasTexture) return null;
+    var tex = toTexture(THREE, canvas);
     if (tex) {
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(Math.max(1, cols / 2), Math.max(1, rows / 2));
-      tex.anisotropy = 4;
+      var rep = textureRepeat('floor', cols, rows);
+      tex.repeat.set(Math.max(1, rep.x), Math.max(1, rep.y));
+      tex.anisotropy = 8;
     }
     return tex;
   }
   function signTexture(THREE, main, sub, bg, fg, accent, glow) {
-    var c = makeCanvas(1024, 384);
+    var c = auxCanvas('sign|' + main + '|' + sub + '|' + bg + '|' + fg + '|' + accent + '|' + !!glow,
+      1024, 384, function (ctx) { paintSign(ctx, main, sub, bg, fg, accent, glow); });
     if (!c) return null;
-    var ctx = c.getContext('2d');
-    if (!ctx) return null;
+    return toTexture(THREE, c);
+  }
+  function paintSign(ctx, main, sub, bg, fg, accent, glow) {
     if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, 1024, 384); }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -200,13 +489,13 @@ var Decor3DModels = (function () {
       ctx.font = '500 44px "PingFang SC","Microsoft YaHei",sans-serif';
       ctx.fillText(sub, 512, 308);
     }
-    return toTexture(THREE, c);
   }
   function menuTexture(THREE) {
-    var c = makeCanvas(512, 384);
+    var c = auxCanvas('menu', 512, 384, paintMenu);
     if (!c) return null;
-    var ctx = c.getContext('2d');
-    if (!ctx) return null;
+    return toTexture(THREE, c);
+  }
+  function paintMenu(ctx) {
     ctx.fillStyle = '#1d3a2e'; ctx.fillRect(0, 0, 512, 384);
     ctx.strokeStyle = '#c9a24b'; ctx.lineWidth = 4; ctx.strokeRect(14, 14, 484, 356);
     var cols = ['#f6efe3', '#e8dcc4', '#f6efe3', '#e8dcc4'];
@@ -219,7 +508,6 @@ var Decor3DModels = (function () {
       ctx.fillStyle = 'rgba(246,239,227,0.35)';
       for (var x = 340; x < 420; x += 14) ctx.fillRect(x, y + 5, 6, 3);
     }
-    return toTexture(THREE, c);
   }
 
   // ---------- 通用部件 ----------
@@ -228,7 +516,7 @@ var Decor3DModels = (function () {
     c.position.set(x, 0, z);
     c.rotation.y = ry;
     g.add(c);
-    B(c, THREE, cushion || P.greenSoft, 0.44, 0.07, 0.42, 0, 0.46, 0);            // 坐垫
+    B(c, THREE, cushion || P.fabric(0x2f9e68, 0.45, 0.45), 0.44, 0.07, 0.42, 0, 0.46, 0); // 坐垫
     B(c, THREE, P.wood, 0.46, 0.04, 0.44, 0, 0.415, 0);                          // 座板
     var lx = 0.19, lz = 0.18;
     [[-lx, -lz], [lx, -lz], [-lx, lz], [lx, lz]].forEach(function (p) {
@@ -237,12 +525,12 @@ var Decor3DModels = (function () {
     B(c, THREE, P.wood, 0.04, 0.46, 0.04, -0.19, 0.68, -0.2);                    // 靠背柱
     B(c, THREE, P.wood, 0.04, 0.46, 0.04, 0.19, 0.68, -0.2);
     B(c, THREE, P.woodLight, 0.42, 0.13, 0.035, 0, 0.86, -0.2, -0.08);           // 靠背板
-    B(c, THREE, cushion || P.greenSoft, 0.36, 0.1, 0.03, 0, 0.7, -0.185, -0.08);  // 腰垫
+    B(c, THREE, cushion || P.fabric(0x2f9e68, 0.4, 0.15), 0.36, 0.1, 0.03, 0, 0.7, -0.185, -0.08); // 腰垫
     return c;
   }
   function tableRect(g, THREE, P, w, d, x, z, topY) {
     topY = topY || 0.74;
-    B(g, THREE, P.woodLight, w, 0.045, d, x, topY, z);                           // 桌面
+    B(g, THREE, P.woodTop(w, d), w, 0.045, d, x, topY, z);                       // 桌面（木纹）
     B(g, THREE, P.wood, w - 0.06, 0.03, d - 0.06, x, topY - 0.04, z);            // 桌沿
     if (w > 1.5) {
       [-w / 2 + 0.22, w / 2 - 0.22].forEach(function (dx) {
@@ -273,9 +561,10 @@ var Decor3DModels = (function () {
     var n = Math.max(2, Math.round(len / 0.62));
     for (var i = 0; i < n; i++) {
       var cx = -len / 2 + (i + 0.5) * (len / n);
-      B(g, THREE, P.green, len / n - 0.035, 0.11, 0.5, cx, 0.485, z - dir * 0.02); // 坐垫分段
-      B(g, THREE, i % 2 ? P.greenSoft : P.green, len / n - 0.035, 0.52, 0.13,
-        cx, 0.82, z + dir * 0.21, dir * -0.07);                                  // 靠背分段
+      B(g, THREE, P.leather(0x1e7350, len / n, 0.5), len / n - 0.035, 0.11, 0.5, cx, 0.485, z - dir * 0.02); // 皮革坐垫分段
+      B(g, THREE, P.leather(i % 2 ? 0x2f9e68 : 0x1e7350, len / n, 0.55), len / n - 0.035, 0.52, 0.13,
+        cx, 0.82, z + dir * 0.21, dir * -0.07);                                  // 皮革靠背分段
+      B(g, THREE, P.cream, len / n - 0.09, 0.012, 0.006, cx, 0.98, z + dir * 0.135, dir * -0.07); // 靠背缝线
     }
     B(g, THREE, P.woodLight, len + 0.04, 0.05, 0.16, 0, 1.1, z + dir * 0.24);     // 靠背顶木压条
     B(g, THREE, P.wood, 0.06, 0.62, 0.56, -len / 2 - 0.01, 0.45, z);              // 端板
@@ -299,16 +588,15 @@ var Decor3DModels = (function () {
   }
   // 暖光晕贴图：径向渐变小图，程序生成、离线可用
   function glowTexture(THREE) {
-    var c = makeCanvas(128, 128);
+    var c = auxCanvas('glow', 128, 128, function (ctx) {
+      var grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+      grad.addColorStop(0, 'rgba(255,214,150,0.85)');
+      grad.addColorStop(0.35, 'rgba(255,190,110,0.32)');
+      grad.addColorStop(1, 'rgba(255,180,100,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 128, 128);
+    });
     if (!c) return null;
-    var ctx = c.getContext('2d');
-    if (!ctx) return null;
-    var grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
-    grad.addColorStop(0, 'rgba(255,214,150,0.85)');
-    grad.addColorStop(0.35, 'rgba(255,190,110,0.32)');
-    grad.addColorStop(1, 'rgba(255,180,100,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 128);
     return toTexture(THREE, c);
   }
   function pendantLamp(g, THREE, P, x, z, shadeY, ceilY, shadeMat) {
@@ -338,7 +626,7 @@ var Decor3DModels = (function () {
   function counterBody(g, THREE, P, w, h, d, frontMat, topMat) {
     B(g, THREE, frontMat, w, h - 0.06, d - 0.08, 0, (h - 0.06) / 2 + 0.02, -0.02);
     B(g, THREE, P.black, w - 0.1, 0.1, d - 0.16, 0, 0.05, -0.05);                // 踢脚
-    B(g, THREE, topMat || P.stone, w + 0.08, 0.05, d + 0.06, 0, h - 0.025, 0);    // 台面
+    B(g, THREE, topMat || P.marbleTop(w, d), w + 0.08, 0.05, d + 0.06, 0, h - 0.025, 0); // 大理石台面
   }
   function slatFront(g, THREE, P, w, h, z, m) {
     var n = Math.floor(w / 0.11);
@@ -393,12 +681,12 @@ var Decor3DModels = (function () {
         var sx = Math.cos(a) * R, sz = Math.sin(a) * R * 0.66 - 0.05;
         var ry = -a + Math.PI / 2;
         B(g, THREE, P.wood, 0.52, 0.34, 0.5, sx, 0.29, sz, 0, ry);               // 座箱
-        B(g, THREE, P.green, 0.5, 0.11, 0.48, sx * 0.97, 0.5, sz * 0.97 + 0.02, 0, ry);
+        B(g, THREE, P.leather(0x1e7350, 0.55, 0.5), 0.5, 0.11, 0.48, sx * 0.97, 0.5, sz * 0.97 + 0.02, 0, ry);
         var bx = Math.cos(a) * (R + 0.2), bz = Math.sin(a) * (R + 0.2) * 0.66 - 0.05;
-        B(g, THREE, i % 2 ? P.greenSoft : P.green, 0.52, 0.56, 0.14, bx, 0.84, bz, 0, ry);
+        B(g, THREE, P.leather(i % 2 ? 0x2f9e68 : 0x1e7350, 0.55, 0.6), 0.52, 0.56, 0.14, bx, 0.84, bz, 0, ry);
         B(g, THREE, P.woodLight, 0.54, 0.05, 0.18, bx, 1.14, bz, 0, ry);
       }
-      CY(g, THREE, P.woodLight, 0.58, 0.58, 0.045, 0, 0.74, -0.05, 32);          // 圆桌
+      CY(g, THREE, P.woodTop(1.2, 1.2), 0.58, 0.58, 0.045, 0, 0.74, -0.05, 32);    // 圆桌（木纹）
       CY(g, THREE, P.wood, 0.5, 0.5, 0.03, 0, 0.7, -0.05, 32);
       CY(g, THREE, P.black, 0.045, 0.045, 0.68, 0, 0.36, -0.05, 12);
       CY(g, THREE, P.black, 0.3, 0.33, 0.03, 0, 0.135, -0.05, 24);
@@ -407,12 +695,12 @@ var Decor3DModels = (function () {
       tableSetting(g, THREE, P, 0, 0.24, 0.765, Math.PI);
       CY(g, THREE, P.terra, 0.04, 0.05, 0.13, 0, 0.83, -0.05, 12);
       ICO(g, THREE, P.leaf2, 0.08, 0, 0.97, -0.05, 1, 0.85, 1, 0.3);
-      chair(g, THREE, P, -0.55, 0.62, Math.PI + 0.35, P.mustard);
-      chair(g, THREE, P, 0.55, 0.62, Math.PI - 0.35, P.mustard);
+      chair(g, THREE, P, -0.55, 0.62, Math.PI + 0.35, P.fabric(0xe0a93e, 0.45, 0.45));
+      chair(g, THREE, P, 0.55, 0.62, Math.PI - 0.35, P.fabric(0xe0a93e, 0.45, 0.45));
     },
 
     stool: function (g, THREE, P) {
-      CY(g, THREE, P.green, 0.21, 0.21, 0.07, 0, 0.78, 0, 24);                   // 坐垫
+      CY(g, THREE, P.leather(0x1e7350, 0.45, 0.45), 0.21, 0.21, 0.07, 0, 0.78, 0, 24); // 皮革坐垫
       CY(g, THREE, P.woodLight, 0.22, 0.2, 0.035, 0, 0.73, 0, 24);
       [[-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]].forEach(function (p) {
         CY(g, THREE, P.woodDark, 0.02, 0.016, 0.74, p[0] * 1.12, 0.36, p[1] * 1.12, 10,
@@ -441,16 +729,16 @@ var Decor3DModels = (function () {
       tableSetting(g, THREE, P, 0.62, 0.18, 0.765, Math.PI);
       CY(g, THREE, P.teal, 0.04, 0.05, 0.14, 0, 0.84, 0.05, 12);
       ICO(g, THREE, P.leaf2, 0.085, 0, 0.99, 0.05, 1, 0.85, 1, 0.8);
-      B(g, THREE, P.mustard, 0.34, 0.34, 0.1, -1.05, 0.68, -0.78, -0.15, 0, 0.12); // 抱枕
-      B(g, THREE, P.rust, 0.34, 0.34, 0.1, 1.05, 0.68, 0.78, 0.15, 0, -0.1);
+      B(g, THREE, P.fabric(0xe0a93e, 0.35, 0.35), 0.34, 0.34, 0.1, -1.05, 0.68, -0.78, -0.15, 0, 0.12); // 抱枕
+      B(g, THREE, P.fabric(0xc25e3a, 0.35, 0.35), 0.34, 0.34, 0.1, 1.05, 0.68, 0.78, 0.15, 0, -0.1);
     },
 
     table4: function (g, THREE, P) {
       tableRect(g, THREE, P, 1.02, 1.02, 0, 0);
       chair(g, THREE, P, 0, -0.72, 0);
       chair(g, THREE, P, 0, 0.72, Math.PI);
-      chair(g, THREE, P, -0.72, 0, Math.PI / 2, P.teal);
-      chair(g, THREE, P, 0.72, 0, -Math.PI / 2, P.teal);
+      chair(g, THREE, P, -0.72, 0, Math.PI / 2, P.fabric(0x2e8b8b, 0.45, 0.45));
+      chair(g, THREE, P, 0.72, 0, -Math.PI / 2, P.fabric(0x2e8b8b, 0.45, 0.45));
       tableSetting(g, THREE, P, 0, -0.26, 0.765, 0);
       tableSetting(g, THREE, P, 0, 0.26, 0.765, Math.PI);
       tableSetting(g, THREE, P, -0.26, 0, 0.765, Math.PI / 2);
@@ -627,7 +915,7 @@ var Decor3DModels = (function () {
     },
 
     cashier: function (g, THREE, P) {
-      counterBody(g, THREE, P, 2.9, 1.08, 0.85, P.woodDark, P.stone);
+      counterBody(g, THREE, P, 2.9, 1.08, 0.85, P.woodDark, P.marbleTop(2.9, 0.85));
       slatFront(g, THREE, P, 2.7, 0.82, 0.42, P.wood);                            // 木格栅前脸
       B(g, THREE, P.brass, 2.7, 0.035, 0.02, 0, 1.0, 0.435);                      // 黄铜收边
       CY(g, THREE, P.brass, 0.016, 0.016, 2.6, 0, 0.18, 0.47, 10, 0, 0, Math.PI / 2); // 脚踏杆
@@ -668,7 +956,7 @@ var Decor3DModels = (function () {
     },
 
     bar: function (g, THREE, P) {
-      counterBody(g, THREE, P, 2.9, 1.1, 0.85, P.greenDeep, P.woodLight);
+      counterBody(g, THREE, P, 2.9, 1.1, 0.85, P.greenDeep, P.woodTop(2.9, 0.85));
       // 墨绿瓷砖前脸（横向砖缝）
       for (var r = 0; r < 4; r++) {
         B(g, THREE, r % 2 ? P.green : P.greenSoft, 2.78, 0.19, 0.02, 0, 0.22 + r * 0.21, 0.405);
@@ -716,7 +1004,7 @@ var Decor3DModels = (function () {
     display: function (g, THREE, P) {
       B(g, THREE, P.woodDark, 1.9, 0.55, 0.78, 0, 0.3, -0.03);                   // 底柜
       slatFront(g, THREE, P, 1.75, 0.4, 0.37, P.wood);
-      B(g, THREE, P.stone, 1.96, 0.045, 0.84, 0, 0.6, -0.02);
+      B(g, THREE, P.marbleTop(1.9, 0.8), 1.96, 0.045, 0.84, 0, 0.6, -0.02);
       B(g, THREE, P.black, 1.8, 0.08, 0.68, 0, 0.04, -0.04);
       // 玻璃罩（前/顶/两侧）+ 金属边框
       glassPanel(g, THREE, P, 1.84, 0.72, 0.015, 0, 0.99, 0.36);
@@ -753,7 +1041,7 @@ var Decor3DModels = (function () {
     },
 
     pickup: function (g, THREE, P) {
-      counterBody(g, THREE, P, 1.9, 0.95, 0.8, P.wood, P.stone);
+      counterBody(g, THREE, P, 1.9, 0.95, 0.8, P.wood, P.marbleTop(1.9, 0.8));
       slatFront(g, THREE, P, 1.75, 0.68, 0.4, P.woodLight);
       B(g, THREE, P.green, 1.78, 0.14, 0.02, 0, 0.82, 0.405);                    // 墨绿腰线
       // 上层保温架 + 保温灯
@@ -793,7 +1081,7 @@ var Decor3DModels = (function () {
       B(g, THREE, P.woodDark, 1.9, 0.06, 0.42, 0, 1.88, 0);
       B(g, THREE, P.woodDark, 1.9, 0.08, 0.42, 0, 0.04, 0);
       var shelfY = [0.12, 0.72, 1.28];
-      shelfY.forEach(function (y) { B(g, THREE, P.wood, 1.8, 0.045, 0.38, 0, y, 0); });
+      shelfY.forEach(function (y) { B(g, THREE, P.woodPanel(1.8, 0.4), 1.8, 0.045, 0.38, 0, y, 0); });
       var bookCols = [0xc25e3a, 0x27435f, 0x2a7d57, 0xe0a93e, 0x8a5a34, 0xd94f6a, 0x2e8b8b, 0xf6efe3];
       // 下层书
       var bx = -0.78;
@@ -878,8 +1166,8 @@ var Decor3DModels = (function () {
     sofa: function (g, THREE, P) {
       B(g, THREE, P.greenDeep, 1.86, 0.34, 0.82, 0, 0.3, 0);                     // 底座
       [-0.44, 0.44].forEach(function (x, i) {
-        B(g, THREE, i ? P.greenSoft : P.green, 0.8, 0.16, 0.66, x, 0.53, 0.04);  // 坐垫
-        B(g, THREE, i ? P.green : P.greenSoft, 0.8, 0.48, 0.16, x, 0.82, -0.3, -0.12); // 靠背垫
+        B(g, THREE, P.fabric(i ? 0x2f9e68 : 0x1e7350, 0.85, 0.7), 0.8, 0.16, 0.66, x, 0.53, 0.04); // 织物坐垫
+        B(g, THREE, P.fabric(i ? 0x1e7350 : 0x2f9e68, 0.85, 0.5), 0.8, 0.48, 0.16, x, 0.82, -0.3, -0.12); // 织物靠背垫
       });
       B(g, THREE, P.greenDeep, 1.86, 0.55, 0.16, 0, 0.72, -0.38);                 // 靠背框
       [-0.88, 0.88].forEach(function (x) {
@@ -889,9 +1177,9 @@ var Decor3DModels = (function () {
       [[-0.8, -0.32], [0.8, -0.32], [-0.8, 0.32], [0.8, 0.32]].forEach(function (p) {
         CY(g, THREE, P.woodDark, 0.025, 0.018, 0.15, p[0], 0.075, p[1], 10);
       });
-      B(g, THREE, P.mustard, 0.36, 0.36, 0.11, -0.58, 0.72, -0.18, -0.18, 0.1, 0.14); // 抱枕
-      B(g, THREE, P.cream, 0.36, 0.36, 0.11, 0.58, 0.72, -0.18, -0.18, -0.08, -0.12);
-      B(g, THREE, P.rust, 0.5, 0.05, 0.7, 0.62, 0.63, 0.12, 0, 0.08);             // 搭毯
+      B(g, THREE, P.fabric(0xe0a93e, 0.38, 0.38), 0.36, 0.36, 0.11, -0.58, 0.72, -0.18, -0.18, 0.1, 0.14); // 抱枕
+      B(g, THREE, P.fabric(0xf8f1e4, 0.38, 0.38), 0.36, 0.36, 0.11, 0.58, 0.72, -0.18, -0.18, -0.08, -0.12);
+      B(g, THREE, P.fabric(0xc25e3a, 0.55, 0.75), 0.5, 0.05, 0.7, 0.62, 0.63, 0.12, 0, 0.08); // 搭毯
       B(g, THREE, P.cream, 0.5, 0.02, 0.12, 0.62, 0.665, -0.12, 0, 0.08);
     },
 
@@ -915,7 +1203,7 @@ var Decor3DModels = (function () {
     brandwall: function (g, THREE, P) {
       // 贴墙板 + 字牌，占地后部立墙，正面 +z
       B(g, THREE, P.woodDark, 2.95, 0.16, 0.5, 0, 0.08, -0.2);                   // 基座
-      B(g, THREE, P.greenDeep, 2.9, 2.6, 0.14, 0, 1.46, -0.36);                  // 墨绿墙板
+      B(g, THREE, P.fabric(0x155c3d, 2.9, 2.6), 2.9, 2.6, 0.14, 0, 1.46, -0.36);    // 墨绿织物墙板
       for (var i = 0; i < 12; i++) {                                              // 木格栅饰面
         B(g, THREE, P.wood, 0.07, 2.6, 0.04, -1.32 + i * 0.24, 1.46, -0.27);
       }
@@ -1028,8 +1316,44 @@ var Decor3DModels = (function () {
     g.add(finish(mesh));
     return mesh;
   }
+  // 人物细节构成（纯测算，可单测）：同一 variant 样子确定，坏输入按普通客人算。
+  // 店员靠帽子+围裙+工牌认，厨师靠厨师帽+领巾+米白围裙认，客人靠发型与随身小物区分。
+  var PERSON_HAIRSTYLES = ['crop', 'bun', 'long', 'bob', 'ponytail', 'curly'];
+  function personDetailPlan(opts) {
+    opts = (opts && typeof opts === 'object') ? opts : {};
+    var variant = Math.abs(Math.floor(
+      (typeof opts.variant === 'number' && isFinite(opts.variant)) ? opts.variant : 0));
+    var staff = opts.role === 'staff';
+    var kitchen = staff && opts.duty === 'kitchen';
+    var sit = opts.pose === 'sit';
+    var hold = (opts.hold === 'tray' || opts.hold === 'phone') ? opts.hold : null;
+    var plan = {
+      role: staff ? 'staff' : 'customer',
+      duty: kitchen ? 'kitchen' : (staff ? (opts.duty === 'counter' ? 'counter' : 'floor') : null),
+      pose: sit ? 'sit' : 'stand',
+      variant: variant,
+      hair: kitchen ? 'chefhat' : (staff ? 'cap' : PERSON_HAIRSTYLES[variant % 6]),
+      capTail: staff && !kitchen ? (variant % 2 ? 'ponytail' : 'bun') : null,
+      collar: staff ? 'shirt' : ['crew', 'vneck', 'shirt'][variant % 3],
+      apron: staff ? (kitchen ? 'cream' : 'green') : null,
+      badge: staff,
+      neckerchief: kitchen,
+      glasses: !staff && variant % 5 === 2,
+      earrings: !staff && variant % 4 === 1,
+      bag: (!staff && variant % 3 !== 1) ? (variant % 2 ? 'shoulder' : 'tote') : null,
+      watch: variant % 4 === 0,
+      coffee: !staff && !sit && !hold && variant % 4 === 1,
+      shoe: staff ? 'work' : ['sneaker', 'loafer', 'sneaker', 'heel'][variant % 4],
+      cuff: true,
+      belt: !staff && variant % 5 !== 3
+    };
+    plan.accessories = ['glasses', 'earrings', 'bag', 'watch', 'coffee', 'badge', 'neckerchief']
+      .filter(function (k) { return !!plan[k]; }).length;
+    return plan;
+  }
   function buildPerson(THREE, opts) {
     opts = opts || {};
+    var plan = personDetailPlan(opts);
     var P = palette(THREE);
     var variant = Math.abs(Math.floor(opts.variant || 0));
     var staff = opts.role === 'staff';
@@ -1049,36 +1373,78 @@ var Decor3DModels = (function () {
     var shoulderY = sit ? 1.12 : 1.4;
     var headY = sit ? 1.32 : 1.6;
 
-    // 腿与鞋
+    // 腿与鞋：鞋型随人不同，裤脚有一道收口
+    function shoe(lx, zBase) {
+      if (plan.shoe === 'heel') {
+        B(g, THREE, shoeM, 0.085, 0.035, 0.23, lx, 0.045, zBase + 0.02, 0.16);
+        B(g, THREE, shoeM, 0.05, 0.07, 0.045, lx, 0.035, zBase - 0.085);
+      } else {
+        B(g, THREE, shoeM, 0.09, 0.06, 0.25, lx, 0.03, zBase);
+        B(g, THREE, P.white, 0.094, 0.024, 0.254, lx, 0.012, zBase);
+        if (plan.shoe === 'sneaker') {
+          B(g, THREE, P.mat(0xc25e3a, 0.7), 0.094, 0.018, 0.05, lx, 0.045, zBase + 0.02);
+          B(g, THREE, P.white, 0.06, 0.012, 0.09, lx, 0.062, zBase - 0.01);
+        } else if (plan.shoe === 'loafer') {
+          B(g, THREE, P.brass, 0.05, 0.014, 0.03, lx, 0.062, zBase + 0.03);
+        }
+      }
+    }
     [-1, 1].forEach(function (side) {
       var lx = side * 0.09;
       if (sit) {
         capsule(g, THREE, skirt ? skin : bottomM, 0.065, 0.3, lx, 0.52, 0.19, Math.PI / 2 - 0.08);
         capsule(g, THREE, skirt ? skin : bottomM, 0.052, 0.34, lx, 0.26, 0.38);
-        B(g, THREE, shoeM, 0.09, 0.055, 0.24, lx, 0.028, 0.44);
+        shoe(lx, 0.44);
       } else {
         capsule(g, THREE, skirt ? skin : bottomM, 0.062, 0.62, lx, 0.48, 0);
-        B(g, THREE, shoeM, 0.09, 0.06, 0.25, lx, 0.03, 0.045);
-        B(g, THREE, P.white, 0.092, 0.025, 0.25, lx, 0.013, 0.045);
+        if (!skirt) TOR(g, THREE, bottomM, 0.06, 0.014, lx, 0.14, 0, Math.PI / 2); // 裤脚收口
+        shoe(lx, 0.045);
       }
     });
     if (skirt) {
       CY(g, THREE, bottomM, 0.165, 0.25, 0.36, 0, sit ? 0.52 : 0.76, sit ? 0.08 : 0, 20);
+      var hem = TOR(g, THREE, P.cream, 0.248, 0.012, 0, sit ? 0.36 : 0.6, sit ? 0.08 : 0, Math.PI / 2);
+      hem.scale.set(1, 1, 1);
     }
     // 髋与躯干
     var hips = SP(g, THREE, skirt ? bottomM : bottomM, 0.15, 0, hipY, sit ? 0.02 : 0, 1.15, 0.78, 0.82);
     hips.name = 'p_hips';
     var torso = capsule(g, THREE, topM, 0.155, 0.34, 0, torsoY, 0, 0, 0, 0, 1.18, 1, 0.74);
     torso.name = 'p_torso';
-    TOR(g, THREE, topM, 0.078, 0.022, 0, torsoY + 0.31, 0.01, Math.PI / 2);      // 领口
+    if (plan.collar === 'vneck') {
+      B(g, THREE, P.cream, 0.11, 0.16, 0.016, 0, torsoY + 0.24, 0.108, 0.06);    // V 领内搭
+      B(g, THREE, topM, 0.03, 0.17, 0.02, -0.055, torsoY + 0.25, 0.112, 0.06, 0, 0.42);
+      B(g, THREE, topM, 0.03, 0.17, 0.02, 0.055, torsoY + 0.25, 0.112, 0.06, 0, 0, -0.42);
+    } else if (plan.collar === 'shirt') {
+      TOR(g, THREE, topM, 0.08, 0.02, 0, torsoY + 0.315, 0.005, Math.PI / 2);    // 衬衫领座
+      B(g, THREE, topM, 0.075, 0.1, 0.014, -0.045, torsoY + 0.26, 0.112, 0.1, 0, 0.35); // 领尖
+      B(g, THREE, topM, 0.075, 0.1, 0.014, 0.045, torsoY + 0.26, 0.112, 0.1, 0, -0.35);
+      if (!staff) {
+        for (var bi = 0; bi < 3; bi++) {
+          SP(g, THREE, P.cream, 0.011, 0, torsoY + 0.14 - bi * 0.13, 0.12).castShadow = false; // 纽扣
+        }
+      }
+    } else {
+      TOR(g, THREE, topM, 0.078, 0.024, 0, torsoY + 0.31, 0.01, Math.PI / 2);    // 圆领罗纹
+    }
+    if (plan.belt) {
+      var belt = TOR(g, THREE, P.mat(0x5a3d24, 0.6), 0.168, 0.02, 0, hipY + 0.14, sit ? 0.02 : 0, Math.PI / 2);
+      belt.scale.set(1.08, 0.82, 1);
+      B(g, THREE, P.brass, 0.055, 0.04, 0.014, 0, hipY + 0.14, 0.145);           // 皮带扣
+    }
     if (staff) {
-      // 墨绿围裙：胸兜 + 下摆 + 口袋
-      B(g, THREE, P.greenDeep, 0.25, 0.26, 0.025, 0, torsoY + 0.16, 0.125, 0.05);
-      B(g, THREE, P.greenDeep, 0.34, 0.52, 0.025, 0, torsoY - 0.24, 0.12, 0.04);
-      B(g, THREE, P.green, 0.2, 0.13, 0.012, 0, torsoY - 0.3, 0.138, 0.04);
+      // 围裙：店员墨绿、厨师米白，胸兜 + 下摆 + 口袋 + 腰后系带
+      var apronM = plan.apron === 'cream' ? P.cream : P.greenDeep;
+      var apronTrim = plan.apron === 'cream' ? P.green : P.green;
+      B(g, THREE, apronM, 0.25, 0.26, 0.025, 0, torsoY + 0.16, 0.125, 0.05);
+      B(g, THREE, apronM, 0.34, 0.52, 0.025, 0, torsoY - 0.24, 0.12, 0.04);
+      B(g, THREE, apronTrim, 0.2, 0.13, 0.012, 0, torsoY - 0.3, 0.138, 0.04);
       B(g, THREE, P.brass, 0.07, 0.07, 0.012, 0.07, torsoY + 0.2, 0.14, 0.05);   // 工牌
+      B(g, THREE, P.white, 0.045, 0.045, 0.006, 0.07, torsoY + 0.2, 0.148, 0.05);
       CY(g, THREE, P.greenDeep, 0.012, 0.012, 0.2, -0.09, torsoY + 0.32, 0.09, 6, 0.5, 0, 0.45);
       CY(g, THREE, P.greenDeep, 0.012, 0.012, 0.2, 0.09, torsoY + 0.32, 0.09, 6, 0.5, 0, -0.45);
+      B(g, THREE, apronTrim, 0.09, 0.05, 0.02, -0.07, hipY + 0.12, -0.15, 0, 0, 0.5); // 腰后蝴蝶结
+      B(g, THREE, apronTrim, 0.09, 0.05, 0.02, 0.07, hipY + 0.12, -0.15, 0, 0, -0.5);
     } else if (variant % 3 === 0) {
       B(g, THREE, P.cream, 0.2, 0.42, 0.02, 0, torsoY + 0.02, 0.118, 0.03);     // 内搭
       SP(g, THREE, P.brass, 0.016, -0.12, torsoY + 0.12, 0.115);
@@ -1097,8 +1463,13 @@ var Decor3DModels = (function () {
       el.position.set(0, -0.29, 0);
       el.name = side < 0 ? 'p_foreL' : 'p_foreR';
       sh.add(el);
+      CY(el, THREE, staff ? P.greenDeep : P.cream, 0.054, 0.05, 0.055, 0, -0.015, 0, 14); // 袖口
       capsule(el, THREE, skin, 0.04, 0.18, 0, -0.12, 0);                         // 前臂
       SP(el, THREE, skin, 0.046, 0, -0.27, 0, 0.9, 1.1, 0.9);                    // 手
+      if (plan.watch && side < 0) {
+        TOR(el, THREE, P.mat(0x5a3d24, 0.55), 0.045, 0.011, 0, -0.215, 0, Math.PI / 2); // 表带
+        CY(el, THREE, P.brass, 0.026, 0.026, 0.012, 0, -0.215, 0.042, 14, Math.PI / 2); // 表盘
+      }
       return { sh: sh, el: el };
     }
     var armL = arm(-1), armR = arm(1);
@@ -1120,8 +1491,16 @@ var Decor3DModels = (function () {
     } else if (opts.hold === 'phone') {
       armR.sh.rotation.x = -0.3; armR.el.rotation.x = -1.15;
       armL.el.rotation.x = -0.25;
-      B(armR.el, THREE, P.black, 0.075, 0.15, 0.012, 0, -0.3, 0.045, -0.5);
+      var caseM = P.mat([0xc25e3a, 0x2e8b8b, 0xe0a93e, 0x27435f][variant % 4], 0.5);
+      B(armR.el, THREE, caseM, 0.078, 0.152, 0.013, 0, -0.3, 0.045, -0.5);
       B(armR.el, THREE, P.screen, 0.065, 0.135, 0.005, 0, -0.3, 0.053, -0.5).castShadow = false;
+      SP(armR.el, THREE, P.black, 0.009, -0.02, -0.245, 0.04).castShadow = false; // 摄像头
+    } else if (plan.coffee) {
+      armL.sh.rotation.x = -0.3; armL.el.rotation.x = -1.05;
+      armR.el.rotation.x = -0.3;
+      CY(armL.el, THREE, P.white, 0.038, 0.03, 0.11, 0, -0.32, 0.03, 14, 0.35);  // 咖啡杯
+      CY(armL.el, THREE, P.terra, 0.04, 0.037, 0.045, 0, -0.325, 0.032, 14, 0.35); // 杯套
+      CY(armL.el, THREE, P.cream, 0.04, 0.04, 0.014, 0, -0.27, 0.012, 14, 0.35);  // 杯盖
     } else if (staff && opts.duty === 'kitchen') {
       armR.sh.rotation.x = -0.72; armR.el.rotation.x = -0.45;
       armL.sh.rotation.x = -0.3; armL.el.rotation.x = -0.6;
@@ -1130,6 +1509,20 @@ var Decor3DModels = (function () {
       armL.el.rotation.x = -0.62; armR.el.rotation.x = -0.62;
     } else {
       armL.el.rotation.x = -0.22; armR.el.rotation.x = -0.3;
+    }
+
+    if (plan.bag === 'shoulder') {
+      var bagM = P.mat([0x8a5a34, 0x27435f, 0xc25e3a][variant % 3], 0.62);
+      B(g, THREE, bagM, 0.045, 0.62, 0.014, -0.02, torsoY + 0.02, 0.125, 0.04, 0, 0.62); // 斜挎带
+      B(g, THREE, bagM, 0.2, 0.16, 0.07, 0.24, hipY - 0.02, 0.05, 0, 0, -0.06);  // 包身
+      B(g, THREE, P.cream, 0.2, 0.055, 0.074, 0.24, hipY + 0.045, 0.05, 0, 0, -0.06); // 包盖
+      SP(g, THREE, P.brass, 0.016, 0.24, hipY + 0.01, 0.09).castShadow = false;  // 包扣
+    } else if (plan.bag === 'tote') {
+      var toteM = P.fabric([0xf0e6d2, 0xe88ca0, 0x6fb3d9][variant % 3], 0.3, 0.35);
+      var toteX = sit ? -0.34 : -0.3, toteY = sit ? 0.62 : 0.52;
+      B(g, THREE, toteM, 0.26, 0.3, 0.09, toteX, toteY, sit ? 0.12 : 0.02);
+      B(g, THREE, P.terra, 0.26, 0.05, 0.094, toteX, toteY + 0.1, sit ? 0.12 : 0.02);
+      TOR(g, THREE, P.mat(0x8a5a34, 0.6), 0.075, 0.011, toteX, toteY + 0.2, sit ? 0.12 : 0.02, 0, 0, 0, Math.PI);
     }
 
     // 头与发型
@@ -1141,9 +1534,12 @@ var Decor3DModels = (function () {
     SP(head, THREE, skin, 0.115, 0, 0, 0, 0.94, 1.06, 0.98);
     SP(head, THREE, skin, 0.026, -0.108, -0.01, 0, 0.5, 0.85, 0.7);              // 耳朵
     SP(head, THREE, skin, 0.026, 0.108, -0.01, 0, 0.5, 0.85, 0.7);
-    var eyeM = P.mat(0x2b211c, 0.35);
-    SP(head, THREE, eyeM, 0.0135, -0.04, 0.015, 0.104).castShadow = false;
-    SP(head, THREE, eyeM, 0.0135, 0.04, 0.015, 0.104).castShadow = false;
+    var eyeM = P.mat(0x2b211c, 0.3);
+    [-1, 1].forEach(function (side) {
+      SP(head, THREE, P.white, 0.0165, side * 0.04, 0.015, 0.1, 1, 1.15, 0.55).castShadow = false; // 眼白
+      SP(head, THREE, eyeM, 0.0088, side * 0.04, 0.016, 0.108).castShadow = false;                  // 瞳孔
+      SP(head, THREE, P.white, 0.003, side * 0.037, 0.021, 0.115).castShadow = false;               // 眼神光
+    });
     B(head, THREE, hairM, 0.036, 0.008, 0.006, -0.04, 0.048, 0.106, 0, 0, 0.12);
     B(head, THREE, hairM, 0.036, 0.008, 0.006, 0.04, 0.048, 0.106, 0, 0, -0.12);
     SP(head, THREE, skin, 0.016, 0, -0.018, 0.112, 0.8, 1.1, 0.8);               // 鼻子
@@ -1153,6 +1549,17 @@ var Decor3DModels = (function () {
     var blushM = P.mat(0xf0a58e, 0.85);
     SP(head, THREE, blushM, 0.02, -0.068, -0.032, 0.09, 1, 0.6, 0.35).castShadow = false;
     SP(head, THREE, blushM, 0.02, 0.068, -0.032, 0.09, 1, 0.6, 0.35).castShadow = false;
+    if (plan.glasses) {
+      [-1, 1].forEach(function (side) {
+        TOR(head, THREE, P.mat(0x33383d, 0.4, 0.3), 0.027, 0.004, side * 0.041, 0.017, 0.108).castShadow = false;
+        B(head, THREE, P.mat(0x33383d, 0.4, 0.3), 0.005, 0.005, 0.1, side * 0.1, 0.03, 0.055).castShadow = false;
+      });
+      B(head, THREE, P.mat(0x33383d, 0.4, 0.3), 0.03, 0.005, 0.005, 0, 0.024, 0.11).castShadow = false;
+    }
+    if (plan.earrings) {
+      SP(head, THREE, P.brass, 0.011, -0.112, -0.045, 0).castShadow = false;
+      SP(head, THREE, P.brass, 0.011, 0.112, -0.045, 0).castShadow = false;
+    }
 
     if (staff && opts.duty === 'kitchen') {
       CY(head, THREE, P.white, 0.118, 0.122, 0.09, 0, 0.1, -0.005, 20);          // 厨师帽
@@ -1160,6 +1567,8 @@ var Decor3DModels = (function () {
       SP(head, THREE, P.white, 0.08, -0.08, 0.16, -0.02);
       SP(head, THREE, P.white, 0.08, 0.08, 0.16, -0.02);
       SP(head, THREE, hairM, 0.115, 0, 0.01, -0.035, 0.96, 1, 0.95);
+      TOR(head, THREE, P.mat(0xc25e3a, 0.8), 0.062, 0.02, 0, -0.135, 0.01, Math.PI / 2); // 厨师领巾
+      SP(head, THREE, P.mat(0xc25e3a, 0.8), 0.026, 0, -0.16, 0.07);              // 领巾结
     } else if (staff) {
       SP(head, THREE, hairM, 0.117, 0, 0.015, -0.03, 0.96, 1.02, 0.96);          // 帽下头发
       var cap = SP(head, THREE, P.greenDeep, 0.124, 0, 0.062, -0.008, 1, 0.74, 1);
@@ -1167,19 +1576,42 @@ var Decor3DModels = (function () {
       var brim = CY(head, THREE, P.greenDeep, 0.085, 0.085, 0.014, 0, 0.052, 0.13, 18);
       brim.scale.set(1.15, 1, 1.35);
       SP(head, THREE, P.brass, 0.018, 0, 0.085, 0.108).castShadow = false;
+      if (plan.capTail === 'ponytail') {
+        capsule(head, THREE, hairM, 0.038, 0.24, 0, -0.12, -0.115, 0.18);
+        TOR(head, THREE, P.mustard, 0.034, 0.01, 0, 0.015, -0.108, 0.5);
+      } else {
+        SP(head, THREE, hairM, 0.048, 0, 0.045, -0.11);                          // 帽后丸子头
+      }
     } else {
-      var style = variant % 4;
       SP(head, THREE, hairM, 0.121, 0, 0.03, -0.022, 0.98, 1.04, 1);             // 发顶
-      SP(head, THREE, hairM, 0.09, 0.012, 0.088, 0.028, 1.28, 0.55, 1);          // 刘海
-      if (style === 1) {
+      if (plan.hair === 'curly') {
+        [[0, 0.1, 0.02], [-0.07, 0.07, 0.03], [0.07, 0.07, 0.03], [-0.1, 0.01, -0.02],
+         [0.1, 0.01, -0.02], [0, 0.06, -0.08], [-0.05, 0.11, -0.04], [0.05, 0.11, -0.04]
+        ].forEach(function (p) { SP(head, THREE, hairM, 0.052, p[0], p[1], p[2]); }); // 卷发团
+      } else {
+        SP(head, THREE, hairM, 0.09, 0.012, 0.088, 0.028, 1.28, 0.55, 1);        // 刘海
+      }
+      if (plan.hair === 'crop') {
+        B(head, THREE, hairM, 0.02, 0.07, 0.03, -0.105, -0.01, 0.045);           // 鬓角
+        B(head, THREE, hairM, 0.02, 0.07, 0.03, 0.105, -0.01, 0.045);
+        SP(head, THREE, hairM, 0.1, 0.03, 0.1, 0.01, 1.1, 0.5, 1);               // 侧分发束
+      } else if (plan.hair === 'bun') {
         SP(head, THREE, hairM, 0.056, 0, 0.125, -0.095);                         // 丸子头
         TOR(head, THREE, P.mustard, 0.045, 0.012, 0, 0.095, -0.085, 0.7);
-      } else if (style === 2) {
+        capsule(head, THREE, hairM, 0.026, 0.12, -0.105, -0.07, 0.02);           // 耳边碎发
+        capsule(head, THREE, hairM, 0.026, 0.12, 0.105, -0.07, 0.02);
+      } else if (plan.hair === 'long') {
         capsule(head, THREE, hairM, 0.095, 0.34, 0, -0.2, -0.088, 0, 0, 0, 1.18, 1, 0.55); // 长发
         capsule(head, THREE, hairM, 0.032, 0.2, -0.108, -0.13, 0.01);
         capsule(head, THREE, hairM, 0.032, 0.2, 0.108, -0.13, 0.01);
-      } else if (style === 3) {
+        B(head, THREE, P.mat(0xd94f6a, 0.6), 0.05, 0.018, 0.02, 0.075, 0.085, 0.075, 0, 0, -0.3); // 发夹
+      } else if (plan.hair === 'bob') {
         SP(head, THREE, hairM, 0.128, 0, -0.005, -0.03, 1.02, 1.14, 1.02);       // 波波头
+        var bobHem = TOR(head, THREE, hairM, 0.118, 0.02, 0, -0.115, -0.02, Math.PI / 2);
+        bobHem.scale.set(1, 0.92, 1);
+      } else if (plan.hair === 'ponytail') {
+        capsule(head, THREE, hairM, 0.042, 0.3, 0, -0.13, -0.13, 0.22);          // 马尾
+        TOR(head, THREE, P.mat(0x2e8b8b, 0.7), 0.038, 0.011, 0, 0.03, -0.115, 0.55); // 发圈
       }
     }
 
@@ -1213,13 +1645,17 @@ var Decor3DModels = (function () {
 
     // 木地板：清漆面带反射感，吊灯和窗光在地上拖出柔亮
     var fTex = floorTexture(THREE, cols, rows);
+    var fBump = fTex ? floorTexture(THREE, cols, rows) : null;
+    if (fBump && 'colorSpace' in fBump) fBump.colorSpace = THREE.NoColorSpace || '';
     var floorMat = fTex
       ? (THREE.MeshPhysicalMaterial
         ? new THREE.MeshPhysicalMaterial({
-            map: fTex, roughness: 0.34, clearcoat: 0.55,
+            map: fTex, bumpMap: fBump, bumpScale: 0.012, roughness: 0.34, clearcoat: 0.55,
             clearcoatRoughness: 0.3, envMapIntensity: 0.9
           })
-        : new THREE.MeshStandardMaterial({ map: fTex, roughness: 0.4, envMapIntensity: 0.8 }))
+        : new THREE.MeshStandardMaterial({
+            map: fTex, bumpMap: fBump, bumpScale: 0.012, roughness: 0.4, envMapIntensity: 0.8
+          }))
       : P.wood;
     var floor = new THREE.Mesh(new THREE.BoxGeometry(W, 0.18, D), floorMat);
     floor.position.set(0, -0.09, 0);
@@ -1246,8 +1682,8 @@ var Decor3DModels = (function () {
     g.add(grid);
 
     // 后墙（-z）：暖白 + 木饰面墙裙 + 菜单牌 + 层架
-    B(g, THREE, P.wallWarm, W + 0.4, H, 0.2, 0, H / 2, -D / 2 - 0.1);
-    B(g, THREE, P.wood, W, 1.05, 0.05, 0, 0.525, -D / 2 + 0.025);
+    B(g, THREE, P.wallTex(W, H), W + 0.4, H, 0.2, 0, H / 2, -D / 2 - 0.1);
+    B(g, THREE, P.woodPanel(W, 1.05), W, 1.05, 0.05, 0, 0.525, -D / 2 + 0.025);
     B(g, THREE, P.woodDark, W, 0.06, 0.07, 0, 1.08, -D / 2 + 0.03);
     B(g, THREE, P.woodDark, W, 0.12, 0.06, 0, 0.06, -D / 2 + 0.03);              // 踢脚线
     var mTex = menuTexture(THREE);
@@ -1274,12 +1710,12 @@ var Decor3DModels = (function () {
       0.9 + i * 0.55, 1.78, -D / 2 + 0.17, 1.15, 0.8, 0.9, i);
 
     // 左侧墙（-x）：大窗格 + 暖白墙垛
-    B(g, THREE, P.wallWarm, 0.2, 0.75, D + 0.4, -W / 2 - 0.1, 0.375, 0);         // 窗下墙
-    B(g, THREE, P.wallWarm, 0.2, 0.55, D + 0.4, -W / 2 - 0.1, H - 0.275, 0);     // 窗上墙
-    B(g, THREE, P.wood, 0.06, 0.75, D, -W / 2 + 0.02, 0.375, 0);
+    B(g, THREE, P.wallTex(D, 0.75), 0.2, 0.75, D + 0.4, -W / 2 - 0.1, 0.375, 0);  // 窗下墙
+    B(g, THREE, P.wallTex(D, 0.55), 0.2, 0.55, D + 0.4, -W / 2 - 0.1, H - 0.275, 0); // 窗上墙
+    B(g, THREE, P.woodPanel(D, 0.75), 0.06, 0.75, D, -W / 2 + 0.02, 0.375, 0);
     for (i = 0; i <= 4; i++) {
       z = -D / 2 + i * (D / 4);
-      B(g, THREE, P.wallWarm, 0.22, H, 0.34, -W / 2 - 0.1, H / 2, z);            // 墙垛
+      B(g, THREE, P.wallTex(0.4, H), 0.22, H, 0.34, -W / 2 - 0.1, H / 2, z);         // 墙垛
     }
     for (i = 0; i < 4; i++) {
       z = -D / 2 + (i + 0.5) * (D / 4);
@@ -1292,8 +1728,8 @@ var Decor3DModels = (function () {
     }
 
     // 右侧墙（+x）：暖白 + 木格栅 + 装饰画 + 壁灯
-    B(g, THREE, P.wallWarm, 0.2, H, D + 0.4, W / 2 + 0.1, H / 2, 0);
-    B(g, THREE, P.wood, 0.05, 1.05, D, W / 2 - 0.025, 0.525, 0);
+    B(g, THREE, P.wallTex(D, H), 0.2, H, D + 0.4, W / 2 + 0.1, H / 2, 0);
+    B(g, THREE, P.woodPanel(D, 1.05), 0.05, 1.05, D, W / 2 - 0.025, 0.525, 0);
     B(g, THREE, P.woodDark, 0.07, 0.06, D, W / 2 - 0.03, 1.08, 0);
     for (i = 0; i < 16; i++) {
       B(g, THREE, P.woodLight, 0.035, 1.5, 0.07, W / 2 - 0.03, 2.35, -3.4 + i * 0.24);
@@ -1311,7 +1747,7 @@ var Decor3DModels = (function () {
 
     // 玻璃幕墙面（+z 入口）：通高玻璃 + 黑框 + 中央双开门
     var fz = D / 2;
-    B(g, THREE, P.wallWarm, W + 0.4, 0.5, 0.22, 0, H - 0.25, fz + 0.08);         // 门头墙
+    B(g, THREE, P.wallTex(W, 0.5), W + 0.4, 0.5, 0.22, 0, H - 0.25, fz + 0.08);    // 门头墙
     B(g, THREE, P.greenDeep, 3.4, 0.42, 0.06, 0, H - 0.25, fz + 0.21);           // 门头招牌板
     var hTex = signTexture(THREE, '行无疆', null, '#174f36', '#f6efe3', '#c9a24b', false);
     if (hTex) {
@@ -1418,7 +1854,13 @@ var Decor3DModels = (function () {
     return g;
   }
 
-  return { build: build, buildRoom: buildRoom, buildPerson: buildPerson, ids: IDS };
+  return {
+    build: build, buildRoom: buildRoom, buildPerson: buildPerson, ids: IDS,
+    materialRecipe: materialRecipe, materialKinds: TEX_KINDS.slice(),
+    textureRepeat: textureRepeat, textureCacheKey: textureCacheKey,
+    textureCacheInfo: textureCacheInfo, clearTextureCache: clearTextureCache,
+    personDetailPlan: personDetailPlan
+  };
 })();
 
 if (typeof window !== 'undefined') window['Decor3DModels'] = Decor3DModels;
