@@ -9,6 +9,11 @@
  *     分成点数、免租期、铺位位置都能谈；
  *   · 自己拿地盖商业地产：拿地、建设（分三笔付工程款，钱不够就停工等钱）、
  *     招商收租、空置风险、资产增值，盖好了也能抵押或整栋卖掉。
+ * v3.15 租约到期续租博弈：每家街铺租约台账（起止年月、月租、递增），
+ * 到期前半年进续租窗口，房东开价随商圈热度/经营好坏/城市租金走势
+ * 演算；接受续签 3/5 年、谈判压价（筹码看年限/准时交租/备选铺位，
+ * 谈崩房东更强硬）、到期搬迁、关店止损四条路；逾期自动上浮续一个月
+ * 并催告。租金只进门店成本一处、搬迁客流只进来客一处，开局零变化。
  * v2.41 遗留收尾：
  *   · 综合体合同到期前提醒续约，跟招商部谈保底涨幅、分成点数、免租期
  *     与铺位位置（三轮，谈崩可接受对方价、搬走或撤店，押金/违约金真账）；
@@ -122,6 +127,19 @@ var PROPERTY_PARAMS = {
    * 楼越大带客越多。占的铺面若本可租给外人，地产就少收那份租金。 */
   devHouseClosedDays: 5,
   devTraffic: { S: 1.06, M: 1.12, L: 1.18 },
+  /* v3.15 租约到期续租博弈：到期前半年进续租窗口，房东开价随商圈热度、
+   * 门店经营与城市租金走势演算（同店同约每次算一样）；谈判筹码看经营
+   * 年限、准时交租、备选铺位，筹码越足房东底线越低，谈崩房东更强硬
+   * （开口再抬、底线收紧）。续签只签 3/5 年；逾期不处理自动按上浮价
+   * 续一个月并催告，上浮逐月累、封顶六个月，租金只进门店成本一处。
+   * 关店止损：到期/谈崩只扣清场费，未到期硬关另扣两个月租金。 */
+  leaseWindowDays: 180,
+  leaseRenewTermYears: [3, 5],
+  leaseAskCapPct: 0.18,
+  leaseBrokenHardPct: 0.02, leaseBrokenCapPct: 0.04,
+  leaseLeverageFloorCut: 0.04,
+  leaseOverdueUpliftPct: 0.05, leaseOverdueCapMonths: 6, leaseOverdueStepDays: 30,
+  leaseCloseClearFee: 20000, leaseClosePenaltyMonths: 2,
   logCap: 120,
 };
 
@@ -269,9 +287,31 @@ function propRestore() {
  * 押金已交两个月），不写回门店——开局零变化。第一次真办事（谈判/签约/
  * 搬迁/买房/进综合体）才把样子落到门店对象上，随门店表进档。 */
 function _propArea(store) { return Math.max(0, _propNum(store && store.area, 0)); }
+function _propAnchorDay() {
+  try { if (typeof GAME_ANCHOR_DAY === 'number') return GAME_ANCHOR_DAY; } catch (e) {}
+  return 214;
+}
+function _propStoreOpenDay(store) {
+  if (!store) return null;
+  if (typeof store.openDay === 'number' && isFinite(store.openDay)) return Math.floor(store.openDay);
+  if (typeof store.openedDay === 'number' && isFinite(store.openedDay)) return Math.floor(store.openedDay);
+  var m = String(store.open || '').match(/(\d{4})[-年](\d{1,2})[-月](\d{1,2})/);
+  if (m) {
+    var ms = Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(2026, 4, 4);
+    return Math.floor(ms / 86400000) + 1;
+  }
+  return null;
+}
+function _propDefaultStartDay(store) {
+  /* 老店起租日：开局前半年到两年之间签的三年约，按店号定、每次读都一样；
+   * 锚在开局日上不随今天漂移，开局时每家都还在有效期内、没一家立刻到期。
+   * 后来新开的店从开业前两个月起租，同样签三年，不会一开业就逾期。 */
+  var openDay = _propStoreOpenDay(store);
+  if (openDay != null && openDay > _propAnchorDay()) return openDay - 60;
+  return _propAnchorDay() - 180 - Math.floor(_propHash01('lease-start-' + (store && store.id)) * 540);
+}
 function _propDefaultEndDay(store) {
-  /* 老店租约到期日：按店号定在一年到两年半之间，每家店不一样但每次读都一样 */
-  return propDay() + 360 + Math.floor(_propHash01('lease-end-' + (store && store.id)) * 540);
+  return _propDefaultStartDay(store) + 3 * 365;
 }
 function propLeaseOf(storeOrId) {
   var store = _propResolveStore(storeOrId);
@@ -284,18 +324,19 @@ function propLeaseOf(storeOrId) {
       storeId: store.id, mode: 'lease', materialized: false,
       rentPerSqm: P.baseRentPerSqm, monthlyRent: Math.round(area * P.baseRentPerSqm),
       depositHeld: Math.round(area * P.baseRentPerSqm * P.depositMonths),
-      signedDay: null, endDay: _propDefaultEndDay(store), termYears: null, escPct: 0,
+      signedDay: _propDefaultStartDay(store), endDay: _propDefaultEndDay(store), termYears: 3, escPct: 0,
       freeDaysLeft: 0, talk: null, mall: null, owned: null, relocatingUntil: null, dipUntil: null,
       arrears: 0, mallTalk: null, mallRenewalPending: null, selfDev: null, withdrawnDay: null,
+      overdueMonths: 0, rentLateCount: 0, talkBrokenCount: 0,
     };
   }
   var out = {
     storeId: store.id, mode: p.mode || 'lease', materialized: true,
-    rentPerSqm: _propNum(p.rentPerSqm, P.baseRentPerSqm),
-    depositHeld: _propNum(p.depositHeld, 0),
-    signedDay: (typeof p.signedDay === 'number') ? p.signedDay : null,
-    endDay: (typeof p.endDay === 'number') ? p.endDay : null,
-    termYears: p.termYears || null, escPct: _propNum(p.escPct, 0),
+    rentPerSqm: _propClamp(_propNum(p.rentPerSqm, P.baseRentPerSqm), 0, 2000),
+    depositHeld: Math.max(0, _propNum(p.depositHeld, 0)),
+    signedDay: (typeof p.signedDay === 'number' && isFinite(p.signedDay)) ? Math.floor(p.signedDay) : null,
+    endDay: (typeof p.endDay === 'number' && isFinite(p.endDay)) ? Math.floor(p.endDay) : null,
+    termYears: p.termYears || null, escPct: _propClamp(_propNum(p.escPct, 0), 0, 0.15),
     freeDaysLeft: Math.max(0, Math.floor(_propNum(p.freeDaysLeft, 0))),
     talk: p.talk || null, mall: p.mall || null, owned: p.owned || null,
     relocatingUntil: (typeof p.relocatingUntil === 'number') ? p.relocatingUntil : null,
@@ -308,6 +349,10 @@ function propLeaseOf(storeOrId) {
     mallRenewalPending: p.mallRenewalPending || null,
     selfDev: p.selfDev || null,
     withdrawnDay: (typeof p.withdrawnDay === 'number') ? p.withdrawnDay : null,
+    /* v3.15 字段：旧档没有给零，坏数据清洗到合理范围，不回写 */
+    overdueMonths: Math.max(0, Math.min(24, Math.floor(_propNum(p.overdueMonths, 0)))),
+    rentLateCount: Math.max(0, Math.min(99, Math.floor(_propNum(p.rentLateCount, 0)))),
+    talkBrokenCount: Math.max(0, Math.min(9, Math.floor(_propNum(p.talkBrokenCount, 0)))),
   };
   out.monthlyRent = out.mode === 'owned'
     ? Math.round(area * P.ownedMonthlyPerSqm)
@@ -321,11 +366,12 @@ function _propMaterialize(store) {
     var d = propLeaseOf(store);
     store.property = {
       mode: 'lease', rentPerSqm: d.rentPerSqm, depositHeld: d.depositHeld,
-      signedDay: null, endDay: d.endDay, termYears: null, escPct: 0,
+      signedDay: d.signedDay, endDay: d.endDay, termYears: d.termYears, escPct: 0,
       freeDaysLeft: 0, talk: null, mall: null, owned: null,
       relocatingUntil: null, dipUntil: null, arrears: 0,
       lastEscDay: null, expiryWarnedFor: null,
       mallTalk: null, mallRenewalPending: null, selfDev: null, withdrawnDay: null,
+      overdueMonths: 0, rentLateCount: 0, talkBrokenCount: 0,
     };
   }
   return store.property;
@@ -374,16 +420,65 @@ function propTrafficFactor(storeOrId, day) {
 }
 
 /* ================= 续租谈判：房东开口、你还价、谈崩搬走 ================= */
-function _propAskPct(store) {
-  var P = PROPERTY_PARAMS;
-  var rating = _propNum(store.rating, 4.3);
-  var wobble = (_propHash01('ask-' + store.id + '-' + Math.floor(propDay() / 180)) - 0.5) * 0.02;
-  return _propR2(_propClamp(P.askBasePct + (rating - 4.3) * P.askRatingK + wobble, P.askMinPct, P.askMaxPct) * 100) / 100;
+/* 商圈热度 0–1：同城同商圈每次算一样（热商圈房东更敢要价）。 */
+function _propZoneHeat(store) {
+  return Math.round(_propHash01('zone-heat-' + (store.city || '') + '-' + (store.zone || '')) * 100) / 100;
 }
+/* 城市租金走势：这一年这座城铺面租金大盘涨跌 -2%–+5%，同城同年一样。 */
+function _propCityRentTrendPct(city, day) {
+  var yearIdx = Math.floor(((typeof day === 'number' ? day : propDay()) - _propAnchorDay()) / 365);
+  return Math.round((_propHash01('city-rent-' + (city || '') + '-' + yearIdx) * 0.07 - 0.02) * 1000) / 1000;
+}
+/* 谈判筹码 0–1：经营年限越久、交租越准时、备选铺位越便宜，筹码越足。 */
+function _propLeaseLeverage(store) {
+  var lease = propLeaseOf(store);
+  var day = propDay();
+  var tenureYears = lease.signedDay != null ? Math.max(0, (day - lease.signedDay) / 365) : 0;
+  var tenurePart = _propClamp(tenureYears / 5, 0, 1) * 0.4;
+  var onTimePart = (lease.arrears > 0 || lease.rentLateCount > 0)
+    ? Math.max(0, 0.35 - lease.rentLateCount * 0.1 - (lease.arrears > 0 ? 0.15 : 0)) : 0.35;
+  var areas = (typeof PLAN_CITIES !== 'undefined' && PLAN_CITIES[store.city]) ? PLAN_CITIES[store.city] : [];
+  var altRent = null, altZone = null;
+  areas.forEach(function (a) {
+    if (a === store.zone) return;
+    var r = _propAreaRentPerSqm(store.city, a);
+    if (altRent == null || r < altRent) { altRent = r; altZone = a; }
+  });
+  var altPart = 0;
+  if (altRent != null && lease.rentPerSqm > 0) {
+    altPart = _propClamp((lease.rentPerSqm - altRent) / lease.rentPerSqm / 0.1, 0, 1) * 0.25;
+    if (altPart === 0) altPart = 0.08; /* 有备选铺位可去，本身就是一句话 */
+  }
+  var score = Math.round(_propClamp(tenurePart + onTimePart + altPart, 0, 1) * 100) / 100;
+  return {
+    score: score, tenureYears: Math.round(tenureYears * 10) / 10,
+    onTime: lease.arrears <= 0 && lease.rentLateCount === 0,
+    rentLateCount: lease.rentLateCount, altZone: altZone, altRentPerSqm: altRent,
+  };
+}
+function _propAskBreakdown(store) {
+  var P = PROPERTY_PARAMS;
+  var lease = propLeaseOf(store);
+  var rating = _propNum(store.rating, 4.3);
+  var health = _propNum(store.health, 80);
+  var heat = _propZoneHeat(store);
+  var trend = _propCityRentTrendPct(store.city, lease.endDay != null ? lease.endDay : propDay());
+  /* 经营好房东看得见、敢要价；生意差房东怕空置，开口就收着 */
+  var perf = (rating - 4.3) * P.askRatingK + _propClamp((health - 80) / 100, -0.2, 0.2) * 0.03;
+  var wobble = (_propHash01('ask-' + store.id + '-' + (lease.endDay || 0)) - 0.5) * 0.02;
+  var hardened = Math.min(P.leaseBrokenCapPct, (lease.talkBrokenCount || 0) * P.leaseBrokenHardPct);
+  var ask = P.askBasePct + (heat - 0.5) * 0.06 + trend * 0.6 + perf + wobble + hardened;
+  ask = Math.round(_propClamp(ask, P.askMinPct, P.leaseAskCapPct) * 1000) / 1000;
+  return { askPct: ask, zoneHeat: heat, cityTrendPct: trend, perfPct: Math.round(perf * 1000) / 1000, hardenedPct: hardened };
+}
+function _propAskPct(store) { return _propAskBreakdown(store).askPct; }
 function _propFloorPct(store, askPct) {
   var P = PROPERTY_PARAMS;
   var floor = askPct * P.floorRatio;
   if (_propNum(store.health, 80) < P.struggleHealth) floor -= P.struggleCutPct;
+  floor -= _propLeaseLeverage(store).score * P.leaseLeverageFloorCut;
+  /* 谈崩过房东更强硬：底线往回收，不再让那么多 */
+  floor += Math.min(P.leaseBrokenCapPct, (propLeaseOf(store).talkBrokenCount || 0) * P.leaseBrokenHardPct) * 0.5;
   return Math.round(_propClamp(floor, P.floorMinPct, askPct) * 1000) / 1000;
 }
 /* 开始谈（或接着谈）：房东报出涨幅。刚签过约、谈崩冷却中、已买下物业的店不能谈。 */
@@ -408,14 +503,19 @@ function propTalkStart(storeOrId) {
     return { ok: false, reason: '这家店' + _propDate(lease.signedDay) + '刚签完新约，房东不陪着天天改合同，过 ' + (P.signCooldownDays - (day - lease.signedDay)) + ' 天再谈。' };
   }
   var p = _propMaterialize(store);
-  var ask = _propAskPct(store);
+  var bd = _propAskBreakdown(store);
+  var ask = bd.askPct;
   p.talk = {
     status: 'talking', askPct: ask, floorPct: _propFloorPct(store, ask),
     counterPct: ask, rounds: 0, startedDay: day, expiresDay: day + P.talkExpireDays,
     agreedPct: null, cooldownUntil: null, history: [],
+    zoneHeat: bd.zoneHeat, cityTrendPct: bd.cityTrendPct,
+    leverage: _propLeaseLeverage(store).score,
   };
   var note = (store.name || '这家店') + '的房东开口了：续租租金要' + _propPctText(ask) +
-    '（月租从 ' + _propMoney(lease.monthlyRent) + ' 到 ' + _propMoney(Math.round(lease.monthlyRent * (1 + ask))) + '）。';
+    '（月租从 ' + _propMoney(lease.monthlyRent) + ' 到 ' + _propMoney(Math.round(lease.monthlyRent * (1 + ask))) + '）。' +
+    (bd.zoneHeat >= 0.7 ? '这片商圈正热，房东底气足。' : bd.zoneHeat <= 0.3 ? '这片商圈不算热，房东也不敢要太狠。' : '') +
+    (bd.cityTrendPct > 0.02 ? store.city + '铺面租金这一年整体在涨。' : bd.cityTrendPct < 0 ? store.city + '铺面租金这一年整体在松动。' : '');
   _propLog('talkStart', store, note);
   _propEmit('propTalkStart', store);
   return { ok: true, talk: p.talk, note: note };
@@ -452,10 +552,12 @@ function propTalkOffer(storeOrId, offerPct) {
   }
   if (talk.rounds >= P.talkMaxRounds) {
     talk.status = 'broken';
-    talk.counterPct = talk.askPct;
+    p.talkBrokenCount = Math.min(9, _propNum(p.talkBrokenCount, 0) + 1);
+    /* 谈崩房东更强硬：价不降反抬，往后重谈开口也更高、底线更紧 */
+    talk.counterPct = Math.round(_propClamp(talk.askPct + P.leaseBrokenHardPct, 0, P.leaseAskCapPct) * 1000) / 1000;
     talk.cooldownUntil = day + P.talkCooldownDays;
-    var note2 = '谈崩了：' + (store.name || '这家店') + '的房东咬死要' + _propPctText(talk.askPct) +
-      '，一分不让。要么接受他的价签约，要么搬走，要么等 ' + P.talkCooldownDays + ' 天再谈。';
+    var note2 = '谈崩了：' + (store.name || '这家店') + '的房东翻脸了，咬死要' + _propPctText(talk.counterPct) +
+      '，比开口还高，一分不让。要么接受他的价签约，要么搬走，要么关店止损，要么等 ' + P.talkCooldownDays + ' 天再谈（他只会更强硬）。';
     _propLog('talkBroken', store, note2);
     _propFeed(note2);
     _propEmit('propTalkBroken', store);
@@ -523,6 +625,8 @@ function propSignPlan(storeOrId, opts) {
   plan.freeDays = plan.freeMonths * 30;
   plan.freeValue = Math.round(plan.newMonthlyRent * plan.freeMonths);
   plan.endDay = day + termYears * 365;
+  /* 续签承诺：整个租期要交的租金（含递增粗算），大事聚合按这个数核 */
+  plan.commitmentYuan = Math.round(plan.newMonthlyRent * 12 * termYears * (1 + escPct * (termYears - 1) / 2));
   plan.cash = _propCash();
   plan.cashAfter = plan.cash - plan.depositTopUp + plan.depositBack;
   if (plan.cash < plan.depositTopUp) {
@@ -536,7 +640,10 @@ function propSignLease(storeOrId, opts) {
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
   var store = _propResolveStore(storeOrId);
   var day = plan.day;
+  var _fgSign = _propFounderGate('contingent', plan.commitmentYuan, opts, '签这份续租合同');
+  if (_fgSign) { _fgSign.plan = plan; return _fgSign; }
   if (plan.depositTopUp > 0 && !_propSpend(plan.depositTopUp, (store.name || '门店') + '续租补押金', 'misc', { type: 'store', id: store.id })) {
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts);
     return { ok: false, reason: '押金没能付出去，合同先没签。', plan: plan };
   }
   if (plan.depositBack > 0) _propEarn(plan.depositBack, (store.name || '门店') + '续租退押金差额', 'misc', { type: 'store', id: store.id });
@@ -552,6 +659,8 @@ function propSignLease(storeOrId, opts) {
   p.lastEscDay = day;
   p.expiryWarnedFor = null;
   p.talk = null;
+  p.overdueMonths = 0;
+  p.talkBrokenCount = 0;
   store.lease = _propISODate(plan.endDay) + ' 到期';
   var note = (store.name || '这家店') + '新租约签了：' + plan.termYears + ' 年，月租 ' + _propMoney(plan.newMonthlyRent) +
     '，每年递增 ' + Math.round(plan.escPct * 100) + '%' +
@@ -591,6 +700,10 @@ function propRelocatePlan(storeOrId, area) {
   plan.netCash = plan.moveFee + plan.newDeposit - plan.oldDepositBack;
   plan.closedDays = P.moveClosedDays;
   plan.reopenDay = day + P.moveClosedDays;
+  plan.zoneHeatFrom = _propZoneHeat(store);
+  plan.zoneHeatTo = Math.round(_propHash01('zone-heat-' + store.city + '-' + area) * 100) / 100;
+  plan.dipDays = P.moveDipDays;
+  plan.dipFactor = P.moveDipFactor;
   plan.cash = _propCash();
   plan.cashAfter = plan.cash - plan.netCash;
   if (plan.cash < plan.moveFee + plan.newDeposit) {
@@ -600,13 +713,16 @@ function propRelocatePlan(storeOrId, area) {
   }
   return plan;
 }
-function propRelocate(storeOrId, area) {
+function propRelocate(storeOrId, area, opts) {
   var plan = propRelocatePlan(storeOrId, area);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
   var store = _propResolveStore(storeOrId);
   var P = PROPERTY_PARAMS, day = plan.day;
   var upfront = plan.moveFee + plan.newDeposit;
+  var _fgMove = _propFounderGate('invest', upfront, opts, '搬这家店');
+  if (_fgMove) { _fgMove.plan = plan; return _fgMove; }
   if (!_propSpend(upfront, (store.name || '门店') + '搬迁到' + area + '（搬运装修+新押金）', 'capex', { type: 'store', id: store.id })) {
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts);
     return { ok: false, reason: '搬家钱没能付出去，先没搬。', plan: plan };
   }
   if (plan.oldDepositBack > 0) _propEarn(plan.oldDepositBack, (store.name || '门店') + '旧铺押金退回', 'misc', { type: 'store', id: store.id });
@@ -626,6 +742,8 @@ function propRelocate(storeOrId, area) {
   p.lastEscDay = day;
   p.expiryWarnedFor = null;
   p.talk = null;
+  p.overdueMonths = 0;
+  p.talkBrokenCount = 0;
   p.relocatingUntil = plan.reopenDay;
   p.dipUntil = plan.reopenDay + P.moveDipDays;
   store.zone = area;
@@ -647,6 +765,136 @@ function propRelocate(storeOrId, area) {
   _propLog('relocate', store, note);
   _propFeed(note);
   _propEmit('propRelocate', store);
+  return { ok: true, plan: plan, lease: propLeaseOf(store), note: note };
+}
+
+/* ================= v3.15 租约台账 / 续租窗口 / 接受续签 / 关店止损 =================
+ * 台账纯读不落状态：起止年月、月租（读真实账）、递增、押金、窗口与
+ * 房东开价、谈判筹码一次看清。窗口内四个动作：接受续签、谈判压价、
+ * 到期搬迁、关店止损，后果在界面上明说。 */
+function propLeaseLedger(storeOrId) {
+  var store = _propResolveStore(storeOrId);
+  if (!store) return null;
+  var P = PROPERTY_PARAMS, day = propDay();
+  var lease = propLeaseOf(store);
+  var bd = _propAskBreakdown(store);
+  var lev = _propLeaseLeverage(store);
+  var daysLeft = lease.endDay != null ? lease.endDay - day : null;
+  var inWindow = lease.mode === 'lease' && daysLeft != null && daysLeft <= P.leaseWindowDays;
+  var overdue = lease.mode === 'lease' && daysLeft != null && daysLeft < 0;
+  var talk = lease.talk;
+  var askPct = talk ? (talk.status === 'agreed' ? talk.agreedPct : talk.counterPct) : bd.askPct;
+  return {
+    storeId: store.id, storeName: store.name || '', city: store.city, zone: store.zone || '',
+    mode: lease.mode, materialized: lease.materialized,
+    startDay: lease.signedDay, startText: lease.signedDay != null ? _propDate(lease.signedDay) : '—',
+    endDay: lease.endDay, endText: lease.endDay != null ? _propDate(lease.endDay) : '—',
+    termYears: lease.termYears, monthlyRent: lease.monthlyRent, rentPerSqm: lease.rentPerSqm,
+    escPct: lease.escPct, depositHeld: lease.depositHeld, freeDaysLeft: lease.freeDaysLeft,
+    arrears: lease.arrears, overdueMonths: lease.overdueMonths,
+    window: {
+      open: inWindow, overdue: overdue, daysLeft: daysLeft,
+      opensDay: lease.endDay != null ? lease.endDay - P.leaseWindowDays : null,
+      opensText: lease.endDay != null ? _propDate(lease.endDay - P.leaseWindowDays) : '—',
+    },
+    ask: {
+      pct: askPct, monthlyRent: Math.round(lease.monthlyRent * (1 + askPct)),
+      zoneHeat: bd.zoneHeat, cityTrendPct: bd.cityTrendPct, hardenedPct: bd.hardenedPct,
+      talkStatus: talk ? talk.status : null,
+    },
+    leverage: lev,
+  };
+}
+/* 接受房东开价续签（3/5 年）：窗口内或已逾期才能走这条；谈判中接受
+ * 他的还价、谈崩接受他抬过的价。被大事门或现金拦下时整笔不动。 */
+function propLeaseRenewAccept(storeOrId, opts) {
+  opts = opts || {};
+  var store = _propResolveStore(storeOrId);
+  var P = PROPERTY_PARAMS;
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。' };
+  var termYears = P.leaseRenewTermYears.indexOf(opts.termYears) >= 0 ? opts.termYears : 3;
+  var ledger = propLeaseLedger(store);
+  var lease = propLeaseOf(store);
+  if (lease.mode !== 'lease') {
+    return { ok: false, reason: lease.mode === 'mall' ? '这家店在综合体里，续约跟招商部谈。'
+      : lease.mode === 'owned' ? '这间铺子是自家的，不用续租。'
+      : lease.mode === 'closed' ? '这家店已经关了。' : '这家店住在自家楼里，免租金，不用续租。' };
+  }
+  var agreed = lease.talk && lease.talk.status === 'agreed';
+  if (!ledger.window.open && !agreed) {
+    return { ok: false, reason: '还没到续租窗口：' + ledger.window.opensText + '起（到期前半年）房东才正式开价，到时再定续不续。', ledger: ledger };
+  }
+  var hadProp = !!(store.property && typeof store.property === 'object');
+  var snapshot = hadProp ? JSON.stringify(store.property) : null;
+  function rollback() {
+    if (snapshot != null) store.property = JSON.parse(snapshot);
+    else delete store.property;
+  }
+  var p = _propMaterialize(store);
+  if (!agreed) {
+    var pct = (p.talk && (p.talk.status === 'talking' || p.talk.status === 'broken'))
+      ? p.talk.counterPct : _propAskPct(store);
+    p.talk = { status: 'agreed', askPct: pct, floorPct: pct, counterPct: pct,
+      rounds: p.talk ? p.talk.rounds : 0, startedDay: propDay(),
+      expiresDay: propDay() + P.talkExpireDays, agreedPct: pct, cooldownUntil: null, history: [] };
+  }
+  var signOpts = { termYears: termYears, escPct: opts.escPct, founderConfirmed: opts.founderConfirmed, probe: opts.probe };
+  var r = propSignLease(store, signOpts);
+  if (!r.ok) { rollback(); r.ledger = ledger; return r; }
+  r.ledger = propLeaseLedger(store);
+  return r;
+}
+function propLeaseClosePlan(storeOrId) {
+  var store = _propResolveStore(storeOrId);
+  var P = PROPERTY_PARAMS, day = propDay();
+  if (!store) return { ok: false, reason: '没找到这家店。', day: day };
+  var lease = propLeaseOf(store);
+  var plan = { ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day };
+  if (lease.mode === 'mall') { plan.ok = false; plan.reason = '这家店在综合体里，关店走撤店那条路。'; return plan; }
+  if (lease.mode !== 'lease') { plan.ok = false; plan.reason = lease.mode === 'closed' ? '这家店已经关了。' : '这间铺子是自家的或住在自家楼里，关店止损是退租时办的。'; return plan; }
+  if (lease.relocatingUntil != null && day < lease.relocatingUntil) { plan.ok = false; plan.reason = '这家店正在搬，搬完再说。'; return plan; }
+  var expired = lease.endDay != null && day > lease.endDay;
+  var broken = !!(lease.talk && lease.talk.status === 'broken');
+  plan.expired = expired; plan.broken = broken;
+  plan.depositHeld = lease.depositHeld;
+  plan.clearFee = P.leaseCloseClearFee;
+  plan.penalty = (!expired && !broken) ? Math.round(lease.monthlyRent * P.leaseClosePenaltyMonths) : 0;
+  plan.arrears = Math.max(0, lease.arrears);
+  plan.netBack = plan.depositHeld - plan.clearFee - plan.penalty - plan.arrears;
+  plan.monthlyRentSaved = lease.monthlyRent;
+  plan.cash = _propCash();
+  plan.cashAfter = plan.cash + plan.netBack;
+  if (plan.netBack < 0 && plan.cash < -plan.netBack) {
+    plan.ok = false;
+    plan.reason = '关店要倒贴 ' + _propMoney(-plan.netBack) + '（清场费' +
+      (plan.penalty ? '加提前退租两个月租金' : '') + '扣完押金还不够），账上现金不够。';
+  }
+  return plan;
+}
+function propLeaseClose(storeOrId, opts) {
+  var plan = propLeaseClosePlan(storeOrId);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _propResolveStore(storeOrId);
+  if (plan.netBack > 0) {
+    _propEarn(plan.netBack, (store.name || '门店') + '关店退租押金退回（扣清场费' +
+      (plan.penalty ? '与提前退租租金' : '') + '）', 'misc', { type: 'store', id: store.id });
+  } else if (plan.netBack < 0 && !_propSpend(-plan.netBack, (store.name || '门店') + '关店退租倒贴（清场费' +
+      (plan.penalty ? '+提前退租租金' : '') + '）', 'misc', { type: 'store', id: store.id })) {
+    return { ok: false, reason: '这笔钱付不出去，先没关。', plan: plan };
+  }
+  var p = _propMaterialize(store);
+  p.mode = 'closed'; p.talk = null; p.depositHeld = 0; p.freeDaysLeft = 0;
+  p.escPct = 0; p.arrears = 0; p.withdrawnDay = plan.day;
+  store.status = '已关店';
+  store.lease = '已退租';
+  var note = (store.name || '这家店') + '关店止损了：押金 ' + _propMoney(plan.depositHeld) +
+    ' 扣清场费 ' + _propMoney(plan.clearFee) +
+    (plan.penalty ? '、提前退租两个月租金 ' + _propMoney(plan.penalty) : '') +
+    '，' + (plan.netBack >= 0 ? '退回 ' + _propMoney(plan.netBack) : '倒贴 ' + _propMoney(-plan.netBack)) +
+    '。以后每月省下租金 ' + _propMoney(plan.monthlyRentSaved) + '，这家店的生意也就停了。';
+  _propLog('leaseClose', store, note);
+  _propFeed(note);
+  _propEmit('propLeaseClose', store);
   return { ok: true, plan: plan, lease: propLeaseOf(store), note: note };
 }
 
@@ -1721,11 +1969,16 @@ function propPortfolio() {
  * 读档后从水位接着结。没人碰过物业时直接返回，不建状态、不动钱。 */
 function propDayTick(day) {
   var d = (typeof day === 'number') ? Math.floor(day) : propDay();
-  var summary = { ok: true, day: d, settledDays: 0, rentAdj: 0, rentIn: 0, mortgagePaid: 0, reopened: [], completed: [], mallRenewed: [] };
+  var summary = { ok: true, day: d, settledDays: 0, rentAdj: 0, rentIn: 0, mortgagePaid: 0, reopened: [], completed: [], mallRenewed: [], overdue: [] };
   var stores = _propStoreList();
   var anyStoreProp = stores.some(function (s) { return s && s.property; });
+  var anyOverdue = stores.some(function (s) {
+    if (!s || s.property || s.status === '已关店') return false;
+    var l = propLeaseOf(s);
+    return l && l.mode === 'lease' && l.endDay != null && l.endDay < d;
+  });
   var st = _propPeekState();
-  if (!st && !anyStoreProp) return summary;
+  if (!st && !anyStoreProp && !anyOverdue) return summary;
   st = propState();
   if (d <= st.lastSettleDay) { if (d > st._day) st._day = d; return summary; }
   var fromDay = st.lastSettleDay;
@@ -1734,9 +1987,37 @@ function propDayTick(day) {
   var P = PROPERTY_PARAMS;
 
   stores.forEach(function (store) {
-    if (!store || !store.property) return;
+    if (!store) return;
+    if (!store.property) {
+      /* 没碰过物业的店平时不落状态；租约真逾期了才把台账落下来办上浮续期 */
+      var l0 = propLeaseOf(store);
+      if (!l0 || l0.mode !== 'lease' || l0.endDay == null || l0.endDay >= d || store.status === '已关店') return;
+      _propMaterialize(store);
+    }
     var p = store.property;
     var lease = propLeaseOf(store);
+    /* 逾期不处理：自动按上浮价续一个月并催告，逐月累、封顶六个月；
+     * 上浮只改每平租金这一处，照旧走下面的租金差额进门店成本，不另扣一笔。 */
+    if (lease.mode === 'lease' && lease.endDay != null && lease.endDay < d &&
+        !(lease.relocatingUntil != null && d < lease.relocatingUntil)) {
+      var guardO = 0;
+      while (p.endDay < d && guardO++ < 24) {
+        p.overdueMonths = Math.min(24, _propNum(p.overdueMonths, 0) + 1);
+        if (p.overdueMonths <= P.leaseOverdueCapMonths) {
+          p.rentPerSqm = _propR2(_propClamp(_propNum(p.rentPerSqm, P.baseRentPerSqm), 0, 2000) * (1 + P.leaseOverdueUpliftPct));
+        }
+        p.endDay += P.leaseOverdueStepDays;
+        p.expiryWarnedFor = null;
+        store.lease = _propISODate(p.endDay) + ' 到期（逾期续期）';
+        var oNote = '房东催告：' + (store.name || '这家店') + '租约到期没续上，已按上浮价自动续一个月，' +
+          '月租涨到 ' + _propMoney(Math.round(_propArea(store) * p.rentPerSqm)) +
+          '，续到' + _propDate(p.endDay) + '。再拖下去下个月还涨，赶紧续签、搬走或关店止损。';
+        _propLog('leaseOverdue', store, oNote);
+        _propFeed(oNote);
+        summary.overdue.push(store.id);
+      }
+      lease = propLeaseOf(store);
+    }
     /* 综合体续约到期生效在租金差额结算时分段办（见下），
      * 免得快进多日时新条件提前算到旧合同的日子上。 */
     /* 每年递增：签约周年到了，租金按约定往上走一截 */
@@ -1755,9 +2036,10 @@ function propDayTick(day) {
       p.lastEscDay = lastEsc;
       lease = propLeaseOf(store);
     }
-    /* 租约快到期提醒一次 */
-    if (lease.mode !== 'owned' && lease.endDay != null && !lease.mallRenewalPending &&
-        lease.endDay - d <= P.expiryWarnDays && lease.endDay >= d &&
+    /* 续租窗口开启提醒一次（街铺到期前半年；综合体照旧提前三个月） */
+    var warnDays = lease.mode === 'lease' ? P.leaseWindowDays : P.expiryWarnDays;
+    if (lease.mode !== 'owned' && lease.mode !== 'closed' && lease.endDay != null && !lease.mallRenewalPending &&
+        lease.endDay - d <= warnDays && lease.endDay >= d &&
         p.expiryWarnedFor !== lease.endDay) {
       p.expiryWarnedFor = lease.endDay;
       var warn = lease.mode === 'mall'
@@ -1765,7 +2047,9 @@ function propDayTick(day) {
           '的合同' + _propDate(lease.endDay) + '到期，还剩 ' + (lease.endDay - d) +
           ' 天。提前跟招商部谈续约（保底、分成、免租、铺位），谈不拢早做搬走或撤店的打算，免得到期按 1.2 倍交租。'
         : (store.name || '这家店') + '的租约' + _propDate(lease.endDay) + '到期，还剩 ' +
-          (lease.endDay - d) + ' 天。提前跟房东谈续租，免得到期被动涨价。';
+          (lease.endDay - d) + ' 天，进续租窗口了。房东开价续租' + _propPctText(_propAskPct(store)) +
+          '（月租约 ' + _propMoney(Math.round(lease.monthlyRent * (1 + _propAskPct(store)))) +
+          '）：接受续签、谈判压价、到期搬迁、关店止损，四条路早定，拖到逾期房东按上浮价逐月续、还来催告。';
       _propLog('expiryWarn', store, warn);
       _propFeed(warn);
     }
@@ -1814,6 +2098,7 @@ function propDayTick(day) {
           summary.rentAdj += adjTotal;
         } else {
           p.arrears = _propNum(p.arrears, 0) + (-adjTotal);
+          p.rentLateCount = Math.min(99, _propNum(p.rentLateCount, 0) + 1); /* 迟交记一笔，续租谈判筹码变弱 */
           _propLog('rentArrears', store, (store.name || '这家店') + '租金差额 ' + _propMoney(-adjTotal) + ' 没付出去，先欠着。');
         }
       }
@@ -2147,17 +2432,46 @@ function propDetailHTML(storeOrId) {
     return html;
   }
 
-  /* 街铺租约 */
-  html += '现在月租 <b>' + _propMoney(lease.monthlyRent) + '</b>（' + lease.rentPerSqm + ' 元/㎡），租约' +
-    _propDate(lease.endDay) + '到期' +
-    (lease.endDay - day <= P.expiryWarnDays ? '，<b>只剩 ' + Math.max(0, lease.endDay - day) + ' 天了</b>' : '') +
+  /* 街铺租约台账 */
+  var ledger = propLeaseLedger(store);
+  html += '租约台账：' + ledger.startText + '起租、' + ledger.endText + '到期' +
+    (lease.endDay - day <= P.leaseWindowDays ? '，<b>只剩 ' + Math.max(0, lease.endDay - day) + ' 天了</b>' : '') +
+    '；现在月租 <b>' + _propMoney(lease.monthlyRent) + '</b>（' + lease.rentPerSqm + ' 元/㎡）' +
+    (lease.escPct ? '，租金每年递增 ' + Math.round(lease.escPct * 100) + '%' : '，租期内不递增') +
     '；押金 ' + _propMoney(lease.depositHeld) + ' 在房东手里' +
-    (lease.escPct ? '，租金每年递增 ' + Math.round(lease.escPct * 100) + '%' : '') +
     (lease.freeDaysLeft ? '，还剩 ' + lease.freeDaysLeft + ' 天免租' : '') + '。';
-  if (lease.endDay != null && day > lease.endDay) {
-    html += '<br><b>租约已经到期</b>，还占着铺子，租金按 1.2 倍在交，赶紧续租或搬走。';
+  if (lease.overdueMonths > 0) {
+    html += '<br><b>已经逾期续期 ' + lease.overdueMonths + ' 个月</b>，房东按上浮价逐月续、还来催告，赶紧定下来。';
+  } else if (lease.endDay != null && day > lease.endDay) {
+    html += '<br><b>租约已经到期</b>，还占着铺子，房东会按上浮价自动续一个月并催告，赶紧续租、搬走或关店止损。';
   }
   html += '</div>';
+  if (ledger.window.open) {
+    var closePlan = propLeaseClosePlan(store);
+    html += '<div style="margin-top:10px;font-size:12.5px;line-height:1.8"><b>续租窗口开了</b>（到期前半年）。' +
+      '房东开价续租' + _propPctText(ledger.ask.pct) + '，新月租约 ' + _propMoney(ledger.ask.monthlyRent) +
+      (ledger.ask.zoneHeat >= 0.7 ? '；这片商圈正热，他底气足' : ledger.ask.zoneHeat <= 0.3 ? '；这片商圈不算热，他不敢要太狠' : '') +
+      (ledger.ask.cityTrendPct > 0.02 ? '，' + _propEsc(store.city) + '铺面租金这一年整体在涨' :
+        ledger.ask.cityTrendPct < 0 ? '，' + _propEsc(store.city) + '铺面租金这一年整体在松动' : '') + '。' +
+      '你的筹码：在这儿经营 ' + ledger.leverage.tenureYears + ' 年、' +
+      (ledger.leverage.onTime ? '交租一直准时' : '交租迟过，房东记着呢') +
+      (ledger.leverage.altZone ? '、' + _propEsc(ledger.leverage.altZone) + '有备选铺位（约 ' + ledger.leverage.altRentPerSqm + ' 元/㎡）' : '') +
+      '。四条路：<b>接受续签</b>签 3 年或 5 年，新租金和每年递增真进这家店的成本；' +
+      '<b>谈判压价</b>筹码越足他让得越多，谈崩他反而抬价更强硬；' +
+      '<b>到期搬迁</b>搬运装修 ' + _propMoney(P.moveFee) + '、关门 ' + P.moveClosedDays +
+      ' 天、头一个月熟客找不着门来客少一截；<b>关店止损</b>清场费 ' + _propMoney(closePlan.clearFee) +
+      (closePlan.penalty ? '加提前退租两个月租金 ' + _propMoney(closePlan.penalty) : '') +
+      '，押金扣完' + (closePlan.netBack >= 0 ? '退回 ' + _propMoney(closePlan.netBack) : '倒贴 ' + _propMoney(-closePlan.netBack)) +
+      '，每月省下租金 ' + _propMoney(lease.monthlyRent) + '，生意也停了。拖着不办，逾期房东按上浮 ' +
+      Math.round(P.leaseOverdueUpliftPct * 100) + '% 逐月自动续并催告。</div>';
+    html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+      _propBtn('leaseRenew3', '接受续签 3 年 · 月租约 ' + _propMoney(ledger.ask.monthlyRent), sid) +
+      _propBtn('leaseRenew5', '接受续签 5 年 · 月租约 ' + _propMoney(ledger.ask.monthlyRent), sid) +
+      _propBtn('leaseClose', '关店止损', sid, 'red') + '</div>';
+  } else {
+    html += '<div style="margin-top:6px;font-size:12.5px;line-height:1.8">续租窗口' + ledger.window.opensText +
+      '开（到期前半年），到时房东正式开价，再定续签、压价、搬迁还是关店。</div>';
+  }
 
   var talk = lease.talk;
   if (talk && talk.status === 'talking') {
@@ -2342,6 +2656,24 @@ try {
         _propRerenderPortfolio();
       }
       if (act === 'talk' && store) done(propTalkStart(store.id), 'store-' + store.id);
+      else if ((act === 'leaseRenew3' || act === 'leaseRenew5') && store) {
+        var rYears = act === 'leaseRenew5' ? 5 : 3;
+        var rLedger = propLeaseLedger(store.id);
+        if (!_propConfirm('接受房东开价续签 ' + rYears + ' 年？\n续租租金' + _propPctText(rLedger.ask.pct) +
+          '，新月租约 ' + _propMoney(rLedger.ask.monthlyRent) + '，每年递增 3%。新租金真进这家店的成本。')) return;
+        var _renR = propLeaseRenewAccept(store.id, { termYears: rYears, escPct: 0.03 });
+        if (_renR && !_renR.ok && _renR.needFounderConfirm && _propConfirm(_renR.reason + '\n\n你确认亲手拍板签这份续租合同吗？'))
+          _renR = propLeaseRenewAccept(store.id, { termYears: rYears, escPct: 0.03, founderConfirmed: true });
+        done(_renR, 'store-' + store.id);
+      }
+      else if (act === 'leaseClose' && store) {
+        var cPlan = propLeaseClosePlan(store.id);
+        if (cPlan.ok && !_propConfirm('关店止损？\n押金 ' + _propMoney(cPlan.depositHeld) + ' 扣清场费 ' +
+          _propMoney(cPlan.clearFee) + (cPlan.penalty ? '、提前退租两个月租金 ' + _propMoney(cPlan.penalty) : '') +
+          '，' + (cPlan.netBack >= 0 ? '退回 ' + _propMoney(cPlan.netBack) : '倒贴 ' + _propMoney(-cPlan.netBack)) +
+          '。每月省下租金 ' + _propMoney(cPlan.monthlyRentSaved) + '，这家店就关了。')) return;
+        done(propLeaseClose(store.id), 'store-' + store.id);
+      }
       else if (act === 'offer' && store) done(propTalkOffer(store.id, parseFloat(b.dataset.pct)), 'store-' + store.id);
       else if (act === 'accept' && store) done(propTalkAccept(store.id), 'store-' + store.id);
       else if (act === 'sign' && store) {
@@ -2354,7 +2686,10 @@ try {
           (sPlan.freeMonths ? '，装修免租 ' + sPlan.freeMonths + ' 个月' : '') +
           '。押金共 ' + _propMoney(sPlan.depositDue) +
           (sPlan.depositTopUp ? '，要补 ' + _propMoney(sPlan.depositTopUp) : '') + '。')) return;
-        done(propSignLease(store.id, opts), 'store-' + store.id);
+        var _signR = propSignLease(store.id, opts);
+        if (_signR && !_signR.ok && _signR.needFounderConfirm && _propConfirm(_signR.reason + '\n\n你确认亲手拍板签这份租约吗？'))
+          _signR = propSignLease(store.id, { termYears: opts.termYears, escPct: opts.escPct, founderConfirmed: true });
+        done(_signR, 'store-' + store.id);
       }
       else if (act === 'relocate' && store) {
         var areaEl = document.getElementById('propMoveArea-' + store.id);
@@ -2364,7 +2699,10 @@ try {
           _propMoney(rPlan.newDeposit) + '、旧押金退回 ' + _propMoney(rPlan.oldDepositBack) +
           '，关门 ' + rPlan.closedDays + ' 天。新月租 ' + _propMoney(rPlan.newMonthlyRent) +
           '（现在 ' + _propMoney(rPlan.oldMonthlyRent) + '），头一个月熟客要重新找门。')) return;
-        done(propRelocate(store.id, area), 'store-' + store.id);
+        var _moveR = propRelocate(store.id, area);
+        if (_moveR && !_moveR.ok && _moveR.needFounderConfirm && _propConfirm(_moveR.reason + '\n\n你确认亲手拍板搬这家店吗？'))
+          _moveR = propRelocate(store.id, area, { founderConfirmed: true });
+        done(_moveR, 'store-' + store.id);
       }
       else if (act === 'buy' && store) {
         var bPlan = propBuyPlan(store.id, { mortgage: true });
@@ -2492,6 +2830,10 @@ try {
       talkStart: propTalkStart,
       talkOffer: propTalkOffer,
       talkAccept: propTalkAccept,
+      leaseLedger: propLeaseLedger,
+      leaseRenewAccept: propLeaseRenewAccept,
+      leaseClosePlan: propLeaseClosePlan,
+      leaseClose: propLeaseClose,
       signPlan: propSignPlan,
       signLease: propSignLease,
       relocatePlan: propRelocatePlan,

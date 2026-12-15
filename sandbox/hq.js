@@ -47,7 +47,7 @@ const DEPTS = [
     proj: [['食安追溯二期', 72], ['明厨亮灶全覆盖', 55]] },
   { id: 'law', icon: '⚖️', name: '法务合规中心', lead: '吴律师 · 法务总监', hc: 6, budget: 48, used: 43, eff: 94,
     kpis: [['合同在管', '312 份'], ['证照有效', '全部有效'], ['诉讼仲裁', '2 起进行中'], ['到期提醒', '5 份 / 30 天']],
-    mods: [{ t: '合同审查与证照合规', sp: 'lawreview' }, { t: '特许合同与备案', sp: 'franchiseLegal' }, { t: '合同与证照', rows: [['食品经营许可证', '68 店全部有效', ''], ['租赁合同到期（30 天内）', '行无疆·天河城店等 2 份', 'warn'], ['商标续展', '「行无疆」商标 2027 年到期', 'mid'], ['供应商合同审核', '本月 9 份', '']] }, { t: '法律事务', rows: [['劳动争议', '1 起调解中', 'mid'], ['诉讼仲裁', '租赁纠纷 1 · 商标异议 1', 'mid'], ['监管政策跟踪', '新《食品安全法》细则解读中', '']] }],
+    mods: [{ t: '合同审查与证照合规', sp: 'lawreview' }, { t: '特许合同与备案', sp: 'franchiseLegal' }, { t: '合同与证照', rows: [['门店证照台账', '食品经营许可/消防/健康证/年报逐店可查', ''], ['证照续办', '临期与逾期在证照台账里办', 'mid'], ['商标续展', '「行无疆」商标到期日在台账里', 'mid'], ['供应商合同审核', '本月 9 份', '']] }, { t: '法律事务', rows: [['劳动争议', '1 起调解中', 'mid'], ['诉讼仲裁', '租赁纠纷 1 · 商标异议 1', 'mid'], ['监管政策跟踪', '新《食品安全法》细则解读中', '']] }],
     appr: [['行无疆·科学城店租赁合同终稿', '拓展建设中心'], ['外包保洁服务协议', '行政部']],
     proj: [['合同电子化归档', 69], ['合规培训全员覆盖', 51]] },
   { id: 'aud', icon: '🔍', name: '审计风控中心', lead: '郑丽娟 · 审计总监（独立汇报董事会）', hc: 7, budget: 52, used: 39, eff: 95,
@@ -3241,10 +3241,7 @@ function renderMod(el, d, mod) {
       '</div><div id="lawMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div><div id="lawBox" style="margin-top:14px"></div>';
     if (typeof renderLawContracts === 'function') { const _lw = el.querySelector('#lawBox'); if (_lw) renderLawContracts(_lw, (typeof BIZ !== 'undefined' ? BIZ : null), d); }
     el.querySelectorAll('[data-law-fix]').forEach(b => b.addEventListener('click', () => {
-      const s = stores.find(x => x.id === +b.dataset.lawFix);
-      if (s) { s.cert = '齐全'; s.lease = '2029 年后'; s.health = Math.min(100, (s.health || 85) + 3); }
-      renderMod(el, d, mod);
-      const mEl = (typeof $ === 'function') ? $('#lawMsg') : null; if (mEl) mEl.textContent = '✔ 已完成门店证照续期与租约备案，合规状态已更新。';
+      const mEl = (typeof $ === 'function') ? $('#lawMsg') : null; if (mEl) mEl.textContent = '证照续办在下方证照台账里逐张办：先校验、再扣代办费、等办结天数，逾期罚款与停业整顿都记在台账上。';
     }));
     el.querySelectorAll('[data-law-ok]').forEach(b => b.addEventListener('click', () => {
       if (typeof apprAct === 'function') apprAct(+b.dataset.lawOk, 'approve', '法务合规中心审查通过');

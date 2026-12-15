@@ -1303,7 +1303,7 @@
     var split = pedSplit(o);
     var warn = wxWarning(o.forDay, o);
     var traj = trajList().slice(0, 5);
-    var html = '<div class="dyn-panel">' + overviewHTML(o);
+    var html = '<div class="dyn-panel">' + overviewHTML(o) + daylightHTML(o);
     html += '<div class="dyn-sec"><h4>路上</h4><p>' + congestionLabel(cong) + '，拥堵指数 ' + Math.round(cong * 100) +
       '。' + (detourShare(cong) > 0 ? '约 ' + Math.round(detourShare(cong) * 100) + '% 的车改走次干道，' : '') +
       '外卖预计用时约为平时的 ' + deliveryTimeFactor({ congestion: cong, prepSpeed: wxPrepFactors(nowDay()).riderSpeedMul }) + ' 倍。</p></div>';
@@ -1359,7 +1359,12 @@
       var trajBtn = t && t.closest ? t.closest('[data-dyn-traj]') : null;
       var lmLabelBtn = t && t.closest ? t.closest('[data-dyn-lm-label]') : null;
       var lmSeenBtn = t && t.closest ? t.closest('[data-dyn-lm-seen]') : null;
-      if (lmSeenBtn && !lmSeenBtn.disabled) {
+      var daylightBtn = t && t.closest ? t.closest('[data-dyn-daylight]') : null;
+      if (daylightBtn && !daylightBtn.disabled) {
+        daylightPreviewSet(daylightBtn.getAttribute('data-dyn-daylight'));
+        if (typeof opts.onDaylight === 'function') opts.onDaylight(daylightPreviewPlan(opts), daylightPreviewMode());
+        if (typeof opts.rerender === 'function') opts.rerender();
+      } else if (lmSeenBtn && !lmSeenBtn.disabled) {
         landmarkSeenToggle(lmSeenBtn.getAttribute('data-dyn-lm-seen'));
         if (typeof opts.rerender === 'function') opts.rerender();
       } else if (lmLabelBtn && !lmLabelBtn.disabled) {
@@ -2102,6 +2107,178 @@
       (plan.visible ? '收起地标名牌' : '在地图上挂地标名牌') + '</button></p>';
     return html + '</div>';
   }
+  /* ================= v3.15 地图昼夜过渡质感 =================
+     此前昼夜是跳档的：atmospherePlan 的 dark 只有 0 / 0.45 / 1 三档，
+     晨昏暖色也是开关式，地图在 17:30、19:00 整点会整片跳色，影子
+     没有方向、路灯与亮窗一齐蹦出来。本批按真实太阳位置把一整天
+     做成连续过渡：城市纬度与日子定太阳赤纬，经度修正地方时，
+     算出太阳高度角与方位角、日出日落；天空/地平线/远景雾三色随
+     高度角在夜、暮色、日出、晨光、正午之间平滑插值；建筑影子
+     随太阳走（清晨影子朝西拉长、正午缩在脚下、黄昏朝东拉长），
+     路灯、亮窗、招牌辉光在日落前后陆续爬坡而不是一齐亮。
+     锚点与既有画面对齐：正午晴天 dark=0、lightMul=1、天空三色
+     与 atmospherePlan 正午值一字不差；深夜 dark=1、lightMul=0.45、
+     三色与既有夜色一致——默认画面零变化，只是中间过程变顺。
+     纯视觉编排：不新增实例（影子与渐变都喂既有图层），细节预算
+     只降不升（影子柔边随 detailScale 缩），不改经营数值与五动态
+     口径，不落存档，离线图不接高德，不贴实景图。
+     集成组接线：mapRenderPlan.daylight 喂 setSky 三色与建筑影子
+     方向/长度，streetlight/litRamp/signRamp 分别喂路灯层、亮窗
+     与招牌辉光的爬坡；面板时段预览走 daylightPreviewPlan。 */
+  var DAYLIGHT_LNG = { '广州': 113.26, '深圳': 114.06, '上海': 121.47, '北京': 116.4, '杭州': 120.15, '成都': 104.06 };
+  function smooth01(x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
+  function mixTone(a, b, f) {
+    f = clamp(f, 0, 1);
+    var out = '#';
+    for (var i = 1; i < 7; i += 2) {
+      var va = parseInt(a.slice(i, i + 2), 16), vb = parseInt(b.slice(i, i + 2), 16);
+      var v = Math.round(va + (vb - va) * f).toString(16);
+      out += (v.length < 2 ? '0' : '') + v;
+    }
+    return out.toUpperCase();
+  }
+  /* 天空三色关键帧（按太阳高度角）：夜与正午两端锚定既有色值，
+     中间是暮色蓝、日出橙金、晨光浅蓝，向 inZOI 的明快柔光靠。 */
+  var DAYLIGHT_STOPS = [
+    { elev: -12, sky: '#0B1626', horizon: '#16283E', fog: '#132238' },
+    { elev: -6, sky: '#1E3050', horizon: '#5E5268', fog: '#2A3648' },
+    { elev: -2, sky: '#3E5A8E', horizon: '#B98A76', fog: '#6E6E7E' },
+    { elev: 1, sky: '#6488BC', horizon: '#F2B880', fog: '#C9A68E' },
+    { elev: 7, sky: '#7FB2DE', horizon: '#F0D3A8', fog: '#EBC9A0' },
+    { elev: 18, sky: '#68AEE4', horizon: '#E2E4D8', fog: '#D8E2E4' },
+    { elev: 45, sky: '#5FA8E6', horizon: '#D9E8F2', fog: '#D3E2EC' }
+  ];
+  function daylightTones(elev) {
+    var s = DAYLIGHT_STOPS;
+    if (elev <= s[0].elev) return { sky: s[0].sky, horizon: s[0].horizon, fog: s[0].fog };
+    for (var i = 1; i < s.length; i++) {
+      if (elev <= s[i].elev) {
+        var f = clamp((elev - s[i - 1].elev) / (s[i].elev - s[i - 1].elev), 0, 1);
+        return { sky: mixTone(s[i - 1].sky, s[i].sky, f),
+          horizon: mixTone(s[i - 1].horizon, s[i].horizon, f),
+          fog: mixTone(s[i - 1].fog, s[i].fog, f) };
+      }
+    }
+    var last = s[s.length - 1];
+    return { sky: last.sky, horizon: last.horizon, fog: last.fog };
+  }
+  function fmtClock(h) {
+    h = ((h % 24) + 24) % 24;
+    var hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+    return hh + ':' + (mm < 10 ? '0' : '') + mm;
+  }
+  function daylightPlan(o) {
+    o = o || {};
+    var hour = ((num(o.hour, 12) % 24) + 24) % 24;
+    var day = wxDay(o.day, nowDay());
+    var wx = own(WX_NAME, o.weather) ? o.weather : 'sun';
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var cityKey = wxCityKey(o.city);
+    var lat = (o.lat != null && isFinite(Number(o.lat)) && Math.abs(Number(o.lat)) <= 66)
+      ? Number(o.lat) : (cityKey ? own(WX_CITY, cityKey).lat : WX_CITY['广州'].lat);
+    var lng = (o.lng != null && isFinite(Number(o.lng)) && Math.abs(Number(o.lng)) <= 180)
+      ? Number(o.lng) : (cityKey ? DAYLIGHT_LNG[cityKey] : DAYLIGHT_LNG['广州']);
+    var dt = dateOfDay(day);
+    var doy = Math.round((Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()) -
+      Date.UTC(dt.getUTCFullYear(), 0, 0)) / 864e5);
+    var rad = Math.PI / 180;
+    var decl = -23.44 * Math.cos(2 * Math.PI * (doy + 10) / 365);
+    /* 钟表时转地方太阳时：东八区中央经线 120°E 以西太阳更晚到 */
+    var solarHour = hour - (120 - lng) * 4 / 60;
+    var H = 15 * (solarHour - 12) * rad, phi = lat * rad, dec = decl * rad;
+    var sinElev = clamp(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H), -1, 1);
+    var elev = Math.asin(sinElev) / rad;
+    var azim = (Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(dec) * Math.cos(phi)) / rad + 180 + 360) % 360;
+    var cosH0 = clamp(-Math.tan(phi) * Math.tan(dec), -1, 1);
+    var halfDay = Math.acos(cosH0) / rad / 15;
+    var clockShift = (120 - lng) * 4 / 60;
+    var sunrise = 12 - halfDay + clockShift, sunset = 12 + halfDay + clockShift;
+    var dark = smooth01((10 - elev) / 18);
+    var clear = { sun: 1, cloud: 0.72, rain: 0.42, storm: 0.28, snow: 0.5, fog: 0.3, heat: 1, cold: 0.8 }[wx];
+    var tones = daylightTones(elev);
+    /* 阴雨雾雪把天空往灰里收：正午暴雨不再是晴空蓝，夜里照旧 */
+    var grey = { sun: 0, cloud: 0.3, rain: 0.55, storm: 0.7, snow: 0.45, fog: 0.75, heat: 0, cold: 0.18 }[wx] * (1 - dark);
+    if (grey > 0) {
+      tones = { sky: mixTone(tones.sky, '#8FA3B4', grey),
+        horizon: mixTone(tones.horizon, '#B4BCC0', grey * 0.8),
+        fog: mixTone(tones.fog, '#A8B4BC', grey * 0.6) };
+    }
+    var wxLight = { sun: 1, cloud: 0.92, rain: 0.78, storm: 0.62, snow: 0.88, fog: 0.8, heat: 1.08, cold: 0.9 }[wx];
+    var lampBoost = wx === 'fog' ? 0.3 : wx === 'storm' ? 0.22 : wx === 'rain' ? 0.14 : wx === 'snow' ? 0.1 : 0;
+    var phase = elev < -8 ? '深夜' : elev < 0 ? (solarHour < 12 ? '黎明' : '入夜')
+      : elev < 8 ? (solarHour < 12 ? '清晨' : '黄昏')
+      : solarHour < 10.5 ? '上午' : solarHour <= 14 ? '正午' : '午后';
+    return { hour: +hour.toFixed(3), day: day, weather: wx,
+      city: cityKey || '广州', lat: +lat.toFixed(2), lng: +lng.toFixed(2),
+      phase: phase,
+      sunElevationDeg: +elev.toFixed(2), sunAzimuthDeg: +azim.toFixed(1),
+      sunriseHour: +sunrise.toFixed(3), sunsetHour: +sunset.toFixed(3),
+      sunriseText: fmtClock(sunrise), sunsetText: fmtClock(sunset),
+      dark: r3(dark),
+      lightMul: r3(clamp((0.45 + 0.55 * smooth01((elev + 4) / 18)) * wxLight, 0.25, 1.1)),
+      golden: r3(clamp(1 - Math.abs(elev - 5) / 10, 0, 1) * clear),
+      skyTone: tones.sky, horizonTone: tones.horizon, fogTone: tones.fog,
+      shadow: { lengthRatio: elev > 0.5 ? r3(clamp(1 / Math.tan(elev * rad), 0.18, 6)) : 0,
+        directionDeg: Math.round((azim + 180) % 360),
+        opacity: r3(clamp(0.42 * clear * smooth01(elev / 14), 0, 0.42)),
+        blurPx: r3(clamp(6 * scale, 0.6, 6)) },
+      streetlight: r3(clamp(smooth01((7 - elev) / 10) + lampBoost * (1 - smooth01((7 - elev) / 10)), 0, 1)),
+      litRamp: r3(smooth01((5 - elev) / 10)),
+      signRamp: r3(clamp(smooth01((6 - elev) / 10) + lampBoost * 0.5, 0, 1)),
+      budget: { newInstances: 0, gradientStops: 3, shadowBlurCapPx: 6 } };
+  }
+  /* 时段预览（本版 UI 交互一项）：面板上点清晨/正午/黄昏/夜里，
+     地图先按那个时段的光影看一眼城里的样子（日出日落按当前城市
+     与日子算，清晨取日出后约二十分钟、黄昏取日落前约二十分钟）；
+     点「跟随现在」回到店里的时间。只记当次打开游戏期间，不落
+     存档、不改经营数值，默认跟随现在、画面零变化。 */
+  var DAYLIGHT_PRESETS = { dawn: '清晨', noon: '正午', dusk: '黄昏', night: '夜里' };
+  var daylightPreviewPreset = null;
+  function daylightPreviewSet(preset) {
+    daylightPreviewPreset = own(DAYLIGHT_PRESETS, preset) ? preset : null;
+    return daylightPreviewPreset;
+  }
+  function daylightPreviewMode() { return daylightPreviewPreset || 'live'; }
+  function daylightPreviewPlan(o) {
+    if (!daylightPreviewPreset) return null;
+    o = o || {};
+    var base = daylightPlan(Object.assign({}, o, { hour: 12 }));
+    var hour = daylightPreviewPreset === 'dawn' ? base.sunriseHour + 0.35
+      : daylightPreviewPreset === 'dusk' ? base.sunsetHour - 0.35
+      : daylightPreviewPreset === 'night' ? 21.5 : 12.2;
+    var plan = daylightPlan(Object.assign({}, o, { hour: hour }));
+    plan.preset = daylightPreviewPreset;
+    plan.presetLabel = DAYLIGHT_PRESETS[daylightPreviewPreset];
+    return plan;
+  }
+  var DAYLIGHT_PHASE_TEXT = {
+    '深夜': '街上安静下来，只有招牌和路灯还亮着。',
+    '黎明': '天边刚泛白，街区还没醒透。',
+    '清晨': '太阳刚升起来，影子拉得长长的。',
+    '上午': '阳光正好，街上的人渐渐多起来。',
+    '正午': '日头当空，影子缩在楼脚下。',
+    '午后': '日头西斜，影子慢慢往东伸。',
+    '黄昏': '影子拉长，招牌和路灯陆续亮起来。',
+    '入夜': '天色暗下来，城里的灯火接上了。'
+  };
+  function daylightHTML(o) {
+    o = o || {};
+    var live = daylightPlan(o);
+    var preview = daylightPreviewPlan(o);
+    var shown = preview || live;
+    var mode = daylightPreviewMode();
+    var btn = function (key, label) {
+      return '<button data-dyn-daylight="' + key + '" aria-pressed="' + (mode === key) + '"' +
+        (mode === key ? ' disabled' : '') + '>' + label + '</button>';
+    };
+    return '<div class="dyn-sec"><h4>一天的光影</h4><p>' +
+      (preview ? '正看着' + esc(preview.presetLabel) + '的' + esc(shown.city) + '：'
+        : '地图跟着店里的时间走，现在是' + esc(live.phase) + '的' + esc(live.city) + '：') +
+      esc(DAYLIGHT_PHASE_TEXT[shown.phase] || '') +
+      '今天日出约 ' + shown.sunriseText + '、日落约 ' + shown.sunsetText + '。</p><p>' +
+      btn('live', '跟随现在') + ' ' + btn('dawn', '清晨') + ' ' + btn('noon', '正午') + ' ' +
+      btn('dusk', '黄昏') + ' ' + btn('night', '夜里') + '</p></div>';
+  }
   /* 总编排：一处取齐四项，输入全是游戏世界已有口径（时段/天气/繁荣度/
      缩放/门店数），集成组每帧或每档变化时读一次即可，不新增请求。
      v2.95 追加 bridge/waterfront/facadeMaterial 三项，原有键值不变。 */
@@ -2147,6 +2324,10 @@
          既有画面；原有键值一字不变。 */
       landmarks: landmarkPlan({ city: o.city, dark: dark, weather: atmo.weather,
         prosperity: prosperity, festival: festFlag, detailScale: budget.detailScale }),
+      /* v3.15 昼夜连续过渡：太阳位置/天空三色/影子/灯光爬坡，
+         正午晴天与深夜锚定既有画面，原有键值一字不变。 */
+      daylight: daylightPlan({ hour: o.hour, day: o.day, city: o.city, lat: o.lat, lng: o.lng,
+        weather: atmo.weather, detailScale: budget.detailScale }),
       festival: fest ? fest.name : null };
   }
 
@@ -2179,7 +2360,10 @@
     landmarkLabelPlan: landmarkLabelPlan, landmarkLabelHTML: landmarkLabelHTML,
     landmarkLabelSet: landmarkLabelSet, landmarkLabelMode: landmarkLabelMode,
     landmarkSeenToggle: landmarkSeenToggle, landmarkSeenPlan: landmarkSeenPlan,
-    landmarkSeenClear: landmarkSeenClear };
+    landmarkSeenClear: landmarkSeenClear,
+    daylightPlan: daylightPlan, daylightHTML: daylightHTML,
+    daylightPreviewSet: daylightPreviewSet, daylightPreviewMode: daylightPreviewMode,
+    daylightPreviewPlan: daylightPreviewPlan };
   root.DynCity = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   /* 日推进自订阅（与其它系统同一通道）；GAME 不在场时只留纯演算。 */

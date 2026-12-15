@@ -2276,13 +2276,13 @@ function renderLawContracts(el, B, dept) {
     else if (act === 'letter') lawSendClaimLetter(id);
     else if (act === 'negotiate') lawNegotiateClaim(id);
     else if (act === 'arbitrate') lawStartArbitration(id);
-    else if (act === 'tm-renew') lawRenewTrademark();
+    else if (act === 'tm-renew') { if (typeof legalTrademarkRenew === 'function') legalTrademarkRenew(); else lawRenewTrademark(); }
     else if (act === 'apply-tm') lawApplyIP('trademark');
     else if (act === 'apply-patent') lawApplyIP('patent');
     else if (act === 'ip-evidence') lawCollectEvidence(id);
     else if (act === 'ip-complain') lawComplainInfringement(id);
     else if (act === 'ip-sue') lawSueInfringement(id);
-    else if (act === 'lic-renew') lawRenewLicense(id);
+    else if (act === 'lic-renew') { if (typeof legalRenewLicense === 'function') legalRenewLicense(id); else lawRenewLicense(id); }
     else if (act === 'ad-create') {
       const tEl = el.querySelector ? el.querySelector('#lawAdTitle') : null;
       const cEl = el.querySelector ? el.querySelector('#lawAdCopy') : null;

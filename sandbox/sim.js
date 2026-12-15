@@ -1411,6 +1411,7 @@ SIM._onDayBoundary = function (day) {
    * 重复调用不重复入账；未动手建过键时 tick 内部只读不建，不挡读档。 */
   try { if (typeof ictrlTick === 'function') ictrlTick(day); } catch (e) {}
   try { if (typeof lawTick === 'function') lawTick(day); } catch (e) {}
+  try { if (typeof legalCenterTick === 'function') legalCenterTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案
    * （月快照/跨年汇总）同挂日界；两者按月份键与 dueDay 防重，重复调用

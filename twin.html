@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.14）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.15）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -35392,7 +35392,7 @@ const DEPTS = [
     proj: [['食安追溯二期', 72], ['明厨亮灶全覆盖', 55]] },
   { id: 'law', icon: '⚖️', name: '法务合规中心', lead: '吴律师 · 法务总监', hc: 6, budget: 48, used: 43, eff: 94,
     kpis: [['合同在管', '312 份'], ['证照有效', '全部有效'], ['诉讼仲裁', '2 起进行中'], ['到期提醒', '5 份 / 30 天']],
-    mods: [{ t: '合同审查与证照合规', sp: 'lawreview' }, { t: '特许合同与备案', sp: 'franchiseLegal' }, { t: '合同与证照', rows: [['食品经营许可证', '68 店全部有效', ''], ['租赁合同到期（30 天内）', '行无疆·天河城店等 2 份', 'warn'], ['商标续展', '「行无疆」商标 2027 年到期', 'mid'], ['供应商合同审核', '本月 9 份', '']] }, { t: '法律事务', rows: [['劳动争议', '1 起调解中', 'mid'], ['诉讼仲裁', '租赁纠纷 1 · 商标异议 1', 'mid'], ['监管政策跟踪', '新《食品安全法》细则解读中', '']] }],
+    mods: [{ t: '合同审查与证照合规', sp: 'lawreview' }, { t: '特许合同与备案', sp: 'franchiseLegal' }, { t: '合同与证照', rows: [['门店证照台账', '食品经营许可/消防/健康证/年报逐店可查', ''], ['证照续办', '临期与逾期在证照台账里办', 'mid'], ['商标续展', '「行无疆」商标到期日在台账里', 'mid'], ['供应商合同审核', '本月 9 份', '']] }, { t: '法律事务', rows: [['劳动争议', '1 起调解中', 'mid'], ['诉讼仲裁', '租赁纠纷 1 · 商标异议 1', 'mid'], ['监管政策跟踪', '新《食品安全法》细则解读中', '']] }],
     appr: [['行无疆·科学城店租赁合同终稿', '拓展建设中心'], ['外包保洁服务协议', '行政部']],
     proj: [['合同电子化归档', 69], ['合规培训全员覆盖', 51]] },
   { id: 'aud', icon: '🔍', name: '审计风控中心', lead: '郑丽娟 · 审计总监（独立汇报董事会）', hc: 7, budget: 52, used: 39, eff: 95,
@@ -36147,6 +36147,7 @@ function wbHome(el, B, d) {
     _drawBench();
   }
   wbLawLegalCard(el, B, d);
+  if (typeof legalCenterMount === 'function') legalCenterMount(el, d);
   wb280MemberCard(el, d);
   wb280RiskCard(el, d);
   wbQaInspCard(el, d);
@@ -40562,10 +40563,7 @@ function renderMod(el, d, mod) {
       '</div><div id="lawMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div><div id="lawBox" style="margin-top:14px"></div>';
     if (typeof renderLawContracts === 'function') { const _lw = el.querySelector('#lawBox'); if (_lw) renderLawContracts(_lw, (typeof BIZ !== 'undefined' ? BIZ : null), d); }
     el.querySelectorAll('[data-law-fix]').forEach(b => b.addEventListener('click', () => {
-      const s = stores.find(x => x.id === +b.dataset.lawFix);
-      if (s) { s.cert = '齐全'; s.lease = '2029 年后'; s.health = Math.min(100, (s.health || 85) + 3); }
-      renderMod(el, d, mod);
-      const mEl = (typeof $ === 'function') ? $('#lawMsg') : null; if (mEl) mEl.textContent = '✔ 已完成门店证照续期与租约备案，合规状态已更新。';
+      const mEl = (typeof $ === 'function') ? $('#lawMsg') : null; if (mEl) mEl.textContent = '证照续办在下方证照台账里逐张办：先校验、再扣代办费、等办结天数，逾期罚款与停业整顿都记在台账上。';
     }));
     el.querySelectorAll('[data-law-ok]').forEach(b => b.addEventListener('click', () => {
       if (typeof apprAct === 'function') apprAct(+b.dataset.lawOk, 'approve', '法务合规中心审查通过');
@@ -54788,6 +54786,7 @@ SIM._onDayBoundary = function (day) {
    * 重复调用不重复入账；未动手建过键时 tick 内部只读不建，不挡读档。 */
   try { if (typeof ictrlTick === 'function') ictrlTick(day); } catch (e) {}
   try { if (typeof lawTick === 'function') lawTick(day); } catch (e) {}
+  try { if (typeof legalCenterTick === 'function') legalCenterTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案
    * （月快照/跨年汇总）同挂日界；两者按月份键与 dueDay 防重，重复调用
@@ -58156,7 +58155,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.14</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.15</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -65287,13 +65286,13 @@ function renderLawContracts(el, B, dept) {
     else if (act === 'letter') lawSendClaimLetter(id);
     else if (act === 'negotiate') lawNegotiateClaim(id);
     else if (act === 'arbitrate') lawStartArbitration(id);
-    else if (act === 'tm-renew') lawRenewTrademark();
+    else if (act === 'tm-renew') { if (typeof legalTrademarkRenew === 'function') legalTrademarkRenew(); else lawRenewTrademark(); }
     else if (act === 'apply-tm') lawApplyIP('trademark');
     else if (act === 'apply-patent') lawApplyIP('patent');
     else if (act === 'ip-evidence') lawCollectEvidence(id);
     else if (act === 'ip-complain') lawComplainInfringement(id);
     else if (act === 'ip-sue') lawSueInfringement(id);
-    else if (act === 'lic-renew') lawRenewLicense(id);
+    else if (act === 'lic-renew') { if (typeof legalRenewLicense === 'function') legalRenewLicense(id); else lawRenewLicense(id); }
     else if (act === 'ad-create') {
       const tEl = el.querySelector ? el.querySelector('#lawAdTitle') : null;
       const cEl = el.querySelector ? el.querySelector('#lawAdCopy') : null;
@@ -66597,6 +66596,572 @@ function renderStrategyV248(el, B, dept) {
   if (!el) return;
   el.innerHTML = strategyV248HTML();
   strategyV248Bind(el, B, dept, msg => { if (msg && typeof toastMsg === 'function') toastMsg(msg); renderStrategyV248(el, B, dept); });
+}
+/* ================= 法务合规中心 · 证照台账校准（sandbox/legal-center.js）v3.15 =================
+ * 底账不另建：证照、商标、罚款仍走法务既有台账（proj.js 的
+ * GAME.state.cross.law，食品经营许可证五年一续、消防年检、员工健康证、
+ * 「行无疆」商标 2027 年到期续展都在那里），本文件只补真实经营里
+ * 缺的三块，并把到期提醒与逾期后果收成一个闭环：
+ *   ① 营业执照年报进台账：每家详细门店多一张，年报截止日按真实
+ *      规矩落在每年 6 月 30 日，代办费 800 元、5 天办结、逾期罚款
+ *      2000 元，拖过一个月列入经营异常名录；
+ *   ② 逾期后果落到门店：食品经营许可证或消防年检过期满两周，监管
+ *      责令停业整顿，门店证照标成「停业整顿中」；年报逾期满一个月
+ *      列入经营异常。罚款仍只在法务日结里交一处，这里不重复扣；
+ *      后果只经门店健康一处传导，每店每天净变化封顶 2 分，同一张
+ *      证同一轮过期只罚一次健康分，补办办结后整顿标记随之解除；
+ *   ③ 续办入口收口：单张续办与「临期证照一并续办」、商标续展都先
+ *      看现金、再过大额聚合门，被拦或现金不够一分不动；真扣的钱
+ *      走公司现金既有账，续办要等的天数照各证照原有天数。
+ * 状态挂已持久化的 cross.law.legal315（随全量克隆进存档，存档格式
+ * 仍为 1），懒种子：只看不落键、开局全部有效不扰动；旧档没有这一
+ * 格、没有年报证照，打开照常，年报按 6 月 30 日截止补进台账。
+ * 文案只写游戏世界里的事（哪家店、哪张证、哪天到期、有什么影响）。
+ * 集成（集成组）：本文件排在 proj.js 之后拼入；法务页挂
+ * legalCenterMount(el, d) 一行；日界在 lawTick(day) 之后调
+ * legalCenterTick(day) 一行（不调也不丢账，打开法务页会懒结算）。 */
+var LGC = {
+  remindDays: 90,        // 提前三个月内可续办并提醒（与法务原有口径一致）
+  warnDays: 30,          // 一个月内到期标红提醒
+  bizFee: 800,           // 营业执照年报代办费（元/店）
+  bizDays: 5,            // 年报递交后办结天数
+  bizTermDays: 365,      // 年报一年一报
+  bizFine: 2000,         // 年报逾期罚款（元）
+  shutdownAfterDays: 14, // 食品/消防证照过期满两周：责令停业整顿
+  abnormalAfterDays: 30, // 年报逾期满一个月：列入经营异常名录
+  healthCapPerDay: 2,    // 每店每天健康净变化封顶（分），单一出口
+  healthShutdown: 2,     // 停业整顿扣健康分
+  healthAbnormal: 1,     // 经营异常扣健康分
+  fineCap: 50000,        // 坏档里罚款数收回的上限
+  incidentCap: 200, logCap: 40,
+};
+var lgcMsg = '';
+/* 营业执照年报作为第四种证照登记进法务证照表，续办/罚款/到期结算
+ * 全部复用法务原有路子，不另算一套。只登记种类，不动任何状态。 */
+try {
+  if (typeof LAW_LICENSE_TYPES !== 'undefined' && LAW_LICENSE_TYPES && !LAW_LICENSE_TYPES.biz) {
+    LAW_LICENSE_TYPES.biz = { label: '营业执照年报', fee: LGC.bizFee, days: LGC.bizDays, termDays: LGC.bizTermDays, fine: LGC.bizFine };
+  }
+} catch (e) {}
+function _lgcNum(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _lgcBadId(id) {
+  return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
+}
+function _lgcDay() {
+  try { if (typeof _lawDay === 'function') return _lawDay(); } catch (e) {}
+  try { return GAME.state.time.day; } catch (e) { return 214; }
+}
+function _lgcDate(day) {
+  try { if (typeof _lawDate === 'function') return _lawDate(day); } catch (e) {}
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  return '';
+}
+function _lgcMoney(n) {
+  try { if (typeof _lawMoney === 'function') return _lawMoney(n); } catch (e) {}
+  return '¥' + Math.round(n || 0).toLocaleString('zh-CN');
+}
+function _lgcEsc(s) {
+  try { if (typeof _lawEsc === 'function') return _lawEsc(s); } catch (e) {}
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _lgcCash() {
+  try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; }
+}
+function _lgcStores() {
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores) ? GAME.state.stores.list : null;
+    return Array.isArray(list) ? list.filter(function (s) { return s && !_lgcBadId(s.id); }) : [];
+  } catch (e) { return []; }
+}
+function _lgcHasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.law && typeof GAME.state.cross.law === 'object' && !Array.isArray(GAME.state.cross.law)); } catch (e) { return false; }
+}
+/* 年报截止日：每年 6 月 30 日（真实年报窗口 1 月 1 日至 6 月 30 日）。
+ * 今天离截止不足一个月或已过截止，算下一年的截止——刚补进台账的
+ * 年报永远是有效的，不一开局就催人。 */
+function _lgcBizDeadline(today) {
+  var y = 2027;
+  try { y = gameDate(today).getFullYear(); } catch (e) {}
+  var dayOf = function (yy) {
+    /* 游戏日历锚点：第 214 天 = 2026 年 12 月 3 日 */
+    return 214 + Math.round((Date.UTC(yy, 5, 30) - Date.UTC(2026, 11, 3)) / 864e5);
+  };
+  var d = dayOf(y);
+  if (d - today < 30) d = dayOf(y + 1);
+  return d;
+}
+function _lgcBizSeed(store, today) {
+  return {
+    id: 'lic-' + store.id + '-biz', storeId: store.id, storeName: String(store.name || '门店'),
+    type: 'biz', expiryDay: _lgcBizDeadline(today), status: '有效', dueDay: null,
+    renewals: 0, finePaid: 0, fineDue: 0, reminded30: false, lastFee: 0,
+  };
+}
+/* 坏档清洗：原型键、天文数、重复证照收回界内；只在法务台账已经
+ * 存在时动它，没有就不建（只看不落键）。 */
+function _lgcClean(st, createSub) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  if (Array.isArray(st.licenses)) {
+    var seen = {}, out = [];
+    st.licenses.forEach(function (l) {
+      if (!l || typeof l !== 'object' || Array.isArray(l) || _lgcBadId(l.id) || _lgcBadId(l.storeId) || seen[l.id]) return;
+      seen[l.id] = 1;
+      l.fineDue = Math.round(_lgcNum(l.fineDue, 0, LGC.fineCap, 0));
+      l.finePaid = Math.round(_lgcNum(l.finePaid, 0, 10000000, 0));
+      l.lastFee = Math.round(_lgcNum(l.lastFee, 0, LGC.fineCap, 0));
+      l.renewals = Math.round(_lgcNum(l.renewals, 0, 1000, 0));
+      out.push(l);
+    });
+    st.licenses = out;
+  }
+  var lg = st.legal315;
+  if ((!lg || typeof lg !== 'object' || Array.isArray(lg)) && !createSub) return st; /* 只看不给旧档添新格 */
+  if (!lg || typeof lg !== 'object' || Array.isArray(lg)) lg = { v: 1, incidents: {}, causal: { day: 0, byStore: {} }, log: [] };
+  var incidents = {};
+  var rawInc = (lg.incidents && typeof lg.incidents === 'object' && !Array.isArray(lg.incidents)) ? lg.incidents : {};
+  Object.keys(rawInc).slice(0, LGC.incidentCap).forEach(function (k) {
+    if (_lgcBadId(k)) return;
+    var v = rawInc[k];
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return;
+    incidents[k] = {
+      storeId: _lgcBadId(v.storeId) ? '' : v.storeId,
+      type: ['food', 'fire', 'health', 'biz'].indexOf(v.type) >= 0 ? v.type : 'food',
+      expiryDay: Math.round(_lgcNum(v.expiryDay, 0, 100000, 0)),
+      stage: ['已过期', '停业整顿', '经营异常'].indexOf(v.stage) >= 0 ? v.stage : '已过期',
+      day: Math.round(_lgcNum(v.day, 0, 100000, 0)),
+      health: Math.round(_lgcNum(v.health, -LGC.healthCapPerDay, 0, 0)),
+    };
+  });
+  var causal = { day: 0, byStore: {} };
+  if (lg.causal && typeof lg.causal === 'object' && !Array.isArray(lg.causal)) {
+    causal.day = Math.round(_lgcNum(lg.causal.day, 0, 100000, 0));
+    var bs = (lg.causal.byStore && typeof lg.causal.byStore === 'object' && !Array.isArray(lg.causal.byStore)) ? lg.causal.byStore : {};
+    Object.keys(bs).forEach(function (k) {
+      if (_lgcBadId(k) || !/^-?\d+$/.test(String(k))) return;
+      causal.byStore[k] = Math.round(_lgcNum(bs[k], -LGC.healthCapPerDay, LGC.healthCapPerDay, 0));
+    });
+  }
+  lg.v = 1;
+  lg.incidents = incidents;
+  lg.causal = causal;
+  lg.log = (Array.isArray(lg.log) ? lg.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
+    .slice(0, LGC.logCap).map(function (x) { return { day: Math.round(_lgcNum(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 160) }; });
+  st.legal315 = lg;
+  return st;
+}
+function _lgcPeekState() {
+  if (!_lgcHasState()) return null;
+  try { return _lgcClean(GAME.state.cross.law); } catch (e) { return null; }
+}
+/* 把年报补进已有台账。法务自愈补证时给年报的到期日是随手锚的，
+ * 没办过、没交过罚款的年报一律对齐到 6 月 30 日截止，不乱催。 */
+function _lgcEnsureBiz(st, today) {
+  if (!st || !Array.isArray(st.licenses)) return;
+  var deadline = _lgcBizDeadline(today);
+  _lgcStores().forEach(function (s) {
+    var mine = null;
+    st.licenses.forEach(function (l) { if (String(l.storeId) === String(s.id) && l.type === 'biz') mine = l; });
+    if (!mine) { st.licenses.push(_lgcBizSeed(s, today)); return; }
+    if (mine.status === '有效' && !mine.renewals && !mine.lastFee && !mine.finePaid && !mine.fineDue && mine.expiryDay !== deadline) {
+      mine.expiryDay = deadline;
+      mine.reminded30 = false;
+    }
+  });
+}
+/* 因果单一出口：逾期后果只动门店健康，每店每天净变化封顶 2 分；
+ * 口碑与评分归别的账，这里不重复动。 */
+function _lgcHealth(st, storeId, delta, today) {
+  if (!delta) return 0;
+  var lg = st.legal315;
+  if (lg.causal.day !== today) lg.causal = { day: today, byStore: {} };
+  var key = String(storeId);
+  var done = lg.causal.byStore[key] || 0;
+  var room = delta > 0 ? LGC.healthCapPerDay - done : -LGC.healthCapPerDay - done;
+  var applied = delta > 0 ? Math.min(delta, Math.max(0, room)) : Math.max(delta, Math.min(0, room));
+  if (!applied) return 0;
+  var store = null;
+  _lgcStores().forEach(function (s) { if (String(s.id) === key) store = s; });
+  if (!store || typeof store.health !== 'number') return 0;
+  var next = Math.max(40, Math.min(100, store.health + applied));
+  var real = next - store.health;
+  if (!real) return 0;
+  try {
+    if (GAME.mut && GAME.mut.stores && typeof GAME.mut.stores.setHealth === 'function') GAME.mut.stores.setHealth(store.id, next);
+    else store.health = next;
+  } catch (e) { store.health = next; }
+  lg.causal.byStore[key] = done + real;
+  return real;
+}
+function _lgcLog(st, today, text) {
+  st.legal315.log.unshift({ day: today, text: text });
+  if (st.legal315.log.length > LGC.logCap) st.legal315.log.length = LGC.logCap;
+  try { if (typeof _lawLog === 'function') _lawLog(st, text); } catch (e) {}
+  try { if (typeof _lawFeed === 'function') _lawFeed(text); } catch (e) {}
+}
+/* 日界/懒结算：先让法务原有日结处理到期、罚款与续办办结，再落
+ * 逾期后果。没有台账就不建键、不罚任何人；重复调用不重复扣。 */
+function legalCenterTick(day) {
+  var out = { shutdown: [], abnormal: [], cleared: [], healthDelta: 0 };
+  if (!_lgcHasState()) return out;
+  var today = (day == null) ? _lgcDay() : Math.round(_lgcNum(day, 0, 100000, _lgcDay()));
+  _lgcPeekState(); /* 先清洗坏档，再让日结按干净台账结算 */
+  try { if (typeof lawTick === 'function') lawTick(today); } catch (e) {}
+  var st = _lgcPeekState();
+  if (!st) return out;
+  _lgcClean(st, true);
+  _lgcEnsureBiz(st, today);
+  var lg = st.legal315;
+  (st.licenses || []).forEach(function (l) {
+    var inc = lg.incidents[l.id];
+    if (l.status !== '已过期') {
+      if (inc && inc.expiryDay !== l.expiryDay) {
+        delete lg.incidents[l.id];
+        out.cleared.push(l.id);
+        var store = null;
+        _lgcStores().forEach(function (s) { if (String(s.id) === String(l.storeId)) store = s; });
+        if (store && (store.cert === '停业整顿中' || store.cert === '经营异常')) {
+          try { if (typeof _lawRefreshStoreCert === 'function') _lawRefreshStoreCert(st, l.storeId, today); } catch (e) {}
+          if (store.cert === '停业整顿中' || store.cert === '经营异常') store.cert = '齐全';
+        }
+        _lgcLog(st, today, l.storeName + '的证照补办办结，' + (inc.stage === '停业整顿' ? '停业整顿解除，恢复营业' : '经营异常移出') + '，吴律师把台账销了这一笔。');
+      }
+      return;
+    }
+    var overdue = today - l.expiryDay;
+    if (!inc || inc.expiryDay !== l.expiryDay) {
+      inc = { storeId: l.storeId, type: l.type, expiryDay: l.expiryDay, stage: '已过期', day: today, health: 0 };
+      lg.incidents[l.id] = inc;
+    }
+    var label = (typeof LAW_LICENSE_TYPES !== 'undefined' && LAW_LICENSE_TYPES[l.type]) ? LAW_LICENSE_TYPES[l.type].label : '证照';
+    if ((l.type === 'food' || l.type === 'fire') && overdue >= LGC.shutdownAfterDays && inc.stage !== '停业整顿') {
+      inc.stage = '停业整顿';
+      inc.day = today;
+      var d1 = _lgcHealth(st, l.storeId, -LGC.healthShutdown, today);
+      inc.health += d1;
+      out.healthDelta += d1;
+      out.shutdown.push(l.id);
+      _lgcStores().forEach(function (s) { if (String(s.id) === String(l.storeId)) s.cert = '停业整顿中'; });
+      _lgcLog(st, today, l.storeName + '的' + label + '过期已满两周还没补办，监管责令停业整顿，补办办结才能恢复营业。');
+    } else if (l.type === 'biz' && overdue >= LGC.abnormalAfterDays && inc.stage !== '经营异常') {
+      inc.stage = '经营异常';
+      inc.day = today;
+      var d2 = _lgcHealth(st, l.storeId, -LGC.healthAbnormal, today);
+      inc.health += d2;
+      out.healthDelta += d2;
+      out.abnormal.push(l.id);
+      _lgcStores().forEach(function (s) { if (String(s.id) === String(l.storeId) && s.cert !== '停业整顿中') s.cert = '经营异常'; });
+      _lgcLog(st, today, l.storeName + '营业执照年报逾期已满一个月，被列入经营异常名录，补报办结后才能移出。');
+    }
+  });
+  return out;
+}
+/* 台账一屏读数（只读）：各店证照到期日与状态、到期提醒、逾期
+ * 后果、临期一并续办要花多少钱、「行无疆」商标哪天到期。
+ * 没有台账时看的是种子视图，不落键、不扣钱、不动门店。 */
+function legalCenterView() {
+  var today = _lgcDay();
+  _lgcPeekState(); /* 已有台账先清洗，重复/原型证照不进视图 */
+  var licenses = [];
+  try {
+    /* 只读台账/种子视图，不触发日结：拒绝续办时一分不动、一个标记不改。
+     * 到期未结算的证在视图里按日期标过期，罚款与后果等日结/打开页面时落。 */
+    var raw = _lgcHasState() ? GAME.state.cross.law
+      : ((typeof lawState === 'function') ? lawState(false) : null);
+    var rawLics = raw && Array.isArray(raw.licenses) ? raw.licenses : [];
+    licenses = rawLics.map(function (l) {
+      var v = (typeof _lawLicenseView === 'function') ? _lawLicenseView(l, today) : l;
+      var copy = {};
+      Object.keys(v).forEach(function (k) { copy[k] = v[k]; });
+      if (copy.status === '有效' && copy.daysLeft < 0) copy.status = '已过期';
+      return copy;
+    });
+  } catch (e) { licenses = []; }
+  licenses = licenses.filter(function (l) { return l && !_lgcBadId(l.id); });
+  /* 年报还没进台账的店，视图里先按 6 月 30 日截止摆出来 */
+  _lgcStores().forEach(function (s) {
+    var has = licenses.some(function (l) { return String(l.storeId) === String(s.id) && l.type === 'biz'; });
+    if (!has) {
+      var seed = _lgcBizSeed(s, today);
+      seed.typeLabel = '营业执照年报';
+      seed.daysLeft = seed.expiryDay - today;
+      seed.fee = LGC.bizFee;
+      seed.days = LGC.bizDays;
+      seed.fine = LGC.bizFine;
+      seed.expiringSoon = seed.daysLeft >= 0 && seed.daysLeft <= LGC.remindDays;
+      licenses.push(seed);
+    }
+  });
+  var bizDeadline = _lgcBizDeadline(today);
+  licenses.forEach(function (l) {
+    /* 没办过、没交过罚款的年报，截止日一律对齐每年 6 月 30 日 */
+    if (l.type === 'biz' && l.status === '有效' && !l.renewals && !l.lastFee && !l.finePaid && !l.fineDue && l.expiryDay !== bizDeadline) {
+      l.expiryDay = bizDeadline;
+      l.daysLeft = bizDeadline - today;
+      l.expiringSoon = l.daysLeft >= 0 && l.daysLeft <= LGC.remindDays;
+    }
+    l.expiryTxt = _lgcDate(l.expiryDay);
+    l.overdueDays = l.status === '已过期' ? Math.max(0, today - l.expiryDay) : 0;
+    l.renewable = l.status === '已过期' || (l.status === '有效' && l.daysLeft <= LGC.remindDays);
+  });
+  licenses.sort(function (a, b) { return a.expiryDay - b.expiryDay || String(a.storeId).localeCompare(String(b.storeId)); });
+  var st = _lgcPeekState();
+  var incidents = (st && st.legal315) ? st.legal315.incidents : {};
+  var shutdown = licenses.filter(function (l) { return incidents[l.id] && incidents[l.id].stage === '停业整顿'; });
+  var abnormal = licenses.filter(function (l) { return incidents[l.id] && incidents[l.id].stage === '经营异常'; });
+  var batch = licenses.filter(function (l) { return l.renewable; });
+  var tm = null;
+  try {
+    var rawSt = _lgcHasState() ? GAME.state.cross.law
+      : ((typeof lawState === 'function') ? lawState(false) : null);
+    var ip = rawSt && rawSt.ip ? { trademark: Object.assign({}, rawSt.ip.trademark, { daysLeft: rawSt.ip.trademark.expiryDay - today }) } : null;
+    if (ip && ip.trademark) {
+      tm = {
+        name: ip.trademark.name, status: ip.trademark.status,
+        expiryDay: ip.trademark.expiryDay, expiryTxt: _lgcDate(ip.trademark.expiryDay),
+        daysLeft: ip.trademark.daysLeft, renewals: ip.trademark.renewals || 0,
+        fee: (typeof LAW_PARAMS !== 'undefined') ? LAW_PARAMS.trademarkRenewFee : 6000,
+        days: (typeof LAW_PARAMS !== 'undefined') ? LAW_PARAMS.trademarkRenewDays : 30,
+        renewable: ip.trademark.status !== '续展中' && ip.trademark.daysLeft <= 365,
+      };
+    }
+  } catch (e) {}
+  return {
+    today: today, dateTxt: _lgcDate(today),
+    licenses: licenses, total: licenses.length,
+    storeCount: _lgcStores().length,
+    expired: licenses.filter(function (l) { return l.status === '已过期'; }),
+    renewing: licenses.filter(function (l) { return l.status === '年检中'; }),
+    due30: licenses.filter(function (l) { return l.status === '有效' && l.daysLeft >= 0 && l.daysLeft <= LGC.warnDays; }),
+    due90: licenses.filter(function (l) { return l.status === '有效' && l.daysLeft >= 0 && l.daysLeft <= LGC.remindDays; }),
+    shutdown: shutdown, abnormal: abnormal,
+    batch: batch, batchFee: batch.reduce(function (n, l) { return n + (l.fee || 0); }, 0),
+    finePaidTotal: licenses.reduce(function (n, l) { return n + (l.finePaid || 0); }, 0),
+    trademark: tm,
+    log: (st && st.legal315) ? st.legal315.log.slice(0, 6) : [],
+  };
+}
+/* 大额聚合门：与其它部门同一道门。被拦返回结果，没拦返回 null。 */
+function _lgcGate(fee, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try { gate = governanceMajorExecuteGate('invest', fee, opts, { boardCheck: true, boardConsume: true }); }
+  catch (e) {
+    return { ok: false, reason: 'gate', cost: fee, msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，钱一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: fee,
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要花 ' + _lgcMoney(fee) + '，没确认之前一分钱不动。',
+  };
+}
+function _lgcGateRollback(opts) {
+  try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+}
+/* 单张续办：先校验、看现金、过大额门，全过了才真扣钱送办；
+ * 拒绝时不落键、不动台账。扣钱与等天数走法务原有续办。 */
+function legalRenewLicense(id, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  if (_lgcBadId(id)) return { ok: false, reason: 'none', msg: '没找到这张证照，先看台账再办。' };
+  var view = legalCenterView();
+  var lic = null;
+  view.licenses.forEach(function (l) { if (l.id === String(id)) lic = l; });
+  if (!lic) return { ok: false, reason: 'none', msg: '没找到这张证照，先看台账再办。' };
+  if (lic.status === '年检中') return { ok: false, reason: 'active', msg: lic.storeName + '的' + lic.typeLabel + '正在办理，办结了吴律师会销账。' };
+  if (!lic.renewable) return { ok: false, reason: 'early', daysLeft: lic.daysLeft, msg: lic.storeName + '的' + lic.typeLabel + '还早着呢，' + lic.expiryTxt + ' 才到期，提前三个月内再办不迟。' };
+  var cash = _lgcCash();
+  if (cash != null && cash < lic.fee) return { ok: false, reason: 'cash', cost: lic.fee, cash: cash, msg: '账上现金只有 ' + _lgcMoney(cash) + '，办' + lic.storeName + '的' + lic.typeLabel + '要 ' + _lgcMoney(lic.fee) + '，先把现金腾出来再办，一分没动。' };
+  var blocked = _lgcGate(lic.fee, opts, '给' + lic.storeName + '续办' + lic.typeLabel);
+  if (blocked) return blocked;
+  /* 全过了才落键：年报先补进台账，再走法务原有续办真扣钱 */
+  try {
+    if (typeof lawState === 'function') {
+      var st = lawState(true);
+      _lgcClean(st);
+      _lgcEnsureBiz(st, _lgcDay());
+    }
+  } catch (e) {}
+  var r = null;
+  try { r = (typeof lawRenewLicense === 'function') ? lawRenewLicense(String(id)) : null; } catch (e) { r = null; }
+  if (!r || !r.ok) {
+    _lgcGateRollback(opts);
+    return { ok: false, reason: (r && r.reason) || 'fail', cost: lic.fee, msg: lic.storeName + '的' + lic.typeLabel + '没办成，钱一分没动，稍后再办。' };
+  }
+  return {
+    ok: true, id: lic.id, cost: r.cost, days: r.days, dueDay: r.dueDay, dueTxt: _lgcDate(r.dueDay),
+    msg: '✔ ' + lic.storeName + '的' + lic.typeLabel + '已送办，花了 ' + _lgcMoney(r.cost) + '，' + _lgcDate(r.dueDay) + ' 前办结。',
+  };
+}
+/* 临期与已过期的证照一并续办：总价先算清、现金与大额门按总价
+ * 核对，被拦整批不动；放行后逐张真扣钱送办。 */
+function legalRenewBatch(opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var view = legalCenterView();
+  var batch = view.batch;
+  if (!batch.length) return { ok: false, reason: 'none', msg: '眼下没有临期或过期的证照，各店证照都还稳当，不用花这笔钱。' };
+  var total = view.batchFee;
+  var cash = _lgcCash();
+  if (cash != null && cash < total) return { ok: false, reason: 'cash', cost: total, cash: cash, msg: '账上现金只有 ' + _lgcMoney(cash) + '，临期证照一并续办要 ' + _lgcMoney(total) + '，先把现金腾出来再办，一分没动。' };
+  var blocked = _lgcGate(total, opts, '把 ' + batch.length + ' 张临期证照一并续办');
+  if (blocked) return blocked;
+  try {
+    if (typeof lawState === 'function') {
+      var st = lawState(true);
+      _lgcClean(st);
+      _lgcEnsureBiz(st, _lgcDay());
+    }
+  } catch (e) {}
+  var done = [], failed = [], spent = 0;
+  batch.forEach(function (l) {
+    var r = null;
+    try { r = (typeof lawRenewLicense === 'function') ? lawRenewLicense(l.id) : null; } catch (e) { r = null; }
+    if (r && r.ok) { done.push(l.id); spent += r.cost || 0; }
+    else failed.push(l.id);
+  });
+  if (!done.length) {
+    _lgcGateRollback(opts);
+    return { ok: false, reason: 'fail', cost: total, msg: '这批证照没办成，钱一分没动，稍后再办。' };
+  }
+  return {
+    ok: true, count: done.length, failed: failed, cost: spent,
+    msg: '✔ 已把 ' + done.length + ' 张临期证照一并送办，共花 ' + _lgcMoney(spent) + '，各张办结日子在台账里盯着' + (failed.length ? '；还有 ' + failed.length + ' 张没办成，单独再办' : '') + '。',
+  };
+}
+/* 「行无疆」商标续展：2027 年到期那条走真账——先看现金、过大额
+ * 门，再走法务原有续展（代理加官费真扣、30 天办结、一续十年）。 */
+function legalTrademarkRenew(opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var view = legalCenterView();
+  var tm = view.trademark;
+  if (!tm) return { ok: false, reason: 'none', msg: '商标台账还没就绪，稍后再办续展。' };
+  if (tm.status === '续展中') return { ok: false, reason: 'active', msg: '「' + tm.name + '」商标正在续展，办结了招牌再稳十年。' };
+  if (!tm.renewable) return { ok: false, reason: 'early', daysLeft: tm.daysLeft, msg: '「' + tm.name + '」商标还早着呢，' + tm.expiryTxt + ' 才到期，提前一年内再续不迟。' };
+  var cash = _lgcCash();
+  if (cash != null && cash < tm.fee) return { ok: false, reason: 'cash', cost: tm.fee, cash: cash, msg: '账上现金只有 ' + _lgcMoney(cash) + '，商标续展要 ' + _lgcMoney(tm.fee) + '，先把现金腾出来再办，一分没动。' };
+  var blocked = _lgcGate(tm.fee, opts, '续展「' + tm.name + '」商标');
+  if (blocked) return blocked;
+  var r = null;
+  try { r = (typeof lawRenewTrademark === 'function') ? lawRenewTrademark() : null; } catch (e) { r = null; }
+  if (!r || !r.ok) {
+    _lgcGateRollback(opts);
+    return { ok: false, reason: (r && r.reason) || 'fail', cost: tm.fee, msg: '商标续展没办成，钱一分没动，稍后再办。' };
+  }
+  return {
+    ok: true, cost: r.cost, days: r.days, dueDay: r.dueDay, dueTxt: _lgcDate(r.dueDay),
+    msg: '✔ 「' + tm.name + '」商标已送续展，花了 ' + _lgcMoney(r.cost) + '，' + _lgcDate(r.dueDay) + ' 前办结，一续十年。',
+  };
+}
+/* 证照台账卡：各店证照到期日、状态与续办按钮，临期提醒与逾期
+ * 后果摆在眼前。打开时先懒结算逾期后果，与日界同一套账。 */
+function legalCenterHTML() {
+  legalCenterTick();
+  var v = legalCenterView();
+  var msg = lgcMsg;
+  lgcMsg = '';
+  var kpi = function (label, val, sub) {
+    return '<div style="flex:1;min-width:120px"><div style="font-size:11.5px;color:var(--mut);font-weight:700">' + label + '</div>' +
+      '<div style="font-size:17px;font-weight:800">' + val + '</div>' +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700">' + sub + '</div></div>';
+  };
+  var alerts = [];
+  v.shutdown.forEach(function (l) { alerts.push(l.storeName + '的' + l.typeLabel + '过期已满两周，监管责令停业整顿，补办办结才能恢复营业'); });
+  v.abnormal.forEach(function (l) { alerts.push(l.storeName + '营业执照年报逾期已满一个月，已列入经营异常名录，补报办结后移出'); });
+  v.expired.forEach(function (l) {
+    if (v.shutdown.indexOf(l) < 0 && v.abnormal.indexOf(l) < 0) alerts.push(l.storeName + '的' + l.typeLabel + '已于 ' + l.expiryTxt + ' 过期，罚款已交，补办还要加收五成');
+  });
+  v.due30.forEach(function (l) { alerts.push(l.storeName + '的' + l.typeLabel + '将在 ' + l.expiryTxt + ' 到期，记得提前续办'); });
+  if (v.trademark && v.trademark.status !== '续展中' && v.trademark.daysLeft >= 0 && v.trademark.daysLeft <= LGC.remindDays) {
+    alerts.push('「' + v.trademark.name + '」商标将在 ' + v.trademark.expiryTxt + ' 到期，续展要等一个月，别拖到最后');
+  }
+  var rows = v.licenses.map(function (l) {
+    var state = l.status === '已过期'
+      ? '<b style="color:#FF9D9D">已过期 · ' + l.expiryTxt + ' 到期</b>'
+      : l.status === '年检中'
+        ? '办理中 · ' + _lgcDate(l.dueDay || v.today) + ' 前办结'
+        : (l.daysLeft <= LGC.warnDays ? '<b style="color:#F5C86B">' + l.expiryTxt + ' 到期</b>' : l.expiryTxt + ' 到期');
+    var btn = l.renewable
+      ? '<button class="actBtn" data-lgc-renew="' + _lgcEsc(l.id) + '">' + (l.status === '已过期' ? '补办' : '续办') + ' · ' + _lgcMoney(l.fee) + '</button>'
+      : '<span style="color:var(--mut);font-size:11.5px;font-weight:700">' + (l.status === '年检中' ? '等办结' : '还早') + '</span>';
+    return '<div class="kvR"><span>' + _lgcEsc(l.storeName) + ' · ' + _lgcEsc(l.typeLabel) + '<br><small style="color:var(--mut)">' + state + (l.renewals ? ' · 已续办 ' + l.renewals + ' 次' : '') + '</small></span><span>' + btn + '</span></div>';
+  }).join('');
+  var tmRow = '';
+  if (v.trademark) {
+    var tm = v.trademark;
+    tmRow = '<div class="kvR"><span>「' + _lgcEsc(tm.name) + '」商标<br><small style="color:var(--mut)">' +
+      (tm.status === '续展中' ? '续展办理中，办结后一续十年' : tm.expiryTxt + ' 到期' + (tm.daysLeft >= 0 ? '，还剩 ' + tm.daysLeft + ' 天' : '，已经过期，招牌眼下没人护着')) +
+      (tm.renewals ? ' · 已续展 ' + tm.renewals + ' 次' : '') + '</small></span><span>' +
+      (tm.renewable ? '<button class="actBtn" data-lgc-tm="1">续展商标 · ' + _lgcMoney(tm.fee) + '</button>' : '<span style="color:var(--mut);font-size:11.5px;font-weight:700">' + (tm.status === '续展中' ? '等办结' : '还早') + '</span>') +
+      '</span></div>';
+  }
+  return '<div class="miniCard glass" id="lgcCard" style="margin-bottom:12px"><h4>各店证照台账</h4>' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:6px 0">' +
+    kpi('在册证照', v.total + ' 张', v.storeCount + ' 家详细门店 · ' + v.dateTxt) +
+    kpi('临期提醒', v.due90.length + ' 张', '三个月内到期，提前续办不慌') +
+    kpi('已过期', v.expired.length + ' 张', v.shutdown.length ? v.shutdown.length + ' 家店停业整顿中' : '过期要交罚款，补办加收五成') +
+    kpi('办理中', v.renewing.length + ' 张', '送办后等办结，日子在台账里') +
+    '</div>' +
+    (alerts.length
+      ? '<h4 style="margin-top:10px">到期提醒与逾期处置 · ' + alerts.length + ' 件</h4>' + alerts.slice(0, 8).map(function (a) {
+          return '<div style="font-size:12px;font-weight:700;color:#F5C86B;margin-top:4px">' + _lgcEsc(a) + '</div>';
+        }).join('')
+      : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">各店证照都在有效期内，吴律师盯着到期日子，临近了会提醒。</div>') +
+    '<div class="cpNote" style="margin:6px 0">食品经营许可证五年一续，消防年检与员工健康证一年一办，营业执照年报每年 6 月 30 日前报完。续办要花代办费也要等几天，提前三个月内就能办；拖过期先交罚款、补办加收五成，食品与消防证照过期满两周会被责令停业整顿，年报逾期满一个月列入经营异常名录。</div>' +
+    '<div class="toolRow">' +
+    (v.batch.length ? '<button class="actBtn" data-lgc-batch="1">临期证照一并续办 · ' + v.batch.length + ' 张 · ' + _lgcMoney(v.batchFee) + '</button>' : '') +
+    '<span class="cnt lgcMsg">' + _lgcEsc(msg) + '</span></div>' +
+    rows + tmRow +
+    (v.finePaidTotal ? '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">到今天为止，证照过期罚款一共交了 ' + _lgcMoney(v.finePaidTotal) + '。</div>' : '') +
+    '</div>';
+}
+function _lgcConfirm(text) {
+  try { return typeof confirm === 'function' ? !!confirm(text) : false; } catch (e) { return false; }
+}
+function legalCenterBind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    lgcMsg = m || '';
+    if (typeof rerender === 'function') rerender();
+  };
+  var run = function (fn, confirmText) {
+    var r = fn({});
+    if (r && r.needFounderConfirm && _lgcConfirm(r.msg + '\n' + confirmText)) r = fn({ founderConfirmed: true });
+    done(r && r.msg);
+  };
+  root.querySelectorAll('[data-lgc-renew]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = b.dataset.lgcRenew;
+      run(function (opts) { return legalRenewLicense(id, opts); }, '确认要续办吗？');
+    });
+  });
+  root.querySelectorAll('[data-lgc-batch]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      run(function (opts) { return legalRenewBatch(opts); }, '确认要一并续办吗？');
+    });
+  });
+  root.querySelectorAll('[data-lgc-tm]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      run(function (opts) { return legalTrademarkRenew(opts); }, '确认要续展商标吗？');
+    });
+  });
+}
+/* 法务页挂载：把证照台账卡摆到法务合规中心眼前，按钮点完重画。 */
+function legalCenterMount(el, d) {
+  if (!el || !d || d.id !== 'law' || typeof document === 'undefined' || !document.createElement) return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div id="lgcBox"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#lgcBox');
+  var draw = function () {
+    box.innerHTML = legalCenterHTML();
+    legalCenterBind(box, draw);
+  };
+  draw();
 }
 /* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */
 const APPR_TYPES = [
@@ -69418,7 +69983,7 @@ var CITYSTATS = {
     var split = pedSplit(o);
     var warn = wxWarning(o.forDay, o);
     var traj = trajList().slice(0, 5);
-    var html = '<div class="dyn-panel">' + overviewHTML(o);
+    var html = '<div class="dyn-panel">' + overviewHTML(o) + daylightHTML(o);
     html += '<div class="dyn-sec"><h4>路上</h4><p>' + congestionLabel(cong) + '，拥堵指数 ' + Math.round(cong * 100) +
       '。' + (detourShare(cong) > 0 ? '约 ' + Math.round(detourShare(cong) * 100) + '% 的车改走次干道，' : '') +
       '外卖预计用时约为平时的 ' + deliveryTimeFactor({ congestion: cong, prepSpeed: wxPrepFactors(nowDay()).riderSpeedMul }) + ' 倍。</p></div>';
@@ -69474,7 +70039,12 @@ var CITYSTATS = {
       var trajBtn = t && t.closest ? t.closest('[data-dyn-traj]') : null;
       var lmLabelBtn = t && t.closest ? t.closest('[data-dyn-lm-label]') : null;
       var lmSeenBtn = t && t.closest ? t.closest('[data-dyn-lm-seen]') : null;
-      if (lmSeenBtn && !lmSeenBtn.disabled) {
+      var daylightBtn = t && t.closest ? t.closest('[data-dyn-daylight]') : null;
+      if (daylightBtn && !daylightBtn.disabled) {
+        daylightPreviewSet(daylightBtn.getAttribute('data-dyn-daylight'));
+        if (typeof opts.onDaylight === 'function') opts.onDaylight(daylightPreviewPlan(opts), daylightPreviewMode());
+        if (typeof opts.rerender === 'function') opts.rerender();
+      } else if (lmSeenBtn && !lmSeenBtn.disabled) {
         landmarkSeenToggle(lmSeenBtn.getAttribute('data-dyn-lm-seen'));
         if (typeof opts.rerender === 'function') opts.rerender();
       } else if (lmLabelBtn && !lmLabelBtn.disabled) {
@@ -70217,6 +70787,178 @@ var CITYSTATS = {
       (plan.visible ? '收起地标名牌' : '在地图上挂地标名牌') + '</button></p>';
     return html + '</div>';
   }
+  /* ================= v3.15 地图昼夜过渡质感 =================
+     此前昼夜是跳档的：atmospherePlan 的 dark 只有 0 / 0.45 / 1 三档，
+     晨昏暖色也是开关式，地图在 17:30、19:00 整点会整片跳色，影子
+     没有方向、路灯与亮窗一齐蹦出来。本批按真实太阳位置把一整天
+     做成连续过渡：城市纬度与日子定太阳赤纬，经度修正地方时，
+     算出太阳高度角与方位角、日出日落；天空/地平线/远景雾三色随
+     高度角在夜、暮色、日出、晨光、正午之间平滑插值；建筑影子
+     随太阳走（清晨影子朝西拉长、正午缩在脚下、黄昏朝东拉长），
+     路灯、亮窗、招牌辉光在日落前后陆续爬坡而不是一齐亮。
+     锚点与既有画面对齐：正午晴天 dark=0、lightMul=1、天空三色
+     与 atmospherePlan 正午值一字不差；深夜 dark=1、lightMul=0.45、
+     三色与既有夜色一致——默认画面零变化，只是中间过程变顺。
+     纯视觉编排：不新增实例（影子与渐变都喂既有图层），细节预算
+     只降不升（影子柔边随 detailScale 缩），不改经营数值与五动态
+     口径，不落存档，离线图不接高德，不贴实景图。
+     集成组接线：mapRenderPlan.daylight 喂 setSky 三色与建筑影子
+     方向/长度，streetlight/litRamp/signRamp 分别喂路灯层、亮窗
+     与招牌辉光的爬坡；面板时段预览走 daylightPreviewPlan。 */
+  var DAYLIGHT_LNG = { '广州': 113.26, '深圳': 114.06, '上海': 121.47, '北京': 116.4, '杭州': 120.15, '成都': 104.06 };
+  function smooth01(x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
+  function mixTone(a, b, f) {
+    f = clamp(f, 0, 1);
+    var out = '#';
+    for (var i = 1; i < 7; i += 2) {
+      var va = parseInt(a.slice(i, i + 2), 16), vb = parseInt(b.slice(i, i + 2), 16);
+      var v = Math.round(va + (vb - va) * f).toString(16);
+      out += (v.length < 2 ? '0' : '') + v;
+    }
+    return out.toUpperCase();
+  }
+  /* 天空三色关键帧（按太阳高度角）：夜与正午两端锚定既有色值，
+     中间是暮色蓝、日出橙金、晨光浅蓝，向 inZOI 的明快柔光靠。 */
+  var DAYLIGHT_STOPS = [
+    { elev: -12, sky: '#0B1626', horizon: '#16283E', fog: '#132238' },
+    { elev: -6, sky: '#1E3050', horizon: '#5E5268', fog: '#2A3648' },
+    { elev: -2, sky: '#3E5A8E', horizon: '#B98A76', fog: '#6E6E7E' },
+    { elev: 1, sky: '#6488BC', horizon: '#F2B880', fog: '#C9A68E' },
+    { elev: 7, sky: '#7FB2DE', horizon: '#F0D3A8', fog: '#EBC9A0' },
+    { elev: 18, sky: '#68AEE4', horizon: '#E2E4D8', fog: '#D8E2E4' },
+    { elev: 45, sky: '#5FA8E6', horizon: '#D9E8F2', fog: '#D3E2EC' }
+  ];
+  function daylightTones(elev) {
+    var s = DAYLIGHT_STOPS;
+    if (elev <= s[0].elev) return { sky: s[0].sky, horizon: s[0].horizon, fog: s[0].fog };
+    for (var i = 1; i < s.length; i++) {
+      if (elev <= s[i].elev) {
+        var f = clamp((elev - s[i - 1].elev) / (s[i].elev - s[i - 1].elev), 0, 1);
+        return { sky: mixTone(s[i - 1].sky, s[i].sky, f),
+          horizon: mixTone(s[i - 1].horizon, s[i].horizon, f),
+          fog: mixTone(s[i - 1].fog, s[i].fog, f) };
+      }
+    }
+    var last = s[s.length - 1];
+    return { sky: last.sky, horizon: last.horizon, fog: last.fog };
+  }
+  function fmtClock(h) {
+    h = ((h % 24) + 24) % 24;
+    var hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+    return hh + ':' + (mm < 10 ? '0' : '') + mm;
+  }
+  function daylightPlan(o) {
+    o = o || {};
+    var hour = ((num(o.hour, 12) % 24) + 24) % 24;
+    var day = wxDay(o.day, nowDay());
+    var wx = own(WX_NAME, o.weather) ? o.weather : 'sun';
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var cityKey = wxCityKey(o.city);
+    var lat = (o.lat != null && isFinite(Number(o.lat)) && Math.abs(Number(o.lat)) <= 66)
+      ? Number(o.lat) : (cityKey ? own(WX_CITY, cityKey).lat : WX_CITY['广州'].lat);
+    var lng = (o.lng != null && isFinite(Number(o.lng)) && Math.abs(Number(o.lng)) <= 180)
+      ? Number(o.lng) : (cityKey ? DAYLIGHT_LNG[cityKey] : DAYLIGHT_LNG['广州']);
+    var dt = dateOfDay(day);
+    var doy = Math.round((Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()) -
+      Date.UTC(dt.getUTCFullYear(), 0, 0)) / 864e5);
+    var rad = Math.PI / 180;
+    var decl = -23.44 * Math.cos(2 * Math.PI * (doy + 10) / 365);
+    /* 钟表时转地方太阳时：东八区中央经线 120°E 以西太阳更晚到 */
+    var solarHour = hour - (120 - lng) * 4 / 60;
+    var H = 15 * (solarHour - 12) * rad, phi = lat * rad, dec = decl * rad;
+    var sinElev = clamp(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H), -1, 1);
+    var elev = Math.asin(sinElev) / rad;
+    var azim = (Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(dec) * Math.cos(phi)) / rad + 180 + 360) % 360;
+    var cosH0 = clamp(-Math.tan(phi) * Math.tan(dec), -1, 1);
+    var halfDay = Math.acos(cosH0) / rad / 15;
+    var clockShift = (120 - lng) * 4 / 60;
+    var sunrise = 12 - halfDay + clockShift, sunset = 12 + halfDay + clockShift;
+    var dark = smooth01((10 - elev) / 18);
+    var clear = { sun: 1, cloud: 0.72, rain: 0.42, storm: 0.28, snow: 0.5, fog: 0.3, heat: 1, cold: 0.8 }[wx];
+    var tones = daylightTones(elev);
+    /* 阴雨雾雪把天空往灰里收：正午暴雨不再是晴空蓝，夜里照旧 */
+    var grey = { sun: 0, cloud: 0.3, rain: 0.55, storm: 0.7, snow: 0.45, fog: 0.75, heat: 0, cold: 0.18 }[wx] * (1 - dark);
+    if (grey > 0) {
+      tones = { sky: mixTone(tones.sky, '#8FA3B4', grey),
+        horizon: mixTone(tones.horizon, '#B4BCC0', grey * 0.8),
+        fog: mixTone(tones.fog, '#A8B4BC', grey * 0.6) };
+    }
+    var wxLight = { sun: 1, cloud: 0.92, rain: 0.78, storm: 0.62, snow: 0.88, fog: 0.8, heat: 1.08, cold: 0.9 }[wx];
+    var lampBoost = wx === 'fog' ? 0.3 : wx === 'storm' ? 0.22 : wx === 'rain' ? 0.14 : wx === 'snow' ? 0.1 : 0;
+    var phase = elev < -8 ? '深夜' : elev < 0 ? (solarHour < 12 ? '黎明' : '入夜')
+      : elev < 8 ? (solarHour < 12 ? '清晨' : '黄昏')
+      : solarHour < 10.5 ? '上午' : solarHour <= 14 ? '正午' : '午后';
+    return { hour: +hour.toFixed(3), day: day, weather: wx,
+      city: cityKey || '广州', lat: +lat.toFixed(2), lng: +lng.toFixed(2),
+      phase: phase,
+      sunElevationDeg: +elev.toFixed(2), sunAzimuthDeg: +azim.toFixed(1),
+      sunriseHour: +sunrise.toFixed(3), sunsetHour: +sunset.toFixed(3),
+      sunriseText: fmtClock(sunrise), sunsetText: fmtClock(sunset),
+      dark: r3(dark),
+      lightMul: r3(clamp((0.45 + 0.55 * smooth01((elev + 4) / 18)) * wxLight, 0.25, 1.1)),
+      golden: r3(clamp(1 - Math.abs(elev - 5) / 10, 0, 1) * clear),
+      skyTone: tones.sky, horizonTone: tones.horizon, fogTone: tones.fog,
+      shadow: { lengthRatio: elev > 0.5 ? r3(clamp(1 / Math.tan(elev * rad), 0.18, 6)) : 0,
+        directionDeg: Math.round((azim + 180) % 360),
+        opacity: r3(clamp(0.42 * clear * smooth01(elev / 14), 0, 0.42)),
+        blurPx: r3(clamp(6 * scale, 0.6, 6)) },
+      streetlight: r3(clamp(smooth01((7 - elev) / 10) + lampBoost * (1 - smooth01((7 - elev) / 10)), 0, 1)),
+      litRamp: r3(smooth01((5 - elev) / 10)),
+      signRamp: r3(clamp(smooth01((6 - elev) / 10) + lampBoost * 0.5, 0, 1)),
+      budget: { newInstances: 0, gradientStops: 3, shadowBlurCapPx: 6 } };
+  }
+  /* 时段预览（本版 UI 交互一项）：面板上点清晨/正午/黄昏/夜里，
+     地图先按那个时段的光影看一眼城里的样子（日出日落按当前城市
+     与日子算，清晨取日出后约二十分钟、黄昏取日落前约二十分钟）；
+     点「跟随现在」回到店里的时间。只记当次打开游戏期间，不落
+     存档、不改经营数值，默认跟随现在、画面零变化。 */
+  var DAYLIGHT_PRESETS = { dawn: '清晨', noon: '正午', dusk: '黄昏', night: '夜里' };
+  var daylightPreviewPreset = null;
+  function daylightPreviewSet(preset) {
+    daylightPreviewPreset = own(DAYLIGHT_PRESETS, preset) ? preset : null;
+    return daylightPreviewPreset;
+  }
+  function daylightPreviewMode() { return daylightPreviewPreset || 'live'; }
+  function daylightPreviewPlan(o) {
+    if (!daylightPreviewPreset) return null;
+    o = o || {};
+    var base = daylightPlan(Object.assign({}, o, { hour: 12 }));
+    var hour = daylightPreviewPreset === 'dawn' ? base.sunriseHour + 0.35
+      : daylightPreviewPreset === 'dusk' ? base.sunsetHour - 0.35
+      : daylightPreviewPreset === 'night' ? 21.5 : 12.2;
+    var plan = daylightPlan(Object.assign({}, o, { hour: hour }));
+    plan.preset = daylightPreviewPreset;
+    plan.presetLabel = DAYLIGHT_PRESETS[daylightPreviewPreset];
+    return plan;
+  }
+  var DAYLIGHT_PHASE_TEXT = {
+    '深夜': '街上安静下来，只有招牌和路灯还亮着。',
+    '黎明': '天边刚泛白，街区还没醒透。',
+    '清晨': '太阳刚升起来，影子拉得长长的。',
+    '上午': '阳光正好，街上的人渐渐多起来。',
+    '正午': '日头当空，影子缩在楼脚下。',
+    '午后': '日头西斜，影子慢慢往东伸。',
+    '黄昏': '影子拉长，招牌和路灯陆续亮起来。',
+    '入夜': '天色暗下来，城里的灯火接上了。'
+  };
+  function daylightHTML(o) {
+    o = o || {};
+    var live = daylightPlan(o);
+    var preview = daylightPreviewPlan(o);
+    var shown = preview || live;
+    var mode = daylightPreviewMode();
+    var btn = function (key, label) {
+      return '<button data-dyn-daylight="' + key + '" aria-pressed="' + (mode === key) + '"' +
+        (mode === key ? ' disabled' : '') + '>' + label + '</button>';
+    };
+    return '<div class="dyn-sec"><h4>一天的光影</h4><p>' +
+      (preview ? '正看着' + esc(preview.presetLabel) + '的' + esc(shown.city) + '：'
+        : '地图跟着店里的时间走，现在是' + esc(live.phase) + '的' + esc(live.city) + '：') +
+      esc(DAYLIGHT_PHASE_TEXT[shown.phase] || '') +
+      '今天日出约 ' + shown.sunriseText + '、日落约 ' + shown.sunsetText + '。</p><p>' +
+      btn('live', '跟随现在') + ' ' + btn('dawn', '清晨') + ' ' + btn('noon', '正午') + ' ' +
+      btn('dusk', '黄昏') + ' ' + btn('night', '夜里') + '</p></div>';
+  }
   /* 总编排：一处取齐四项，输入全是游戏世界已有口径（时段/天气/繁荣度/
      缩放/门店数），集成组每帧或每档变化时读一次即可，不新增请求。
      v2.95 追加 bridge/waterfront/facadeMaterial 三项，原有键值不变。 */
@@ -70262,6 +71004,10 @@ var CITYSTATS = {
          既有画面；原有键值一字不变。 */
       landmarks: landmarkPlan({ city: o.city, dark: dark, weather: atmo.weather,
         prosperity: prosperity, festival: festFlag, detailScale: budget.detailScale }),
+      /* v3.15 昼夜连续过渡：太阳位置/天空三色/影子/灯光爬坡，
+         正午晴天与深夜锚定既有画面，原有键值一字不变。 */
+      daylight: daylightPlan({ hour: o.hour, day: o.day, city: o.city, lat: o.lat, lng: o.lng,
+        weather: atmo.weather, detailScale: budget.detailScale }),
       festival: fest ? fest.name : null };
   }
 
@@ -70294,7 +71040,10 @@ var CITYSTATS = {
     landmarkLabelPlan: landmarkLabelPlan, landmarkLabelHTML: landmarkLabelHTML,
     landmarkLabelSet: landmarkLabelSet, landmarkLabelMode: landmarkLabelMode,
     landmarkSeenToggle: landmarkSeenToggle, landmarkSeenPlan: landmarkSeenPlan,
-    landmarkSeenClear: landmarkSeenClear };
+    landmarkSeenClear: landmarkSeenClear,
+    daylightPlan: daylightPlan, daylightHTML: daylightHTML,
+    daylightPreviewSet: daylightPreviewSet, daylightPreviewMode: daylightPreviewMode,
+    daylightPreviewPlan: daylightPreviewPlan };
   root.DynCity = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   /* 日推进自订阅（与其它系统同一通道）；GAME 不在场时只留纯演算。 */
@@ -72874,7 +73623,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.14';
+var TWIN_GAME_VERSION = 'v3.15';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -175577,6 +176326,11 @@ HQDECOR_READY = true;
  *     分成点数、免租期、铺位位置都能谈；
  *   · 自己拿地盖商业地产：拿地、建设（分三笔付工程款，钱不够就停工等钱）、
  *     招商收租、空置风险、资产增值，盖好了也能抵押或整栋卖掉。
+ * v3.15 租约到期续租博弈：每家街铺租约台账（起止年月、月租、递增），
+ * 到期前半年进续租窗口，房东开价随商圈热度/经营好坏/城市租金走势
+ * 演算；接受续签 3/5 年、谈判压价（筹码看年限/准时交租/备选铺位，
+ * 谈崩房东更强硬）、到期搬迁、关店止损四条路；逾期自动上浮续一个月
+ * 并催告。租金只进门店成本一处、搬迁客流只进来客一处，开局零变化。
  * v2.41 遗留收尾：
  *   · 综合体合同到期前提醒续约，跟招商部谈保底涨幅、分成点数、免租期
  *     与铺位位置（三轮，谈崩可接受对方价、搬走或撤店，押金/违约金真账）；
@@ -175690,6 +176444,19 @@ var PROPERTY_PARAMS = {
    * 楼越大带客越多。占的铺面若本可租给外人，地产就少收那份租金。 */
   devHouseClosedDays: 5,
   devTraffic: { S: 1.06, M: 1.12, L: 1.18 },
+  /* v3.15 租约到期续租博弈：到期前半年进续租窗口，房东开价随商圈热度、
+   * 门店经营与城市租金走势演算（同店同约每次算一样）；谈判筹码看经营
+   * 年限、准时交租、备选铺位，筹码越足房东底线越低，谈崩房东更强硬
+   * （开口再抬、底线收紧）。续签只签 3/5 年；逾期不处理自动按上浮价
+   * 续一个月并催告，上浮逐月累、封顶六个月，租金只进门店成本一处。
+   * 关店止损：到期/谈崩只扣清场费，未到期硬关另扣两个月租金。 */
+  leaseWindowDays: 180,
+  leaseRenewTermYears: [3, 5],
+  leaseAskCapPct: 0.18,
+  leaseBrokenHardPct: 0.02, leaseBrokenCapPct: 0.04,
+  leaseLeverageFloorCut: 0.04,
+  leaseOverdueUpliftPct: 0.05, leaseOverdueCapMonths: 6, leaseOverdueStepDays: 30,
+  leaseCloseClearFee: 20000, leaseClosePenaltyMonths: 2,
   logCap: 120,
 };
 
@@ -175837,9 +176604,31 @@ function propRestore() {
  * 押金已交两个月），不写回门店——开局零变化。第一次真办事（谈判/签约/
  * 搬迁/买房/进综合体）才把样子落到门店对象上，随门店表进档。 */
 function _propArea(store) { return Math.max(0, _propNum(store && store.area, 0)); }
+function _propAnchorDay() {
+  try { if (typeof GAME_ANCHOR_DAY === 'number') return GAME_ANCHOR_DAY; } catch (e) {}
+  return 214;
+}
+function _propStoreOpenDay(store) {
+  if (!store) return null;
+  if (typeof store.openDay === 'number' && isFinite(store.openDay)) return Math.floor(store.openDay);
+  if (typeof store.openedDay === 'number' && isFinite(store.openedDay)) return Math.floor(store.openedDay);
+  var m = String(store.open || '').match(/(\d{4})[-年](\d{1,2})[-月](\d{1,2})/);
+  if (m) {
+    var ms = Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(2026, 4, 4);
+    return Math.floor(ms / 86400000) + 1;
+  }
+  return null;
+}
+function _propDefaultStartDay(store) {
+  /* 老店起租日：开局前半年到两年之间签的三年约，按店号定、每次读都一样；
+   * 锚在开局日上不随今天漂移，开局时每家都还在有效期内、没一家立刻到期。
+   * 后来新开的店从开业前两个月起租，同样签三年，不会一开业就逾期。 */
+  var openDay = _propStoreOpenDay(store);
+  if (openDay != null && openDay > _propAnchorDay()) return openDay - 60;
+  return _propAnchorDay() - 180 - Math.floor(_propHash01('lease-start-' + (store && store.id)) * 540);
+}
 function _propDefaultEndDay(store) {
-  /* 老店租约到期日：按店号定在一年到两年半之间，每家店不一样但每次读都一样 */
-  return propDay() + 360 + Math.floor(_propHash01('lease-end-' + (store && store.id)) * 540);
+  return _propDefaultStartDay(store) + 3 * 365;
 }
 function propLeaseOf(storeOrId) {
   var store = _propResolveStore(storeOrId);
@@ -175852,18 +176641,19 @@ function propLeaseOf(storeOrId) {
       storeId: store.id, mode: 'lease', materialized: false,
       rentPerSqm: P.baseRentPerSqm, monthlyRent: Math.round(area * P.baseRentPerSqm),
       depositHeld: Math.round(area * P.baseRentPerSqm * P.depositMonths),
-      signedDay: null, endDay: _propDefaultEndDay(store), termYears: null, escPct: 0,
+      signedDay: _propDefaultStartDay(store), endDay: _propDefaultEndDay(store), termYears: 3, escPct: 0,
       freeDaysLeft: 0, talk: null, mall: null, owned: null, relocatingUntil: null, dipUntil: null,
       arrears: 0, mallTalk: null, mallRenewalPending: null, selfDev: null, withdrawnDay: null,
+      overdueMonths: 0, rentLateCount: 0, talkBrokenCount: 0,
     };
   }
   var out = {
     storeId: store.id, mode: p.mode || 'lease', materialized: true,
-    rentPerSqm: _propNum(p.rentPerSqm, P.baseRentPerSqm),
-    depositHeld: _propNum(p.depositHeld, 0),
-    signedDay: (typeof p.signedDay === 'number') ? p.signedDay : null,
-    endDay: (typeof p.endDay === 'number') ? p.endDay : null,
-    termYears: p.termYears || null, escPct: _propNum(p.escPct, 0),
+    rentPerSqm: _propClamp(_propNum(p.rentPerSqm, P.baseRentPerSqm), 0, 2000),
+    depositHeld: Math.max(0, _propNum(p.depositHeld, 0)),
+    signedDay: (typeof p.signedDay === 'number' && isFinite(p.signedDay)) ? Math.floor(p.signedDay) : null,
+    endDay: (typeof p.endDay === 'number' && isFinite(p.endDay)) ? Math.floor(p.endDay) : null,
+    termYears: p.termYears || null, escPct: _propClamp(_propNum(p.escPct, 0), 0, 0.15),
     freeDaysLeft: Math.max(0, Math.floor(_propNum(p.freeDaysLeft, 0))),
     talk: p.talk || null, mall: p.mall || null, owned: p.owned || null,
     relocatingUntil: (typeof p.relocatingUntil === 'number') ? p.relocatingUntil : null,
@@ -175876,6 +176666,10 @@ function propLeaseOf(storeOrId) {
     mallRenewalPending: p.mallRenewalPending || null,
     selfDev: p.selfDev || null,
     withdrawnDay: (typeof p.withdrawnDay === 'number') ? p.withdrawnDay : null,
+    /* v3.15 字段：旧档没有给零，坏数据清洗到合理范围，不回写 */
+    overdueMonths: Math.max(0, Math.min(24, Math.floor(_propNum(p.overdueMonths, 0)))),
+    rentLateCount: Math.max(0, Math.min(99, Math.floor(_propNum(p.rentLateCount, 0)))),
+    talkBrokenCount: Math.max(0, Math.min(9, Math.floor(_propNum(p.talkBrokenCount, 0)))),
   };
   out.monthlyRent = out.mode === 'owned'
     ? Math.round(area * P.ownedMonthlyPerSqm)
@@ -175889,11 +176683,12 @@ function _propMaterialize(store) {
     var d = propLeaseOf(store);
     store.property = {
       mode: 'lease', rentPerSqm: d.rentPerSqm, depositHeld: d.depositHeld,
-      signedDay: null, endDay: d.endDay, termYears: null, escPct: 0,
+      signedDay: d.signedDay, endDay: d.endDay, termYears: d.termYears, escPct: 0,
       freeDaysLeft: 0, talk: null, mall: null, owned: null,
       relocatingUntil: null, dipUntil: null, arrears: 0,
       lastEscDay: null, expiryWarnedFor: null,
       mallTalk: null, mallRenewalPending: null, selfDev: null, withdrawnDay: null,
+      overdueMonths: 0, rentLateCount: 0, talkBrokenCount: 0,
     };
   }
   return store.property;
@@ -175942,16 +176737,65 @@ function propTrafficFactor(storeOrId, day) {
 }
 
 /* ================= 续租谈判：房东开口、你还价、谈崩搬走 ================= */
-function _propAskPct(store) {
-  var P = PROPERTY_PARAMS;
-  var rating = _propNum(store.rating, 4.3);
-  var wobble = (_propHash01('ask-' + store.id + '-' + Math.floor(propDay() / 180)) - 0.5) * 0.02;
-  return _propR2(_propClamp(P.askBasePct + (rating - 4.3) * P.askRatingK + wobble, P.askMinPct, P.askMaxPct) * 100) / 100;
+/* 商圈热度 0–1：同城同商圈每次算一样（热商圈房东更敢要价）。 */
+function _propZoneHeat(store) {
+  return Math.round(_propHash01('zone-heat-' + (store.city || '') + '-' + (store.zone || '')) * 100) / 100;
 }
+/* 城市租金走势：这一年这座城铺面租金大盘涨跌 -2%–+5%，同城同年一样。 */
+function _propCityRentTrendPct(city, day) {
+  var yearIdx = Math.floor(((typeof day === 'number' ? day : propDay()) - _propAnchorDay()) / 365);
+  return Math.round((_propHash01('city-rent-' + (city || '') + '-' + yearIdx) * 0.07 - 0.02) * 1000) / 1000;
+}
+/* 谈判筹码 0–1：经营年限越久、交租越准时、备选铺位越便宜，筹码越足。 */
+function _propLeaseLeverage(store) {
+  var lease = propLeaseOf(store);
+  var day = propDay();
+  var tenureYears = lease.signedDay != null ? Math.max(0, (day - lease.signedDay) / 365) : 0;
+  var tenurePart = _propClamp(tenureYears / 5, 0, 1) * 0.4;
+  var onTimePart = (lease.arrears > 0 || lease.rentLateCount > 0)
+    ? Math.max(0, 0.35 - lease.rentLateCount * 0.1 - (lease.arrears > 0 ? 0.15 : 0)) : 0.35;
+  var areas = (typeof PLAN_CITIES !== 'undefined' && PLAN_CITIES[store.city]) ? PLAN_CITIES[store.city] : [];
+  var altRent = null, altZone = null;
+  areas.forEach(function (a) {
+    if (a === store.zone) return;
+    var r = _propAreaRentPerSqm(store.city, a);
+    if (altRent == null || r < altRent) { altRent = r; altZone = a; }
+  });
+  var altPart = 0;
+  if (altRent != null && lease.rentPerSqm > 0) {
+    altPart = _propClamp((lease.rentPerSqm - altRent) / lease.rentPerSqm / 0.1, 0, 1) * 0.25;
+    if (altPart === 0) altPart = 0.08; /* 有备选铺位可去，本身就是一句话 */
+  }
+  var score = Math.round(_propClamp(tenurePart + onTimePart + altPart, 0, 1) * 100) / 100;
+  return {
+    score: score, tenureYears: Math.round(tenureYears * 10) / 10,
+    onTime: lease.arrears <= 0 && lease.rentLateCount === 0,
+    rentLateCount: lease.rentLateCount, altZone: altZone, altRentPerSqm: altRent,
+  };
+}
+function _propAskBreakdown(store) {
+  var P = PROPERTY_PARAMS;
+  var lease = propLeaseOf(store);
+  var rating = _propNum(store.rating, 4.3);
+  var health = _propNum(store.health, 80);
+  var heat = _propZoneHeat(store);
+  var trend = _propCityRentTrendPct(store.city, lease.endDay != null ? lease.endDay : propDay());
+  /* 经营好房东看得见、敢要价；生意差房东怕空置，开口就收着 */
+  var perf = (rating - 4.3) * P.askRatingK + _propClamp((health - 80) / 100, -0.2, 0.2) * 0.03;
+  var wobble = (_propHash01('ask-' + store.id + '-' + (lease.endDay || 0)) - 0.5) * 0.02;
+  var hardened = Math.min(P.leaseBrokenCapPct, (lease.talkBrokenCount || 0) * P.leaseBrokenHardPct);
+  var ask = P.askBasePct + (heat - 0.5) * 0.06 + trend * 0.6 + perf + wobble + hardened;
+  ask = Math.round(_propClamp(ask, P.askMinPct, P.leaseAskCapPct) * 1000) / 1000;
+  return { askPct: ask, zoneHeat: heat, cityTrendPct: trend, perfPct: Math.round(perf * 1000) / 1000, hardenedPct: hardened };
+}
+function _propAskPct(store) { return _propAskBreakdown(store).askPct; }
 function _propFloorPct(store, askPct) {
   var P = PROPERTY_PARAMS;
   var floor = askPct * P.floorRatio;
   if (_propNum(store.health, 80) < P.struggleHealth) floor -= P.struggleCutPct;
+  floor -= _propLeaseLeverage(store).score * P.leaseLeverageFloorCut;
+  /* 谈崩过房东更强硬：底线往回收，不再让那么多 */
+  floor += Math.min(P.leaseBrokenCapPct, (propLeaseOf(store).talkBrokenCount || 0) * P.leaseBrokenHardPct) * 0.5;
   return Math.round(_propClamp(floor, P.floorMinPct, askPct) * 1000) / 1000;
 }
 /* 开始谈（或接着谈）：房东报出涨幅。刚签过约、谈崩冷却中、已买下物业的店不能谈。 */
@@ -175976,14 +176820,19 @@ function propTalkStart(storeOrId) {
     return { ok: false, reason: '这家店' + _propDate(lease.signedDay) + '刚签完新约，房东不陪着天天改合同，过 ' + (P.signCooldownDays - (day - lease.signedDay)) + ' 天再谈。' };
   }
   var p = _propMaterialize(store);
-  var ask = _propAskPct(store);
+  var bd = _propAskBreakdown(store);
+  var ask = bd.askPct;
   p.talk = {
     status: 'talking', askPct: ask, floorPct: _propFloorPct(store, ask),
     counterPct: ask, rounds: 0, startedDay: day, expiresDay: day + P.talkExpireDays,
     agreedPct: null, cooldownUntil: null, history: [],
+    zoneHeat: bd.zoneHeat, cityTrendPct: bd.cityTrendPct,
+    leverage: _propLeaseLeverage(store).score,
   };
   var note = (store.name || '这家店') + '的房东开口了：续租租金要' + _propPctText(ask) +
-    '（月租从 ' + _propMoney(lease.monthlyRent) + ' 到 ' + _propMoney(Math.round(lease.monthlyRent * (1 + ask))) + '）。';
+    '（月租从 ' + _propMoney(lease.monthlyRent) + ' 到 ' + _propMoney(Math.round(lease.monthlyRent * (1 + ask))) + '）。' +
+    (bd.zoneHeat >= 0.7 ? '这片商圈正热，房东底气足。' : bd.zoneHeat <= 0.3 ? '这片商圈不算热，房东也不敢要太狠。' : '') +
+    (bd.cityTrendPct > 0.02 ? store.city + '铺面租金这一年整体在涨。' : bd.cityTrendPct < 0 ? store.city + '铺面租金这一年整体在松动。' : '');
   _propLog('talkStart', store, note);
   _propEmit('propTalkStart', store);
   return { ok: true, talk: p.talk, note: note };
@@ -176020,10 +176869,12 @@ function propTalkOffer(storeOrId, offerPct) {
   }
   if (talk.rounds >= P.talkMaxRounds) {
     talk.status = 'broken';
-    talk.counterPct = talk.askPct;
+    p.talkBrokenCount = Math.min(9, _propNum(p.talkBrokenCount, 0) + 1);
+    /* 谈崩房东更强硬：价不降反抬，往后重谈开口也更高、底线更紧 */
+    talk.counterPct = Math.round(_propClamp(talk.askPct + P.leaseBrokenHardPct, 0, P.leaseAskCapPct) * 1000) / 1000;
     talk.cooldownUntil = day + P.talkCooldownDays;
-    var note2 = '谈崩了：' + (store.name || '这家店') + '的房东咬死要' + _propPctText(talk.askPct) +
-      '，一分不让。要么接受他的价签约，要么搬走，要么等 ' + P.talkCooldownDays + ' 天再谈。';
+    var note2 = '谈崩了：' + (store.name || '这家店') + '的房东翻脸了，咬死要' + _propPctText(talk.counterPct) +
+      '，比开口还高，一分不让。要么接受他的价签约，要么搬走，要么关店止损，要么等 ' + P.talkCooldownDays + ' 天再谈（他只会更强硬）。';
     _propLog('talkBroken', store, note2);
     _propFeed(note2);
     _propEmit('propTalkBroken', store);
@@ -176091,6 +176942,8 @@ function propSignPlan(storeOrId, opts) {
   plan.freeDays = plan.freeMonths * 30;
   plan.freeValue = Math.round(plan.newMonthlyRent * plan.freeMonths);
   plan.endDay = day + termYears * 365;
+  /* 续签承诺：整个租期要交的租金（含递增粗算），大事聚合按这个数核 */
+  plan.commitmentYuan = Math.round(plan.newMonthlyRent * 12 * termYears * (1 + escPct * (termYears - 1) / 2));
   plan.cash = _propCash();
   plan.cashAfter = plan.cash - plan.depositTopUp + plan.depositBack;
   if (plan.cash < plan.depositTopUp) {
@@ -176104,7 +176957,10 @@ function propSignLease(storeOrId, opts) {
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
   var store = _propResolveStore(storeOrId);
   var day = plan.day;
+  var _fgSign = _propFounderGate('contingent', plan.commitmentYuan, opts, '签这份续租合同');
+  if (_fgSign) { _fgSign.plan = plan; return _fgSign; }
   if (plan.depositTopUp > 0 && !_propSpend(plan.depositTopUp, (store.name || '门店') + '续租补押金', 'misc', { type: 'store', id: store.id })) {
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts);
     return { ok: false, reason: '押金没能付出去，合同先没签。', plan: plan };
   }
   if (plan.depositBack > 0) _propEarn(plan.depositBack, (store.name || '门店') + '续租退押金差额', 'misc', { type: 'store', id: store.id });
@@ -176120,6 +176976,8 @@ function propSignLease(storeOrId, opts) {
   p.lastEscDay = day;
   p.expiryWarnedFor = null;
   p.talk = null;
+  p.overdueMonths = 0;
+  p.talkBrokenCount = 0;
   store.lease = _propISODate(plan.endDay) + ' 到期';
   var note = (store.name || '这家店') + '新租约签了：' + plan.termYears + ' 年，月租 ' + _propMoney(plan.newMonthlyRent) +
     '，每年递增 ' + Math.round(plan.escPct * 100) + '%' +
@@ -176159,6 +177017,10 @@ function propRelocatePlan(storeOrId, area) {
   plan.netCash = plan.moveFee + plan.newDeposit - plan.oldDepositBack;
   plan.closedDays = P.moveClosedDays;
   plan.reopenDay = day + P.moveClosedDays;
+  plan.zoneHeatFrom = _propZoneHeat(store);
+  plan.zoneHeatTo = Math.round(_propHash01('zone-heat-' + store.city + '-' + area) * 100) / 100;
+  plan.dipDays = P.moveDipDays;
+  plan.dipFactor = P.moveDipFactor;
   plan.cash = _propCash();
   plan.cashAfter = plan.cash - plan.netCash;
   if (plan.cash < plan.moveFee + plan.newDeposit) {
@@ -176168,13 +177030,16 @@ function propRelocatePlan(storeOrId, area) {
   }
   return plan;
 }
-function propRelocate(storeOrId, area) {
+function propRelocate(storeOrId, area, opts) {
   var plan = propRelocatePlan(storeOrId, area);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
   var store = _propResolveStore(storeOrId);
   var P = PROPERTY_PARAMS, day = plan.day;
   var upfront = plan.moveFee + plan.newDeposit;
+  var _fgMove = _propFounderGate('invest', upfront, opts, '搬这家店');
+  if (_fgMove) { _fgMove.plan = plan; return _fgMove; }
   if (!_propSpend(upfront, (store.name || '门店') + '搬迁到' + area + '（搬运装修+新押金）', 'capex', { type: 'store', id: store.id })) {
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts);
     return { ok: false, reason: '搬家钱没能付出去，先没搬。', plan: plan };
   }
   if (plan.oldDepositBack > 0) _propEarn(plan.oldDepositBack, (store.name || '门店') + '旧铺押金退回', 'misc', { type: 'store', id: store.id });
@@ -176194,6 +177059,8 @@ function propRelocate(storeOrId, area) {
   p.lastEscDay = day;
   p.expiryWarnedFor = null;
   p.talk = null;
+  p.overdueMonths = 0;
+  p.talkBrokenCount = 0;
   p.relocatingUntil = plan.reopenDay;
   p.dipUntil = plan.reopenDay + P.moveDipDays;
   store.zone = area;
@@ -176215,6 +177082,136 @@ function propRelocate(storeOrId, area) {
   _propLog('relocate', store, note);
   _propFeed(note);
   _propEmit('propRelocate', store);
+  return { ok: true, plan: plan, lease: propLeaseOf(store), note: note };
+}
+
+/* ================= v3.15 租约台账 / 续租窗口 / 接受续签 / 关店止损 =================
+ * 台账纯读不落状态：起止年月、月租（读真实账）、递增、押金、窗口与
+ * 房东开价、谈判筹码一次看清。窗口内四个动作：接受续签、谈判压价、
+ * 到期搬迁、关店止损，后果在界面上明说。 */
+function propLeaseLedger(storeOrId) {
+  var store = _propResolveStore(storeOrId);
+  if (!store) return null;
+  var P = PROPERTY_PARAMS, day = propDay();
+  var lease = propLeaseOf(store);
+  var bd = _propAskBreakdown(store);
+  var lev = _propLeaseLeverage(store);
+  var daysLeft = lease.endDay != null ? lease.endDay - day : null;
+  var inWindow = lease.mode === 'lease' && daysLeft != null && daysLeft <= P.leaseWindowDays;
+  var overdue = lease.mode === 'lease' && daysLeft != null && daysLeft < 0;
+  var talk = lease.talk;
+  var askPct = talk ? (talk.status === 'agreed' ? talk.agreedPct : talk.counterPct) : bd.askPct;
+  return {
+    storeId: store.id, storeName: store.name || '', city: store.city, zone: store.zone || '',
+    mode: lease.mode, materialized: lease.materialized,
+    startDay: lease.signedDay, startText: lease.signedDay != null ? _propDate(lease.signedDay) : '—',
+    endDay: lease.endDay, endText: lease.endDay != null ? _propDate(lease.endDay) : '—',
+    termYears: lease.termYears, monthlyRent: lease.monthlyRent, rentPerSqm: lease.rentPerSqm,
+    escPct: lease.escPct, depositHeld: lease.depositHeld, freeDaysLeft: lease.freeDaysLeft,
+    arrears: lease.arrears, overdueMonths: lease.overdueMonths,
+    window: {
+      open: inWindow, overdue: overdue, daysLeft: daysLeft,
+      opensDay: lease.endDay != null ? lease.endDay - P.leaseWindowDays : null,
+      opensText: lease.endDay != null ? _propDate(lease.endDay - P.leaseWindowDays) : '—',
+    },
+    ask: {
+      pct: askPct, monthlyRent: Math.round(lease.monthlyRent * (1 + askPct)),
+      zoneHeat: bd.zoneHeat, cityTrendPct: bd.cityTrendPct, hardenedPct: bd.hardenedPct,
+      talkStatus: talk ? talk.status : null,
+    },
+    leverage: lev,
+  };
+}
+/* 接受房东开价续签（3/5 年）：窗口内或已逾期才能走这条；谈判中接受
+ * 他的还价、谈崩接受他抬过的价。被大事门或现金拦下时整笔不动。 */
+function propLeaseRenewAccept(storeOrId, opts) {
+  opts = opts || {};
+  var store = _propResolveStore(storeOrId);
+  var P = PROPERTY_PARAMS;
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。' };
+  var termYears = P.leaseRenewTermYears.indexOf(opts.termYears) >= 0 ? opts.termYears : 3;
+  var ledger = propLeaseLedger(store);
+  var lease = propLeaseOf(store);
+  if (lease.mode !== 'lease') {
+    return { ok: false, reason: lease.mode === 'mall' ? '这家店在综合体里，续约跟招商部谈。'
+      : lease.mode === 'owned' ? '这间铺子是自家的，不用续租。'
+      : lease.mode === 'closed' ? '这家店已经关了。' : '这家店住在自家楼里，免租金，不用续租。' };
+  }
+  var agreed = lease.talk && lease.talk.status === 'agreed';
+  if (!ledger.window.open && !agreed) {
+    return { ok: false, reason: '还没到续租窗口：' + ledger.window.opensText + '起（到期前半年）房东才正式开价，到时再定续不续。', ledger: ledger };
+  }
+  var hadProp = !!(store.property && typeof store.property === 'object');
+  var snapshot = hadProp ? JSON.stringify(store.property) : null;
+  function rollback() {
+    if (snapshot != null) store.property = JSON.parse(snapshot);
+    else delete store.property;
+  }
+  var p = _propMaterialize(store);
+  if (!agreed) {
+    var pct = (p.talk && (p.talk.status === 'talking' || p.talk.status === 'broken'))
+      ? p.talk.counterPct : _propAskPct(store);
+    p.talk = { status: 'agreed', askPct: pct, floorPct: pct, counterPct: pct,
+      rounds: p.talk ? p.talk.rounds : 0, startedDay: propDay(),
+      expiresDay: propDay() + P.talkExpireDays, agreedPct: pct, cooldownUntil: null, history: [] };
+  }
+  var signOpts = { termYears: termYears, escPct: opts.escPct, founderConfirmed: opts.founderConfirmed, probe: opts.probe };
+  var r = propSignLease(store, signOpts);
+  if (!r.ok) { rollback(); r.ledger = ledger; return r; }
+  r.ledger = propLeaseLedger(store);
+  return r;
+}
+function propLeaseClosePlan(storeOrId) {
+  var store = _propResolveStore(storeOrId);
+  var P = PROPERTY_PARAMS, day = propDay();
+  if (!store) return { ok: false, reason: '没找到这家店。', day: day };
+  var lease = propLeaseOf(store);
+  var plan = { ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day };
+  if (lease.mode === 'mall') { plan.ok = false; plan.reason = '这家店在综合体里，关店走撤店那条路。'; return plan; }
+  if (lease.mode !== 'lease') { plan.ok = false; plan.reason = lease.mode === 'closed' ? '这家店已经关了。' : '这间铺子是自家的或住在自家楼里，关店止损是退租时办的。'; return plan; }
+  if (lease.relocatingUntil != null && day < lease.relocatingUntil) { plan.ok = false; plan.reason = '这家店正在搬，搬完再说。'; return plan; }
+  var expired = lease.endDay != null && day > lease.endDay;
+  var broken = !!(lease.talk && lease.talk.status === 'broken');
+  plan.expired = expired; plan.broken = broken;
+  plan.depositHeld = lease.depositHeld;
+  plan.clearFee = P.leaseCloseClearFee;
+  plan.penalty = (!expired && !broken) ? Math.round(lease.monthlyRent * P.leaseClosePenaltyMonths) : 0;
+  plan.arrears = Math.max(0, lease.arrears);
+  plan.netBack = plan.depositHeld - plan.clearFee - plan.penalty - plan.arrears;
+  plan.monthlyRentSaved = lease.monthlyRent;
+  plan.cash = _propCash();
+  plan.cashAfter = plan.cash + plan.netBack;
+  if (plan.netBack < 0 && plan.cash < -plan.netBack) {
+    plan.ok = false;
+    plan.reason = '关店要倒贴 ' + _propMoney(-plan.netBack) + '（清场费' +
+      (plan.penalty ? '加提前退租两个月租金' : '') + '扣完押金还不够），账上现金不够。';
+  }
+  return plan;
+}
+function propLeaseClose(storeOrId, opts) {
+  var plan = propLeaseClosePlan(storeOrId);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _propResolveStore(storeOrId);
+  if (plan.netBack > 0) {
+    _propEarn(plan.netBack, (store.name || '门店') + '关店退租押金退回（扣清场费' +
+      (plan.penalty ? '与提前退租租金' : '') + '）', 'misc', { type: 'store', id: store.id });
+  } else if (plan.netBack < 0 && !_propSpend(-plan.netBack, (store.name || '门店') + '关店退租倒贴（清场费' +
+      (plan.penalty ? '+提前退租租金' : '') + '）', 'misc', { type: 'store', id: store.id })) {
+    return { ok: false, reason: '这笔钱付不出去，先没关。', plan: plan };
+  }
+  var p = _propMaterialize(store);
+  p.mode = 'closed'; p.talk = null; p.depositHeld = 0; p.freeDaysLeft = 0;
+  p.escPct = 0; p.arrears = 0; p.withdrawnDay = plan.day;
+  store.status = '已关店';
+  store.lease = '已退租';
+  var note = (store.name || '这家店') + '关店止损了：押金 ' + _propMoney(plan.depositHeld) +
+    ' 扣清场费 ' + _propMoney(plan.clearFee) +
+    (plan.penalty ? '、提前退租两个月租金 ' + _propMoney(plan.penalty) : '') +
+    '，' + (plan.netBack >= 0 ? '退回 ' + _propMoney(plan.netBack) : '倒贴 ' + _propMoney(-plan.netBack)) +
+    '。以后每月省下租金 ' + _propMoney(plan.monthlyRentSaved) + '，这家店的生意也就停了。';
+  _propLog('leaseClose', store, note);
+  _propFeed(note);
+  _propEmit('propLeaseClose', store);
   return { ok: true, plan: plan, lease: propLeaseOf(store), note: note };
 }
 
@@ -177289,11 +178286,16 @@ function propPortfolio() {
  * 读档后从水位接着结。没人碰过物业时直接返回，不建状态、不动钱。 */
 function propDayTick(day) {
   var d = (typeof day === 'number') ? Math.floor(day) : propDay();
-  var summary = { ok: true, day: d, settledDays: 0, rentAdj: 0, rentIn: 0, mortgagePaid: 0, reopened: [], completed: [], mallRenewed: [] };
+  var summary = { ok: true, day: d, settledDays: 0, rentAdj: 0, rentIn: 0, mortgagePaid: 0, reopened: [], completed: [], mallRenewed: [], overdue: [] };
   var stores = _propStoreList();
   var anyStoreProp = stores.some(function (s) { return s && s.property; });
+  var anyOverdue = stores.some(function (s) {
+    if (!s || s.property || s.status === '已关店') return false;
+    var l = propLeaseOf(s);
+    return l && l.mode === 'lease' && l.endDay != null && l.endDay < d;
+  });
   var st = _propPeekState();
-  if (!st && !anyStoreProp) return summary;
+  if (!st && !anyStoreProp && !anyOverdue) return summary;
   st = propState();
   if (d <= st.lastSettleDay) { if (d > st._day) st._day = d; return summary; }
   var fromDay = st.lastSettleDay;
@@ -177302,9 +178304,37 @@ function propDayTick(day) {
   var P = PROPERTY_PARAMS;
 
   stores.forEach(function (store) {
-    if (!store || !store.property) return;
+    if (!store) return;
+    if (!store.property) {
+      /* 没碰过物业的店平时不落状态；租约真逾期了才把台账落下来办上浮续期 */
+      var l0 = propLeaseOf(store);
+      if (!l0 || l0.mode !== 'lease' || l0.endDay == null || l0.endDay >= d || store.status === '已关店') return;
+      _propMaterialize(store);
+    }
     var p = store.property;
     var lease = propLeaseOf(store);
+    /* 逾期不处理：自动按上浮价续一个月并催告，逐月累、封顶六个月；
+     * 上浮只改每平租金这一处，照旧走下面的租金差额进门店成本，不另扣一笔。 */
+    if (lease.mode === 'lease' && lease.endDay != null && lease.endDay < d &&
+        !(lease.relocatingUntil != null && d < lease.relocatingUntil)) {
+      var guardO = 0;
+      while (p.endDay < d && guardO++ < 24) {
+        p.overdueMonths = Math.min(24, _propNum(p.overdueMonths, 0) + 1);
+        if (p.overdueMonths <= P.leaseOverdueCapMonths) {
+          p.rentPerSqm = _propR2(_propClamp(_propNum(p.rentPerSqm, P.baseRentPerSqm), 0, 2000) * (1 + P.leaseOverdueUpliftPct));
+        }
+        p.endDay += P.leaseOverdueStepDays;
+        p.expiryWarnedFor = null;
+        store.lease = _propISODate(p.endDay) + ' 到期（逾期续期）';
+        var oNote = '房东催告：' + (store.name || '这家店') + '租约到期没续上，已按上浮价自动续一个月，' +
+          '月租涨到 ' + _propMoney(Math.round(_propArea(store) * p.rentPerSqm)) +
+          '，续到' + _propDate(p.endDay) + '。再拖下去下个月还涨，赶紧续签、搬走或关店止损。';
+        _propLog('leaseOverdue', store, oNote);
+        _propFeed(oNote);
+        summary.overdue.push(store.id);
+      }
+      lease = propLeaseOf(store);
+    }
     /* 综合体续约到期生效在租金差额结算时分段办（见下），
      * 免得快进多日时新条件提前算到旧合同的日子上。 */
     /* 每年递增：签约周年到了，租金按约定往上走一截 */
@@ -177323,9 +178353,10 @@ function propDayTick(day) {
       p.lastEscDay = lastEsc;
       lease = propLeaseOf(store);
     }
-    /* 租约快到期提醒一次 */
-    if (lease.mode !== 'owned' && lease.endDay != null && !lease.mallRenewalPending &&
-        lease.endDay - d <= P.expiryWarnDays && lease.endDay >= d &&
+    /* 续租窗口开启提醒一次（街铺到期前半年；综合体照旧提前三个月） */
+    var warnDays = lease.mode === 'lease' ? P.leaseWindowDays : P.expiryWarnDays;
+    if (lease.mode !== 'owned' && lease.mode !== 'closed' && lease.endDay != null && !lease.mallRenewalPending &&
+        lease.endDay - d <= warnDays && lease.endDay >= d &&
         p.expiryWarnedFor !== lease.endDay) {
       p.expiryWarnedFor = lease.endDay;
       var warn = lease.mode === 'mall'
@@ -177333,7 +178364,9 @@ function propDayTick(day) {
           '的合同' + _propDate(lease.endDay) + '到期，还剩 ' + (lease.endDay - d) +
           ' 天。提前跟招商部谈续约（保底、分成、免租、铺位），谈不拢早做搬走或撤店的打算，免得到期按 1.2 倍交租。'
         : (store.name || '这家店') + '的租约' + _propDate(lease.endDay) + '到期，还剩 ' +
-          (lease.endDay - d) + ' 天。提前跟房东谈续租，免得到期被动涨价。';
+          (lease.endDay - d) + ' 天，进续租窗口了。房东开价续租' + _propPctText(_propAskPct(store)) +
+          '（月租约 ' + _propMoney(Math.round(lease.monthlyRent * (1 + _propAskPct(store)))) +
+          '）：接受续签、谈判压价、到期搬迁、关店止损，四条路早定，拖到逾期房东按上浮价逐月续、还来催告。';
       _propLog('expiryWarn', store, warn);
       _propFeed(warn);
     }
@@ -177382,6 +178415,7 @@ function propDayTick(day) {
           summary.rentAdj += adjTotal;
         } else {
           p.arrears = _propNum(p.arrears, 0) + (-adjTotal);
+          p.rentLateCount = Math.min(99, _propNum(p.rentLateCount, 0) + 1); /* 迟交记一笔，续租谈判筹码变弱 */
           _propLog('rentArrears', store, (store.name || '这家店') + '租金差额 ' + _propMoney(-adjTotal) + ' 没付出去，先欠着。');
         }
       }
@@ -177715,17 +178749,46 @@ function propDetailHTML(storeOrId) {
     return html;
   }
 
-  /* 街铺租约 */
-  html += '现在月租 <b>' + _propMoney(lease.monthlyRent) + '</b>（' + lease.rentPerSqm + ' 元/㎡），租约' +
-    _propDate(lease.endDay) + '到期' +
-    (lease.endDay - day <= P.expiryWarnDays ? '，<b>只剩 ' + Math.max(0, lease.endDay - day) + ' 天了</b>' : '') +
+  /* 街铺租约台账 */
+  var ledger = propLeaseLedger(store);
+  html += '租约台账：' + ledger.startText + '起租、' + ledger.endText + '到期' +
+    (lease.endDay - day <= P.leaseWindowDays ? '，<b>只剩 ' + Math.max(0, lease.endDay - day) + ' 天了</b>' : '') +
+    '；现在月租 <b>' + _propMoney(lease.monthlyRent) + '</b>（' + lease.rentPerSqm + ' 元/㎡）' +
+    (lease.escPct ? '，租金每年递增 ' + Math.round(lease.escPct * 100) + '%' : '，租期内不递增') +
     '；押金 ' + _propMoney(lease.depositHeld) + ' 在房东手里' +
-    (lease.escPct ? '，租金每年递增 ' + Math.round(lease.escPct * 100) + '%' : '') +
     (lease.freeDaysLeft ? '，还剩 ' + lease.freeDaysLeft + ' 天免租' : '') + '。';
-  if (lease.endDay != null && day > lease.endDay) {
-    html += '<br><b>租约已经到期</b>，还占着铺子，租金按 1.2 倍在交，赶紧续租或搬走。';
+  if (lease.overdueMonths > 0) {
+    html += '<br><b>已经逾期续期 ' + lease.overdueMonths + ' 个月</b>，房东按上浮价逐月续、还来催告，赶紧定下来。';
+  } else if (lease.endDay != null && day > lease.endDay) {
+    html += '<br><b>租约已经到期</b>，还占着铺子，房东会按上浮价自动续一个月并催告，赶紧续租、搬走或关店止损。';
   }
   html += '</div>';
+  if (ledger.window.open) {
+    var closePlan = propLeaseClosePlan(store);
+    html += '<div style="margin-top:10px;font-size:12.5px;line-height:1.8"><b>续租窗口开了</b>（到期前半年）。' +
+      '房东开价续租' + _propPctText(ledger.ask.pct) + '，新月租约 ' + _propMoney(ledger.ask.monthlyRent) +
+      (ledger.ask.zoneHeat >= 0.7 ? '；这片商圈正热，他底气足' : ledger.ask.zoneHeat <= 0.3 ? '；这片商圈不算热，他不敢要太狠' : '') +
+      (ledger.ask.cityTrendPct > 0.02 ? '，' + _propEsc(store.city) + '铺面租金这一年整体在涨' :
+        ledger.ask.cityTrendPct < 0 ? '，' + _propEsc(store.city) + '铺面租金这一年整体在松动' : '') + '。' +
+      '你的筹码：在这儿经营 ' + ledger.leverage.tenureYears + ' 年、' +
+      (ledger.leverage.onTime ? '交租一直准时' : '交租迟过，房东记着呢') +
+      (ledger.leverage.altZone ? '、' + _propEsc(ledger.leverage.altZone) + '有备选铺位（约 ' + ledger.leverage.altRentPerSqm + ' 元/㎡）' : '') +
+      '。四条路：<b>接受续签</b>签 3 年或 5 年，新租金和每年递增真进这家店的成本；' +
+      '<b>谈判压价</b>筹码越足他让得越多，谈崩他反而抬价更强硬；' +
+      '<b>到期搬迁</b>搬运装修 ' + _propMoney(P.moveFee) + '、关门 ' + P.moveClosedDays +
+      ' 天、头一个月熟客找不着门来客少一截；<b>关店止损</b>清场费 ' + _propMoney(closePlan.clearFee) +
+      (closePlan.penalty ? '加提前退租两个月租金 ' + _propMoney(closePlan.penalty) : '') +
+      '，押金扣完' + (closePlan.netBack >= 0 ? '退回 ' + _propMoney(closePlan.netBack) : '倒贴 ' + _propMoney(-closePlan.netBack)) +
+      '，每月省下租金 ' + _propMoney(lease.monthlyRent) + '，生意也停了。拖着不办，逾期房东按上浮 ' +
+      Math.round(P.leaseOverdueUpliftPct * 100) + '% 逐月自动续并催告。</div>';
+    html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+      _propBtn('leaseRenew3', '接受续签 3 年 · 月租约 ' + _propMoney(ledger.ask.monthlyRent), sid) +
+      _propBtn('leaseRenew5', '接受续签 5 年 · 月租约 ' + _propMoney(ledger.ask.monthlyRent), sid) +
+      _propBtn('leaseClose', '关店止损', sid, 'red') + '</div>';
+  } else {
+    html += '<div style="margin-top:6px;font-size:12.5px;line-height:1.8">续租窗口' + ledger.window.opensText +
+      '开（到期前半年），到时房东正式开价，再定续签、压价、搬迁还是关店。</div>';
+  }
 
   var talk = lease.talk;
   if (talk && talk.status === 'talking') {
@@ -177910,6 +178973,24 @@ try {
         _propRerenderPortfolio();
       }
       if (act === 'talk' && store) done(propTalkStart(store.id), 'store-' + store.id);
+      else if ((act === 'leaseRenew3' || act === 'leaseRenew5') && store) {
+        var rYears = act === 'leaseRenew5' ? 5 : 3;
+        var rLedger = propLeaseLedger(store.id);
+        if (!_propConfirm('接受房东开价续签 ' + rYears + ' 年？\n续租租金' + _propPctText(rLedger.ask.pct) +
+          '，新月租约 ' + _propMoney(rLedger.ask.monthlyRent) + '，每年递增 3%。新租金真进这家店的成本。')) return;
+        var _renR = propLeaseRenewAccept(store.id, { termYears: rYears, escPct: 0.03 });
+        if (_renR && !_renR.ok && _renR.needFounderConfirm && _propConfirm(_renR.reason + '\n\n你确认亲手拍板签这份续租合同吗？'))
+          _renR = propLeaseRenewAccept(store.id, { termYears: rYears, escPct: 0.03, founderConfirmed: true });
+        done(_renR, 'store-' + store.id);
+      }
+      else if (act === 'leaseClose' && store) {
+        var cPlan = propLeaseClosePlan(store.id);
+        if (cPlan.ok && !_propConfirm('关店止损？\n押金 ' + _propMoney(cPlan.depositHeld) + ' 扣清场费 ' +
+          _propMoney(cPlan.clearFee) + (cPlan.penalty ? '、提前退租两个月租金 ' + _propMoney(cPlan.penalty) : '') +
+          '，' + (cPlan.netBack >= 0 ? '退回 ' + _propMoney(cPlan.netBack) : '倒贴 ' + _propMoney(-cPlan.netBack)) +
+          '。每月省下租金 ' + _propMoney(cPlan.monthlyRentSaved) + '，这家店就关了。')) return;
+        done(propLeaseClose(store.id), 'store-' + store.id);
+      }
       else if (act === 'offer' && store) done(propTalkOffer(store.id, parseFloat(b.dataset.pct)), 'store-' + store.id);
       else if (act === 'accept' && store) done(propTalkAccept(store.id), 'store-' + store.id);
       else if (act === 'sign' && store) {
@@ -177922,7 +179003,10 @@ try {
           (sPlan.freeMonths ? '，装修免租 ' + sPlan.freeMonths + ' 个月' : '') +
           '。押金共 ' + _propMoney(sPlan.depositDue) +
           (sPlan.depositTopUp ? '，要补 ' + _propMoney(sPlan.depositTopUp) : '') + '。')) return;
-        done(propSignLease(store.id, opts), 'store-' + store.id);
+        var _signR = propSignLease(store.id, opts);
+        if (_signR && !_signR.ok && _signR.needFounderConfirm && _propConfirm(_signR.reason + '\n\n你确认亲手拍板签这份租约吗？'))
+          _signR = propSignLease(store.id, { termYears: opts.termYears, escPct: opts.escPct, founderConfirmed: true });
+        done(_signR, 'store-' + store.id);
       }
       else if (act === 'relocate' && store) {
         var areaEl = document.getElementById('propMoveArea-' + store.id);
@@ -177932,7 +179016,10 @@ try {
           _propMoney(rPlan.newDeposit) + '、旧押金退回 ' + _propMoney(rPlan.oldDepositBack) +
           '，关门 ' + rPlan.closedDays + ' 天。新月租 ' + _propMoney(rPlan.newMonthlyRent) +
           '（现在 ' + _propMoney(rPlan.oldMonthlyRent) + '），头一个月熟客要重新找门。')) return;
-        done(propRelocate(store.id, area), 'store-' + store.id);
+        var _moveR = propRelocate(store.id, area);
+        if (_moveR && !_moveR.ok && _moveR.needFounderConfirm && _propConfirm(_moveR.reason + '\n\n你确认亲手拍板搬这家店吗？'))
+          _moveR = propRelocate(store.id, area, { founderConfirmed: true });
+        done(_moveR, 'store-' + store.id);
       }
       else if (act === 'buy' && store) {
         var bPlan = propBuyPlan(store.id, { mortgage: true });
@@ -178060,6 +179147,10 @@ try {
       talkStart: propTalkStart,
       talkOffer: propTalkOffer,
       talkAccept: propTalkAccept,
+      leaseLedger: propLeaseLedger,
+      leaseRenewAccept: propLeaseRenewAccept,
+      leaseClosePlan: propLeaseClosePlan,
+      leaseClose: propLeaseClose,
       signPlan: propSignPlan,
       signLease: propSignLease,
       relocatePlan: propRelocatePlan,
