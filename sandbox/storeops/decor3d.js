@@ -3505,6 +3505,19 @@ function _hqCloneItems(items) {
     return { uid: it.uid, id: it.id, x: it.x, z: it.z, rot: it.rot || 0 };
   });
 }
+/* uid 归一：缺失/超长/重复的都换新，旋转拆除只动一件（v3.09 深查）。 */
+function _hqFixUids(items) {
+  var seen = Object.create(null);
+  (items || []).forEach(function (it) {
+    if (!it || typeof it !== 'object') return;
+    var ok = (typeof it.uid === 'string' && it.uid.length > 0 &&
+      it.uid.length <= 64) ||
+      (typeof it.uid === 'number' && isFinite(it.uid));
+    if (!ok || seen[String(it.uid)]) it.uid = _hqNewUid(items);
+    seen[String(it.uid)] = true;
+  });
+  return items;
+}
 function _hqFoot(item) {
   var c = item && _hqById[item.id];
   if (!c) return null;
@@ -3514,7 +3527,7 @@ function _hqFoot(item) {
 /* 在册总部员工：花名册建好了按花名册数（离职的不占工位），
  * 还没建就按各中心编制数。部门人数同样读真数。 */
 function hqDecorStaff() {
-  var byDept = {}, total = 0, source = '编制';
+  var byDept = Object.create(null), total = 0, source = '编制';
   try {
     var list = (typeof GAME !== 'undefined' && GAME && GAME.state &&
       GAME.state.employees) ? GAME.state.employees.list : null;
@@ -3899,7 +3912,9 @@ function _hqApplyInner(items) {
   var prev = _hqState(false);
   var prevCost;
   if (prev && typeof prev === 'object' && !Array.isArray(prev)) {
-    if (typeof prev.appliedCost === 'number' && isFinite(prev.appliedCost) &&
+    /* 只有已付造价、没有摆法的条目形状不对，不认这笔已付（v3.09 深查） */
+    if (Array.isArray(prev.items) &&
+        typeof prev.appliedCost === 'number' && isFinite(prev.appliedCost) &&
         prev.appliedCost >= 0) {
       prevCost = Math.min(Math.round(prev.appliedCost), metrics.budgetLimit);
     } else if (Array.isArray(prev.items)) {
@@ -3928,23 +3943,34 @@ function _hqApplyInner(items) {
         '，摆法还没应用，总部照旧办公。' };
     }
   }
-  savedItems.forEach(function (it) {
-    if (it.uid == null || (typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-        (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _hqNewUid(savedItems);
-  });
+  _hqFixUids(savedItems);
+  /* 已付造价不回落：改便宜不退款、再摆回来不重复收费（v3.09 深查，
+   * 与房产 paidCost 同口径）。 */
+  var appliedCost = Math.max(prevCost, metrics.cost);
+  var nextState = {
+    items: savedItems, appliedCost: appliedCost,
+    metrics: {
+      cost: metrics.cost, seats: metrics.seats, staffNeed: metrics.staffNeed,
+      coverage: metrics.coverage, meetCap: metrics.meetCap,
+      flow: metrics.flow, comfort: metrics.comfort,
+      budgetLimit: metrics.budgetLimit,
+    },
+    appliedDay: _d3Day(),
+  };
   try {
-    GAME.state.hqDecor = {
-      items: savedItems, appliedCost: metrics.cost,
-      metrics: {
-        cost: metrics.cost, seats: metrics.seats, staffNeed: metrics.staffNeed,
-        coverage: metrics.coverage, meetCap: metrics.meetCap,
-        flow: metrics.flow, comfort: metrics.comfort,
-        budgetLimit: metrics.budgetLimit,
-      },
-      appliedDay: _d3Day(),
-    };
+    GAME.state.hqDecor = nextState;
+    if (GAME.state.hqDecor !== nextState) throw new Error('not saved');
   } catch (e2) {
-    return { ok: false, reason: '总部摆法没存下来，请稍后再试。' };
+    /* 钱已扣、摆法没落下来：整笔退回，不留半笔账（v3.09 深查） */
+    if (charged > 0) {
+      try {
+        if (GAME.mut && GAME.mut.money &&
+            typeof GAME.mut.money.earn === 'function') {
+          GAME.mut.money.earn(charged, '总部装修没落定退回');
+        }
+      } catch (e6) {}
+    }
+    return { ok: false, reason: '总部摆法没存下来，钱已经退回，请稍后再试。' };
   }
   try { if (typeof feedAdd === 'function') feedAdd('CEO 办公室', '总部',
     '公司总部照新摆法重新布置了，' + metrics.seats + ' 个工位、会议培训能坐 ' +
@@ -3952,7 +3978,8 @@ function _hqApplyInner(items) {
     (charged > 0 ? '，这次补了 ' + _d3Money(charged) + '。' : '，没再花钱。'), '经营'); } catch (e3) {}
   try { if (GAME && GAME._bump) GAME._bump(); } catch (e4) {}
   try { if (GAME && GAME.emit) GAME.emit('hq', { type: 'hqDecor' }); } catch (e5) {}
-  return { ok: true, charged: charged, metrics: metrics };
+  return { ok: true, charged: charged, appliedCost: appliedCost,
+    metrics: metrics };
 }
 /* 因果接口（只读派生）：没应用过恒 1；应用过以开局摆法为
  * 原点，舒适度、动线、工位够不够、会议容量四样合算，
@@ -4050,18 +4077,17 @@ function _hqTemplates() {
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.state) {
       if (!Array.isArray(GAME.state.hqDecorTemplates)) GAME.state.hqDecorTemplates = [];
-      var plan = hqDecorPlanOf();
+      /* 按集团总部最大楼面留模板：人数暂时变少、楼面变小，
+       * 旧模板不因读一次就被删（v3.09 深查）；套用时再按
+       * 当前楼面验，装不下明说。 */
+      var plan = { isHqPlan: true, cols: 32, rows: 19 };
       var raw = GAME.state.hqDecorTemplates, clean = [];
       for (var i = 0; i < raw.length && i < 100 &&
            clean.length < HQDECOR_PARAMS.templateCap; i++) {
         var t = raw[i];
         if (!t || typeof t !== 'object' || !Array.isArray(t.items)) continue;
         if (!hqDecorValidate(t.items, plan).ok) continue;
-        var items = _hqCloneItems(t.items);
-        items.forEach(function (it) {
-          if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-              (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _hqNewUid(items);
-        });
+        var items = _hqFixUids(_hqCloneItems(t.items));
         clean.push({
           name: (typeof t.name === 'string' && t.name.trim())
             ? t.name.trim().slice(0, 24) : ('总部摆法' + (clean.length + 1)),
@@ -4086,11 +4112,7 @@ function hqDecorSaveTemplate(name, items) {
   if (!Array.isArray(items) || !hqDecorValidate(items).ok) {
     return { ok: false, reason: '这套摆法摆不进总部，先摆正了再存模板。' };
   }
-  var cloned = _hqCloneItems(items);
-  cloned.forEach(function (it) {
-    if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-        (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _hqNewUid(cloned);
-  });
+  var cloned = _hqFixUids(_hqCloneItems(items));
   var tpl = {
     name: (typeof name === 'string' && name.trim())
       ? name.trim().slice(0, 24) : ('总部摆法' + (arr.length + 1)),
@@ -5230,8 +5252,9 @@ function _hqBuildScene(THREE, stage, S, hooks) {
    * 画好一张通知界面换上，画完恢复总部画面。 */
   var thumbQueue = [], thumbBusy = false;
   function makeThumbs(onProgress) {
+    if (thumbBusy) return;
     thumbQueue = HQDECOR_CATALOG.filter(function (c) { return !_hqThumbCache[c.id]; });
-    if (thumbBusy || !thumbQueue.length) return;
+    if (!thumbQueue.length) return;
     thumbBusy = true;
     var tScene = new THREE.Scene();
     tScene.background = new THREE.Color(0x2a4f73);
@@ -5245,8 +5268,10 @@ function _hqBuildScene(THREE, stage, S, hooks) {
       if (disposed || !thumbQueue.length) {
         thumbBusy = false;
         safeDispose(function () { disposeObj(tScene); });
-        renderer.setSize(stage.clientWidth || 800, stage.clientHeight || 600);
-        resize();
+        if (!disposed) {
+          renderer.setSize(stage.clientWidth || 800, stage.clientHeight || 600);
+          resize();
+        }
         return;
       }
       var c = thumbQueue.shift();
@@ -5698,6 +5723,10 @@ function openHqDecor3D() {
       b.onclick = function () {
         var t = (_hqTemplates() || [])[+b.getAttribute('data-tpl')];
         if (!t) return;
+        if (!hqDecorValidate(t.items, S.plan).ok) {
+          toast('「' + t.name + '」是给更大的总部摆的，现在的楼面摆不下，换一套试试。');
+          return;
+        }
         pushUndo();
         S.items = _hqCloneItems(t.items);
         S.selectedUid = null;
@@ -5869,7 +5898,8 @@ function openHqDecor3D() {
       } else if (act === 'apply') {
         var res = hqDecorApply(S.items);
         if (!res.ok) { toast(res.reason); return; }
-        S.appliedCost = res.metrics.cost;
+        S.appliedCost = (typeof res.appliedCost === 'number')
+          ? res.appliedCost : res.metrics.cost;
         refreshStats();
         toast(res.charged > 0
           ? '总部已照新摆法布置好，这次补了 ' + _d3Money(res.charged) + '。'

@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.08';
+var TWIN_GAME_VERSION = 'v3.09';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -274,13 +274,45 @@ function _saveCleanDecorTemplates(v) {
 /* v3.06 总部装修清洗（恢复与构建共用）：只保形状与量——摆法
  * items 是数组且件数不超集团总部楼面格数，模板最多 12 套；
  * 家具合不合规矩由总部装修页打开时再洗（hqDecorEnsure）。 */
+/* 总部家具字段白名单（v3.09 深查，与房产条目同口径）：杂字段
+ * 与超长字符串不进存档，坐标取整、朝向只认四档。 */
+function _saveCleanHqItems(items) {
+  var out = [];
+  for (var i = 0; i < items.length && i < 2000 && out.length < 608; i++) {
+    var it = items[i];
+    if (!_saveIsObj(it) || typeof it.id !== 'string' ||
+        !it.id || it.id.length > 64) continue;
+    if (typeof it.x !== 'number' || !isFinite(it.x) ||
+        typeof it.z !== 'number' || !isFinite(it.z)) continue;
+    var clean = {};
+    if ((typeof it.uid === 'string' && it.uid && it.uid.length <= 64) ||
+        (typeof it.uid === 'number' && isFinite(it.uid))) {
+      clean.uid = it.uid;
+    }
+    clean.id = it.id;
+    clean.x = Math.floor(it.x);
+    clean.z = Math.floor(it.z);
+    clean.rot = (it.rot === 90 || it.rot === 180 || it.rot === 270) ? it.rot : 0;
+    out.push(clean);
+  }
+  return out;
+}
 function _saveCleanHqDecor(v) {
   if (!_saveIsObj(v) || !Array.isArray(v.items) || v.items.length > 608) return null;
-  var clean = { items: v.items };
+  var clean = { items: _saveCleanHqItems(v.items) };
   if (typeof v.appliedCost === 'number' && isFinite(v.appliedCost) && v.appliedCost >= 0) {
     clean.appliedCost = Math.min(Math.round(v.appliedCost), 1e9);
   }
-  if (_saveIsObj(v.metrics)) clean.metrics = v.metrics;
+  if (_saveIsObj(v.metrics)) {
+    var m = {};
+    ['cost', 'seats', 'staffNeed', 'coverage', 'meetCap', 'flow',
+      'comfort', 'budgetLimit'].forEach(function (k) {
+      if (typeof v.metrics[k] === 'number' && isFinite(v.metrics[k])) {
+        m[k] = v.metrics[k];
+      }
+    });
+    clean.metrics = m;
+  }
   if (typeof v.appliedDay === 'number' && isFinite(v.appliedDay) && v.appliedDay > 0) {
     clean.appliedDay = Math.min(Math.floor(v.appliedDay), 36500);
   }
@@ -294,7 +326,7 @@ function _saveCleanHqDecorTemplates(v) {
     if (!_saveIsObj(t) || !Array.isArray(t.items) || t.items.length > 608) continue;
     var clean = {};
     if (typeof t.name === 'string' && t.name.trim()) clean.name = t.name.trim().slice(0, 24);
-    clean.items = t.items;
+    clean.items = _saveCleanHqItems(t.items);
     if (typeof t.savedDay === 'number' && isFinite(t.savedDay) && t.savedDay > 0) {
       clean.savedDay = Math.min(Math.floor(t.savedDay), 36500);
     }

@@ -1123,7 +1123,8 @@ function _qaInspect(st, store, kind, day) {
       issue.merged = true;
       if (sev[level] > (sev[open.level] || 0) && open.status === '待整改') {
         open.level = level;
-        open.dueDay = day + QA_PARAMS.fixByLevel[level].days + 2;
+        /* 合并升级只收紧期限，不顺延原单到期日（v3.09 深查 B） */
+        open.dueDay = Math.min(open.dueDay, day + QA_PARAMS.fixByLevel[level].days + 2);
       }
       open.score = score;
       open.findings = findings;

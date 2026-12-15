@@ -580,8 +580,14 @@ function _qaInspStampIssue(issue, store, day, score) {
   issue.qaOwner = _qaInspOwnerOf(store);
   issue.qaItems = qaInspChecklist(store, day, score);
   if (issue.status === '待整改') {
-    issue.dueDay = day + (QAINSP_DUE_DAYS[issue.level] || 0);
-    issue.qaEscDue = null; /* 新期限还没逾期过，旧通报不算数 */
+    if (issue.openDay != null && issue.openDay < day) {
+      /* 复巡合并到还没改完的原单：期限只能收紧不能顺延，
+       * 不许靠反复派巡检把逾期与停业建议抹掉（v3.09 深查 B）。 */
+      issue.dueDay = Math.min(issue.dueDay, day + (QAINSP_DUE_DAYS[issue.level] || 0));
+    } else {
+      issue.dueDay = day + (QAINSP_DUE_DAYS[issue.level] || 0);
+      issue.qaEscDue = null; /* 新期限还没逾期过，旧通报不算数 */
+    }
   }
   return issue;
 }

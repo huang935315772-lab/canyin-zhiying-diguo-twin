@@ -2033,6 +2033,9 @@ function kitchenPayPayableEarly(payableId, opts) {
   var p = null;
   st.supply.payables.forEach(function (x) { if (x && x.id === payableId) p = x; });
   if (!p) return { ok: false, reason: '没找到这笔欠款' };
+  if (typeof p.amount !== 'number' || !isFinite(p.amount) || p.amount <= 0) {
+    return { ok: false, reason: '这笔货款的金额对不上，先核对清楚再付' };
+  }
   if (p.state === '已付') return { ok: false, reason: '这笔货款已经付清了，不能重复付' };
   var day = kitchenDay();
   if (p.state === '逾期' || day >= p.dueDay) {
@@ -3075,8 +3078,14 @@ function kitchenSupplyAdvance(st, day) {
       try { _finHold = finPayDueHold(p, day); } catch (e) { _finHold = null; }
       if (_finHold && _finHold.hold) return;
     }
+    /* 金额写坏（字符串/NaN/负数）不许零元销账，罚息写坏成
+     * 负数不许冲减货款（v3.09 深查 B）；账先挂着等核对。 */
+    if (typeof p.amount !== 'number' || !isFinite(p.amount) || p.amount <= 0) return;
     var sup = kitchenSupplierById(p.supId);
-    var total = p.amount + (p.lateFee || 0);
+    var lateFee = (typeof p.lateFee === 'number' && isFinite(p.lateFee))
+      ? Math.max(0, Math.round(p.lateFee)) : 0;
+    p.lateFee = lateFee;
+    var total = Math.round(p.amount) + lateFee;
     if (kitchenSpend(total, '付供应商货款 · ' + p.supName + '（' + p.note + (p.lateFee ? '，含逾期罚息 ' + p.lateFee : '') + '）', p.supId, 'food')) {
       var wasOverdue = p.state === '逾期';
       p.state = '已付'; p.paidDay = day;

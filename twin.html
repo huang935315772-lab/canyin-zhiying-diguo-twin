@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.08）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.09）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -36085,8 +36085,14 @@ function _qaInspStampIssue(issue, store, day, score) {
   issue.qaOwner = _qaInspOwnerOf(store);
   issue.qaItems = qaInspChecklist(store, day, score);
   if (issue.status === '待整改') {
-    issue.dueDay = day + (QAINSP_DUE_DAYS[issue.level] || 0);
-    issue.qaEscDue = null; /* 新期限还没逾期过，旧通报不算数 */
+    if (issue.openDay != null && issue.openDay < day) {
+      /* 复巡合并到还没改完的原单：期限只能收紧不能顺延，
+       * 不许靠反复派巡检把逾期与停业建议抹掉（v3.09 深查 B）。 */
+      issue.dueDay = Math.min(issue.dueDay, day + (QAINSP_DUE_DAYS[issue.level] || 0));
+    } else {
+      issue.dueDay = day + (QAINSP_DUE_DAYS[issue.level] || 0);
+      issue.qaEscDue = null; /* 新期限还没逾期过，旧通报不算数 */
+    }
   }
   return issue;
 }
@@ -37697,6 +37703,9 @@ var FINPAY_REISSUE_DAYS = 3;   /* 退回重开票、或补开余款票的日子 
 var FINPAY_BIG_LINE = 10000;   /* 财务亲手放行满这条线须老板拍板 */
 function _finPayClean(s, day) {
   if (!s.docs || typeof s.docs !== 'object' || Array.isArray(s.docs)) s.docs = {};
+  /* 应付编号写坏成 __proto__/constructor 时，催票记录只能落进
+   * 自有键里，不许顺着原型链写到全局对象上（v3.09 深查 B）。 */
+  try { Object.setPrototypeOf(s.docs, null); } catch (e) {}
   /* 原地清洗保对象身份：办到一半的动作手里攥着同一张单据记录，
    * 付不成要撤回时写得回去，不写进脱钩的旧对象。 */
   var keys = Object.keys(s.docs);
@@ -37712,8 +37721,10 @@ function _finPayClean(s, day) {
     v.etaDay = (_scmOpsNum(v.etaDay) != null && v.etaDay > 0 && v.etaDay <= day + 365)
       ? Math.floor(v.etaDay) : 0;
     v.etaKind = ['chase', 'reissue', 'topup'].indexOf(v.etaKind) >= 0 ? v.etaKind : '';
-    v.fixed = v.fixed === true;
+    v.fixed = false; /* 没有哪条正道会落这个标记，写坏的不许凭空造票 */
     v.waived = v.waived === true;
+    v.waiveDay = (_scmOpsNum(v.waiveDay) != null && v.waiveDay > 0)
+      ? Math.floor(v.waiveDay) : 0;
     v.proactive = v.proactive === true;
     v.partialPaid = Math.max(0, Math.min(10000000,
       Math.round(_scmOpsNum(v.partialPaid) || 0)));
@@ -37773,7 +37784,10 @@ function _finPayDocNo(s, day) {
  * （多开、少开）；验收退货冲掉应付后，原票面自然比应付大。
  * 催到/重开/补开的票按验收后的应付金额开，到日子即算齐。 */
 function _finPayInvoice(delivery, payable, doc, day) {
-  if (doc && (doc.fixed || doc.waived || (doc.etaDay > 0 && doc.etaDay <= day))) {
+  /* 差额作废只在亲手办的当天算数；催到/重开/补开的票须有正经
+   * 来历（etaKind），存档里光写个日子不算票到。 */
+  if (doc && ((doc.waived && doc.waiveDay === day)
+      || (doc.etaKind && doc.etaDay > 0 && doc.etaDay <= day))) {
     return { present: true, amount: Math.round(payable.amount), etaDay: 0, corrected: true };
   }
   var cargo = _scmOpsCargoDocs(delivery);
@@ -37790,16 +37804,23 @@ function _finPayRow(p, st, s, day) {
   var delivery = null, dup = 0;
   if (st && st.supply && Array.isArray(st.supply.deliveries)) {
     st.supply.deliveries.forEach(function (d) {
-      if (d && d.orderId === undefined && d.id === p.orderId) { delivery = d; dup += 1; }
+      if (d && d.orderId === undefined && d.id === p.orderId) {
+        if (!delivery) delivery = d;
+        dup += 1;
+      }
     });
   }
   var amount = Math.round(_scmOpsNum(p.amount) || 0);
-  var gated = !!(p.supId && delivery && dup === 1
-    && _scmOpsNum(delivery.amount) != null && delivery.amount > 0 && amount > 0);
-  var doc = (s && s.docs[p.id]) || null;
+  /* 采购货款只要对得上采购单就走三单：单据重复、金额写坏成
+   * 字符串/NaN 时照样挂账核对，不许退回「照旧到期付」绕过去。 */
+  var gated = !!(p.supId && delivery);
+  var doc = (s && s.docs && Object.prototype.hasOwnProperty.call(s.docs, p.id))
+    ? s.docs[p.id] : null;
   var row = {
     id: p.id, supId: p.supId || '', supName: p.supName || '供应商',
-    note: p.note || '', amount: amount, lateFee: Math.round(_scmOpsNum(p.lateFee) || 0),
+    note: p.note || '', amount: amount,
+    /* 罚息写坏成负数不许冲减货款、把大额打成小额绕拍板线 */
+    lateFee: Math.max(0, Math.round(_scmOpsNum(p.lateFee) || 0)),
     dueDay: _scmOpsNum(p.dueDay) != null ? Math.floor(p.dueDay) : day,
     dueText: _scmOpsFmtDate(_scmOpsNum(p.dueDay) != null ? p.dueDay : day),
     state: p.state || '待付', gated: gated,
@@ -37842,7 +37863,13 @@ function _finPayRow(p, st, s, day) {
   var tol = Math.max(1, Math.round(amount * 0.005));
   var mismatch = invoice.present && Math.abs(invoice.amount - amount) > tol;
   row.diff = invoice.present ? invoice.amount - amount : 0;
-  if (!invoice.present) {
+  /* 按票面先付了一截、余款补票还在路上：原票面自然比余款大，
+   * 这不是票面多开，余款只能等补票，不许改走差额作废。 */
+  var topupPending = !!(doc && doc.etaKind === 'topup' && doc.etaDay > day);
+  if (topupPending) {
+    row.invoiceText = '已按票面先付一截，余款补票' + row.etaText + '送到';
+    row.diff = 0;
+  } else if (!invoice.present) {
     row.invoiceText = invoice.etaDay
       ? '发票未到，已催票，' + row.etaText + '送到' : '发票未到';
   } else if (mismatch) {
@@ -37853,14 +37880,18 @@ function _finPayRow(p, st, s, day) {
   } else {
     row.invoiceText = '票面 ' + _scmOpsMoney(invoice.amount) + '，对得上';
   }
-  row.matched = acceptOk && invoice.present && !mismatch;
-  row.canChase = !invoice.present && !invoice.etaDay;
-  row.canReissue = mismatch && !invoice.etaDay;
-  row.canPartial = mismatch && row.diff < 0 && acceptOk && invoice.amount > 0;
-  row.canWaivePay = mismatch && row.diff > 0 && acceptOk;
+  row.matched = acceptOk && invoice.present && !mismatch && amount > 0 && !topupPending;
+  row.canChase = !invoice.present && !invoice.etaDay && !topupPending;
+  row.canReissue = mismatch && !invoice.etaDay && !topupPending;
+  /* 票已退回重开/补开在途的，先等新票，不许中途改走先付或作废 */
+  row.canPartial = mismatch && row.diff < 0 && acceptOk && invoice.amount > 0
+    && amount > 0 && !invoice.etaDay && !topupPending;
+  row.canWaivePay = mismatch && row.diff > 0 && acceptOk && amount > 0
+    && !invoice.etaDay && !topupPending;
   row.canApprove = row.matched;
   row.held = !row.matched && day >= row.dueDay;
   row.status = row.matched ? '三单齐，可付款'
+    : topupPending ? '等补票'
     : !invoice.present ? (invoice.etaDay ? '挂账等发票' : '缺发票')
     : mismatch ? '票面金额对不上'
     : delivery.state !== '已到货' ? '货还没到仓'
@@ -37921,7 +37952,7 @@ function _finPayFind(payableId) {
 function _finPayDoc(s, payableId) {
   if (!s.docs[payableId]) {
     s.docs[payableId] = { etaDay: 0, etaKind: '', fixed: false, waived: false,
-      proactive: false, partialPaid: 0, docNo: '', heldNotedDay: 0 };
+      waiveDay: 0, proactive: false, partialPaid: 0, docNo: '', heldNotedDay: 0 };
   }
   return s.docs[payableId];
 }
@@ -38195,11 +38226,14 @@ function finPayWaiveAndPay(payableId, opts) {
       : '这笔不是采购货款，不走三单审核，到期照旧付。' };
   }
   var doc = _finPayDoc(s, payableId);
-  var wasWaived = doc.waived;
+  var wasWaived = doc.waived, wasWaiveDay = doc.waiveDay || 0;
   doc.waived = true;
+  doc.waiveDay = day;
   var row2 = _finPayRow(found.p, found.st, s, day);
   var r = _finPayPayNow(found, s, row2, opts);
-  if (!r || r.ok !== true) { doc.waived = wasWaived; return r; }
+  if (!r || r.ok !== true) {
+    doc.waived = wasWaived; doc.waiveDay = wasWaiveDay; return r;
+  }
   r.waivedDiff = row.diff;
   return r;
 }
@@ -38221,7 +38255,9 @@ function finPayDueHold(p, day) {
     var row2 = _finPayRow(p, st, s, day);
     if (row2.matched) return null;
     if (row2.canChase) {
-      doc.etaDay = day + FINPAY_CHASE_DAYS;
+      /* 催票日子从账期到期那天算，不从这次推进落到的日子算：
+       * 一次快进跳过账期与逐日推进，票到齐付清的结果要一致。 */
+      doc.etaDay = row2.dueDay + FINPAY_CHASE_DAYS;
       doc.etaKind = 'chase';
       doc.docNo = _finPayDocNo(s, day);
       var t1 = row2.supName + '的货款 ' + _scmOpsMoney(row2.amount)
@@ -38230,7 +38266,7 @@ function finPayDueHold(p, day) {
         + '送票；票没到不算我们逾期、不罚息，票到齐次日就付。';
       _finPayLog(s, t1); _finPayFeed(t1);
     } else if (row2.canReissue) {
-      doc.etaDay = day + FINPAY_REISSUE_DAYS;
+      doc.etaDay = row2.dueDay + FINPAY_REISSUE_DAYS;
       doc.etaKind = 'reissue';
       doc.docNo = _finPayDocNo(s, day);
       var t2 = row2.supName + '的货款 ' + _scmOpsMoney(row2.amount)
@@ -38246,6 +38282,9 @@ function finPayDueHold(p, day) {
         + '），财务先挂账顺延，对齐了次日就付，不算逾期、不罚息。';
       _finPayLog(s, t3); _finPayFeed(t3);
     }
+    /* 快进已经跳过票到齐的日子：不再挂账，这次推进就照常付清 */
+    if (doc.etaDay > 0 && doc.etaDay <= day
+        && (row2.canChase || row2.canReissue)) return null;
     return { hold: true, status: row2.status, etaDay: doc.etaDay || 0 };
   } catch (e) { return null; }
 }
@@ -38261,6 +38300,7 @@ function finPayEarlyBlock(p) {
     if (!row.gated) return null;
     if (row.canChase || row.canReissue
         || row.status === '缺发票' || row.status === '挂账等发票'
+        || row.status === '等补票'
         || row.status === '票面金额对不上') {
       return { ok: false, reason: row.supName + '这笔货款的发票还没对齐（'
         + row.invoiceText + '），财务规矩是票齐了才付款。先去财务管理中心'
@@ -45702,6 +45742,160 @@ function uiInstallDeep() {
   return true;
 }
 try { uiInstallDeep(); } catch (e) {}
+
+/* ---------- v3.09 界面深优：层级再分明一档 ----------
+ * 在 v3.05 一套样子之上再收一档：阴影分三层（浮起、
+ * 悬停、压住），细线分实虚，字号补一档大数字与注脚，
+ * 涨跌、提醒、安稳各有固定颜色，动效只走位移与透明、
+ * 时长统一。顶栏、左栏、地图、城市面板、总部各中心、
+ * 部门工作台、门店与装修、行情、私人银行、创始人、
+ * 房产、设置、弹窗待办来信逐屏对齐：标题压得住、正文
+ * 读得顺、数字排成列、长名字截得干净、空着的地方也
+ * 体面，键盘走到哪儿金圈跟到哪儿。纯样式：不改字、
+ * 不改数、不绑新动作、不落存档键；系统开了「减少
+ * 动态」就静止。放在 v3.05 块之后、v2.89 块之前。 */
+var UI_LAYER309_CSS = [
+  ':root{--ui309-e1:0 4px 14px rgba(1,4,10,.30);--ui309-e2:0 10px 26px rgba(1,4,10,.42);--ui309-e3:0 20px 44px rgba(1,4,10,.56);--ui309-hair:rgba(125,195,255,.14);--ui309-hair-strong:rgba(245,200,107,.42);--ui309-ink:#EAF2FB;--ui309-mut:#A9C2DC;--ui309-faint:#7E97B4;--ui309-up:#3ED598;--ui309-down:#FF7A7A;--ui309-warn:#FFC24D;--ui309-ring:0 0 0 3px rgba(240,154,31,.26);--ui309-dur:.16s;--ui309-ease:cubic-bezier(.2,.7,.3,1)}',
+  'body{-webkit-tap-highlight-color:rgba(240,154,31,.18)}',
+  '#sheetBody h3,#sheetBody h4,.miniCard h4,.bcard h3,#cityPanel h3{scroll-margin-top:14px}',
+  '.toolbar:focus-within,.toolRow:focus-within,.formGrid:focus-within{border-color:var(--ui309-hair-strong)}',
+  'button[aria-disabled="true"],.actBtn[aria-disabled="true"]{opacity:.48;cursor:not-allowed}',
+  'img{max-width:100%}',
+  /* 顶栏：大数字压阵，小注脚退后，速度档选中说清 */
+  '#top{border-bottom:1px solid var(--ui309-hair)}',
+  '.tstat{box-shadow:var(--ui309-e1);border:1px solid var(--ui309-hair)}',
+  '.tstat:hover{border-color:var(--ui309-hair-strong);transform:translateY(-1px)}',
+  '.tstat .v{font-size:16px;line-height:1.15;color:#FFF7E6}',
+  '.tstat .l{font-size:10.5px;color:var(--ui309-faint);text-transform:none}',
+  '.tbtn:active{transform:translateY(0) scale(.97)}',
+  '.spd button.on{background:linear-gradient(160deg,rgba(240,154,31,.30),rgba(14,59,46,.40));color:#FFF3D6;box-shadow:inset 0 0 0 1px var(--ui309-hair-strong)}',
+  '#ticker{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)}',
+  '.badge{min-width:18px;text-align:center;line-height:1.5}',
+  /* 左栏：选中一道金边，悬停亮一档，名字不挤 */
+  '#rail button{line-height:1.35}',
+  '#rail button:hover{background:rgba(83,183,245,.10);color:#fff}',
+  '#rail button:active{transform:scale(.97)}',
+  '#rail button.on{color:#FFF3D6}',
+  /* 地图与城市面板：选中商圈、工具开关、行间细线 */
+  '#districts button.on{background:linear-gradient(160deg,rgba(240,154,31,.30),rgba(14,59,46,.40));color:#FFF3D6;border-color:var(--ui309-hair-strong);box-shadow:var(--ui309-e1)}',
+  '#mapTools button.on{background:rgba(240,154,31,.24);color:#FFF3D6;box-shadow:inset 0 0 0 1px var(--ui309-hair-strong)}',
+  '#mapTools button:hover{color:#FFF3D6}',
+  '#tradeCard .tn{font-size:15px;line-height:1.35}',
+  '#tradeCard .tr{padding:3px 0;border-bottom:1px dashed var(--ui309-hair)}',
+  '#tradeCard .tr:last-child{border-bottom:none}',
+  '.cpT{letter-spacing:.04em}',
+  '.cpRow{border-bottom:1px dashed var(--ui309-hair)}',
+  '.cpRow:last-child{border-bottom:none}',
+  '.cpRow>span{color:var(--ui309-mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.cpTbl tbody tr:nth-child(even) td{background:rgba(83,183,245,.05)}',
+  '.cpTbl tbody tr:hover td{background:rgba(240,154,31,.08)}',
+  '.cpCap{color:var(--ui309-faint);line-height:1.6}',
+  '#cpCurveCv{border-radius:var(--ui305-r2);box-shadow:var(--ui309-e1)}',
+  /* 底卡：题下细线、排行悬停、待办名字截断 */
+  '.bcard h3,#cityPanel h3{padding-bottom:6px;border-bottom:1px solid var(--ui309-hair);margin-bottom:8px}',
+  '.rankRow,.todoRow{padding:5px 6px}',
+  '.rankRow:hover,.todoRow:hover{background:rgba(83,183,245,.08)}',
+  '.kpi3 .l{color:var(--ui309-faint);letter-spacing:.05em}',
+  '.kpi3 .v{font-size:17px;line-height:1.2}',
+  '#oppCard .ot{line-height:1.45}',
+  /* 大页与总部各中心：标题层级、卡片题、部门卡 */
+  '#sheet .sh{border-bottom:1px solid var(--ui309-hair)}',
+  '#sheetBody h3{font-size:15px;letter-spacing:.03em;text-wrap:balance;margin:14px 0 8px}',
+  '#sheetBody h3:first-child{margin-top:0}',
+  '.miniCard{line-height:1.6}',
+  '.miniCard h4{padding-bottom:6px;border-bottom:1px dashed var(--ui309-hair)}',
+  '.kpiS{box-shadow:var(--ui309-e1)}',
+  '.kpiS .l{color:var(--ui309-faint)}',
+  '.kpiS .v{font-size:20px;line-height:1.2;color:#FFF7E6}',
+  '.kpiS .d{color:var(--ui309-mut);line-height:1.55}',
+  '.kvR{border-bottom:1px dashed var(--ui309-hair)}',
+  '.kvR:last-child{border-bottom:none}',
+  '.kvR>span{color:var(--ui309-mut)}',
+  '.dept,.camp,.revCard{box-shadow:var(--ui309-e1);line-height:1.55}',
+  '.dept:active,.camp:active,.revCard:active{transform:translateY(0) scale(.995)}',
+  '.orgNode{transition:border-color var(--ui309-dur) var(--ui309-ease),background-color var(--ui309-dur) var(--ui309-ease)}',
+  '.orgNode:hover{border-color:var(--ui309-hair-strong);background:rgba(83,183,245,.08)}',
+  '.staffBar{border-radius:99px;overflow:hidden;background:rgba(255,255,255,.08)}',
+  /* 部门工作台：导航、看板列、卡片、流程节点 */
+  '.wbWrap{gap:var(--ui305-s3)}',
+  '.wbBody{line-height:1.6;overscroll-behavior:contain}',
+  '.wbNav button:active{transform:scale(.985)}',
+  '.kbCol{background:rgba(11,22,40,.42);border:1px solid var(--ui309-hair);padding:var(--ui305-s2)}',
+  '.kbCard{box-shadow:var(--ui309-e1);line-height:1.55}',
+  '.kbCard .sn,.kbCard .rc{color:var(--ui309-mut)}',
+  '.pipeNode,.apprLv{border:1px solid var(--ui309-hair);line-height:1.5}',
+  '.pipeNode.on,.apprLv.on{border-color:var(--ui309-hair-strong);background:rgba(240,154,31,.14);color:#FFF3D6}',
+  '.heatC{transition:opacity var(--ui309-dur) var(--ui309-ease)}',
+  /* 门店与装修：工具钮、页签、色板、底条数字 */
+  '.d3-btn,.hd3-btn{border-radius:10px;transition:background-color var(--ui309-dur) var(--ui309-ease),border-color var(--ui309-dur) var(--ui309-ease),color var(--ui309-dur) var(--ui309-ease),transform var(--ui309-dur) var(--ui309-ease)}',
+  '.d3-btn:hover,.hd3-btn:hover{color:#FFF3D6;border-color:var(--ui309-hair-strong)}',
+  '.d3-btn:active,.hd3-btn:active{transform:scale(.97)}',
+  '.d3-btn.on,.hd3-btn.on{background:linear-gradient(160deg,rgba(240,154,31,.30),rgba(14,59,46,.40));color:#FFF3D6;box-shadow:inset 0 0 0 1px var(--ui309-hair-strong)}',
+  '.d3-tab,.hd3-tab{border-radius:99px;transition:background-color var(--ui309-dur) var(--ui309-ease),color var(--ui309-dur) var(--ui309-ease)}',
+  '.d3-tab.on,.hd3-tab.on{background:rgba(240,154,31,.26);color:#FFF3D6;box-shadow:inset 0 0 0 1px var(--ui309-hair-strong)}',
+  '.d3-card,.d3-tpl{border-radius:var(--ui305-r2);box-shadow:var(--ui309-e1);transition:border-color var(--ui309-dur) var(--ui309-ease),transform var(--ui309-dur) var(--ui309-ease)}',
+  '.d3-card:hover,.d3-tpl:hover{border-color:var(--ui309-hair-strong);transform:translateY(-1px)}',
+  '.d3-swatch,.hd3-swatch{border-radius:8px;transition:box-shadow var(--ui309-dur) var(--ui309-ease),transform var(--ui309-dur) var(--ui309-ease)}',
+  '.d3-swatch:hover,.hd3-swatch:hover{transform:translateY(-1px);box-shadow:0 0 0 2px var(--ui309-hair-strong)}',
+  '.d3-stats,.hd3-stats{font-variant-numeric:tabular-nums}',
+  '.d3-bottom,.hd3-bottom{box-shadow:0 -10px 26px rgba(1,4,10,.40)}',
+  '.d3-hint,.hd3-hint{color:var(--ui309-mut);line-height:1.6}',
+  '.d3-toast,.hd3-toast{border-radius:99px;box-shadow:var(--ui309-e3)}',
+  '.d3-title,.hd3-title{text-wrap:balance;letter-spacing:.02em}',
+  '.d3-selbar,.hd3-selbar{border-radius:var(--ui305-r2);box-shadow:var(--ui309-e2)}',
+  /* 行情、私人银行、创始人、房产：账表稳住、涨跌分明 */
+  '.cap-table-wrap{overflow-x:auto;overscroll-behavior:contain;border-radius:var(--ui305-r2);border:1px solid var(--ui309-hair)}',
+  '.cap-table-wrap table{min-width:100%}',
+  'table.pl thead th,table.tbl thead th{position:sticky;top:0;background:rgba(14,30,52,.96);z-index:1}',
+  'table.pl tbody tr,table.tbl tbody tr{transition:background-color var(--ui309-dur) var(--ui309-ease)}',
+  'table.pl tbody tr:nth-child(even) td,table.tbl tbody tr:nth-child(even) td{background:rgba(83,183,245,.04)}',
+  'table.pl tbody tr:hover td,table.tbl tbody tr:hover td{background:rgba(240,154,31,.08)}',
+  '.pill.warn{color:#FFE1A8;border-color:rgba(255,194,77,.55);background:rgba(255,194,77,.14)}',
+  '.pill.mid{color:#CFE6F7;border-color:var(--ui309-hair)}',
+  '.pill.gold{color:#FFF3D6;border-color:var(--ui309-hair-strong);background:rgba(240,154,31,.18)}',
+  '.pill.blue{color:#CDEBFF;border-color:rgba(95,194,247,.5);background:rgba(43,127,212,.20)}',
+  '.alertChip.warn{border-color:rgba(255,194,77,.55);color:#FFE1A8}',
+  '.glass{box-shadow:var(--ui309-e1)}',
+  /* 设置与填数：行间细线、开关焦点、标签退后 */
+  '.setRow{border-bottom:1px dashed var(--ui309-hair)}',
+  '.setRow:last-child{border-bottom:none}',
+  '.tgl:focus-visible{outline:2px solid var(--ui305-gold2);outline-offset:2px;box-shadow:var(--ui309-ring)}',
+  '.formGrid label{color:var(--ui309-mut)}',
+  '.toolbar input::placeholder,.toolRow input::placeholder,.formGrid input::placeholder{color:var(--ui309-faint)}',
+  /* 弹窗、待办、来信、轻提示：遮罩沉一档，信纸有影 */
+  '.imm-overlay{backdrop-filter:blur(3px)}',
+  '.imm-dialog{border:1px solid var(--ui309-hair-strong)}',
+  '.imm-opt:focus-visible{outline:2px solid var(--ui305-gold2);outline-offset:2px;box-shadow:var(--ui309-ring)}',
+  '.imm-opt:active:not(:disabled){transform:translateY(0) scale(.99)}',
+  '.imm-kind{letter-spacing:.04em}',
+  '.imm-sp-role{color:var(--ui309-faint)}',
+  '.imm-fact{border-bottom:1px dashed var(--ui309-hair);padding-bottom:4px}',
+  '.imm-letter{box-shadow:var(--ui309-e2);line-height:1.8}',
+  '.imm-empty{border-color:var(--ui309-hair-strong)}',
+  '.imm-expired{border-radius:var(--ui305-r1);line-height:1.6}',
+  '#toast{border:1px solid var(--ui309-hair-strong);letter-spacing:.01em}',
+  '#evPanel .ev{border-bottom:1px dashed var(--ui309-hair)}',
+  '#evPanel .ev:last-child{border-bottom:none}',
+  '@media (prefers-reduced-motion:reduce){.tstat:hover,.d3-card:hover,.d3-tpl:hover,.d3-swatch:hover,.hd3-swatch:hover{transform:none}.tstat,.d3-btn,.hd3-btn,.d3-tab,.hd3-tab,.d3-card,.d3-tpl,.d3-swatch,.hd3-swatch,.orgNode,.heatC,table.pl tbody tr,table.tbl tbody tr{transition:none}.imm-overlay{backdrop-filter:none}}'
+].join('\n');
+var _uiLayer309Installed = false;
+function uiInstallLayer309() {
+  if (_uiLayer309Installed) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiDeep2Style')) {
+      _uiLayer309Installed = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiDeep2Style';
+    style.textContent = UI_LAYER309_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiLayer309Installed = true;
+  return true;
+}
+try { uiInstallLayer309(); } catch (e) {}
 
 /* ---------- v2.89 界面手感：账表十字对数格 ----------
  * 纯样式层，只上色、不改字不改数、不绑按键、不落存档键：
@@ -55771,7 +55965,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.08</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.09</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -57906,7 +58100,8 @@ function _qaInspect(st, store, kind, day) {
       issue.merged = true;
       if (sev[level] > (sev[open.level] || 0) && open.status === '待整改') {
         open.level = level;
-        open.dueDay = day + QA_PARAMS.fixByLevel[level].days + 2;
+        /* 合并升级只收紧期限，不顺延原单到期日（v3.09 深查 B） */
+        open.dueDay = Math.min(open.dueDay, day + QA_PARAMS.fixByLevel[level].days + 2);
       }
       open.score = score;
       open.findings = findings;
@@ -67464,7 +67659,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.08';
+var TWIN_GAME_VERSION = 'v3.09';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -67637,13 +67832,45 @@ function _saveCleanDecorTemplates(v) {
 /* v3.06 总部装修清洗（恢复与构建共用）：只保形状与量——摆法
  * items 是数组且件数不超集团总部楼面格数，模板最多 12 套；
  * 家具合不合规矩由总部装修页打开时再洗（hqDecorEnsure）。 */
+/* 总部家具字段白名单（v3.09 深查，与房产条目同口径）：杂字段
+ * 与超长字符串不进存档，坐标取整、朝向只认四档。 */
+function _saveCleanHqItems(items) {
+  var out = [];
+  for (var i = 0; i < items.length && i < 2000 && out.length < 608; i++) {
+    var it = items[i];
+    if (!_saveIsObj(it) || typeof it.id !== 'string' ||
+        !it.id || it.id.length > 64) continue;
+    if (typeof it.x !== 'number' || !isFinite(it.x) ||
+        typeof it.z !== 'number' || !isFinite(it.z)) continue;
+    var clean = {};
+    if ((typeof it.uid === 'string' && it.uid && it.uid.length <= 64) ||
+        (typeof it.uid === 'number' && isFinite(it.uid))) {
+      clean.uid = it.uid;
+    }
+    clean.id = it.id;
+    clean.x = Math.floor(it.x);
+    clean.z = Math.floor(it.z);
+    clean.rot = (it.rot === 90 || it.rot === 180 || it.rot === 270) ? it.rot : 0;
+    out.push(clean);
+  }
+  return out;
+}
 function _saveCleanHqDecor(v) {
   if (!_saveIsObj(v) || !Array.isArray(v.items) || v.items.length > 608) return null;
-  var clean = { items: v.items };
+  var clean = { items: _saveCleanHqItems(v.items) };
   if (typeof v.appliedCost === 'number' && isFinite(v.appliedCost) && v.appliedCost >= 0) {
     clean.appliedCost = Math.min(Math.round(v.appliedCost), 1e9);
   }
-  if (_saveIsObj(v.metrics)) clean.metrics = v.metrics;
+  if (_saveIsObj(v.metrics)) {
+    var m = {};
+    ['cost', 'seats', 'staffNeed', 'coverage', 'meetCap', 'flow',
+      'comfort', 'budgetLimit'].forEach(function (k) {
+      if (typeof v.metrics[k] === 'number' && isFinite(v.metrics[k])) {
+        m[k] = v.metrics[k];
+      }
+    });
+    clean.metrics = m;
+  }
   if (typeof v.appliedDay === 'number' && isFinite(v.appliedDay) && v.appliedDay > 0) {
     clean.appliedDay = Math.min(Math.floor(v.appliedDay), 36500);
   }
@@ -67657,7 +67884,7 @@ function _saveCleanHqDecorTemplates(v) {
     if (!_saveIsObj(t) || !Array.isArray(t.items) || t.items.length > 608) continue;
     var clean = {};
     if (typeof t.name === 'string' && t.name.trim()) clean.name = t.name.trim().slice(0, 24);
-    clean.items = t.items;
+    clean.items = _saveCleanHqItems(t.items);
     if (typeof t.savedDay === 'number' && isFinite(t.savedDay) && t.savedDay > 0) {
       clean.savedDay = Math.min(Math.floor(t.savedDay), 36500);
     }
@@ -127067,6 +127294,19 @@ function _homeCloneItems(items) {
     return { uid: it.uid, id: it.id, x: it.x, z: it.z, rot: it.rot || 0 };
   });
 }
+/* uid 归一：缺失/超长/重复的都换新，旋转拆除只动一件（v3.09 深查）。 */
+function _homeFixUids(items) {
+  var seen = Object.create(null);
+  (items || []).forEach(function (it) {
+    if (!it || typeof it !== 'object') return;
+    var ok = (typeof it.uid === 'string' && it.uid.length > 0 &&
+      it.uid.length <= 64) ||
+      (typeof it.uid === 'number' && isFinite(it.uid));
+    if (!ok || seen[String(it.uid)]) it.uid = _homeNewUid(items);
+    seen[String(it.uid)] = true;
+  });
+  return items;
+}
 function _homeFoot(item) {
   var c = item && _homeById[item.id];
   if (!c) return null;
@@ -127168,6 +127408,9 @@ function _homeAssetOf(assetId) {
 function homeDecorCanDecorate(assetId) {
   var asset = _homeAssetOf(assetId);
   if (!asset) return { ok: false, reason: '名下没有这套房子。' };
+  if (!_homeSafeKey(asset.id)) {
+    return { ok: false, reason: '这套房子的账目对不上，先回资产列表看看。' };
+  }
   if (asset.kind !== 'house') {
     return { ok: false, reason: '「' + asset.name + '」不是住人的房子，不能这样布置。' };
   }
@@ -127201,7 +127444,10 @@ function homeDecorPlanOf(assetId) {
   };
 }
 function _homePlanOfTier(tierId) {
-  var tier = HOMEDECOR_TIERS[tierId];
+  /* 只认自有档位键：__proto__/constructor 不是档位（v3.09 深查） */
+  var tier = (typeof tierId === 'string' &&
+    Object.prototype.hasOwnProperty.call(HOMEDECOR_TIERS, tierId))
+    ? HOMEDECOR_TIERS[tierId] : null;
   if (!tier) return null;
   return {
     isHomePlan: true, assetId: null, assetName: tier.name,
@@ -127444,7 +127690,8 @@ function homeDecorEnsure() {
     var entry = {
       items: clean,
       paidCost: (isFinite(paid) && paid >= 0)
-        ? Math.min(Math.round(paid), HOMEDECOR_PARAMS.paidCap)
+        ? Math.min(Math.round(paid),
+            Math.max(HOMEDECOR_PARAMS.paidCap, metrics.cost))
         : Math.max(metrics.cost, baseCost),
       appliedDay: (typeof d.appliedDay === 'number' && isFinite(d.appliedDay) &&
         d.appliedDay > 0) ? Math.min(Math.floor(d.appliedDay), 36500) : _homeDay(),
@@ -127478,12 +127725,20 @@ function _homeApplyInner(assetId, items) {
   var v = homeDecorValidate(savedItems, plan);
   if (!v.ok) return { ok: false, reason: v.reason };
   var metrics = homeDecorMetrics(savedItems, plan);
+  /* 整套造价有上限：摆得再奢华也封顶，超了整笔拒绝（v3.09 深查） */
+  if (metrics.cost > HOMEDECOR_PARAMS.paidCap) {
+    return { ok: false, reason: '这套装修整套造价 ' +
+      _homeMoney(metrics.cost) + '，超过家里装修 ' +
+      _homeMoney(HOMEDECOR_PARAMS.paidCap) +
+      ' 的上限，先撤掉几件贵的再应用。' };
+  }
   var prev = _homeEntryOf(assetId);
   var prevPaid;
   if (prev) {
     var paid = _homeNum(prev.paidCost, NaN);
     prevPaid = (isFinite(paid) && paid >= 0)
-      ? Math.min(Math.round(paid), HOMEDECOR_PARAMS.paidCap)
+      ? Math.min(Math.round(paid), Math.max(HOMEDECOR_PARAMS.paidCap,
+          homeDecorMetrics(prev.items, plan).cost))
       : Math.max(homeDecorMetrics(prev.items, plan).cost,
           _homeDefaultOf(plan).metrics.cost);
   } else {
@@ -127512,15 +127767,11 @@ function _homeApplyInner(assetId, items) {
       return { ok: false, reason: '个人账户这笔钱划不出去，装修先不应用，家里照旧。' };
     }
   }
-  savedItems.forEach(function (it) {
-    if (it.uid == null || (typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-        (typeof it.uid === 'string' && (it.uid.length === 0 || it.uid.length > 64))) {
-      it.uid = _homeNewUid(savedItems);
-    }
-  });
+  _homeFixUids(savedItems);
   var paidCost = Math.max(prevPaid, metrics.cost);
   var today = _homeDay();
   var deducted = false;
+  var prevEntry = prev;
   try {
     if (charged > 0) {
       if (!_fdrBankAddC(-chargedC)) {
@@ -127543,7 +127794,17 @@ function _homeApplyInner(assetId, items) {
       }
     }
   } catch (e3) {
+    /* 整笔回滚：钱退回个人账户，摆法恢复应用前的样子，
+     * 不留「没花钱却摆好了」的半笔账（v3.09 深查）。 */
     if (deducted) { try { _fdrBankAddC(chargedC); } catch (e4) {} }
+    try {
+      var map2 = _homeStateMap(false);
+      if (map2) {
+        if (prevEntry) map2[assetId] = prevEntry;
+        else delete map2[assetId];
+        if (!Object.keys(map2).length) delete GAME.state.homeDecor;
+      }
+    } catch (e5) {}
     return { ok: false, reason: '摆法没存下来，请稍后再试，钱没有扣。' };
   }
   try { if (typeof _fdrEmit === 'function') _fdrEmit(); } catch (e5) {}
@@ -127581,7 +127842,10 @@ function homeDecorQualityBonus() {
 /* 界面预览：这套房换成眼前摆法后，生活品质分会变成多少 */
 function homeDecorBonusPreview(assetId, items) {
   var plan = homeDecorPlanOf(assetId);
-  if (!plan || !Array.isArray(items)) return homeDecorQualityBonus();
+  /* 已售/租赁的房子与摆不合法的摆法不进预览分（v3.09 深查） */
+  if (!plan || !Array.isArray(items) ||
+      !homeDecorCanDecorate(assetId).ok ||
+      !homeDecorValidate(items, plan).ok) return homeDecorQualityBonus();
   var map = _homeStateMap(false) || {};
   var sum = _homeBonusDelta(items, plan);
   Object.keys(map).forEach(function (otherId) {
@@ -127632,13 +127896,7 @@ function _homeTemplates() {
             !Array.isArray(t.items)) continue;
         var plan = _homePlanOfTier(t.tierId) || _homePlanOfTier('villa');
         if (!homeDecorValidate(t.items, plan).ok) continue;
-        var items = _homeCloneItems(t.items);
-        items.forEach(function (it) {
-          if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-              (typeof it.uid === 'string' && it.uid.length > 64)) {
-            it.uid = _homeNewUid(items);
-          }
-        });
+        var items = _homeFixUids(_homeCloneItems(t.items));
         clean.push({
           name: (typeof t.name === 'string' && t.name.trim())
             ? t.name.trim().slice(0, 24) : ('家里摆法' + (clean.length + 1)),
@@ -127665,13 +127923,7 @@ function homeDecorSaveTemplate(name, assetId, items) {
   if (!Array.isArray(items) || !homeDecorValidate(items, plan).ok) {
     return { ok: false, reason: '这套摆法摆不进家里，先摆正了再存模板。' };
   }
-  var cloned = _homeCloneItems(items);
-  cloned.forEach(function (it) {
-    if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-        (typeof it.uid === 'string' && it.uid.length > 64)) {
-      it.uid = _homeNewUid(cloned);
-    }
-  });
+  var cloned = _homeFixUids(_homeCloneItems(items));
   var tpl = {
     name: (typeof name === 'string' && name.trim())
       ? name.trim().slice(0, 24) : ('家里摆法' + (arr.length + 1)),
@@ -128731,10 +128983,11 @@ function _homeBuildScene(THREE, stage, S, hooks) {
    * 每画完一张先把家里画面恢复出来，主场景不黑屏。 */
   var thumbQueue = [], thumbBusy = false;
   function makeThumbs(onProgress) {
+    if (thumbBusy) return;
     thumbQueue = HOMEDECOR_CATALOG.filter(function (c) {
       return !_homeThumbCache[c.id];
     });
-    if (thumbBusy || !thumbQueue.length) return;
+    if (!thumbQueue.length) return;
     thumbBusy = true;
     var tScene = new THREE.Scene();
     tScene.background = new THREE.Color(0x2a4f73);
@@ -128755,8 +129008,7 @@ function _homeBuildScene(THREE, stage, S, hooks) {
       if (disposed || !thumbQueue.length) {
         thumbBusy = false;
         safeDispose(function () { disposeObj(tScene); });
-        restoreMain();
-        resize();
+        if (!disposed) { restoreMain(); resize(); }
         return;
       }
       var c = thumbQueue.shift();
@@ -139091,6 +139343,9 @@ function kitchenPayPayableEarly(payableId, opts) {
   var p = null;
   st.supply.payables.forEach(function (x) { if (x && x.id === payableId) p = x; });
   if (!p) return { ok: false, reason: '没找到这笔欠款' };
+  if (typeof p.amount !== 'number' || !isFinite(p.amount) || p.amount <= 0) {
+    return { ok: false, reason: '这笔货款的金额对不上，先核对清楚再付' };
+  }
   if (p.state === '已付') return { ok: false, reason: '这笔货款已经付清了，不能重复付' };
   var day = kitchenDay();
   if (p.state === '逾期' || day >= p.dueDay) {
@@ -140133,8 +140388,14 @@ function kitchenSupplyAdvance(st, day) {
       try { _finHold = finPayDueHold(p, day); } catch (e) { _finHold = null; }
       if (_finHold && _finHold.hold) return;
     }
+    /* 金额写坏（字符串/NaN/负数）不许零元销账，罚息写坏成
+     * 负数不许冲减货款（v3.09 深查 B）；账先挂着等核对。 */
+    if (typeof p.amount !== 'number' || !isFinite(p.amount) || p.amount <= 0) return;
     var sup = kitchenSupplierById(p.supId);
-    var total = p.amount + (p.lateFee || 0);
+    var lateFee = (typeof p.lateFee === 'number' && isFinite(p.lateFee))
+      ? Math.max(0, Math.round(p.lateFee)) : 0;
+    p.lateFee = lateFee;
+    var total = Math.round(p.amount) + lateFee;
     if (kitchenSpend(total, '付供应商货款 · ' + p.supName + '（' + p.note + (p.lateFee ? '，含逾期罚息 ' + p.lateFee : '') + '）', p.supId, 'food')) {
       var wasOverdue = p.state === '逾期';
       p.state = '已付'; p.paidDay = day;
@@ -164296,6 +164557,19 @@ function _hqCloneItems(items) {
     return { uid: it.uid, id: it.id, x: it.x, z: it.z, rot: it.rot || 0 };
   });
 }
+/* uid 归一：缺失/超长/重复的都换新，旋转拆除只动一件（v3.09 深查）。 */
+function _hqFixUids(items) {
+  var seen = Object.create(null);
+  (items || []).forEach(function (it) {
+    if (!it || typeof it !== 'object') return;
+    var ok = (typeof it.uid === 'string' && it.uid.length > 0 &&
+      it.uid.length <= 64) ||
+      (typeof it.uid === 'number' && isFinite(it.uid));
+    if (!ok || seen[String(it.uid)]) it.uid = _hqNewUid(items);
+    seen[String(it.uid)] = true;
+  });
+  return items;
+}
 function _hqFoot(item) {
   var c = item && _hqById[item.id];
   if (!c) return null;
@@ -164305,7 +164579,7 @@ function _hqFoot(item) {
 /* 在册总部员工：花名册建好了按花名册数（离职的不占工位），
  * 还没建就按各中心编制数。部门人数同样读真数。 */
 function hqDecorStaff() {
-  var byDept = {}, total = 0, source = '编制';
+  var byDept = Object.create(null), total = 0, source = '编制';
   try {
     var list = (typeof GAME !== 'undefined' && GAME && GAME.state &&
       GAME.state.employees) ? GAME.state.employees.list : null;
@@ -164690,7 +164964,9 @@ function _hqApplyInner(items) {
   var prev = _hqState(false);
   var prevCost;
   if (prev && typeof prev === 'object' && !Array.isArray(prev)) {
-    if (typeof prev.appliedCost === 'number' && isFinite(prev.appliedCost) &&
+    /* 只有已付造价、没有摆法的条目形状不对，不认这笔已付（v3.09 深查） */
+    if (Array.isArray(prev.items) &&
+        typeof prev.appliedCost === 'number' && isFinite(prev.appliedCost) &&
         prev.appliedCost >= 0) {
       prevCost = Math.min(Math.round(prev.appliedCost), metrics.budgetLimit);
     } else if (Array.isArray(prev.items)) {
@@ -164719,23 +164995,34 @@ function _hqApplyInner(items) {
         '，摆法还没应用，总部照旧办公。' };
     }
   }
-  savedItems.forEach(function (it) {
-    if (it.uid == null || (typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-        (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _hqNewUid(savedItems);
-  });
+  _hqFixUids(savedItems);
+  /* 已付造价不回落：改便宜不退款、再摆回来不重复收费（v3.09 深查，
+   * 与房产 paidCost 同口径）。 */
+  var appliedCost = Math.max(prevCost, metrics.cost);
+  var nextState = {
+    items: savedItems, appliedCost: appliedCost,
+    metrics: {
+      cost: metrics.cost, seats: metrics.seats, staffNeed: metrics.staffNeed,
+      coverage: metrics.coverage, meetCap: metrics.meetCap,
+      flow: metrics.flow, comfort: metrics.comfort,
+      budgetLimit: metrics.budgetLimit,
+    },
+    appliedDay: _d3Day(),
+  };
   try {
-    GAME.state.hqDecor = {
-      items: savedItems, appliedCost: metrics.cost,
-      metrics: {
-        cost: metrics.cost, seats: metrics.seats, staffNeed: metrics.staffNeed,
-        coverage: metrics.coverage, meetCap: metrics.meetCap,
-        flow: metrics.flow, comfort: metrics.comfort,
-        budgetLimit: metrics.budgetLimit,
-      },
-      appliedDay: _d3Day(),
-    };
+    GAME.state.hqDecor = nextState;
+    if (GAME.state.hqDecor !== nextState) throw new Error('not saved');
   } catch (e2) {
-    return { ok: false, reason: '总部摆法没存下来，请稍后再试。' };
+    /* 钱已扣、摆法没落下来：整笔退回，不留半笔账（v3.09 深查） */
+    if (charged > 0) {
+      try {
+        if (GAME.mut && GAME.mut.money &&
+            typeof GAME.mut.money.earn === 'function') {
+          GAME.mut.money.earn(charged, '总部装修没落定退回');
+        }
+      } catch (e6) {}
+    }
+    return { ok: false, reason: '总部摆法没存下来，钱已经退回，请稍后再试。' };
   }
   try { if (typeof feedAdd === 'function') feedAdd('CEO 办公室', '总部',
     '公司总部照新摆法重新布置了，' + metrics.seats + ' 个工位、会议培训能坐 ' +
@@ -164743,7 +165030,8 @@ function _hqApplyInner(items) {
     (charged > 0 ? '，这次补了 ' + _d3Money(charged) + '。' : '，没再花钱。'), '经营'); } catch (e3) {}
   try { if (GAME && GAME._bump) GAME._bump(); } catch (e4) {}
   try { if (GAME && GAME.emit) GAME.emit('hq', { type: 'hqDecor' }); } catch (e5) {}
-  return { ok: true, charged: charged, metrics: metrics };
+  return { ok: true, charged: charged, appliedCost: appliedCost,
+    metrics: metrics };
 }
 /* 因果接口（只读派生）：没应用过恒 1；应用过以开局摆法为
  * 原点，舒适度、动线、工位够不够、会议容量四样合算，
@@ -164841,18 +165129,17 @@ function _hqTemplates() {
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.state) {
       if (!Array.isArray(GAME.state.hqDecorTemplates)) GAME.state.hqDecorTemplates = [];
-      var plan = hqDecorPlanOf();
+      /* 按集团总部最大楼面留模板：人数暂时变少、楼面变小，
+       * 旧模板不因读一次就被删（v3.09 深查）；套用时再按
+       * 当前楼面验，装不下明说。 */
+      var plan = { isHqPlan: true, cols: 32, rows: 19 };
       var raw = GAME.state.hqDecorTemplates, clean = [];
       for (var i = 0; i < raw.length && i < 100 &&
            clean.length < HQDECOR_PARAMS.templateCap; i++) {
         var t = raw[i];
         if (!t || typeof t !== 'object' || !Array.isArray(t.items)) continue;
         if (!hqDecorValidate(t.items, plan).ok) continue;
-        var items = _hqCloneItems(t.items);
-        items.forEach(function (it) {
-          if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-              (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _hqNewUid(items);
-        });
+        var items = _hqFixUids(_hqCloneItems(t.items));
         clean.push({
           name: (typeof t.name === 'string' && t.name.trim())
             ? t.name.trim().slice(0, 24) : ('总部摆法' + (clean.length + 1)),
@@ -164877,11 +165164,7 @@ function hqDecorSaveTemplate(name, items) {
   if (!Array.isArray(items) || !hqDecorValidate(items).ok) {
     return { ok: false, reason: '这套摆法摆不进总部，先摆正了再存模板。' };
   }
-  var cloned = _hqCloneItems(items);
-  cloned.forEach(function (it) {
-    if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-        (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _hqNewUid(cloned);
-  });
+  var cloned = _hqFixUids(_hqCloneItems(items));
   var tpl = {
     name: (typeof name === 'string' && name.trim())
       ? name.trim().slice(0, 24) : ('总部摆法' + (arr.length + 1)),
@@ -166021,8 +166304,9 @@ function _hqBuildScene(THREE, stage, S, hooks) {
    * 画好一张通知界面换上，画完恢复总部画面。 */
   var thumbQueue = [], thumbBusy = false;
   function makeThumbs(onProgress) {
+    if (thumbBusy) return;
     thumbQueue = HQDECOR_CATALOG.filter(function (c) { return !_hqThumbCache[c.id]; });
-    if (thumbBusy || !thumbQueue.length) return;
+    if (!thumbQueue.length) return;
     thumbBusy = true;
     var tScene = new THREE.Scene();
     tScene.background = new THREE.Color(0x2a4f73);
@@ -166036,8 +166320,10 @@ function _hqBuildScene(THREE, stage, S, hooks) {
       if (disposed || !thumbQueue.length) {
         thumbBusy = false;
         safeDispose(function () { disposeObj(tScene); });
-        renderer.setSize(stage.clientWidth || 800, stage.clientHeight || 600);
-        resize();
+        if (!disposed) {
+          renderer.setSize(stage.clientWidth || 800, stage.clientHeight || 600);
+          resize();
+        }
         return;
       }
       var c = thumbQueue.shift();
@@ -166489,6 +166775,10 @@ function openHqDecor3D() {
       b.onclick = function () {
         var t = (_hqTemplates() || [])[+b.getAttribute('data-tpl')];
         if (!t) return;
+        if (!hqDecorValidate(t.items, S.plan).ok) {
+          toast('「' + t.name + '」是给更大的总部摆的，现在的楼面摆不下，换一套试试。');
+          return;
+        }
         pushUndo();
         S.items = _hqCloneItems(t.items);
         S.selectedUid = null;
@@ -166660,7 +166950,8 @@ function openHqDecor3D() {
       } else if (act === 'apply') {
         var res = hqDecorApply(S.items);
         if (!res.ok) { toast(res.reason); return; }
-        S.appliedCost = res.metrics.cost;
+        S.appliedCost = (typeof res.appliedCost === 'number')
+          ? res.appliedCost : res.metrics.cost;
         refreshStats();
         toast(res.charged > 0
           ? '总部已照新摆法布置好，这次补了 ' + _d3Money(res.charged) + '。'

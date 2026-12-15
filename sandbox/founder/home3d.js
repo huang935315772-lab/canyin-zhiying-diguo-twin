@@ -136,6 +136,19 @@ function _homeCloneItems(items) {
     return { uid: it.uid, id: it.id, x: it.x, z: it.z, rot: it.rot || 0 };
   });
 }
+/* uid 归一：缺失/超长/重复的都换新，旋转拆除只动一件（v3.09 深查）。 */
+function _homeFixUids(items) {
+  var seen = Object.create(null);
+  (items || []).forEach(function (it) {
+    if (!it || typeof it !== 'object') return;
+    var ok = (typeof it.uid === 'string' && it.uid.length > 0 &&
+      it.uid.length <= 64) ||
+      (typeof it.uid === 'number' && isFinite(it.uid));
+    if (!ok || seen[String(it.uid)]) it.uid = _homeNewUid(items);
+    seen[String(it.uid)] = true;
+  });
+  return items;
+}
 function _homeFoot(item) {
   var c = item && _homeById[item.id];
   if (!c) return null;
@@ -237,6 +250,9 @@ function _homeAssetOf(assetId) {
 function homeDecorCanDecorate(assetId) {
   var asset = _homeAssetOf(assetId);
   if (!asset) return { ok: false, reason: '名下没有这套房子。' };
+  if (!_homeSafeKey(asset.id)) {
+    return { ok: false, reason: '这套房子的账目对不上，先回资产列表看看。' };
+  }
   if (asset.kind !== 'house') {
     return { ok: false, reason: '「' + asset.name + '」不是住人的房子，不能这样布置。' };
   }
@@ -270,7 +286,10 @@ function homeDecorPlanOf(assetId) {
   };
 }
 function _homePlanOfTier(tierId) {
-  var tier = HOMEDECOR_TIERS[tierId];
+  /* 只认自有档位键：__proto__/constructor 不是档位（v3.09 深查） */
+  var tier = (typeof tierId === 'string' &&
+    Object.prototype.hasOwnProperty.call(HOMEDECOR_TIERS, tierId))
+    ? HOMEDECOR_TIERS[tierId] : null;
   if (!tier) return null;
   return {
     isHomePlan: true, assetId: null, assetName: tier.name,
@@ -513,7 +532,8 @@ function homeDecorEnsure() {
     var entry = {
       items: clean,
       paidCost: (isFinite(paid) && paid >= 0)
-        ? Math.min(Math.round(paid), HOMEDECOR_PARAMS.paidCap)
+        ? Math.min(Math.round(paid),
+            Math.max(HOMEDECOR_PARAMS.paidCap, metrics.cost))
         : Math.max(metrics.cost, baseCost),
       appliedDay: (typeof d.appliedDay === 'number' && isFinite(d.appliedDay) &&
         d.appliedDay > 0) ? Math.min(Math.floor(d.appliedDay), 36500) : _homeDay(),
@@ -547,12 +567,20 @@ function _homeApplyInner(assetId, items) {
   var v = homeDecorValidate(savedItems, plan);
   if (!v.ok) return { ok: false, reason: v.reason };
   var metrics = homeDecorMetrics(savedItems, plan);
+  /* 整套造价有上限：摆得再奢华也封顶，超了整笔拒绝（v3.09 深查） */
+  if (metrics.cost > HOMEDECOR_PARAMS.paidCap) {
+    return { ok: false, reason: '这套装修整套造价 ' +
+      _homeMoney(metrics.cost) + '，超过家里装修 ' +
+      _homeMoney(HOMEDECOR_PARAMS.paidCap) +
+      ' 的上限，先撤掉几件贵的再应用。' };
+  }
   var prev = _homeEntryOf(assetId);
   var prevPaid;
   if (prev) {
     var paid = _homeNum(prev.paidCost, NaN);
     prevPaid = (isFinite(paid) && paid >= 0)
-      ? Math.min(Math.round(paid), HOMEDECOR_PARAMS.paidCap)
+      ? Math.min(Math.round(paid), Math.max(HOMEDECOR_PARAMS.paidCap,
+          homeDecorMetrics(prev.items, plan).cost))
       : Math.max(homeDecorMetrics(prev.items, plan).cost,
           _homeDefaultOf(plan).metrics.cost);
   } else {
@@ -581,15 +609,11 @@ function _homeApplyInner(assetId, items) {
       return { ok: false, reason: '个人账户这笔钱划不出去，装修先不应用，家里照旧。' };
     }
   }
-  savedItems.forEach(function (it) {
-    if (it.uid == null || (typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-        (typeof it.uid === 'string' && (it.uid.length === 0 || it.uid.length > 64))) {
-      it.uid = _homeNewUid(savedItems);
-    }
-  });
+  _homeFixUids(savedItems);
   var paidCost = Math.max(prevPaid, metrics.cost);
   var today = _homeDay();
   var deducted = false;
+  var prevEntry = prev;
   try {
     if (charged > 0) {
       if (!_fdrBankAddC(-chargedC)) {
@@ -612,7 +636,17 @@ function _homeApplyInner(assetId, items) {
       }
     }
   } catch (e3) {
+    /* 整笔回滚：钱退回个人账户，摆法恢复应用前的样子，
+     * 不留「没花钱却摆好了」的半笔账（v3.09 深查）。 */
     if (deducted) { try { _fdrBankAddC(chargedC); } catch (e4) {} }
+    try {
+      var map2 = _homeStateMap(false);
+      if (map2) {
+        if (prevEntry) map2[assetId] = prevEntry;
+        else delete map2[assetId];
+        if (!Object.keys(map2).length) delete GAME.state.homeDecor;
+      }
+    } catch (e5) {}
     return { ok: false, reason: '摆法没存下来，请稍后再试，钱没有扣。' };
   }
   try { if (typeof _fdrEmit === 'function') _fdrEmit(); } catch (e5) {}
@@ -650,7 +684,10 @@ function homeDecorQualityBonus() {
 /* 界面预览：这套房换成眼前摆法后，生活品质分会变成多少 */
 function homeDecorBonusPreview(assetId, items) {
   var plan = homeDecorPlanOf(assetId);
-  if (!plan || !Array.isArray(items)) return homeDecorQualityBonus();
+  /* 已售/租赁的房子与摆不合法的摆法不进预览分（v3.09 深查） */
+  if (!plan || !Array.isArray(items) ||
+      !homeDecorCanDecorate(assetId).ok ||
+      !homeDecorValidate(items, plan).ok) return homeDecorQualityBonus();
   var map = _homeStateMap(false) || {};
   var sum = _homeBonusDelta(items, plan);
   Object.keys(map).forEach(function (otherId) {
@@ -701,13 +738,7 @@ function _homeTemplates() {
             !Array.isArray(t.items)) continue;
         var plan = _homePlanOfTier(t.tierId) || _homePlanOfTier('villa');
         if (!homeDecorValidate(t.items, plan).ok) continue;
-        var items = _homeCloneItems(t.items);
-        items.forEach(function (it) {
-          if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-              (typeof it.uid === 'string' && it.uid.length > 64)) {
-            it.uid = _homeNewUid(items);
-          }
-        });
+        var items = _homeFixUids(_homeCloneItems(t.items));
         clean.push({
           name: (typeof t.name === 'string' && t.name.trim())
             ? t.name.trim().slice(0, 24) : ('家里摆法' + (clean.length + 1)),
@@ -734,13 +765,7 @@ function homeDecorSaveTemplate(name, assetId, items) {
   if (!Array.isArray(items) || !homeDecorValidate(items, plan).ok) {
     return { ok: false, reason: '这套摆法摆不进家里，先摆正了再存模板。' };
   }
-  var cloned = _homeCloneItems(items);
-  cloned.forEach(function (it) {
-    if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
-        (typeof it.uid === 'string' && it.uid.length > 64)) {
-      it.uid = _homeNewUid(cloned);
-    }
-  });
+  var cloned = _homeFixUids(_homeCloneItems(items));
   var tpl = {
     name: (typeof name === 'string' && name.trim())
       ? name.trim().slice(0, 24) : ('家里摆法' + (arr.length + 1)),
@@ -1800,10 +1825,11 @@ function _homeBuildScene(THREE, stage, S, hooks) {
    * 每画完一张先把家里画面恢复出来，主场景不黑屏。 */
   var thumbQueue = [], thumbBusy = false;
   function makeThumbs(onProgress) {
+    if (thumbBusy) return;
     thumbQueue = HOMEDECOR_CATALOG.filter(function (c) {
       return !_homeThumbCache[c.id];
     });
-    if (thumbBusy || !thumbQueue.length) return;
+    if (!thumbQueue.length) return;
     thumbBusy = true;
     var tScene = new THREE.Scene();
     tScene.background = new THREE.Color(0x2a4f73);
@@ -1824,8 +1850,7 @@ function _homeBuildScene(THREE, stage, S, hooks) {
       if (disposed || !thumbQueue.length) {
         thumbBusy = false;
         safeDispose(function () { disposeObj(tScene); });
-        restoreMain();
-        resize();
+        if (!disposed) { restoreMain(); resize(); }
         return;
       }
       var c = thumbQueue.shift();
