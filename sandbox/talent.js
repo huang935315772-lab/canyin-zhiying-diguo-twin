@@ -264,6 +264,52 @@ function storeStaffServiceHTML(store) {
     + compRow
     + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin:4px 0 8px">' + v.text + '</div>';
 }
+/* v3.06 总部办公环境 → 总部员工满意度（因果联动，单一出口）。
+ * 老板把总部摆得更舒适、工位更够、会议更顺手，在总部上班的
+ * 人日子就过得舒坦些；摆得拥挤局促，人心里也堵。这一截只进
+ * life.js 每日满意度落点一处：部门办事快慢、离职意愿都顺着
+ * 满意度本身走，不再另加一截，免得同一件事算两遍。门店店员
+ * 不在总部上班，不受这一截影响，来客那条链照旧。
+ * 读数防御式：总部装修那边给的只读派生在场才读（系数恒以
+ * 开局样子为原点、封顶 0.96–1.06）；不在场、读数坏了、或
+ * 总部还没重新布置过，一律按开局样子算，满意度一分不动。
+ * 换算：系数每高 0.01，满意度落点高 1 分，最高 +6 分；
+ * 每低 0.01 低 1 分，最多 −4 分（系数下限 0.96）。 */
+var HQ_OFFICE_SAT_PARAMS = { factorMin: 0.96, factorMax: 1.06, adjMin: -4, adjMax: 6 };
+function hqOfficeSatView() {
+  var P = HQ_OFFICE_SAT_PARAMS;
+  var neutral = { applied: false, factor: 1, adj: 0, grade: '开局样子',
+    text: '总部还是开局的样子，办公环境没给满意度添分，也没扣分；把总部摆得更舒适、工位更够，大家上班舒坦，满意度会慢慢往上走。' };
+  var rep = null, factor = null;
+  try {
+    if (typeof hqDecorReport === 'function') rep = hqDecorReport();
+  } catch (e) { rep = null; }
+  if (rep && typeof rep === 'object' && !Array.isArray(rep)) {
+    if (rep.applied !== true) return neutral;
+    factor = rep.factor;
+  } else {
+    try {
+      if (typeof hqDecorFactor === 'function') factor = hqDecorFactor();
+    } catch (e2) { factor = null; }
+    if (factor == null || factor === 1) return neutral;
+    rep = { applied: true, grade: '' };
+  }
+  if (typeof factor !== 'number' || !isFinite(factor)) return neutral;
+  factor = Math.max(P.factorMin, Math.min(P.factorMax, factor));
+  var adj = Math.max(P.adjMin, Math.min(P.adjMax,
+    Math.round((factor - 1) * 1000) / 10));
+  var grade = (rep && typeof rep.grade === 'string' && rep.grade)
+    ? rep.grade
+    : (adj >= 3 ? '气派舒适' : adj >= 0.5 ? '宽敞顺手'
+      : adj <= -1.5 ? '拥挤局促' : '中规中矩');
+  var text = adj > 0
+    ? '总部现在' + grade + '，在总部上班舒坦些，大家的满意度落点比开局样子高约 ' + adj + ' 分，日子久了离职意愿也会低一些。'
+    : adj < 0
+      ? '总部现在' + grade + '，工位和会议都挤，大家的满意度落点比开局样子低约 ' + Math.abs(adj) + ' 分；把总部重新摆一摆，满意度能回来。'
+      : '总部重新布置过，样子和开局差不多，办公环境没给满意度添分，也没扣分。';
+  return { applied: true, factor: Math.round(factor * 10000) / 10000,
+    adj: adj, grade: grade, text: text };
+}
 function collabScore(a, b) {
   if (a === b) return 100;
   seedTalent(); seedProj();
@@ -312,7 +358,9 @@ function empHire(deptId, posName, name, desc) {
   const r = _rng(Date.now() % 100000 + empSeq * 13);
   const ability = 55 + Math.floor(r() * 25);
   const salary = Math.round((lo + (hi - lo) * 0.4) / 100) * 100;
-  const e = { id: ++empSeq, name: name || '新员工', dept: deptId, pos: posName, slot: p ? p[0] : posName, level: /经理/.test(posName) ? '经理' : /主管/.test(posName) ? '主管' : '中级', ability, yrs: 1 + Math.floor(r() * 4), salary, workload: 85, perf: 72 + Math.floor(r() * 15), skills: [...DEPT_SKILLS[deptId]].slice(0, 2).map(s => s + '·熟练'), risk: '低', potential: ability >= 75 ? '中' : '一般', joinDay: gDay, status: '试用期', succ: '' };
+  const e = { id: ++empSeq, name: name || '新员工', dept: deptId, pos: posName, slot: p ? p[0] : posName, level: /经理/.test(posName) ? '经理' : /主管/.test(posName) ? '主管' : '中级', ability, yrs: 1 + Math.floor(r() * 4), salary, workload: 85, perf: 72 + Math.floor(r() * 15), skills: [...DEPT_SKILLS[deptId]].slice(0, 2).map(s => s + '·熟练'), risk: '低', potential: ability >= 75 ? '中' : '一般', joinDay: gDay, status: '试用期', succ: '',
+    probationDueDay: gDay + HR_CONTRACT_PARAMS.probationDays,
+    contractEndDay: gDay + HR_CONTRACT_PARAMS.contractDays, contractTermCount: 1 };
   careerEnsure(e);
   EMP.push(e); d._x = null;
   logFlow('入职', e.name + ' 入职 ' + d.name + ' · ' + posName + '（' + (desc || '通过招聘') + '）');
@@ -329,6 +377,310 @@ function talentTalkRetain(e) {
   e.stress = Math.max(5, (typeof e.stress === 'number' ? e.stress : 50) - TALENT_TALK_STRESS_DROP);
   logFlow('面谈', '与 ' + e.name + ' 面谈后调整工作负荷，离职风险解除');
   return true;
+}
+/* ================= 试用期转正与劳动合同（v3.06 人力资源轮动） =================
+ * 此前试用期的人永远转不了正：提拔、培训、晋升考核都挡在
+ * 「转正后再谈」，人却没有转正的路；劳动合同到期也只有一句
+ * 写死的提醒。照真实连锁餐饮总部人事走：入职签三年合同、
+ * 试用期三个月；到期看绩效，70 分过线转正，月薪涨 5%（不
+ * 超过岗位薪资带上限，本来就在带外的不降），满意度涨一点，
+ * 之后提拔培训考核照常能走。干得特别好（满一个月、绩效
+ * 85 分以上）可以提前转正。到期绩效没过线，先延长观察一个
+ * 月（只延一次，人心里会堵，满意度跌一点）；延完还不过线，
+ * 老板亲手拍板转不转。合同到期前两个月起可以续签，一续
+ * 三年；连签两次之后第三次签无固定期限，不再到期。拖过
+ * 到期日还没续的单列出来催办，续上从续签日重新算三年。
+ * 老花名册没有这些日子记录：按入职日推算（试用期入职满
+ * 三个月、合同入职满三年），只看不写，开局数字不动；真办
+ * 转正/延长/续签时才把日子记到本人档案上，随花名册存档。
+ * 拒绝一律零副作用：先验完再动人。 */
+var HR_CONTRACT_PARAMS = {
+  probationDays: 90, earlyDays: 30, earlyPerf: 85, passPerf: 70,
+  extendDays: 30, raiseRate: 1.05, confirmSatUp: 4, extendSatDown: 3,
+  contractDays: 1095, renewWindowDays: 60, renewSatUp: 2,
+};
+function _hrDayNum(v) {
+  return (typeof v === 'number' && isFinite(v) && v > 0 && v <= 36500)
+    ? Math.floor(v) : null;
+}
+function _hrJoinDay(e) {
+  var j = _hrDayNum(e && e.joinDay);
+  return (j != null && j <= gDay) ? j : gDay;
+}
+function _hrProbationDue(e) {
+  var d = _hrDayNum(e && e.probationDueDay);
+  return d != null ? d : _hrJoinDay(e) + HR_CONTRACT_PARAMS.probationDays;
+}
+function _hrContractEnd(e) {
+  if (e && e.contractOpenEnded === true) return null;
+  var d = _hrDayNum(e && e.contractEndDay);
+  return d != null ? d : _hrJoinDay(e) + HR_CONTRACT_PARAMS.contractDays;
+}
+function _hrTermCount(e) {
+  var n = e && e.contractTermCount;
+  return (typeof n === 'number' && isFinite(n) && n >= 1)
+    ? Math.min(9, Math.floor(n)) : 1;
+}
+function _hrPerf(e) {
+  var p = e && e.perf;
+  return (typeof p === 'number' && isFinite(p))
+    ? Math.max(0, Math.min(100, p)) : 0;
+}
+function _hrRaiseTo(e) {
+  var sal = (typeof e.salary === 'number' && isFinite(e.salary) && e.salary > 0)
+    ? e.salary : 0;
+  if (!sal) return 0;
+  var band = _parseBand(((DEPT_POS[e.dept] || [])
+    .find(function (p) { return p[0] === e.slot; }) || [0, 0, 0, '¥7–9k'])[3]);
+  var up = Math.round(sal * HR_CONTRACT_PARAMS.raiseRate / 100) * 100;
+  return Math.max(sal, Math.min(band[1], up));
+}
+function _hrSatShift(e, delta) {
+  if (typeof e.satisfaction === 'number' && isFinite(e.satisfaction)) {
+    e.satisfaction = Math.max(15, Math.min(98, e.satisfaction + delta));
+  }
+}
+function _hrFindEmp(id) {
+  seedTalent();
+  var list = (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && String(list[i].id) === String(id)) return list[i];
+  }
+  return null;
+}
+function _hrProbationRow(e) {
+  var P = HR_CONTRACT_PARAMS;
+  var due = _hrProbationDue(e), perf = _hrPerf(e);
+  var served = Math.max(0, gDay - _hrJoinDay(e));
+  var extended = e.probationExtended === true;
+  var dueReached = gDay >= due;
+  var early = !dueReached && served >= P.earlyDays && perf >= P.earlyPerf;
+  var canConfirm = early || (dueReached && (perf >= P.passPerf || extended));
+  var d = deptById(e.dept);
+  return { id: e.id, name: e.name, deptName: d ? d.name : e.dept, pos: e.pos,
+    joinDay: _hrJoinDay(e), dueDay: due, daysLeft: due - gDay,
+    overdueDays: Math.max(0, gDay - due), perf: perf, servedDays: served,
+    extended: extended, early: early, canConfirm: canConfirm,
+    perfLow: perf < P.passPerf,
+    canExtend: dueReached && perf < P.passPerf && !extended,
+    salary: e.salary, raiseTo: _hrRaiseTo(e) };
+}
+function hrContractInfo() {
+  seedTalent();
+  var P = HR_CONTRACT_PARAMS;
+  var list = (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : [];
+  var probation = [], contractsDue = [], openEnded = 0, vacancy = 0;
+  list.forEach(function (e) {
+    if (!e || (e.status !== '在职' && e.status !== '试用期')) return;
+    if (e.status === '试用期') probation.push(_hrProbationRow(e));
+    var end = _hrContractEnd(e);
+    if (end == null) { openEnded++; return; }
+    if (end - gDay <= P.renewWindowDays) {
+      var d = deptById(e.dept);
+      contractsDue.push({ id: e.id, name: e.name,
+        deptName: d ? d.name : e.dept, pos: e.pos, endDay: end,
+        daysLeft: end - gDay, overdueDays: Math.max(0, gDay - end),
+        termCount: _hrTermCount(e),
+        nextOpenEnded: _hrTermCount(e) >= 2 });
+    }
+  });
+  probation.sort(function (a, b) { return a.dueDay - b.dueDay; });
+  contractsDue.sort(function (a, b) { return a.endDay - b.endDay; });
+  DEPTS.forEach(function (d) {
+    (DEPT_POS[d.id] || []).forEach(function (p) {
+      vacancy += Math.max(0, p[1] - posStaffed(d.id, p[0]));
+    });
+  });
+  return { ok: true, probation: probation, contractsDue: contractsDue,
+    probationDueCount: probation.filter(function (r) {
+      return r.daysLeft <= 0; }).length,
+    openEndedCount: openEnded, vacancy: vacancy, staff: list.length };
+}
+function hrProbationConfirm(id) {
+  var e = _hrFindEmp(id);
+  if (!e) return { ok: false, reason: '花名册里找不到这个人，先刷新名单再看。' };
+  if (e.status !== '试用期') {
+    return { ok: false, reason: e.name + ' 已经是正式员工了，不用再办转正。' };
+  }
+  var row = _hrProbationRow(e), P = HR_CONTRACT_PARAMS;
+  if (!row.canConfirm) {
+    if (row.daysLeft > 0) {
+      return { ok: false, reason: e.name + ' 试用期到 ' + fmtDate(row.dueDay) +
+        ' 才满三个月，眼下绩效 ' + row.perf + ' 分；满一个月且绩效 ' +
+        P.earlyPerf + ' 分以上才能提前转正，先让他再干一阵。' };
+    }
+    return { ok: false, reason: e.name + ' 试用期满了，但绩效 ' + row.perf +
+      ' 分没到 ' + P.passPerf + ' 分过线，先延长观察一个月再看。' };
+  }
+  var raiseTo = row.raiseTo, salBefore = e.salary;
+  e.status = '在职';
+  if (raiseTo > 0) e.salary = raiseTo;
+  e.probationDoneDay = gDay;
+  _hrSatShift(e, P.confirmSatUp);
+  var deptName = row.deptName;
+  logFlow('转正', e.name + '（' + deptName + ' · ' + e.pos + '）试用期满转正' +
+    (row.early ? '（提前转正）' : '') + '，月薪 ' + _talentMoney(salBefore) +
+    ' → ' + _talentMoney(e.salary));
+  try {
+    if (typeof feedAdd === 'function') feedAdd('人力资源中心', e.name,
+      '试用期满转正，月薪涨到 ' + _talentMoney(e.salary) +
+      '，提拔、培训、晋升考核往后都能走了', '人事');
+  } catch (err) {}
+  return { ok: true, emp: e, early: row.early, salaryBefore: salBefore,
+    salaryAfter: e.salary,
+    text: '✔ ' + e.name + ' 已转正，月薪 ' + _talentMoney(salBefore) +
+      ' → ' + _talentMoney(e.salary) + '，提拔、培训、晋升考核都能走了。' };
+}
+function hrProbationExtend(id) {
+  var e = _hrFindEmp(id);
+  if (!e) return { ok: false, reason: '花名册里找不到这个人，先刷新名单再看。' };
+  if (e.status !== '试用期') {
+    return { ok: false, reason: e.name + ' 已经是正式员工了，没有试用期可延。' };
+  }
+  var row = _hrProbationRow(e), P = HR_CONTRACT_PARAMS;
+  if (!row.canExtend) {
+    if (row.extended) {
+      return { ok: false, reason: e.name + ' 的试用期已经延长过一次了，不能再延；转不转正老板亲手拍板。' };
+    }
+    if (row.daysLeft > 0) {
+      return { ok: false, reason: e.name + ' 试用期还没满，到 ' +
+        fmtDate(row.dueDay) + ' 再看绩效定转正还是延长。' };
+    }
+    return { ok: false, reason: e.name + ' 绩效 ' + row.perf + ' 分已经过线，直接转正就行，不用延长。' };
+  }
+  e.probationDueDay = Math.max(row.dueDay, gDay) + P.extendDays;
+  e.probationExtended = true;
+  _hrSatShift(e, -P.extendSatDown);
+  logFlow('转正', e.name + '（' + row.deptName + ' · ' + e.pos +
+    '）试用期绩效 ' + row.perf + ' 分没过线，延长观察一个月，到 ' +
+    fmtDate(e.probationDueDay) + ' 再定');
+  return { ok: true, emp: e, dueDay: e.probationDueDay,
+    text: '✔ ' + e.name + ' 试用期延长观察一个月，到 ' +
+      fmtDate(e.probationDueDay) + ' 再看绩效定转正。' };
+}
+function hrContractRenew(id) {
+  var e = _hrFindEmp(id);
+  if (!e) return { ok: false, reason: '花名册里找不到这个人，先刷新名单再看。' };
+  if (e.status !== '在职' && e.status !== '试用期') {
+    return { ok: false, reason: e.name + ' 已经不在公司了，合同不用再续。' };
+  }
+  var P = HR_CONTRACT_PARAMS, end = _hrContractEnd(e);
+  if (end == null) {
+    return { ok: false, reason: e.name + ' 签的是无固定期限合同，不用到期再续。' };
+  }
+  if (end - gDay > P.renewWindowDays) {
+    return { ok: false, reason: e.name + ' 的合同到 ' + fmtDate(end) +
+      ' 才到期，还早；到期前两个月再谈续签。' };
+  }
+  var count = _hrTermCount(e) + 1;
+  e.contractTermCount = count;
+  var openEnded = count >= 3;
+  if (openEnded) {
+    e.contractOpenEnded = true;
+    e.contractEndDay = null;
+  } else {
+    e.contractEndDay = (gDay > end ? gDay : end) + P.contractDays;
+  }
+  _hrSatShift(e, P.renewSatUp);
+  var d = deptById(e.dept);
+  logFlow('合同', e.name + '（' + (d ? d.name : e.dept) + ' · ' + e.pos +
+    '）劳动合同续签' + (openEnded
+      ? '，连签两次后这次签无固定期限'
+      : '三年，到 ' + fmtDate(e.contractEndDay)));
+  try {
+    if (typeof feedAdd === 'function') feedAdd('人力资源中心', e.name,
+      openEnded ? '劳动合同续签，这次签的是无固定期限，心里踏实了'
+        : '劳动合同续签三年，到 ' + fmtDate(e.contractEndDay), '人事');
+  } catch (err) {}
+  return { ok: true, emp: e, openEnded: openEnded,
+    endDay: openEnded ? null : e.contractEndDay,
+    text: openEnded
+      ? '✔ ' + e.name + ' 已续签无固定期限合同，往后不用再惦记到期。'
+      : '✔ ' + e.name + ' 合同已续签三年，到 ' + fmtDate(e.contractEndDay) + '。' };
+}
+function _hrEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+function hrContractHTML() {
+  var info = hrContractInfo(), P = HR_CONTRACT_PARAMS;
+  var note = 'style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.7"';
+  var probRows = info.probation.slice(0, 12).map(function (r) {
+    var when = r.overdueDays > 0
+      ? '<b style="color:#FF9D9D">已逾期 ' + r.overdueDays + ' 天</b>'
+      : r.daysLeft === 0 ? '<b style="color:#F5C86B">今天到期</b>'
+        : '还剩 ' + r.daysLeft + ' 天';
+    var btn = r.canConfirm
+      ? '<button class="actBtn" data-hr-confirm="' + r.id + '">'
+        + (r.early ? '提前转正' : '转正') + ' · 月薪涨到 '
+        + _talentMoney(r.raiseTo) + '</button>'
+      : r.canExtend
+        ? '<button class="actBtn" data-hr-extend="' + r.id + '">延长观察一个月</button>'
+        : '<span style="color:var(--mut);font-size:12px;font-weight:700">'
+          + (r.daysLeft > 0 ? '等期满再定' : '等老板拍板') + '</span>';
+    return '<div class="kvR"><span>' + _hrEsc(r.name) + ' · '
+      + _hrEsc(r.deptName) + ' ' + _hrEsc(r.pos) + '<br><small style="color:var(--mut)">'
+      + fmtDate(r.joinDay) + ' 入职 · 试用期到 ' + fmtDate(r.dueDay)
+      + ' · 绩效 ' + r.perf + ' 分' + (r.extended ? ' · 已延长过一次' : '')
+      + '</small></span><b>' + when + ' ' + btn + '</b></div>';
+  }).join('');
+  var conRows = info.contractsDue.slice(0, 12).map(function (r) {
+    var when = r.overdueDays > 0
+      ? '<b style="color:#FF9D9D">已过期 ' + r.overdueDays + ' 天没续</b>'
+      : '还剩 ' + r.daysLeft + ' 天';
+    return '<div class="kvR"><span>' + _hrEsc(r.name) + ' · '
+      + _hrEsc(r.deptName) + ' ' + _hrEsc(r.pos) + '<br><small style="color:var(--mut)">'
+      + '第 ' + r.termCount + ' 次合同到 ' + fmtDate(r.endDay)
+      + (r.nextOpenEnded ? ' · 这次续签无固定期限' : ' · 续签三年')
+      + '</small></span><b>' + when
+      + ' <button class="actBtn" data-hr-renew="' + r.id + '">续签</button></b></div>';
+  }).join('');
+  return '<div class="miniCard glass"><h4>试用期转正与劳动合同</h4>' +
+    '<div class="kvR"><span>总部在岗</span><b>' + info.staff + ' 人 · 岗位空缺 '
+    + info.vacancy + ' 人</b></div>' +
+    '<div class="kvR"><span>试用期</span><b>' + info.probation.length
+    + ' 人（到期未定 ' + info.probationDueCount + ' 人）</b></div>' +
+    '<div class="kvR"><span>合同临近到期</span><b>' + info.contractsDue.length
+    + ' 份 · 无固定期限 ' + info.openEndedCount + ' 份</b></div>' +
+    (probRows || '<div ' + note + '>眼下没有人在试用期。</div>') +
+    (info.probation.length > 12
+      ? '<div ' + note + '>试用期名单先列到期最近的 12 人，其余 ' +
+        (info.probation.length - 12) + ' 人到期前会排到前面来。</div>' : '') +
+    (conRows || '<div ' + note + '>近两个月没有合同到期。</div>') +
+    (info.contractsDue.length > 12
+      ? '<div ' + note + '>合同名单先列到期最近的 12 份，其余 ' +
+        (info.contractsDue.length - 12) + ' 份随后排到前面来。</div>' : '') +
+    '<div ' + note + '>试用期三个月，绩效 ' + P.passPerf +
+    ' 分过线转正、月薪涨 5%；满一个月绩效 ' + P.earlyPerf +
+    ' 分以上可以提前转正。没过线先延长观察一个月，只延一次。' +
+    '合同三年一签，到期前两个月续签；连签两次后第三次签无固定期限。' +
+    '转正之前提拔、培训、晋升考核都走不了，逾期的人先办。</div></div>';
+}
+function hrContractBind(el, redraw) {
+  if (!el || !el.querySelectorAll) return;
+  var act = function (fn, id) {
+    var r = fn(id);
+    if (typeof toastMsg === 'function') {
+      toastMsg(r.ok ? r.text : r.reason);
+    }
+    if (r.ok && typeof redraw === 'function') redraw();
+  };
+  el.querySelectorAll('[data-hr-confirm]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      act(hrProbationConfirm, b.getAttribute('data-hr-confirm'));
+    });
+  });
+  el.querySelectorAll('[data-hr-extend]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      act(hrProbationExtend, b.getAttribute('data-hr-extend'));
+    });
+  });
+  el.querySelectorAll('[data-hr-renew]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      act(hrContractRenew, b.getAttribute('data-hr-renew'));
+    });
+  });
 }
 /* ================= 提拔与培训（v2.21）：老板亲手提人、亲手开课 =================
  * 提拔：候选 = 绩效 ≥80 或能力 ≥85、在职、入职/上次提拔满 90 天；
@@ -1948,6 +2300,7 @@ function secHR(B, tab) {
   if (tab === '人才总览') {
     B.innerHTML = '<div class="kpiRow">' + [['总部在岗', totStaff + '<small> 人</small>', '编制 ' + DEPTS.reduce((n, d) => n + d.hc, 0) + ' 人 · 在岗率 ' + Math.round(totStaff / DEPTS.reduce((n, d) => n + d.hc, 0) * 100) + '%'], ['平均能力', avgAb + '<small> 分</small>', '平均绩效 ' + avgPf + ' 分'], ['月人力成本', '¥' + (totCost / 10000).toFixed(1) + '<small> 万</small>', '人均 ¥' + Math.round(totCost / totStaff).toLocaleString() + ' · 总部 ' + totStaff + ' 人'], ['平均月流失率', avgAt + '<small> %</small>', '行业均值 3.4% · 留意负荷高的部门'], ['平均工作负荷', Math.round(EMP.reduce((n, e) => n + e.workload, 0) / totStaff) + '<small> %</small>', '超过 115% 为高负荷'], ['协作效率均值', Math.round(DEPTS.reduce((n, d) => n + deptCollabIdx(d), 0) / DEPTS.length) + '<small> 分</small>', '跨部门共享项目越多越高']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
       '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:10px">' + staffServiceView().text + '</div>' +
+      '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:10px">' + hqOfficeSatView().text + '</div>' +
       plCard('部门人力健康', [{ t: '部门' }, { t: '编制 / 在岗 / 空缺', r: 1 }, { t: '平均能力', r: 1 }, { t: '平均负荷', r: 1 }, { t: '效率（实时）', r: 1 }, { t: '月流失率', r: 1 }, { t: '协作', r: 1 }, { t: '状态' }], DEPTS.map(d => { const st = deptStaffed(d.id), at = deptAttrition(d), ef = deptEffLive(d); return [d.name, d.hc + ' / ' + st + ' / ' + Math.max(0, d.hc - st), deptAvgAbility(d) + ' 分', deptAvgWorkload(d) + '%', '<b style="color:' + (ef >= 88 ? '#7BC98F' : ef >= 78 ? '#F5C86B' : '#FF9D9D') + '">' + ef + '</b>', at + '%', deptCollabIdx(d) + ' 分', ef < 78 || at > 3 ? '<span class="pill warn">关注</span>' : '<span class="pill">健康</span>']; })) +
       plCard('离职风险 · 前 5 名', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '能力', r: 1 }, { t: '负荷', r: 1 }, { t: '绩效', r: 1 }, { t: '风险' }, { t: '' }], EMP.filter(e => e.risk === '高').sort((a, b) => b.workload - a.workload).slice(0, 5).map(e => [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos, e.ability + ' 分', '<b style="color:#FF9D9D">' + e.workload + '%</b>', e.perf + ' 分', '<span class="pill warn">高</span>', '<button class="actBtn" data-risk="' + e.id + '">面谈挽留</button><button class="actBtn" data-raise="' + e.id + '" style="margin-left:5px">加薪 10%</button>'])) +
       (function () { const gapList = EMP.filter(e => careerGapPct(e) > CAREER_PARAMS.payGapFree).sort((a, b) => careerGapPct(b) - careerGapPct(a)).slice(0, 5); return gapList.length ? plCard('期望月薪差距拉开的人', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '现月薪', r: 1 }, { t: '期望月薪', r: 1 }, { t: '差距', r: 1 }, { t: '' }], gapList.map(e => [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos, _talentMoney(e.salary), _talentMoney(e.payWant), '<b style="color:#FF9D9D">高 ' + Math.round(careerGapPct(e)) + '%</b>', '<button class="actBtn" data-raise="' + e.id + '">加薪 10%</button>'])) : ''; })() +
@@ -2007,7 +2360,8 @@ function secHR(B, tab) {
     const vacs = [];
     DEPTS.forEach(d => (DEPT_POS[d.id] || []).forEach(p => { const st = posStaffed(d.id, p[0]); if (st < p[1]) vacs.push({ dept: d.id, deptName: d.name, pos: p[0], hc: p[1], st, gap: p[1] - st }); }));
     B.innerHTML = plCard('岗位空缺（编制 − 在岗）', [{ t: '部门' }, { t: '岗位' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '空缺', r: 1 }, { t: '' }], vacs.map((v, i) => [v.deptName, v.pos, v.hc + ' 人', v.st + ' 人', '<b style="color:#F5C86B">' + v.gap + ' 人</b>', '<button class="actBtn" data-vac="' + i + '">发布招聘</button>'])) +
-      '<div class="kanban">' + Object.entries(BIZ.cand).map(([stage, list]) => '<div class="kbCol glass"><h5>' + stage + '<span>' + list.length + ' 人</span></h5>' + list.map(c => '<div class="kbCard">' + c[0] + '<br><small>' + c[1] + (c[2] ? ' · ' + deptById(c[2]).name + ' ' + c[3] : '') + '</small>' + (stage === '面试' ? '<br><button class="actBtn" style="margin-top:5px" data-cand="' + c[0] + '">推进录用 →</button>' : '') + (stage === '录用' ? '<br><button class="actBtn" style="margin-top:5px" data-hire="' + c[0] + '">办理入职</button>' : '') + '</div>').join('') + '</div>').join('') + '</div><div id="cdMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:10px"></div>';
+      '<div class="kanban">' + Object.entries(BIZ.cand).map(([stage, list]) => '<div class="kbCol glass"><h5>' + stage + '<span>' + list.length + ' 人</span></h5>' + list.map(c => '<div class="kbCard">' + c[0] + '<br><small>' + c[1] + (c[2] ? ' · ' + deptById(c[2]).name + ' ' + c[3] : '') + '</small>' + (stage === '面试' ? '<br><button class="actBtn" style="margin-top:5px" data-cand="' + c[0] + '">推进录用 →</button>' : '') + (stage === '录用' ? '<br><button class="actBtn" style="margin-top:5px" data-hire="' + c[0] + '">办理入职</button>' : '') + '</div>').join('') + '</div>').join('') + '</div><div id="cdMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:10px"></div>' + hrContractHTML();
+    hrContractBind(B, () => renderSection('hr', '招聘与空缺'));
     B.querySelectorAll('[data-vac]').forEach(b => b.addEventListener('click', () => { const v = vacs[+b.dataset.vac]; const names = ['陈晓', '李明', '王芳', '张伟', '刘洋', '赵静', '孙强', '周洁', '郑浩', '吴倩']; const nm = names[Math.floor(Math.random() * names.length)] + '（新）'; BIZ.cand['投递'].unshift([nm, '3 年经验 · 待筛选', v.dept, v.pos]); renderSection('hr', '招聘与空缺'); $('#cdMsg').textContent = '✔ 已为「' + v.deptName + ' · ' + v.pos + '」发布招聘，候选人进入投递池。'; }));
     B.querySelectorAll('[data-cand]').forEach(b => b.addEventListener('click', () => { const name = b.dataset.cand; const i = BIZ.cand['面试'].findIndex(c => c[0] === name); if (i >= 0) { BIZ.cand['录用'].push(BIZ.cand['面试'].splice(i, 1)[0]); } renderSection('hr', '招聘与空缺'); $('#cdMsg').textContent = '✔ ' + name + ' 已推进到「录用」，HR 将发送 offer。'; }));
     B.querySelectorAll('[data-hire]').forEach(b => b.addEventListener('click', () => {
@@ -2019,7 +2373,7 @@ function secHR(B, tab) {
       BIZ.cand['录用'].splice(i, 1);
       const e = empHire(deptId, pos, name.replace('（新）', ''), c[1]);
       renderSection('hr', '招聘与空缺');
-      $('#cdMsg').textContent = '✔ ' + e.name + ' 已入职 ' + deptById(deptId).name + ' · ' + pos + '（能力 ' + e.ability + ' · 月薪 ' + fmt(e.salary) + '）。';
+      $('#cdMsg').textContent = '✔ ' + e.name + ' 已入职 ' + deptById(deptId).name + ' · ' + pos + '（能力 ' + e.ability + ' · 月薪 ' + fmt(e.salary) + '），试用期三个月，到 ' + fmtDate(e.probationDueDay) + ' 看绩效转正。';
     }));
     return;
   }

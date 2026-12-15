@@ -27,7 +27,7 @@ const DEPTS = [
     proj: [['三级核算系统升级', 44], ['全面预算管理落地', 59]] },
   { id: 'hr', icon: '👥', name: '人力资源中心', lead: '林小梅 · HR 总监', hc: 11, budget: 64, used: 52, eff: 89,
     kpis: [['全公司员工', '515 人'], ['月度流失率', '2.1%'], ['编制满足率', '94%'], ['储备店长', '9 人']],
-    mods: [{ t: '人力资源预测系统', sp: 'forecast' }, { t: '五险一金与企业年金', sp: 'benefits' }, { t: '招聘与编制', rows: [['本月招聘需求', '23 人 · 已到岗 15', 'mid'], ['关键岗位缺口', '区域经理 1 · 厨师长 2', 'warn'], ['劳动合同到期', '本月 7 份待续签', 'mid']] }, { t: '绩效与梯队', rows: [['绩效优秀率', '31%', ''], ['店长继任梯队', '9 人储备 · 覆盖率 82%', ''], ['培训完成率', '91%', '']] }],
+    mods: [{ t: '人力资源预测系统', sp: 'forecast' }, { t: '五险一金与企业年金', sp: 'benefits' }, { t: '招聘与编制', sp: 'hrcontract' }, { t: '绩效与梯队', rows: [['绩效优秀率', '31%', ''], ['店长继任梯队', '9 人储备 · 覆盖率 82%', ''], ['培训完成率', '91%', '']] }],
     appr: [['华东大区区域经理任命', '运营管理中心'], ['秋季校招计划（30 人）', '招聘部']],
     proj: [['人才梯队与继任计划', 53], ['岗位技能认证体系', 66]] },
   { id: 'it', icon: '💻', name: '信息技术中心', lead: '陈工 · 技术总监', hc: 9, budget: 118, used: 66, eff: 87,
@@ -151,7 +151,7 @@ function secHQ(B, tab) {
   var _deptTblFailed = false;
   $('#sheetSub').textContent = DEPTS.length + ' 大中心';
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
-  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
+  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span><button class="actBtn" id="hqDecorBtn" style="margin-left:14px">总部3D装修</button></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
     '<div id="deptTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开部门名单…</div></div>';
   mountTable('#deptTbl', {
     listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
@@ -167,6 +167,11 @@ function secHQ(B, tab) {
       { title: '操作', width: 92, hozAlign: 'center', formatter: () => '<button class="actBtn">工作台 →</button>' },
     ],
   }, null, function (el, seq) { _deptTblFailed = true; });
+  const _hqDecorBtn = B.querySelector('#hqDecorBtn');
+  if (_hqDecorBtn) _hqDecorBtn.addEventListener('click', () => {
+    if (typeof openHqDecor3D === 'function') openHqDecor3D();
+    else if (typeof toastMsg === 'function') toastMsg('总部装修暂时打不开，稍后再试');
+  });
   B.querySelector('#deptTbl').addEventListener('click', e => {
     if (!sheetTable) {
       if (typeof toastMsg === 'function') toastMsg(_deptTblFailed ? '部门名单打不开，稍后再试' : '稍等一下，正在打开');
@@ -1632,6 +1637,17 @@ function renderMod(el, d, mod) {
   if (mod.sp === 'credit') {
     if (typeof creditCenterHome === 'function') { creditCenterHome(el, null, d); return; }
     el.innerHTML = '<h4>企业信用</h4><div style="font-size:12px;color:var(--mut);font-weight:700">信用账本还没就绪，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'hrcontract') {
+    if (typeof hrContractHTML === 'function') {
+      el.innerHTML = '<h4>招聘与编制</h4>' + hrContractHTML();
+      if (typeof hrContractBind === 'function') {
+        hrContractBind(el, function () { renderMod(el, d, mod); });
+      }
+      return;
+    }
+    el.innerHTML = '<h4>招聘与编制</h4><div style="font-size:12px;color:var(--mut);font-weight:700">人事名单还没送到，稍后再看。</div>';
     return;
   }
   if (mod.sp === 'scmops') {

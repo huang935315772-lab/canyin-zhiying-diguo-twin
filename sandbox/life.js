@@ -264,6 +264,11 @@ function lifeAttrition() {
 }
 function lifeDayTick() {
   enrichEMP();
+  /* v3.06 总部办公环境只进满意度落点这一处（talent.js
+   * hqOfficeSatView 防御式读数；总部没重新布置过恒为 0，
+   * 开局与旧档逐位不变）。 */
+  const hqOfficeAdj = (typeof hqOfficeSatView === 'function')
+    ? hqOfficeSatView().adj : 0;
   // 1) 性格驱动的每日身心状态演化（五维人格底层持续作用）
   EMP.forEach(e => {
     const p = e.persona || { extra: 60, con: 60, agree: 60, stable: 60, open: 60 };
@@ -277,7 +282,7 @@ function lifeDayTick() {
     e.stress = Math.max(5, Math.min(98, e.stress + (wl - 100) * 0.18 + (over ? 4 : 0) + stableBonus + conStress - (e.leaveDays > 0 ? 12 : 0)));
     const payOk = e.salary >= _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.15;
     const payDrag = (typeof careerSatDrag === 'function') ? careerSatDrag(e) : 0; /* v2.38：期望月薪差距拉开，满意度往下走 */
-    const target = 70 + (payOk ? 6 : -8) + (wl > 115 ? -12 : wl < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0) - payDrag;
+    const target = 70 + (payOk ? 6 : -8) + (wl > 115 ? -12 : wl < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0) - payDrag + hqOfficeAdj;
     e.satisfaction = Math.max(15, Math.min(98, Math.round(e.satisfaction * 0.7 + target * 0.3)));
     const moodSwing = p.stable < 52 && e.stress > 68 ? -2 : (p.extra >= 78 && e.stress < 50 ? 2 : 0);
     e.mood = Math.max(10, Math.min(98, Math.round(e.mood * 0.75 + (e.satisfaction - e.stress * 0.4) * 0.25 + moodSwing)));

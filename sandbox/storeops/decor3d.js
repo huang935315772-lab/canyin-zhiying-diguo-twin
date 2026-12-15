@@ -3424,3 +3424,1931 @@ function _d3BuildScene(THREE, stage, S, hooks) {
 }
 
 DECOR3D_READY = true;
+
+/* ================= 公司总部 3D 自由装修（v3.06） =================
+ * 老板亲手摆总部：接待前台、开放办公区、会议室、老板办公室、
+ * 培训室、茶水休息区、档案机房照真实总部逻辑分区，总部有多大
+ * 由在册总部员工人数定（工位需求随部门人数走）。状态挂
+ * GAME.state.hqDecor，随档走、各存档独立；没应用过的总部没有
+ * 这个字段，总部舒适系数恒 1，开局数字与旧档一模一样。
+ * 现有办公室本就是装好的：第一次应用只收比开局摆法多花的差额，
+ * 照开局摆法应用一分钱不收；之后与门店装修同一口径——只收
+ * 「整套造价 − 上次已付造价」的差额，摆便宜了不退钱，超预算
+ * 限额或现金不足整笔拒绝、零副作用。钱只走
+ * GAME.mut.money.spend 一个出口。摆法模板存
+ * GAME.state.hqDecorTemplates，随档走。
+ * 因果接口（供员工满意度/招聘/客户印象接）：hqDecorFactor()
+ * 只读派生、未应用恒 1、封顶 0.96–1.06；hqDecorReport() 给
+ * 明细。界面文案只写总部里发生的事，不写实现口径。 */
+var HQDECOR_READY = false;
+var HQDECOR_PARAMS = {
+  /* 面积：1 格约 3㎡（含走道与分区），预算限额随面积走。 */
+  sqmPerCell: 3, budgetBase: 420000, budgetPerSqm: 620, budgetRound: 10000,
+  flowOccStart: 0.42, flowOccPow: 1.2, flowOccK: 70,
+  flowReachK: 55, flowNarrowK: 25, flowDoorOne: 8, flowDoorBoth: 18,
+  comfortBase: 3, comfortSpan: 2, comfortScale: 6,
+  factorMin: 0.96, factorMax: 1.06,
+  factorComfortK: 0.05, factorFlowK: 0.0012,
+  factorCoverK: 0.05, factorMeetK: 0.02,
+  templateCap: 12, peopleMax: 44,
+};
+/* 家具库：cat 五类 work 工位办公 / meet 会议培训 / receive 接待
+ * 休闲 / storage 收纳设备 / green 绿植灯光墙面。seats 为工位数，
+ * meet 为会议培训可坐人数，comfort 为舒适加分。 */
+var HQDECOR_CATALOG = [
+  { id: 'hqDesk4', cat: 'work', name: '四人工位组', price: 12800, seats: 4, meet: 0, w: 2, d: 1, comfort: 0.10, desc: '四个人面对面坐，部门里挨着商量事' },
+  { id: 'hqDesk2', cat: 'work', name: '双人工位', price: 6800, seats: 2, meet: 0, w: 1, d: 1, comfort: 0.05, desc: '靠窗或靠墙补两个位置' },
+  { id: 'hqDeskExec', cat: 'work', name: '主管办公桌', price: 9800, seats: 1, meet: 0, w: 2, d: 1, comfort: 0.12, desc: '部门负责人坐，桌边能站两个人汇报' },
+  { id: 'hqBossDesk', cat: 'work', name: '老板大班台', price: 38600, seats: 1, meet: 0, w: 3, d: 2, comfort: 0.30, desc: '原木大台面，签文件、见客人都在这里' },
+  { id: 'hqMeetTable', cat: 'meet', name: '十人会议桌', price: 26800, seats: 0, meet: 10, w: 4, d: 2, comfort: 0.22, desc: '部门例会、跨部门对齐都在这张桌上' },
+  { id: 'hqMeetSmall', cat: 'meet', name: '六人洽谈桌', price: 14600, seats: 0, meet: 6, w: 3, d: 1, comfort: 0.14, desc: '小范围碰头、面试候选人正好' },
+  { id: 'hqTrainTable', cat: 'meet', name: '培训课桌组', price: 11800, seats: 0, meet: 8, w: 3, d: 2, comfort: 0.12, desc: '新人培训、店长轮训一排排坐' },
+  { id: 'hqScreen', cat: 'meet', name: '会议投影屏', price: 18900, seats: 0, meet: 0, w: 3, d: 1, comfort: 0.16, desc: '经营数据投上墙，开会看着同一张表' },
+  { id: 'hqWhiteboard', cat: 'meet', name: '书写白板', price: 3600, seats: 0, meet: 0, w: 2, d: 1, comfort: 0.06, desc: '排期和分工写在上面，谁路过都看得见' },
+  { id: 'hqFrontDesk', cat: 'receive', name: '接待前台', price: 22800, seats: 0, meet: 0, w: 4, d: 1, comfort: 0.20, desc: '访客进门先在这里登记、等候引领' },
+  { id: 'hqBrandWall', cat: 'receive', name: '品牌形象墙', price: 19800, seats: 0, meet: 0, w: 4, d: 1, comfort: 0.24, desc: '墨绿底黄铜字，客人进门第一眼看见行无疆' },
+  { id: 'hqSofa', cat: 'receive', name: '会客沙发组', price: 16800, seats: 0, meet: 3, w: 3, d: 1, comfort: 0.20, desc: '等候的客人、谈合作的伙伴坐这里' },
+  { id: 'hqRoundTable', cat: 'receive', name: '茶水圆桌', price: 5200, seats: 0, meet: 4, w: 2, d: 2, comfort: 0.10, desc: '午休拼饭、下午茶围一桌' },
+  { id: 'hqTeaBar', cat: 'receive', name: '茶水吧台', price: 15600, seats: 0, meet: 0, w: 3, d: 1, comfort: 0.18, desc: '咖啡机、茶包、冰箱一字排开' },
+  { id: 'hqLoungeChair', cat: 'receive', name: '休息躺椅', price: 4200, seats: 0, meet: 1, w: 1, d: 1, comfort: 0.09, desc: '午休眯一会儿，下午接着干' },
+  { id: 'hqPhoneBooth', cat: 'receive', name: '电话亭', price: 8900, seats: 0, meet: 1, w: 1, d: 1, comfort: 0.08, desc: '打重要电话不吵着工区' },
+  { id: 'hqFileCabinet', cat: 'storage', name: '档案文件柜', price: 4600, seats: 0, meet: 0, w: 2, d: 1, comfort: 0.03, desc: '合同、证照、审计底稿分柜存' },
+  { id: 'hqBookshelf', cat: 'storage', name: '资料书架', price: 5800, seats: 0, meet: 0, w: 2, d: 1, comfort: 0.08, desc: '行业报告、培训教材随手取' },
+  { id: 'hqServerRack', cat: 'storage', name: '机房服务器柜', price: 32400, seats: 0, meet: 0, w: 1, d: 1, comfort: 0.02, desc: '收银、会员、供应链的账都在这里跑' },
+  { id: 'hqPrinter', cat: 'storage', name: '打印复印区', price: 9200, seats: 0, meet: 0, w: 2, d: 1, comfort: 0.04, desc: '报表、合同打印装订一处办完' },
+  { id: 'hqPlant', cat: 'green', name: '绿植盆栽', price: 1200, seats: 0, meet: 0, w: 1, d: 1, comfort: 0.07, desc: '工区边上一抹绿，眼睛歇一歇' },
+  { id: 'hqPlantWall', cat: 'green', name: '绿植墙', price: 13600, seats: 0, meet: 0, w: 3, d: 1, comfort: 0.22, desc: '整面绿墙隔开工区与走道' },
+  { id: 'hqPendant', cat: 'green', name: '黄铜吊灯组', price: 6400, seats: 0, meet: 0, w: 2, d: 1, comfort: 0.11, desc: '暖光落在桌面上，晚上加班不刺眼' },
+  { id: 'hqArtWall', cat: 'green', name: '门店照片墙', price: 7600, seats: 0, meet: 0, w: 3, d: 1, comfort: 0.13, desc: '各家门店开业的照片一排排挂着' },
+];
+var HQDECOR_CATS = [
+  { id: 'work', name: '工位办公' },
+  { id: 'meet', name: '会议培训' },
+  { id: 'receive', name: '接待休闲' },
+  { id: 'storage', name: '收纳设备' },
+  { id: 'green', name: '绿植灯光' },
+];
+var _hqById = Object.create(null);
+HQDECOR_CATALOG.forEach(function (c) { _hqById[c.id] = c; });
+var _hqUidSeq = 0;
+function _hqNewUid(items) {
+  var taken = Object.create(null);
+  (items || []).forEach(function (it) { if (it && it.uid != null) taken[String(it.uid)] = true; });
+  var uid;
+  do { _hqUidSeq += 1; uid = 'hq_' + Date.now().toString(36) + '_' + _hqUidSeq; } while (taken[uid]);
+  return uid;
+}
+function _hqCloneItems(items) {
+  return (items || []).map(function (it) {
+    if (!it || typeof it !== 'object') return it;
+    return { uid: it.uid, id: it.id, x: it.x, z: it.z, rot: it.rot || 0 };
+  });
+}
+function _hqFoot(item) {
+  var c = item && _hqById[item.id];
+  if (!c) return null;
+  var rot = ((item.rot || 0) % 360 + 360) % 360;
+  return (rot === 90 || rot === 270) ? { w: c.d, d: c.w } : { w: c.w, d: c.d };
+}
+/* 在册总部员工：花名册建好了按花名册数（离职的不占工位），
+ * 还没建就按各中心编制数。部门人数同样读真数。 */
+function hqDecorStaff() {
+  var byDept = {}, total = 0, source = '编制';
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME && GAME.state &&
+      GAME.state.employees) ? GAME.state.employees.list : null;
+    if (Array.isArray(list) && list.length) {
+      list.forEach(function (e) {
+        if (!e || e.status === '离职' || e.status === '已离职') return;
+        total += 1;
+        if (e.dept) byDept[e.dept] = (byDept[e.dept] || 0) + 1;
+      });
+      if (total > 0) source = '花名册';
+    }
+  } catch (e) {}
+  if (!total) {
+    try {
+      var depts = (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) ? DEPTS : [];
+      depts.forEach(function (d) {
+        var hc = Math.max(0, Math.floor(_d3Num(d && d.hc, 0)));
+        total += hc;
+        if (d && d.id) byDept[d.id] = hc;
+      });
+    } catch (e2) {}
+  }
+  if (!(total > 0)) total = 60;
+  return { total: total, byDept: byDept, source: source };
+}
+/* 总部平面：人数越多楼面越大。分区照真实总部排：后排左老板
+ * 办公室、右会议与培训，中间开放办公区，前排接待与品牌墙，
+ * 两侧茶水休息与档案机房。门在前排正中。 */
+function hqDecorPlanOf() {
+  var staff = hqDecorStaff();
+  var need = staff.total;
+  var cols, rows, tierName;
+  if (need <= 100) { cols = 20; rows = 13; tierName = '紧凑总部'; }
+  else if (need <= 170) { cols = 24; rows = 15; tierName = '标准总部'; }
+  else if (need <= 270) { cols = 28; rows = 17; tierName = '宽敞总部'; }
+  else { cols = 32; rows = 19; tierName = '集团总部'; }
+  var area = Math.round(cols * rows * HQDECOR_PARAMS.sqmPerCell);
+  var plan = {
+    isHqPlan: true, cols: cols, rows: rows, area: area,
+    tierName: tierName, staffNeed: need, staffSource: staff.source,
+    byDept: staff.byDept,
+    doorX: [cols / 2 - 1, cols / 2], doorZ: rows - 1,
+    budgetLimit: Math.round((HQDECOR_PARAMS.budgetBase +
+      area * HQDECOR_PARAMS.budgetPerSqm) / HQDECOR_PARAMS.budgetRound) *
+      HQDECOR_PARAMS.budgetRound,
+  };
+  plan.zones = [
+    { id: 'boss', name: '老板办公室', x: 0, z: 0, w: 7, d: 4,
+      desc: '靠里最安静，签文件、见重要客人' },
+    { id: 'meeting', name: '会议室', x: cols - 9, z: 0, w: 9, d: 4,
+      desc: '大会议桌配投影屏，例会与汇报都在这里' },
+    { id: 'training', name: '培训室', x: cols - 9, z: 4, w: 9, d: 4,
+      desc: '新人培训、店长轮训一排排坐' },
+    { id: 'open', name: '开放办公区', x: 0, z: 4, w: cols - 9, d: rows - 7,
+      desc: '各中心工区挨着排，跨部门喊一声就到' },
+    { id: 'tea', name: '茶水休息区', x: 0, z: rows - 3, w: 8, d: 3,
+      desc: '咖啡茶水、午休拼饭都在这一角' },
+    { id: 'archive', name: '档案与机房', x: cols - 8, z: rows - 3, w: 8, d: 3,
+      desc: '合同证照入柜，服务器单独一排' },
+    { id: 'reception', name: '接待前台', x: cols / 2 - 5, z: rows - 3, w: 10, d: 3,
+      desc: '访客进门先登记，品牌墙正对大门' },
+  ];
+  return plan;
+}
+function hqDecorValidate(items, plan) {
+  plan = (plan && plan.isHqPlan) ? plan : hqDecorPlanOf();
+  if (!Array.isArray(items)) return { ok: false, reason: '这套摆法读不出来，请重新摆一遍再应用。' };
+  if (items.length > plan.cols * plan.rows) {
+    return { ok: false, reason: '总部里摆不下这么多件，先撤掉一些再应用。' };
+  }
+  var occ = Object.create(null);
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i], c = it && _hqById[it.id];
+    if (!c) return { ok: false, reason: '有一件家具认不出来，请撤掉它再应用。' };
+    var rot = (it.rot == null) ? 0 : it.rot;
+    if (rot !== 0 && rot !== 90 && rot !== 180 && rot !== 270) {
+      return { ok: false, reason: '「' + c.name + '」的朝向不对，旋转摆正了再应用。' };
+    }
+    if (typeof it.x !== 'number' || typeof it.z !== 'number' ||
+        Math.floor(it.x) !== it.x || Math.floor(it.z) !== it.z) {
+      return { ok: false, reason: '「' + c.name + '」没落在地面格子上，挪正了再应用。' };
+    }
+    var f = _hqFoot(it);
+    if (it.x < 0 || it.z < 0 || it.x + f.w > plan.cols || it.z + f.d > plan.rows) {
+      return { ok: false, reason: '「' + c.name + '」摆到总部外面去了，挪回来再应用。' };
+    }
+    for (var dz = 0; dz < f.d; dz++) {
+      for (var dx = 0; dx < f.w; dx++) {
+        var k = (it.x + dx) + ',' + (it.z + dz);
+        if (occ[k]) return { ok: false, reason: '「' + c.name + '」和别的家具叠在一起了，挪开再应用。' };
+        occ[k] = true;
+      }
+    }
+  }
+  return { ok: true };
+}
+/* 开局摆法：照分区摆满，工位数够在册员工坐，会议培训容量
+ * 够开大会。照这套应用不花钱（现有办公室本就是装好的）。 */
+function hqDecorDefaultLayout(plan) {
+  plan = (plan && plan.isHqPlan) ? plan : hqDecorPlanOf();
+  var cols = plan.cols, rows = plan.rows;
+  var items = [], occ = Object.create(null);
+  function put(id, x, z, rot) {
+    var c = _hqById[id];
+    if (!c) return false;
+    var it = { uid: 'hqdef_' + items.length, id: id, x: x, z: z, rot: rot || 0 };
+    var f = _hqFoot(it);
+    if (x < 0 || z < 0 || x + f.w > cols || z + f.d > rows) return false;
+    for (var dz = 0; dz < f.d; dz++) for (var dx = 0; dx < f.w; dx++) {
+      if (occ[(x + dx) + ',' + (z + dz)]) return false;
+    }
+    for (var dz2 = 0; dz2 < f.d; dz2++) for (var dx2 = 0; dx2 < f.w; dx2++) {
+      occ[(x + dx2) + ',' + (z + dz2)] = true;
+    }
+    items.push(it);
+    return true;
+  }
+  /* 老板办公室（左后） */
+  put('hqBossDesk', 1, 0); put('hqSofa', 1, 2); put('hqFileCabinet', 5, 0);
+  put('hqPlant', 6, 2); put('hqBookshelf', 4, 3);
+  /* 会议室（右后） */
+  put('hqScreen', cols - 8, 0); put('hqMeetTable', cols - 8, 1);
+  put('hqWhiteboard', cols - 3, 1, 90); put('hqPlant', cols - 1, 0);
+  put('hqPendant', cols - 6, 3);
+  /* 培训室（右中） */
+  put('hqTrainTable', cols - 8, 4); put('hqTrainTable', cols - 4, 4);
+  put('hqScreen', cols - 8, 6); put('hqWhiteboard', cols - 2, 6, 90);
+  /* 接待前台与品牌墙（前排正中，门两格留空） */
+  put('hqBrandWall', cols / 2 - 6, rows - 3);
+  put('hqFrontDesk', cols / 2 + 2, rows - 3);
+  put('hqSofa', cols / 2 - 6, rows - 2);
+  put('hqPlant', cols / 2 + 7, rows - 2);
+  /* 茶水休息区（左前） */
+  put('hqTeaBar', 0, rows - 3); put('hqRoundTable', 4, rows - 3);
+  put('hqLoungeChair', 0, rows - 2); put('hqLoungeChair', 1, rows - 2);
+  put('hqPlant', 7, rows - 2);
+  /* 档案与机房（右前） */
+  put('hqFileCabinet', cols - 8, rows - 3);
+  put('hqFileCabinet', cols - 6, rows - 3);
+  put('hqServerRack', cols - 3, rows - 3);
+  put('hqServerRack', cols - 2, rows - 3);
+  put('hqPrinter', cols - 8, rows - 2);
+  put('hqBookshelf', cols - 5, rows - 2);
+  /* 开放办公区：四人工位组一排排，排间留走道；主管桌靠后排，
+   * 电话亭与绿植点缀边角。工位先摆够在册员工再收尾。 */
+  var seats = 1; /* 老板大班台 */
+  var openRight = cols - 10;
+  var z0 = 4, z1 = rows - 4;
+  put('hqDeskExec', 8, 0); put('hqDeskExec', 10, 0); seats += 2;
+  put('hqPlantWall', 12, 0);
+  put('hqPhoneBooth', cols - 10, 4); put('hqPhoneBooth', cols - 10, 5);
+  for (var z = z0; z <= z1 && seats < plan.staffNeed; z += 2) {
+    for (var x = 1; x + 1 <= openRight && seats < plan.staffNeed; x += 2) {
+      if (put('hqDesk4', x, z)) seats += 4;
+    }
+  }
+  /* 还差工位就往后排与培训室边补双人工位 */
+  for (var z2 = 1; z2 <= 3 && seats < plan.staffNeed; z2++) {
+    for (var x2 = 8; x2 <= openRight && seats < plan.staffNeed; x2++) {
+      if (put('hqDesk2', x2, z2)) seats += 2;
+    }
+  }
+  /* 右中洽谈角：小会议桌、会客沙发与绿植墙挨着培训室 */
+  put('hqMeetSmall', cols - 8, 9);
+  put('hqMeetSmall', cols - 4, 9);
+  put('hqSofa', cols - 8, 11);
+  put('hqPlantWall', cols - 4, 11);
+  put('hqBookshelf', cols - 8, 12);
+  put('hqPlant', cols - 5, 12);
+  put('hqPhoneBooth', cols - 1, 12);
+  put('hqRoundTable', cols - 3, 12);
+  put('hqPlant', 0, 4); put('hqPlant', 0, rows - 4);
+  put('hqPendant', Math.floor(cols / 2) - 4, 5);
+  put('hqArtWall', 8, 3);
+  return items;
+}
+var _hqDefaultCache = { key: '', metrics: null, items: null };
+function _hqDefaultOf(plan) {
+  var key = plan.cols + 'x' + plan.rows + ':' + plan.staffNeed;
+  if (_hqDefaultCache.key !== key) {
+    var items = hqDecorDefaultLayout(plan);
+    _hqDefaultCache = { key: key, items: items, metrics: null };
+    _hqDefaultCache.metrics = hqDecorMetrics(items, plan);
+  }
+  return _hqDefaultCache;
+}
+function hqDecorMetrics(items, plan) {
+  plan = (plan && plan.isHqPlan) ? plan : hqDecorPlanOf();
+  var P = HQDECOR_PARAMS;
+  var list = Array.isArray(items) ? items : [];
+  var cost = 0, seats = 0, meet = 0, comfortSum = 0;
+  var occ = [], x, z, i;
+  for (z = 0; z < plan.rows; z++) { occ.push([]); for (x = 0; x < plan.cols; x++) occ[z].push(false); }
+  var occCells = 0;
+  for (i = 0; i < list.length && i < 1000; i++) {
+    var it = list[i], c = it && _hqById[it.id];
+    if (!c) continue;
+    var rot = (it.rot == null) ? 0 : it.rot;
+    if (rot !== 0 && rot !== 90 && rot !== 180 && rot !== 270) continue;
+    if (typeof it.x !== 'number' || typeof it.z !== 'number' ||
+        Math.floor(it.x) !== it.x || Math.floor(it.z) !== it.z) continue;
+    var f = _hqFoot(it);
+    if (it.x < 0 || it.z < 0 || it.x + f.w > plan.cols || it.z + f.d > plan.rows) continue;
+    var overlaps = false;
+    for (var oz = 0; oz < f.d && !overlaps; oz++) {
+      for (var ox = 0; ox < f.w; ox++) if (occ[it.z + oz][it.x + ox]) { overlaps = true; break; }
+    }
+    if (overlaps) continue;
+    cost += c.price; seats += c.seats; meet += c.meet; comfortSum += c.comfort;
+    for (var dz = 0; dz < f.d; dz++) for (var dx = 0; dx < f.w; dx++) {
+      if (!occ[it.z + dz][it.x + dx]) { occ[it.z + dz][it.x + dx] = true; occCells += 1; }
+    }
+  }
+  var totalCells = plan.cols * plan.rows;
+  var freeCells = totalCells - occCells;
+  var occRate = occCells / totalCells;
+  var doorBlocked = (occ[plan.doorZ][plan.doorX[0]] ? 1 : 0) +
+    (occ[plan.doorZ][plan.doorX[1]] ? 1 : 0);
+  var seen = [], queue = [];
+  for (z = 0; z < plan.rows; z++) { seen.push([]); for (x = 0; x < plan.cols; x++) seen[z].push(false); }
+  function seed(sx, sz) {
+    if (sx >= 0 && sx < plan.cols && sz >= 0 && sz < plan.rows &&
+        !occ[sz][sx] && !seen[sz][sx]) { seen[sz][sx] = true; queue.push([sx, sz]); }
+  }
+  seed(plan.doorX[0], plan.doorZ); seed(plan.doorX[1], plan.doorZ);
+  if (!queue.length) { for (x = 0; x < plan.cols; x++) seed(x, plan.doorZ); }
+  var reached = 0;
+  while (queue.length) {
+    var cur = queue.shift();
+    reached += 1;
+    seed(cur[0] + 1, cur[1]); seed(cur[0] - 1, cur[1]);
+    seed(cur[0], cur[1] + 1); seed(cur[0], cur[1] - 1);
+  }
+  var reachFrac = freeCells > 0 ? reached / freeCells : 0;
+  var narrow = 0;
+  for (z = 0; z < plan.rows; z++) for (x = 0; x < plan.cols; x++) {
+    if (occ[z][x]) continue;
+    var blocked = 0;
+    if (x + 1 < plan.cols && occ[z][x + 1]) blocked += 1;
+    if (x - 1 >= 0 && occ[z][x - 1]) blocked += 1;
+    if (z + 1 < plan.rows && occ[z + 1][x]) blocked += 1;
+    if (z - 1 >= 0 && occ[z - 1][x]) blocked += 1;
+    if (blocked >= 3) narrow += 1;
+  }
+  var narrowFrac = freeCells > 0 ? narrow / freeCells : 1;
+  var flow = freeCells === 0 ? 4 : Math.round(_d3Clamp(
+    100 - Math.pow(Math.max(0, occRate - P.flowOccStart), P.flowOccPow) * P.flowOccK
+      - (1 - reachFrac) * P.flowReachK - narrowFrac * P.flowNarrowK
+      - (doorBlocked === 2 ? P.flowDoorBoth : doorBlocked === 1 ? P.flowDoorOne : 0),
+    0, 100));
+  var comfort = _d3Clamp(P.comfortBase + P.comfortSpan *
+    (1 - Math.exp(-comfortSum / P.comfortScale)), 0, 5);
+  var coverage = plan.staffNeed > 0 ? seats / plan.staffNeed : 1;
+  return {
+    cost: cost, seats: seats, staffNeed: plan.staffNeed,
+    coverage: _d3R4(coverage), meetCap: meet,
+    flow: flow, comfort: _d3R2(comfort),
+    budgetLimit: plan.budgetLimit, area: plan.area,
+    cols: plan.cols, rows: plan.rows, tierName: plan.tierName,
+    zones: plan.zones,
+  };
+}
+function _hqState(create) {
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+    if (!GAME.state.hqDecor && create) GAME.state.hqDecor = null;
+    return GAME.state.hqDecor || null;
+  } catch (e) { return null; }
+}
+/* 懒种子清洗：没应用过就不写字段；有则逐件洗坏数据，
+ * 已付造价与测算按清洗后的摆法对齐，不凭空造钱。 */
+function hqDecorEnsure() {
+  var d = _hqState(false);
+  if (!d) return null;
+  var plan = hqDecorPlanOf();
+  if (typeof d !== 'object' || Array.isArray(d) || !Array.isArray(d.items)) {
+    try { delete GAME.state.hqDecor; } catch (e) {}
+    return null;
+  }
+  var clean = [], uids = Object.create(null);
+  for (var i = 0; i < d.items.length && i < 2000 &&
+       clean.length < plan.cols * plan.rows; i++) {
+    var it = d.items[i];
+    if (!it || typeof it !== 'object' || !_hqById[it.id]) continue;
+    var rot = (it.rot === 90 || it.rot === 180 || it.rot === 270) ? it.rot : 0;
+    var uidOk = (typeof it.uid === 'string' && it.uid.length <= 64) ||
+      (typeof it.uid === 'number' && isFinite(it.uid));
+    var cand = {
+      uid: (uidOk && !uids[String(it.uid)]) ? it.uid : _hqNewUid(clean),
+      id: it.id, x: Math.floor(_d3Num(it.x, -99)),
+      z: Math.floor(_d3Num(it.z, -99)), rot: rot,
+    };
+    if (!hqDecorValidate(clean.concat([cand]), plan).ok) continue;
+    uids[String(cand.uid)] = true;
+    clean.push(cand);
+  }
+  var metrics = hqDecorMetrics(clean, plan);
+  var appliedCost = _d3Num(d.appliedCost, NaN);
+  Object.keys(d).forEach(function (k) {
+    if (k !== 'items' && k !== 'appliedCost' && k !== 'metrics' &&
+        k !== 'appliedDay') delete d[k];
+  });
+  d.items = clean;
+  d.appliedCost = (isFinite(appliedCost) && appliedCost >= 0)
+    ? Math.min(Math.round(appliedCost), Math.max(metrics.cost, metrics.budgetLimit))
+    : metrics.cost;
+  d.metrics = {
+    cost: metrics.cost, seats: metrics.seats, staffNeed: metrics.staffNeed,
+    coverage: metrics.coverage, meetCap: metrics.meetCap, flow: metrics.flow,
+    comfort: metrics.comfort, budgetLimit: metrics.budgetLimit,
+  };
+  d.appliedDay = (typeof d.appliedDay === 'number' && isFinite(d.appliedDay) &&
+    d.appliedDay > 0) ? Math.min(Math.floor(d.appliedDay), 36500) : _d3Day();
+  return d;
+}
+var _hqApplyGuard = false;
+function hqDecorApply(items) {
+  if (_hqApplyGuard) return { ok: false, reason: '总部装修正在应用，等这一笔落定再点。' };
+  _hqApplyGuard = true;
+  try { return _hqApplyInner(items); } finally { _hqApplyGuard = false; }
+}
+function _hqApplyInner(items) {
+  var plan = hqDecorPlanOf();
+  var savedItems = Array.isArray(items) ? _hqCloneItems(items) : items;
+  var v = hqDecorValidate(savedItems, plan);
+  if (!v.ok) return { ok: false, reason: v.reason };
+  var metrics = hqDecorMetrics(savedItems, plan);
+  if (metrics.cost > metrics.budgetLimit) {
+    return { ok: false, reason: '这套总部装修造价 ' + _d3Money(metrics.cost) +
+      '，超过总部 ' + _d3Money(metrics.budgetLimit) +
+      ' 的装修预算，先撤掉几件贵的再应用。' };
+  }
+  /* 已付造价：应用过按上次已付认（整数、封顶预算，坏数按现
+   * 摆法对齐）；没应用过按开局摆法造价认，现有办公室不重复
+   * 收钱，照开局摆法应用差额为零。 */
+  var prev = _hqState(false);
+  var prevCost;
+  if (prev && typeof prev === 'object' && !Array.isArray(prev)) {
+    if (typeof prev.appliedCost === 'number' && isFinite(prev.appliedCost) &&
+        prev.appliedCost >= 0) {
+      prevCost = Math.min(Math.round(prev.appliedCost), metrics.budgetLimit);
+    } else if (Array.isArray(prev.items)) {
+      prevCost = Math.min(hqDecorMetrics(prev.items, plan).cost, metrics.budgetLimit);
+    } else prevCost = _hqDefaultOf(plan).metrics.cost;
+  } else {
+    prevCost = _hqDefaultOf(plan).metrics.cost;
+  }
+  var charged = Math.max(0, metrics.cost - prevCost);
+  if (charged > 0) {
+    var cash = _d3CashInfo();
+    if (cash.known && cash.cash < charged) {
+      return { ok: false, reason: '账上现金只有 ' + _d3Money(cash.cash) +
+        '，这次应用要补 ' + _d3Money(charged) + '，还差 ' +
+        _d3Money(charged - cash.cash) + '，等现金宽裕些再摆。' };
+    }
+    var spent = false;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money &&
+          typeof GAME.mut.money.spend === 'function') {
+        spent = GAME.mut.money.spend(charged, '公司总部3D装修');
+      }
+    } catch (e) { spent = false; }
+    if (!spent) {
+      return { ok: false, reason: '账上现金不够补这次的 ' + _d3Money(charged) +
+        '，摆法还没应用，总部照旧办公。' };
+    }
+  }
+  savedItems.forEach(function (it) {
+    if (it.uid == null || (typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
+        (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _hqNewUid(savedItems);
+  });
+  try {
+    GAME.state.hqDecor = {
+      items: savedItems, appliedCost: metrics.cost,
+      metrics: {
+        cost: metrics.cost, seats: metrics.seats, staffNeed: metrics.staffNeed,
+        coverage: metrics.coverage, meetCap: metrics.meetCap,
+        flow: metrics.flow, comfort: metrics.comfort,
+        budgetLimit: metrics.budgetLimit,
+      },
+      appliedDay: _d3Day(),
+    };
+  } catch (e2) {
+    return { ok: false, reason: '总部摆法没存下来，请稍后再试。' };
+  }
+  try { if (typeof feedAdd === 'function') feedAdd('CEO 办公室', '总部',
+    '公司总部照新摆法重新布置了，' + metrics.seats + ' 个工位、会议培训能坐 ' +
+    metrics.meetCap + ' 人，环境舒适度 ' + metrics.comfort.toFixed(2) +
+    (charged > 0 ? '，这次补了 ' + _d3Money(charged) + '。' : '，没再花钱。'), '经营'); } catch (e3) {}
+  try { if (GAME && GAME._bump) GAME._bump(); } catch (e4) {}
+  try { if (GAME && GAME.emit) GAME.emit('hq', { type: 'hqDecor' }); } catch (e5) {}
+  return { ok: true, charged: charged, metrics: metrics };
+}
+/* 因果接口（只读派生）：没应用过恒 1；应用过以开局摆法为
+ * 原点，舒适度、动线、工位够不够、会议容量四样合算，
+ * 封顶 0.96–1.06。摆法不合法回 1，不改任何状态。 */
+function hqDecorReport() {
+  var plan = hqDecorPlanOf();
+  var base = _hqDefaultOf(plan).metrics;
+  var d = _hqState(false);
+  var neutral = {
+    applied: false, factor: 1, comfort: base.comfort, flow: base.flow,
+    seats: base.seats, staffNeed: plan.staffNeed, coverage: base.coverage,
+    meetCap: base.meetCap, grade: '开局样子',
+  };
+  if (!d || typeof d !== 'object' || Array.isArray(d) || !Array.isArray(d.items)) {
+    return neutral;
+  }
+  if (!hqDecorValidate(d.items, plan).ok) return neutral;
+  var m = hqDecorMetrics(d.items, plan);
+  var P = HQDECOR_PARAMS;
+  var meetPer = plan.staffNeed > 0 ? m.meetCap / plan.staffNeed : 0;
+  var baseMeetPer = plan.staffNeed > 0 ? base.meetCap / plan.staffNeed : 0;
+  var factor = _d3Clamp(
+    1 + (m.comfort - base.comfort) * P.factorComfortK
+      + (m.flow - base.flow) * P.factorFlowK
+      + (_d3Clamp(m.coverage, 0, 1.15) - _d3Clamp(base.coverage, 0, 1.15)) * P.factorCoverK
+      + (_d3Clamp(meetPer, 0, 0.5) - _d3Clamp(baseMeetPer, 0, 0.5)) * P.factorMeetK,
+    P.factorMin, P.factorMax);
+  return {
+    applied: true, factor: _d3R4(factor), comfort: m.comfort, flow: m.flow,
+    seats: m.seats, staffNeed: plan.staffNeed, coverage: m.coverage,
+    meetCap: m.meetCap,
+    grade: factor >= 1.03 ? '气派舒适' : factor >= 1.005 ? '宽敞顺手'
+      : factor <= 0.985 ? '拥挤局促' : '中规中矩',
+  };
+}
+function hqDecorFactor() { return hqDecorReport().factor; }
+/* 摆法模板：与门店模板分开存，最多 12 套。 */
+function _hqTemplates() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state) {
+      if (!Array.isArray(GAME.state.hqDecorTemplates)) GAME.state.hqDecorTemplates = [];
+      var plan = hqDecorPlanOf();
+      var raw = GAME.state.hqDecorTemplates, clean = [];
+      for (var i = 0; i < raw.length && i < 100 &&
+           clean.length < HQDECOR_PARAMS.templateCap; i++) {
+        var t = raw[i];
+        if (!t || typeof t !== 'object' || !Array.isArray(t.items)) continue;
+        if (!hqDecorValidate(t.items, plan).ok) continue;
+        var items = _hqCloneItems(t.items);
+        items.forEach(function (it) {
+          if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
+              (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _hqNewUid(items);
+        });
+        clean.push({
+          name: (typeof t.name === 'string' && t.name.trim())
+            ? t.name.trim().slice(0, 24) : ('总部摆法' + (clean.length + 1)),
+          items: items,
+          savedDay: (typeof t.savedDay === 'number' && isFinite(t.savedDay) &&
+            t.savedDay > 0) ? Math.min(Math.floor(t.savedDay), 36500) : _d3Day(),
+        });
+      }
+      GAME.state.hqDecorTemplates = clean;
+      return clean;
+    }
+  } catch (e) {}
+  return null;
+}
+function hqDecorSaveTemplate(name, items) {
+  var arr = _hqTemplates();
+  if (!arr) return { ok: false, reason: '模板暂时存不了，请稍后再试。' };
+  if (arr.length >= HQDECOR_PARAMS.templateCap) {
+    return { ok: false, reason: '模板已经存满 ' + HQDECOR_PARAMS.templateCap +
+      ' 套，先删掉一套旧的再存。' };
+  }
+  if (!Array.isArray(items) || !hqDecorValidate(items).ok) {
+    return { ok: false, reason: '这套摆法摆不进总部，先摆正了再存模板。' };
+  }
+  var cloned = _hqCloneItems(items);
+  cloned.forEach(function (it) {
+    if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
+        (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _hqNewUid(cloned);
+  });
+  var tpl = {
+    name: (typeof name === 'string' && name.trim())
+      ? name.trim().slice(0, 24) : ('总部摆法' + (arr.length + 1)),
+    items: cloned, savedDay: _d3Day(),
+  };
+  arr.push(tpl);
+  return { ok: true, name: tpl.name };
+}
+function hqDecorApplyTemplate(template) {
+  if (!template || typeof template !== 'object' || Array.isArray(template) ||
+      !Array.isArray(template.items)) {
+    return { ok: false, reason: '这套模板读不出来，请重新存一套再套用。' };
+  }
+  return hqDecorApply(template.items);
+}
+/* 总部里的人（只管样子，不进存档、不算经营）：工位上办公、
+ * 会议室开会、培训室上课、前台接待、茶水区休息。同一套
+ * 摆法每次算出来一样，人数封顶。 */
+function hqDecorPeoplePlan(items, plan) {
+  plan = (plan && plan.isHqPlan) ? plan : hqDecorPlanOf();
+  var list = Array.isArray(items) ? items.slice(0, 600) : [];
+  var occ = Object.create(null), valid = [];
+  list.forEach(function (it) {
+    var c = it && _hqById[it.id];
+    if (!c) return;
+    var rot = (it.rot == null) ? 0 : it.rot;
+    if (rot !== 0 && rot !== 90 && rot !== 180 && rot !== 270) return;
+    if (typeof it.x !== 'number' || typeof it.z !== 'number' ||
+        Math.floor(it.x) !== it.x || Math.floor(it.z) !== it.z) return;
+    var f = _hqFoot(it);
+    if (it.x < 0 || it.z < 0 || it.x + f.w > plan.cols || it.z + f.d > plan.rows) return;
+    for (var oz = 0; oz < f.d; oz++) for (var ox = 0; ox < f.w; ox++) {
+      if (occ[(it.x + ox) + ',' + (it.z + oz)]) return;
+    }
+    valid.push(it);
+    for (var dz = 0; dz < f.d; dz++) for (var dx = 0; dx < f.w; dx++) {
+      occ[(it.x + dx) + ',' + (it.z + dz)] = true;
+    }
+  });
+  function toWorld(it, lx, lz, lrot) {
+    var f = _hqFoot(it);
+    var cx = it.x + f.w / 2 - plan.cols / 2;
+    var cz = it.z + f.d / 2 - plan.rows / 2;
+    var ry = -((it.rot || 0) * Math.PI / 180);
+    var cos = Math.cos(ry), sin = Math.sin(ry);
+    return {
+      x: _d3R4(cx + lx * cos + lz * sin),
+      z: _d3R4(cz - lx * sin + lz * cos),
+      rotY: _d3R4(ry + (lrot || 0)),
+    };
+  }
+  var people = [];
+  function add(it, lx, lz, lrot, pose, activity, activityName, zone) {
+    if (people.length >= HQDECOR_PARAMS.peopleMax) return;
+    var w = toWorld(it, lx, lz, lrot);
+    for (var i = 0; i < people.length; i++) {
+      var dx = people[i].x - w.x, dz = people[i].z - w.z;
+      if (dx * dx + dz * dz < 0.16) return;
+    }
+    people.push({
+      role: 'staff', duty: zone, pose: pose, x: w.x, z: w.z, rotY: w.rotY,
+      variant: _d3HashNum('hq:' + it.id + ':' + it.uid + ':' + people.length) % 24,
+      hold: null, activity: activity, activityName: activityName, zone: zone,
+    });
+  }
+  var deskSeatSpots = {
+    hqDesk4: [[-0.5, -0.62, 0], [0.5, -0.62, 0], [-0.5, 0.62, Math.PI], [0.5, 0.62, Math.PI]],
+    hqDesk2: [[0, -0.62, 0], [0, 0.62, Math.PI]],
+    hqDeskExec: [[0, -0.62, 0]],
+    hqBossDesk: [[0, -1.15, 0]],
+    hqMeetTable: [[-1.4, -1.15, 0], [0, -1.15, 0], [1.4, -1.15, 0],
+      [-1.4, 1.15, Math.PI], [0, 1.15, Math.PI], [1.4, 1.15, Math.PI]],
+    hqMeetSmall: [[-0.9, -0.62, 0], [0.9, -0.62, 0], [0, 0.62, Math.PI]],
+    hqTrainTable: [[-0.9, 0.62, Math.PI], [0, 0.62, Math.PI], [0.9, 0.62, Math.PI],
+      [-0.9, 1.35, Math.PI], [0.9, 1.35, Math.PI]],
+    hqSofa: [[-0.8, 0.05, 0], [0.8, 0.05, 0]],
+    hqRoundTable: [[-0.75, 0, Math.PI / 2], [0.75, 0, -Math.PI / 2], [0, 0.85, Math.PI]],
+    hqLoungeChair: [[0, 0.05, 0]],
+  };
+  var actOf = {
+    hqDesk4: ['working', '工位办公', 'open'], hqDesk2: ['working', '工位办公', 'open'],
+    hqDeskExec: ['working', '部门办公', 'open'], hqBossDesk: ['boss', '老板办公', 'boss'],
+    hqMeetTable: ['meeting', '会议室开会', 'meeting'],
+    hqMeetSmall: ['meeting', '小会议室碰头', 'meeting'],
+    hqTrainTable: ['training', '培训上课', 'training'],
+    hqSofa: ['waiting', '会客等候', 'reception'],
+    hqRoundTable: ['tea', '茶水区休息', 'tea'],
+    hqLoungeChair: ['rest', '午休小憩', 'tea'],
+  };
+  /* 前台接待与茶水吧边站着的人、门口进来的访客 */
+  valid.forEach(function (it) {
+    if (it.id === 'hqFrontDesk') {
+      add(it, -1, -0.85, 0, 'stand', 'reception', '前台接待', 'reception');
+      add(it, 0.6, 0.95, Math.PI, 'stand', 'visitor', '访客登记', 'reception');
+    } else if (it.id === 'hqTeaBar') {
+      add(it, 0.4, 0.9, Math.PI, 'stand', 'tea', '茶水区休息', 'tea');
+    } else if (it.id === 'hqPrinter') {
+      add(it, 0, 0.9, Math.PI, 'stand', 'printing', '打印报表', 'archive');
+    }
+  });
+  /* 先上关键岗位（老板、前台、会议、培训），再填工位 */
+  var order = ['hqBossDesk', 'hqMeetTable', 'hqTrainTable', 'hqMeetSmall',
+    'hqDeskExec', 'hqSofa', 'hqRoundTable', 'hqLoungeChair', 'hqDesk4', 'hqDesk2'];
+  order.forEach(function (id) {
+    var spots = deskSeatSpots[id], act = actOf[id];
+    var budget = id === 'hqDesk4' ? 16 : id === 'hqDesk2' ? 6 : 99;
+    var used = 0;
+    valid.forEach(function (it) {
+      if (it.id !== id || used >= budget) return;
+      /* 工位不是每个座位都坐满，隔一个坐一个像真上班 */
+      spots.forEach(function (s, si) {
+        if ((id === 'hqDesk4' || id === 'hqDesk2') &&
+            _d3HashNum('hqseat:' + it.uid + ':' + si) % 3 === 0) return;
+        if (used >= budget) return;
+        var before = people.length;
+        add(it, s[0], s[1], s[2], 'sit', act[0], act[1], act[2]);
+        if (people.length > before) used += 1;
+      });
+    });
+  });
+  return people.slice(0, HQDECOR_PARAMS.peopleMax);
+}
+
+/* ================= 总部家具建模与场景 =================
+ * 程序化真模型：原木桌面、墨绿软包、暖白柜体、黄铜灯具，
+ * 与门店同一副品牌样子。原点在占地中心，地面 y=0，+z 为正面。 */
+function _hqPalette(THREE) {
+  var cache = Object.create(null);
+  function mat(color, rough, metal, extra) {
+    var key = color + '|' + rough + '|' + metal + '|' + (extra ? JSON.stringify(extra) : '');
+    if (cache[key]) return cache[key];
+    var opts = { color: color, roughness: rough == null ? 0.75 : rough,
+      metalness: metal == null ? 0 : metal };
+    if (extra) for (var k in extra) opts[k] = extra[k];
+    cache[key] = new THREE.MeshStandardMaterial(opts);
+    return cache[key];
+  }
+  return {
+    mat: mat,
+    wood: mat(0xcf9f63, 0.54, 0, { envMapIntensity: 0.55 }),
+    woodLight: mat(0xe8bc82, 0.5, 0, { envMapIntensity: 0.6 }),
+    woodDark: mat(0x8f5c33, 0.6), woodDeep: mat(0x6b4226, 0.65),
+    green: mat(0x1e7350, 0.78), greenSoft: mat(0x2f9e68, 0.8),
+    greenDeep: mat(0x155c3d, 0.8), cream: mat(0xf8f1e4, 0.88),
+    wallWarm: mat(0xf5ecdb, 0.94), white: mat(0xfdfbf7, 0.42, 0, { envMapIntensity: 0.7 }),
+    stone: mat(0xeee7db, 0.2, 0, { envMapIntensity: 0.95 }),
+    black: mat(0x2b2f33, 0.45, 0.4), steel: mat(0xc3ccd3, 0.22, 0.9, { envMapIntensity: 1.1 }),
+    steelDark: mat(0x85919b, 0.32, 0.85, { envMapIntensity: 0.9 }),
+    brass: mat(0xd4ab52, 0.2, 0.95, { envMapIntensity: 1.2 }),
+    leaf1: mat(0x3d8b4f, 0.9), leaf2: mat(0x57a85e, 0.9),
+    terra: mat(0xb56545, 0.85), fabricGrey: mat(0x9aa5ad, 0.95),
+    screen: mat(0x14202c, 0.25, 0.2, { emissive: 0x2a6d8c, emissiveIntensity: 0.55 }),
+    paper: mat(0xffffff, 0.9),
+    glass: null,
+  };
+}
+function _hqBox(g, THREE, m, w, h, d, x, y, z, ry) {
+  var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  mesh.position.set(x, y, z);
+  if (ry) mesh.rotation.y = ry;
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  g.add(mesh);
+  return mesh;
+}
+function _hqCyl(g, THREE, m, rTop, rBot, h, x, y, z, seg) {
+  var mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, seg || 14), m);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  g.add(mesh);
+  return mesh;
+}
+function _hqChair(g, THREE, P, x, z, ry, mSeat) {
+  var c = new THREE.Group();
+  c.position.set(x, 0, z); c.rotation.y = ry || 0;
+  _hqBox(c, THREE, mSeat || P.green, 0.46, 0.07, 0.44, 0, 0.47, 0);
+  _hqBox(c, THREE, mSeat || P.green, 0.44, 0.52, 0.07, 0, 0.82, -0.22);
+  _hqCyl(c, THREE, P.steelDark, 0.03, 0.03, 0.44, 0, 0.22, 0, 8);
+  for (var i = 0; i < 5; i++) {
+    var a = i / 5 * Math.PI * 2;
+    _hqBox(c, THREE, P.black, 0.3, 0.03, 0.05,
+      Math.sin(a) * 0.16, 0.03, Math.cos(a) * 0.16, a);
+  }
+  g.add(c);
+  return c;
+}
+function _hqMonitor(g, THREE, P, x, y, z, ry) {
+  var m = new THREE.Group();
+  m.position.set(x, y, z); m.rotation.y = ry || 0;
+  _hqBox(m, THREE, P.black, 0.54, 0.34, 0.03, 0, 0.24, 0);
+  _hqBox(m, THREE, P.screen, 0.5, 0.3, 0.012, 0, 0.24, 0.02);
+  _hqBox(m, THREE, P.steelDark, 0.05, 0.16, 0.04, 0, 0.02, -0.02);
+  _hqBox(m, THREE, P.black, 0.4, 0.02, 0.15, 0, -0.06, 0.18);
+  g.add(m);
+  return m;
+}
+function _hqPlantAt(g, THREE, P, x, z, s) {
+  s = s || 1;
+  _hqCyl(g, THREE, P.terra, 0.2 * s, 0.15 * s, 0.34 * s, x, 0.17 * s, z, 12);
+  _hqCyl(g, THREE, P.woodDeep, 0.025 * s, 0.035 * s, 0.5 * s, x, 0.55 * s, z, 8);
+  for (var i = 0; i < 5; i++) {
+    var a = i * 1.7;
+    var leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24 * s, 0),
+      i % 2 ? P.leaf2 : P.leaf1);
+    leaf.position.set(x + Math.sin(a) * 0.16 * s, (0.85 + (i % 3) * 0.16) * s,
+      z + Math.cos(a) * 0.16 * s);
+    leaf.scale.y = 1.25;
+    leaf.castShadow = true;
+    g.add(leaf);
+  }
+}
+function _hqTextPlane(THREE, text, w, h, bg, ink, fontPx) {
+  try {
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    var c = document.createElement('canvas');
+    c.width = 1024; c.height = Math.max(64, Math.round(1024 * h / w));
+    var ctx = c.getContext && c.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '700 ' + (fontPx || 120) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+    var tw = ctx.measureText(text).width;
+    if (tw > 940) {
+      ctx.font = '700 ' + Math.max(28, Math.floor((fontPx || 120) * 940 / tw)) +
+        'px "PingFang SC","Microsoft YaHei",sans-serif';
+    }
+    ctx.fillText(text, 512, c.height / 2);
+    var tex = new THREE.CanvasTexture(c);
+    if (THREE.SRGBColorSpace && 'colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    var mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6,
+        emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.28 }));
+    return mesh;
+  } catch (e) { return null; }
+}
+function _hqBuildPiece(THREE, catItem) {
+  var P = _hqPalette(THREE);
+  var g = new THREE.Group();
+  var id = catItem && catItem.id;
+  var i, x;
+  switch (id) {
+    case 'hqDesk4': case 'hqDesk2': case 'hqDeskExec': {
+      var w = id === 'hqDesk2' ? 0.95 : 1.9;
+      _hqBox(g, THREE, P.woodLight, w, 0.06, 0.92, 0, 0.74, 0);
+      _hqBox(g, THREE, P.cream, w, 0.34, 0.05, 0, 0.95, 0);
+      [-w / 2 + 0.06, w / 2 - 0.06].forEach(function (lx) {
+        _hqBox(g, THREE, P.steelDark, 0.06, 0.72, 0.8, lx, 0.37, 0);
+      });
+      if (id === 'hqDesk4') {
+        [-0.5, 0.5].forEach(function (mx) {
+          _hqMonitor(g, THREE, P, mx, 0.83, -0.18, 0);
+          _hqMonitor(g, THREE, P, mx, 0.83, 0.18, Math.PI);
+          _hqChair(g, THREE, P, mx, -0.72, 0);
+          _hqChair(g, THREE, P, mx, 0.72, Math.PI);
+        });
+      } else if (id === 'hqDesk2') {
+        _hqMonitor(g, THREE, P, 0, 0.83, -0.18, 0);
+        _hqMonitor(g, THREE, P, 0, 0.83, 0.18, Math.PI);
+        _hqChair(g, THREE, P, 0, -0.72, 0);
+        _hqChair(g, THREE, P, 0, 0.72, Math.PI);
+      } else {
+        _hqMonitor(g, THREE, P, -0.35, 0.83, -0.15, 0.15);
+        _hqBox(g, THREE, P.woodDark, 0.6, 0.68, 0.8, 0.6, 0.36, 0);
+        _hqChair(g, THREE, P, -0.2, -0.78, 0, P.greenDeep);
+        _hqChair(g, THREE, P, 0.45, 0.78, Math.PI, P.fabricGrey);
+      }
+      break;
+    }
+    case 'hqBossDesk': {
+      _hqBox(g, THREE, P.woodDark, 2.7, 0.09, 1.5, 0, 0.76, 0);
+      _hqBox(g, THREE, P.woodDeep, 0.7, 0.72, 1.3, -0.95, 0.37, 0);
+      _hqBox(g, THREE, P.woodDeep, 0.7, 0.72, 1.3, 0.95, 0.37, 0);
+      _hqBox(g, THREE, P.brass, 2.7, 0.04, 0.04, 0, 0.7, 0.76);
+      _hqMonitor(g, THREE, P, -0.55, 0.87, -0.3, 0.2);
+      _hqBox(g, THREE, P.paper, 0.42, 0.02, 0.3, 0.35, 0.82, 0.1, 0.2);
+      _hqCyl(g, THREE, P.greenDeep, 0.07, 0.09, 0.12, 0.85, 0.87, -0.35, 10);
+      _hqChair(g, THREE, P, 0, -1.2, 0, P.greenDeep);
+      _hqChair(g, THREE, P, -0.6, 1.25, Math.PI, P.fabricGrey);
+      _hqChair(g, THREE, P, 0.6, 1.25, Math.PI, P.fabricGrey);
+      break;
+    }
+    case 'hqMeetTable': case 'hqMeetSmall': case 'hqTrainTable': {
+      var mw = id === 'hqMeetTable' ? 3.7 : 2.7;
+      var md = id === 'hqMeetSmall' ? 0.95 : 1.7;
+      _hqBox(g, THREE, P.wood, mw, 0.08, md, 0, 0.75, 0);
+      _hqBox(g, THREE, P.woodDeep, mw - 0.5, 0.68, 0.5, 0, 0.36, 0);
+      _hqBox(g, THREE, P.black, 0.5, 0.04, 0.3, 0, 0.81, 0);
+      var n = id === 'hqMeetTable' ? 4 : 3;
+      for (i = 0; i < n; i++) {
+        x = -mw / 2 + (i + 0.5) * mw / n;
+        if (id !== 'hqTrainTable') _hqChair(g, THREE, P, x, -md / 2 - 0.42, 0);
+        _hqChair(g, THREE, P, x, md / 2 + 0.42, Math.PI);
+        _hqBox(g, THREE, P.paper, 0.3, 0.015, 0.22, x, 0.8, md / 2 - 0.25, i * 0.13);
+      }
+      break;
+    }
+    case 'hqScreen': {
+      _hqBox(g, THREE, P.black, 2.8, 1.55, 0.08, 0, 1.55, 0);
+      _hqBox(g, THREE, P.screen, 2.66, 1.42, 0.03, 0, 1.55, 0.05);
+      _hqBox(g, THREE, P.steelDark, 0.08, 0.8, 0.08, -1.1, 0.4, 0);
+      _hqBox(g, THREE, P.steelDark, 0.08, 0.8, 0.08, 1.1, 0.4, 0);
+      _hqBox(g, THREE, P.woodDark, 2.4, 0.4, 0.45, 0, 0.2, 0.12);
+      break;
+    }
+    case 'hqWhiteboard': {
+      _hqBox(g, THREE, P.white, 1.85, 1.25, 0.05, 0, 1.35, 0);
+      _hqBox(g, THREE, P.steel, 1.9, 0.05, 0.08, 0, 2.0, 0);
+      _hqBox(g, THREE, P.greenSoft, 0.7, 0.05, 0.02, -0.4, 1.6, 0.04);
+      _hqBox(g, THREE, P.mat(0xe09a1f, 0.7), 0.5, 0.05, 0.02, -0.5, 1.35, 0.04);
+      _hqBox(g, THREE, P.steelDark, 0.06, 0.75, 0.06, -0.8, 0.38, 0);
+      _hqBox(g, THREE, P.steelDark, 0.06, 0.75, 0.06, 0.8, 0.38, 0);
+      break;
+    }
+    case 'hqFrontDesk': {
+      _hqBox(g, THREE, P.greenDeep, 3.8, 1.05, 0.85, 0, 0.53, 0);
+      _hqBox(g, THREE, P.stone, 3.95, 0.07, 0.98, 0, 1.09, 0);
+      _hqBox(g, THREE, P.brass, 3.8, 0.05, 0.03, 0, 0.88, 0.44);
+      var sign = _hqTextPlane(THREE, '行无疆', 1.7, 0.42, '#155c3d', '#f6efe3', 150);
+      if (sign) { sign.position.set(0, 0.52, 0.44); g.add(sign); }
+      _hqMonitor(g, THREE, P, -1.1, 1.19, -0.1, 0);
+      _hqPlantAt(g, THREE, P, 1.55, 0.05, 0.55);
+      _hqChair(g, THREE, P, -1.0, -0.85, 0);
+      break;
+    }
+    case 'hqBrandWall': {
+      _hqBox(g, THREE, P.greenDeep, 3.9, 2.5, 0.16, 0, 1.25, 0);
+      _hqBox(g, THREE, P.brass, 3.9, 0.06, 0.18, 0, 2.42, 0);
+      var wall = _hqTextPlane(THREE, '行无疆餐饮管理有限公司', 3.5, 0.7,
+        '#155c3d', '#f2d492', 105);
+      if (wall) { wall.position.set(0, 1.55, 0.1); g.add(wall); }
+      var sub = _hqTextPlane(THREE, '让每一餐都值得期待', 2.6, 0.4,
+        '#155c3d', '#dcefe2', 92);
+      if (sub) { sub.position.set(0, 0.85, 0.1); g.add(sub); }
+      break;
+    }
+    case 'hqSofa': {
+      _hqBox(g, THREE, P.green, 2.7, 0.42, 0.92, 0, 0.32, 0);
+      _hqBox(g, THREE, P.green, 2.7, 0.62, 0.24, 0, 0.78, -0.36);
+      _hqBox(g, THREE, P.greenDeep, 0.26, 0.62, 0.92, -1.34, 0.52, 0);
+      _hqBox(g, THREE, P.greenDeep, 0.26, 0.62, 0.92, 1.34, 0.52, 0);
+      [-0.66, 0.66].forEach(function (cx) {
+        _hqBox(g, THREE, P.greenSoft, 1.22, 0.14, 0.78, cx, 0.58, 0.05);
+        _hqBox(g, THREE, P.cream, 0.42, 0.42, 0.13, cx * 1.45, 0.82, -0.2, cx * 0.2);
+      });
+      _hqBox(g, THREE, P.wood, 1.5, 0.05, 0.6, 0, 0.42, 0.85);
+      _hqBox(g, THREE, P.woodDeep, 0.06, 0.4, 0.5, -0.66, 0.2, 0.85);
+      _hqBox(g, THREE, P.woodDeep, 0.06, 0.4, 0.5, 0.66, 0.2, 0.85);
+      break;
+    }
+    case 'hqRoundTable': {
+      _hqCyl(g, THREE, P.woodLight, 0.82, 0.82, 0.06, 0, 0.74, 0, 24);
+      _hqCyl(g, THREE, P.steelDark, 0.05, 0.05, 0.7, 0, 0.37, 0, 10);
+      _hqCyl(g, THREE, P.steelDark, 0.34, 0.38, 0.04, 0, 0.02, 0, 18);
+      for (i = 0; i < 4; i++) {
+        var a = i * Math.PI / 2 + 0.4;
+        _hqChair(g, THREE, P, Math.sin(a) * 1.05, Math.cos(a) * 1.05,
+          a + Math.PI, P.fabricGrey);
+      }
+      _hqCyl(g, THREE, P.white, 0.06, 0.045, 0.1, 0.25, 0.82, 0.15, 10);
+      break;
+    }
+    case 'hqTeaBar': {
+      _hqBox(g, THREE, P.cream, 2.85, 0.92, 0.82, 0, 0.46, 0);
+      _hqBox(g, THREE, P.stone, 2.95, 0.06, 0.9, 0, 0.95, 0);
+      _hqBox(g, THREE, P.wood, 2.85, 0.5, 0.08, 0, 1.62, -0.38);
+      _hqBox(g, THREE, P.black, 0.55, 0.5, 0.5, -0.95, 1.23, 0);
+      _hqBox(g, THREE, P.steel, 0.4, 0.1, 0.36, -0.95, 1.52, 0);
+      _hqCyl(g, THREE, P.steel, 0.11, 0.11, 0.34, -0.25, 1.15, 0.1, 12);
+      [0.35, 0.62, 0.89].forEach(function (cx, ci) {
+        _hqCyl(g, THREE, ci === 1 ? P.greenSoft : P.white, 0.055, 0.04, 0.1,
+          cx, 1.03, 0.18, 10);
+      });
+      _hqBox(g, THREE, P.steel, 0.62, 1.5, 0.7, 1.15, 0.75, -0.05);
+      break;
+    }
+    case 'hqLoungeChair': {
+      _hqBox(g, THREE, P.fabricGrey, 0.78, 0.24, 0.95, 0, 0.36, 0.08);
+      var back = _hqBox(g, THREE, P.fabricGrey, 0.78, 0.85, 0.2, 0, 0.72, -0.42);
+      back.rotation.x = -0.32;
+      _hqBox(g, THREE, P.cream, 0.5, 0.12, 0.3, 0, 0.78, -0.3);
+      _hqBox(g, THREE, P.woodDeep, 0.06, 0.26, 0.8, -0.36, 0.13, 0.05);
+      _hqBox(g, THREE, P.woodDeep, 0.06, 0.26, 0.8, 0.36, 0.13, 0.05);
+      break;
+    }
+    case 'hqPhoneBooth': {
+      _hqBox(g, THREE, P.greenDeep, 0.92, 2.25, 0.92, 0, 1.13, 0);
+      var glassM = new THREE.MeshStandardMaterial({ color: 0xbfe3ff,
+        roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.42 });
+      _hqBox(g, THREE, glassM, 0.7, 1.5, 0.04, 0, 1.3, 0.47);
+      _hqBox(g, THREE, P.woodLight, 0.6, 0.05, 0.4, 0, 0.95, -0.15);
+      _hqBox(g, THREE, P.cream, 0.5, 0.06, 0.5, 0, 0.5, 0.05);
+      _hqBox(g, THREE, P.brass, 0.04, 0.5, 0.04, 0.34, 1.25, 0.5);
+      break;
+    }
+    case 'hqFileCabinet': case 'hqBookshelf': {
+      var isBook = id === 'hqBookshelf';
+      _hqBox(g, THREE, isBook ? P.wood : P.cream, 1.9, 1.95, 0.48, 0, 0.98, 0);
+      for (i = 0; i < 4; i++) {
+        var sy = 0.32 + i * 0.46;
+        _hqBox(g, THREE, isBook ? P.woodDark : P.steel, 1.78, 0.04, 0.04, 0, sy, 0.25);
+        if (isBook) {
+          for (var b = 0; b < 7; b++) {
+            var cols2 = [0x1e7350, 0xe09a1f, 0x8a4b3a, 0x3a5a7d, 0xf2e7d5];
+            _hqBox(g, THREE, P.mat(cols2[(b + i) % cols2.length], 0.85),
+              0.09, 0.3 + (b % 3) * 0.04, 0.26, -0.75 + b * 0.24, sy + 0.19, 0.08);
+          }
+        } else {
+          _hqBox(g, THREE, P.steelDark, 0.3, 0.04, 0.03, -0.45, sy + 0.2, 0.26);
+          _hqBox(g, THREE, P.steelDark, 0.3, 0.04, 0.03, 0.45, sy + 0.2, 0.26);
+        }
+      }
+      break;
+    }
+    case 'hqServerRack': {
+      _hqBox(g, THREE, P.black, 0.82, 2.05, 0.85, 0, 1.03, 0);
+      for (i = 0; i < 7; i++) {
+        var uy = 0.28 + i * 0.26;
+        _hqBox(g, THREE, P.steelDark, 0.68, 0.18, 0.03, 0, uy, 0.44);
+        _hqBox(g, THREE, P.mat(i % 3 ? 0x53e0a1 : 0xf2c14e, 0.4, 0,
+          { emissive: i % 3 ? 0x1d9e68 : 0xc98a1b, emissiveIntensity: 0.9 }),
+          0.05, 0.05, 0.02, -0.24, uy, 0.46);
+        _hqBox(g, THREE, P.mat(0x53b7f5, 0.4, 0,
+          { emissive: 0x2a7dc9, emissiveIntensity: 0.8 }),
+          0.05, 0.05, 0.02, -0.12, uy, 0.46);
+      }
+      break;
+    }
+    case 'hqPrinter': {
+      _hqBox(g, THREE, P.cream, 1.85, 0.72, 0.8, 0, 0.36, 0);
+      _hqBox(g, THREE, P.white, 0.85, 0.5, 0.68, -0.4, 0.98, 0);
+      _hqBox(g, THREE, P.steelDark, 0.7, 0.08, 0.55, -0.4, 1.27, 0);
+      _hqBox(g, THREE, P.paper, 0.42, 0.02, 0.3, -0.4, 1.34, 0.08, 0.12);
+      _hqBox(g, THREE, P.screen, 0.24, 0.16, 0.03, 0.12, 1.08, 0.3);
+      [0.55, 0.8].forEach(function (px) {
+        _hqBox(g, THREE, P.paper, 0.4, 0.22, 0.3, px, 0.84, 0.05);
+      });
+      break;
+    }
+    case 'hqPlant': {
+      _hqPlantAt(g, THREE, P, 0, 0, 1.15);
+      break;
+    }
+    case 'hqPlantWall': {
+      _hqBox(g, THREE, P.woodDark, 2.9, 2.1, 0.3, 0, 1.05, 0);
+      for (i = 0; i < 26; i++) {
+        var lx2 = -1.3 + (i % 7) * 0.43 + ((i * 37) % 10) / 60;
+        var ly2 = 0.35 + Math.floor(i / 7) * 0.48;
+        var blob = new THREE.Mesh(new THREE.IcosahedronGeometry(0.21, 0),
+          i % 2 ? P.leaf2 : P.leaf1);
+        blob.position.set(lx2, ly2, 0.2);
+        blob.castShadow = true;
+        g.add(blob);
+      }
+      break;
+    }
+    case 'hqPendant': {
+      [-0.55, 0, 0.55].forEach(function (px) {
+        _hqCyl(g, THREE, P.black, 0.015, 0.015, 0.85, px, 2.75, 0, 6);
+        _hqCyl(g, THREE, P.brass, 0.07, 0.24, 0.26, px, 2.22, 0, 16);
+        var bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 10),
+          P.mat(0xffe2a8, 0.4, 0, { emissive: 0xffc46b, emissiveIntensity: 1.6 }));
+        bulb.position.set(px, 2.08, 0);
+        g.add(bulb);
+      });
+      _hqBox(g, THREE, P.woodDeep, 1.7, 0.05, 0.12, 0, 3.18, 0);
+      break;
+    }
+    case 'hqArtWall': {
+      _hqBox(g, THREE, P.cream, 2.9, 1.9, 0.12, 0, 1.25, 0);
+      var tones = [0x2f9e68, 0xe09a1f, 0x3a7dc9, 0xb56545, 0x1e7350, 0xd4ab52];
+      for (i = 0; i < 6; i++) {
+        var fx = -0.95 + (i % 3) * 0.95, fy = 1.68 - Math.floor(i / 3) * 0.85;
+        _hqBox(g, THREE, P.woodDeep, 0.78, 0.68, 0.04, fx, fy, 0.07);
+        _hqBox(g, THREE, P.mat(tones[i], 0.85), 0.66, 0.56, 0.02, fx, fy, 0.1);
+        _hqBox(g, THREE, P.white, 0.66, 0.14, 0.021, fx, fy - 0.2, 0.1);
+      }
+      break;
+    }
+    default: {
+      _hqBox(g, THREE, P.wood, 0.9, 0.8, 0.9, 0, 0.4, 0);
+    }
+  }
+  return g;
+}
+/* 总部房间：原木地板、暖白墙、后墙墨绿品牌带、左墙整排窗、
+ * 分区地面色带与玻璃隔断、天花灯带。分区只在地面与墙面上，
+ * 不挡老板自由摆家具。 */
+function _hqBuildRoom(THREE, plan) {
+  var P = _hqPalette(THREE);
+  var g = new THREE.Group();
+  var cols = plan.cols, rows = plan.rows;
+  var floor = _hqBox(g, THREE, P.mat(0xd9b183, 0.72), cols, 0.3, rows, 0, -0.15, 0);
+  floor.castShadow = false;
+  /* 地板拼缝 */
+  for (var fx = -cols / 2 + 2; fx < cols / 2; fx += 2) {
+    var seam = _hqBox(g, THREE, P.mat(0xc49a68, 0.8), 0.03, 0.012, rows, fx, 0.006, 0);
+    seam.castShadow = false;
+  }
+  var zoneColors = {
+    boss: 0x8a6d4f, meeting: 0x2e6d8c, training: 0x7d6db0, open: 0x2f9e68,
+    tea: 0xe09a1f, archive: 0x85919b, reception: 0x1e7350,
+  };
+  plan.zones.forEach(function (zn) {
+    var inlay = new THREE.Mesh(new THREE.PlaneGeometry(zn.w - 0.12, zn.d - 0.12),
+      new THREE.MeshStandardMaterial({ color: zoneColors[zn.id] || 0x999999,
+        roughness: 0.9, transparent: true, opacity: zn.id === 'open' ? 0.07 : 0.13 }));
+    inlay.rotation.x = -Math.PI / 2;
+    inlay.position.set(zn.x + zn.w / 2 - cols / 2, 0.012, zn.z + zn.d / 2 - rows / 2);
+    inlay.receiveShadow = true;
+    g.add(inlay);
+  });
+  /* 后墙与左墙 */
+  _hqBox(g, THREE, P.wallWarm, cols, 3.4, 0.25, 0, 1.7, -rows / 2 - 0.12);
+  _hqBox(g, THREE, P.wallWarm, 0.25, 3.4, rows, -cols / 2 - 0.12, 1.7, 0);
+  _hqBox(g, THREE, P.greenDeep, cols, 0.85, 0.06, 0, 2.85, -rows / 2 + 0.02);
+  var brand = _hqTextPlane(THREE, '行无疆餐饮管理有限公司', 7.5, 0.72,
+    '#155c3d', '#f2d492', 110);
+  if (brand) { brand.position.set(0, 2.85, -rows / 2 + 0.07); g.add(brand); }
+  /* 左墙整排窗：窗光洒进工区 */
+  for (var wz = -rows / 2 + 1.6; wz < rows / 2 - 0.8; wz += 2.4) {
+    var win = _hqBox(g, THREE, P.mat(0xcfe9f7, 0.12, 0.1,
+      { emissive: 0x9fd3ee, emissiveIntensity: 0.5 }),
+      0.05, 1.9, 1.9, -cols / 2 + 0.02, 1.95, wz);
+    win.castShadow = false;
+    _hqBox(g, THREE, P.woodDark, 0.07, 2.0, 0.08, -cols / 2 + 0.03, 1.95, wz - 0.98);
+    _hqBox(g, THREE, P.woodDark, 0.07, 2.0, 0.08, -cols / 2 + 0.03, 1.95, wz + 0.98);
+  }
+  /* 玻璃隔断：老板办公室、会议室、培训室临工区一面 */
+  var glassM = new THREE.MeshStandardMaterial({ color: 0xbfe3ff, roughness: 0.08,
+    metalness: 0.1, transparent: true, opacity: 0.3, depthWrite: false });
+  function glassWall(x, z, w, ry) {
+    var wall = _hqBox(g, THREE, glassM, w, 2.3, 0.05, x, 1.15, z, ry);
+    wall.castShadow = false;
+    _hqBox(g, THREE, P.brass, w, 0.06, 0.07, x, 2.32, z, ry);
+  }
+  glassWall(3.5 - cols / 2, 4 - rows / 2, 7, 0);
+  glassWall(cols / 2 - 4.5, 4 - rows / 2, 9, 0);
+  glassWall(cols / 2 - 9, 6 - rows / 2, 8, Math.PI / 2);
+  /* 大门地垫 */
+  var mat1 = _hqBox(g, THREE, P.greenDeep, 2.2, 0.03, 1.1, 0, 0.015, rows / 2 - 0.55);
+  mat1.castShadow = false;
+  return g;
+}
+var _hqThumbCache = Object.create(null);
+function _hqBuildScene(THREE, stage, S, hooks) {
+  hooks = hooks || {};
+  var plan = S.plan;
+  var renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  if (THREE.SRGBColorSpace && 'outputColorSpace' in renderer) {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+  }
+  if (THREE.ACESFilmicToneMapping != null) {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+  }
+  stage.appendChild(renderer.domElement);
+  var el = renderer.domElement;
+  el.style.position = 'absolute'; el.style.inset = '0';
+  var scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x10263f);
+  scene.fog = new THREE.Fog(0x10263f, 55, 120);
+  var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 160);
+  var camRadius = Math.max(plan.cols, plan.rows) * 0.92;
+  var cam = { theta: 0.55, phi: 0.9, radius: camRadius, tx: 0, tz: 0.5 };
+  function applyCam() {
+    var sp = Math.sin(cam.phi), cp = Math.cos(cam.phi);
+    camera.position.set(
+      cam.tx + cam.radius * sp * Math.sin(cam.theta),
+      Math.max(1.4, cam.radius * cp),
+      cam.tz + cam.radius * sp * Math.cos(cam.theta));
+    camera.lookAt(cam.tx, 0, cam.tz);
+  }
+  scene.add(new THREE.HemisphereLight(0xdff2ff, 0x8a6d4f, 0.95));
+  var sun = new THREE.DirectionalLight(0xfff1d6, 2.1);
+  sun.position.set(-14, 20, 10);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  var half = Math.max(plan.cols, plan.rows) / 2 + 4;
+  sun.shadow.camera.left = -half; sun.shadow.camera.right = half;
+  sun.shadow.camera.top = half; sun.shadow.camera.bottom = -half;
+  sun.shadow.camera.near = 4; sun.shadow.camera.far = 60;
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.025;
+  scene.add(sun);
+  var fill = new THREE.DirectionalLight(0xbfe3ff, 0.55);
+  fill.position.set(12, 12, -8);
+  scene.add(fill);
+  [[-plan.cols / 4, 0], [plan.cols / 4, -plan.rows / 5]].forEach(function (p) {
+    var warm = new THREE.PointLight(0xffd9a0, 18, 16, 2);
+    warm.position.set(p[0], 2.9, p[1]);
+    scene.add(warm);
+  });
+  var room = _hqBuildRoom(THREE, plan);
+  scene.add(room);
+  var furniture = new THREE.Group(); scene.add(furniture);
+  var peopleGroup = new THREE.Group(); scene.add(peopleGroup);
+  var peopleAnim = [];
+  var ghost = null, selBox = null;
+  var disposed = false, rafId = null, idleTimer = null;
+  function safeDispose(fn) { try { fn(); } catch (e) {} }
+  function disposeObj(o) {
+    if (!o) return;
+    o.traverse(function (n) {
+      if (n.geometry) safeDispose(function () { n.geometry.dispose(); });
+      if (n.material) {
+        (Array.isArray(n.material) ? n.material : [n.material]).forEach(function (m) {
+          ['map', 'bumpMap', 'emissiveMap'].forEach(function (k) {
+            if (m[k]) safeDispose(function () { m[k].dispose(); });
+          });
+          safeDispose(function () { m.dispose(); });
+        });
+      }
+    });
+  }
+  function clearGroup(gr) {
+    while (gr.children.length) {
+      var c = gr.children[0];
+      gr.remove(c);
+      disposeObj(c);
+    }
+  }
+  function cellCenter(item) {
+    var f = _hqFoot(item);
+    return {
+      x: item.x + f.w / 2 - plan.cols / 2,
+      z: item.z + f.d / 2 - plan.rows / 2,
+    };
+  }
+  function buildPeople() {
+    clearGroup(peopleGroup);
+    peopleAnim = [];
+    var M = (typeof Decor3DModels !== 'undefined') ? Decor3DModels : null;
+    hqDecorPeoplePlan(S.items, plan).forEach(function (p) {
+      var person = null;
+      if (M && typeof M.buildPerson === 'function') {
+        try { person = M.buildPerson(THREE, p); } catch (e) { person = null; }
+      }
+      if (!person || !person.isObject3D) {
+        var P = _hqPalette(THREE);
+        person = new THREE.Group();
+        _hqCyl(person, THREE, P.green, 0.17, 0.21, 0.85, 0, p.pose === 'sit' ? 0.85 : 1.05, 0, 10);
+        var head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10),
+          P.mat(0xf2c9a4, 0.65));
+        head.position.y = p.pose === 'sit' ? 1.45 : 1.68;
+        person.add(head);
+      }
+      person.position.set(p.x, 0, p.z);
+      person.rotation.y = p.rotY;
+      person.traverse(function (n) {
+        if (n.isMesh && n.castShadow !== false) { n.castShadow = true; n.receiveShadow = true; }
+      });
+      peopleGroup.add(person);
+      peopleAnim.push({ g: person, phase: (p.variant || 0) * 0.7, pose: p.pose });
+    });
+  }
+  function rebuild() {
+    clearGroup(furniture);
+    S.items.forEach(function (item) {
+      var c = _hqById[item.id];
+      if (!c) return;
+      var piece = _hqBuildPiece(THREE, c);
+      var ctr = cellCenter(item);
+      piece.position.set(ctr.x, 0, ctr.z);
+      piece.rotation.y = -((item.rot || 0) * Math.PI / 180);
+      piece.traverse(function (n) { n.userData.hqUid = item.uid; });
+      furniture.add(piece);
+    });
+    buildPeople();
+    refreshSelection();
+    updateGhost();
+    requestRender();
+  }
+  function refreshSelection() {
+    if (selBox) { scene.remove(selBox); disposeObj(selBox); selBox = null; }
+    var it = null;
+    S.items.forEach(function (x) { if (String(x.uid) === String(S.selectedUid)) it = x; });
+    if (!it) { requestRender(); return; }
+    var f = _hqFoot(it), ctr = cellCenter(it);
+    selBox = new THREE.Mesh(new THREE.BoxGeometry(f.w + 0.12, 0.06, f.d + 0.12),
+      new THREE.MeshBasicMaterial({ color: 0x35c4e8, transparent: true, opacity: 0.5 }));
+    selBox.position.set(ctr.x, 0.04, ctr.z);
+    scene.add(selBox);
+    if (hooks.onSelMoved) hooks.onSelMoved();
+    requestRender();
+  }
+  function ghostOkAt(cell) {
+    if (!cell || !S.placingId) return false;
+    var cand = { uid: '__ghost', id: S.placingId, x: cell.x, z: cell.z, rot: S.placingRot };
+    return hqDecorValidate(S.items.concat([cand]), plan).ok;
+  }
+  function updateGhost() {
+    if (ghost) { scene.remove(ghost); disposeObj(ghost); ghost = null; }
+    if (!S.placingId || !S.ghostCell) { requestRender(); return; }
+    var c = _hqById[S.placingId];
+    ghost = _hqBuildPiece(THREE, c);
+    var cand = { id: S.placingId, x: S.ghostCell.x, z: S.ghostCell.z, rot: S.placingRot };
+    var ctr = cellCenter(cand);
+    ghost.position.set(ctr.x, 0.02, ctr.z);
+    ghost.rotation.y = -((S.placingRot || 0) * Math.PI / 180);
+    var ok = ghostOkAt(S.ghostCell);
+    S.ghostOk = ok;
+    ghost.traverse(function (n) {
+      if (n.isMesh) {
+        n.material = new THREE.MeshBasicMaterial({
+          color: ok ? 0x35e0a1 : 0xff7a6b, transparent: true, opacity: 0.45 });
+        n.castShadow = false;
+      }
+    });
+    scene.add(ghost);
+    requestRender();
+  }
+  function projectToScreen(wx, wz) {
+    var v = new THREE.Vector3(wx, 1.2, wz);
+    v.project(camera);
+    var r = el.getBoundingClientRect();
+    return { x: (v.x * 0.5 + 0.5) * r.width, y: (-v.y * 0.5 + 0.5) * r.height };
+  }
+  /* 缩略图：借同一块画布离屏渲一张家具小图，逐件排队画，
+   * 画好一张通知界面换上，画完恢复总部画面。 */
+  var thumbQueue = [], thumbBusy = false;
+  function makeThumbs(onProgress) {
+    thumbQueue = HQDECOR_CATALOG.filter(function (c) { return !_hqThumbCache[c.id]; });
+    if (thumbBusy || !thumbQueue.length) return;
+    thumbBusy = true;
+    var tScene = new THREE.Scene();
+    tScene.background = new THREE.Color(0x1d3d5c);
+    tScene.add(new THREE.HemisphereLight(0xdff2ff, 0x8a6d4f, 1.1));
+    var tSun = new THREE.DirectionalLight(0xfff1d6, 2);
+    tSun.position.set(4, 7, 5);
+    tScene.add(tSun);
+    var tCam = new THREE.PerspectiveCamera(36, 1.35, 0.1, 60);
+    var savedSize = { w: el.width, h: el.height };
+    function step() {
+      if (disposed || !thumbQueue.length) {
+        thumbBusy = false;
+        safeDispose(function () { disposeObj(tScene); });
+        renderer.setSize(stage.clientWidth || 800, stage.clientHeight || 600);
+        resize();
+        return;
+      }
+      var c = thumbQueue.shift();
+      var piece = _hqBuildPiece(THREE, c);
+      tScene.add(piece);
+      var dist = Math.max(c.w, c.d) * 1.9 + 2.2;
+      tCam.position.set(dist * 0.72, dist * 0.62, dist * 0.85);
+      tCam.lookAt(0, 0.55, 0);
+      try {
+        renderer.setSize(270, 200);
+        renderer.render(tScene, tCam);
+        _hqThumbCache[c.id] = el.toDataURL('image/png');
+      } catch (e) {}
+      tScene.remove(piece);
+      disposeObj(piece);
+      if (onProgress) onProgress();
+      /* 每画完一张先把总部画面恢复出来再画下一张：缩略图排队
+       * 期间主场景不能一直黑着（软件渲染下 24 张要画很久）。 */
+      try {
+        renderer.setSize(stage.clientWidth || 800, stage.clientHeight || 600);
+        camera.aspect = (stage.clientWidth || 800) / (stage.clientHeight || 600);
+        camera.updateProjectionMatrix();
+        renderer.render(scene, camera);
+      } catch (e) {}
+      setTimeout(step, 30);
+    }
+    try { renderer.render(scene, camera); } catch (e) {}
+    setTimeout(step, 30);
+  }
+  /* 指针：左键拖转视角、右键/中键拖挪视角、滚轮缩放、
+   * 点地面放家具、点家具选中。 */
+  var ray = new THREE.Raycaster();
+  var groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  function pointerCell(e) {
+    var r = el.getBoundingClientRect();
+    var nd = new THREE.Vector2(
+      ((e.clientX - r.left) / r.width) * 2 - 1,
+      -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(nd, camera);
+    var pt = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(groundPlane, pt)) return null;
+    var cx = Math.floor(pt.x + plan.cols / 2);
+    var cz = Math.floor(pt.z + plan.rows / 2);
+    if (S.placingId) {
+      var f = _hqFoot({ id: S.placingId, rot: S.placingRot });
+      cx = Math.min(cx, plan.cols - f.w);
+      cz = Math.min(cz, plan.rows - f.d);
+      cx = Math.max(0, cx); cz = Math.max(0, cz);
+    }
+    return { x: cx, z: cz };
+  }
+  function pickUid(e) {
+    var r = el.getBoundingClientRect();
+    var nd = new THREE.Vector2(
+      ((e.clientX - r.left) / r.width) * 2 - 1,
+      -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(nd, camera);
+    var hits = ray.intersectObjects(furniture.children, true);
+    for (var i = 0; i < hits.length; i++) {
+      var uid = hits[i].object.userData && hits[i].object.userData.hqUid;
+      if (uid != null) return uid;
+    }
+    return null;
+  }
+  var drag = null;
+  el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  el.addEventListener('pointerdown', function (e) {
+    drag = { x: e.clientX, y: e.clientY, button: e.button, moved: false };
+    try { el.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  el.addEventListener('pointermove', function (e) {
+    if (S.placingId && !drag) {
+      var cell = pointerCell(e);
+      if (cell && (!S.ghostCell || cell.x !== S.ghostCell.x || cell.z !== S.ghostCell.z)) {
+        S.ghostCell = cell;
+        updateGhost();
+      }
+    }
+    if (!drag) return;
+    var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    if (!drag.moved) return;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.button === 2 || drag.button === 1 || e.shiftKey) {
+      var scale = cam.radius / 420;
+      var sin = Math.sin(cam.theta), cos = Math.cos(cam.theta);
+      cam.tx -= (dx * cos - dy * sin) * scale;
+      cam.tz += (dx * sin + dy * cos) * scale;
+      cam.tx = _d3Clamp(cam.tx, -plan.cols / 2, plan.cols / 2);
+      cam.tz = _d3Clamp(cam.tz, -plan.rows / 2, plan.rows / 2);
+    } else {
+      cam.theta -= dx * 0.005;
+      cam.phi = _d3Clamp(cam.phi - dy * 0.004, 0.14, 1.35);
+    }
+    applyCam();
+    if (hooks.onSelMoved) hooks.onSelMoved();
+    requestRender();
+  });
+  function endPointer(e) {
+    if (!drag) return;
+    var wasClick = !drag.moved && drag.button === 0;
+    drag = null;
+    if (!wasClick) return;
+    if (S.placingId) {
+      var cell = pointerCell(e);
+      if (cell && hooks.onPlace) hooks.onPlace(cell);
+      return;
+    }
+    var uid = pickUid(e);
+    if (hooks.onPick) hooks.onPick(uid);
+  }
+  el.addEventListener('pointerup', endPointer);
+  el.addEventListener('pointercancel', function () { drag = null; });
+  el.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    cam.radius = _d3Clamp(cam.radius * (e.deltaY > 0 ? 1.1 : 0.9), 7, camRadius * 1.7);
+    applyCam();
+    if (hooks.onSelMoved) hooks.onSelMoved();
+    requestRender();
+  }, { passive: false });
+  function resize() {
+    if (disposed || thumbBusy) return;
+    var w = stage.clientWidth || 800, h = stage.clientHeight || 600;
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    requestRender();
+  }
+  var ro = (typeof ResizeObserver !== 'undefined') ? new ResizeObserver(resize) : null;
+  if (ro) ro.observe(stage);
+  window.addEventListener('resize', resize);
+  var reduceMotion = false;
+  try {
+    reduceMotion = !!(window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  } catch (e) {}
+  function renderOnce() {
+    rafId = null;
+    if (disposed || thumbBusy) return;
+    var t = performance.now() / 1000;
+    peopleAnim.forEach(function (a) {
+      a.g.position.y = Math.sin(t * 1.6 + a.phase) * (a.pose === 'sit' ? 0.004 : 0.009);
+    });
+    renderer.render(scene, camera);
+    if (hooks.onSelMoved) hooks.onSelMoved();
+    if (S.roam) {
+      cam.theta += 0.0032;
+      applyCam();
+      rafId = requestAnimationFrame(renderOnce);
+    }
+  }
+  function requestRender() {
+    if (disposed || rafId != null || thumbBusy) return;
+    rafId = requestAnimationFrame(renderOnce);
+  }
+  function idleTick() {
+    idleTimer = null;
+    if (disposed || reduceMotion) return;
+    if (!document.hidden && peopleAnim.length && !S.roam) requestRender();
+    idleTimer = setTimeout(idleTick, 125);
+  }
+  applyCam();
+  resize();
+  rebuild();
+  if (!reduceMotion) idleTimer = setTimeout(idleTick, 125);
+  return {
+    rebuild: rebuild,
+    refreshSelection: refreshSelection,
+    updateGhost: updateGhost,
+    makeThumbs: makeThumbs,
+    projectToScreen: projectToScreen,
+    cellCenterOf: function (item) { return cellCenter(item); },
+    viewIso: function () {
+      cam.theta = 0.55; cam.phi = 0.9; cam.radius = camRadius;
+      cam.tx = 0; cam.tz = 0.5; applyCam(); requestRender();
+    },
+    viewTop: function () {
+      cam.theta = 0; cam.phi = 0.14; cam.radius = camRadius + 2;
+      cam.tx = 0; cam.tz = 0; applyCam(); requestRender();
+    },
+    setRoam: function (on) { if (on) requestRender(); },
+    dispose: function () {
+      disposed = true;
+      S.roam = false;
+      if (rafId != null) cancelAnimationFrame(rafId);
+      if (idleTimer != null) clearTimeout(idleTimer);
+      if (ro) safeDispose(function () { ro.disconnect(); });
+      window.removeEventListener('resize', resize);
+      safeDispose(function () { clearGroup(furniture); });
+      safeDispose(function () { clearGroup(peopleGroup); });
+      if (selBox) safeDispose(function () { disposeObj(selBox); });
+      if (ghost) safeDispose(function () { disposeObj(ghost); });
+      safeDispose(function () { disposeObj(room); });
+      if (sun.shadow && sun.shadow.map) {
+        safeDispose(function () { sun.shadow.map.dispose(); });
+        sun.shadow.map = null;
+      }
+      safeDispose(function () { renderer.dispose(); });
+      safeDispose(function () { if (renderer.forceContextLoss) renderer.forceContextLoss(); });
+      if (el.parentNode) el.parentNode.removeChild(el);
+    },
+  };
+}
+/* ================= 界面：全屏摆总部 =================
+ * 顶部标题与工具条、右侧家具库、底部数据条，与门店装修同一
+ * 副样子。编辑中的摆法是副本，点「应用装修」之前总部里
+ * 一分一毫不动。左键拖动转视角、滚轮缩放、右键拖动挪视角；
+ * 点家具卡再点地面放下，点已摆的家具浮出旋转/拆除。 */
+var _hqCatColor = { work: '#2e8b6e', meet: '#2e6d8c', receive: '#b07a3f',
+  storage: '#7a8699', green: '#4c9a4c' };
+function openHqDecor3D() {
+  if (typeof document === 'undefined' || !document.body) return false;
+  hqDecorEnsure();
+  var plan = hqDecorPlanOf();
+  var applied = _hqState(false);
+  var old = document.getElementById('hqDecorRoot');
+  if (old) {
+    try { if (old._hqClose) old._hqClose(); else old.remove(); } catch (e) {}
+  }
+  var deptLine = '';
+  try {
+    var depts = (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) ? DEPTS : [];
+    deptLine = depts.map(function (d) {
+      var n = plan.byDept[d.id];
+      return d.name.replace('管理中心', '').replace('中心', '') + ' ' +
+        (typeof n === 'number' ? n : d.hc) + ' 人';
+    }).join('、');
+  } catch (e2) {}
+  var S = {
+    items: (applied && Array.isArray(applied.items))
+      ? _hqCloneItems(applied.items) : hqDecorDefaultLayout(plan),
+    appliedCost: (applied && typeof applied.appliedCost === 'number')
+      ? applied.appliedCost : _hqDefaultOf(plan).metrics.cost,
+    cat: 'work', placingId: null, placingRot: 0, ghostCell: null, ghostOk: false,
+    selectedUid: null, roam: false, plan: plan,
+    undoStack: [], redoStack: [], closed: false,
+  };
+  var root = document.createElement('div');
+  root.id = 'hqDecorRoot';
+  root.innerHTML =
+    '<style>' +
+    '#hqDecorRoot{position:fixed;inset:0;z-index:1200;background:#081426;color:#dcebf7;' +
+    'font-family:"PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}' +
+    '#hqDecorRoot *{box-sizing:border-box}' +
+    '.hq3-top{display:flex;align-items:center;gap:14px;padding:10px 16px;background:linear-gradient(180deg,#10263f,#0b1c30);border-bottom:1px solid #1e3a56;flex-wrap:wrap}' +
+    '.hq3-title{font-size:19px;font-weight:700;letter-spacing:.5px}' +
+    '.hq3-store{color:#8fd8f2;font-size:13px;border:1px solid #24506e;border-radius:14px;padding:3px 10px}' +
+    '.hq3-tools{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}' +
+    '.hq3-btn{background:#14304c;color:#cfe6f5;border:1px solid #26506f;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px}' +
+    '.hq3-btn:hover{background:#1a3f61}.hq3-btn.on{background:#0e6d8c;border-color:#35c4e8;color:#fff}' +
+    '.hq3-btn:disabled{opacity:.4;cursor:default}' +
+    '.hq3-main{flex:1;display:flex;min-height:0}' +
+    '.hq3-stage{flex:1;position:relative;min-width:0;background:radial-gradient(120% 100% at 50% 0%,#123152 0%,#081426 70%)}' +
+    '.hq3-stage canvas{display:block}' +
+    '.hq3-hint{position:absolute;z-index:5;left:50%;top:12px;transform:translateX(-50%);background:rgba(8,24,42,.88);' +
+    'border:1px solid #2b5a7d;border-radius:16px;padding:6px 14px;font-size:13px;display:none;align-items:center;gap:10px;white-space:nowrap}' +
+    '.hq3-selbar{position:absolute;background:rgba(8,24,42,.92);border:1px solid #35c4e8;border-radius:10px;' +
+    'padding:6px 8px;display:none;align-items:center;gap:8px;font-size:13px;transform:translate(-50%,-130%);white-space:nowrap;z-index:5}' +
+    '.hq3-loading{position:absolute;z-index:4;inset:0;display:flex;align-items:center;justify-content:center;color:#9fc6dd;font-size:15px;text-align:center;padding:20px}' +
+    '.hq3-side{width:318px;flex:none;background:#0d2138;border-left:1px solid #1e3a56;display:flex;flex-direction:column;min-height:0}' +
+    '.hq3-side h3{margin:12px 14px 8px;font-size:16px}' +
+    '.hq3-plan{margin:0 14px 10px;color:#9fc6dd;font-size:12.5px;line-height:1.6;' +
+    'background:linear-gradient(180deg,#12304c,#0f2740);border:1px solid #234a6b;' +
+    'border-radius:10px;padding:9px 11px;max-height:190px;overflow-y:auto}' +
+    '.hq3-plan b{color:#f2c14e}' +
+    '.hq3-tabs{display:flex;gap:4px;padding:0 10px;flex-wrap:wrap}' +
+    '.hq3-tab{background:transparent;color:#9fc6dd;border:none;border-bottom:2px solid transparent;padding:6px 7px;cursor:pointer;font-size:13px}' +
+    '.hq3-tab.on{color:#35c4e8;border-bottom-color:#35c4e8;font-weight:700}' +
+    '.hq3-cards{flex:1;overflow-y:auto;padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:start}' +
+    '.hq3-card{background:linear-gradient(180deg,#14304e,#10263f);border:1px solid #234a6b;border-radius:12px;padding:8px;cursor:pointer;text-align:left;color:#dcebf7;width:100%}' +
+    '.hq3-card:hover{border-color:#35c4e8}.hq3-card.on{border-color:#35c4e8;background:#0e3a54;box-shadow:0 0 0 1px #35c4e8 inset}' +
+    '.hq3-swatch{height:88px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:rgba(255,255,255,.92);margin-bottom:8px}' +
+    '.hq3-thumb{height:88px;border-radius:9px;margin-bottom:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;' +
+    'background:radial-gradient(90% 110% at 50% 18%,#3d6486 0%,#1d3d5c 55%,#122c47 100%)}' +
+    '.hq3-thumb img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 6px 8px rgba(0,0,0,.35))}' +
+    '.hq3-card .nm{font-size:14px;font-weight:700;line-height:1.3}' +
+    '.hq3-card .pr{color:#f2c14e;font-size:13px;margin-top:3px}' +
+    '.hq3-card .ds{color:#9fc6dd;font-size:12px;margin-top:2px;line-height:1.45}' +
+    '.hq3-tpl{border-top:1px solid #1e3a56;padding:10px 14px;max-height:196px;overflow-y:auto}' +
+    '.hq3-tpl h4{margin:0 0 8px;font-size:13px;color:#9fc6dd}' +
+    '.hq3-tplrow{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;' +
+    'background:linear-gradient(180deg,#14304e,#10263f);border:1px solid #234a6b;border-radius:10px;padding:7px 8px}' +
+    '.hq3-tplrow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}' +
+    '.hq3-bottom{display:flex;align-items:center;gap:18px;padding:10px 16px;background:#0b1c30;border-top:1px solid #1e3a56;flex-wrap:wrap}' +
+    '.hq3-stats{display:flex;gap:20px;flex-wrap:wrap;font-size:13px;color:#9fc6dd}' +
+    '.hq3-stats b{color:#fff;font-size:15px}' +
+    '.hq3-stats .gold{color:#f2c14e}.hq3-stats .bad{color:#ff7a6b}' +
+    '.hq3-bar{width:150px;height:6px;background:#1c3a57;border-radius:3px;overflow:hidden;display:inline-block;vertical-align:middle;margin-left:6px}' +
+    '.hq3-bar i{display:block;height:100%;background:#35c4e8}' +
+    '.hq3-actions{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}' +
+    '.hq3-apply{background:linear-gradient(180deg,#f6c453,#e09a1f);color:#3a2703;border:none;border-radius:8px;padding:8px 18px;font-weight:700;cursor:pointer;font-size:14px}' +
+    '.hq3-save{background:#0e6d8c;color:#fff;border:1px solid #35c4e8;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px}' +
+    '.hq3-toast{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:rgba(8,24,42,.94);' +
+    'border:1px solid #35c4e8;border-radius:10px;padding:9px 16px;font-size:14px;display:none;max-width:86%;text-align:center;z-index:6}' +
+    '@media (max-width:900px){.hq3-side{width:240px}.hq3-title{font-size:16px}}' +
+    '</style>' +
+    '<div class="hq3-top">' +
+      '<div class="hq3-title">行无疆总部 · 总部3D装修</div>' +
+      '<span class="hq3-store">' + plan.area + '㎡ · ' + plan.tierName +
+        ' · 在册总部员工 ' + plan.staffNeed + ' 人</span>' +
+      '<div class="hq3-tools">' +
+        '<button class="hq3-btn" data-act="iso">等轴视角</button>' +
+        '<button class="hq3-btn" data-act="top">俯视全楼</button>' +
+        '<button class="hq3-btn" data-act="roam">3D漫游</button>' +
+        '<button class="hq3-btn" data-act="close">关闭 ✕</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="hq3-main">' +
+      '<div class="hq3-stage" id="hq3Stage">' +
+        '<div class="hq3-loading" id="hq3Loading">正在把总部搬进来…</div>' +
+        '<div class="hq3-hint" id="hq3Hint"></div>' +
+        '<div class="hq3-selbar" id="hq3Selbar"></div>' +
+        '<div class="hq3-toast" id="hq3Toast"></div>' +
+      '</div>' +
+      '<div class="hq3-side">' +
+        '<h3>总部各区，一起布置</h3>' +
+        '<div class="hq3-plan">总部在册 <b>' + plan.staffNeed + ' 人</b>（按' +
+          plan.staffSource + '数），楼面 <b>' + plan.area + '㎡</b>，工位要够' +
+          '大家坐。' + (deptLine ? '各中心人数：' + _d3Esc(deptLine) + '。' : '') +
+          '访客进门先在接待前台登记、品牌墙正对大门；各中心在开放办公区' +
+          '挨着排，会议与培训在里侧，老板办公室最安静，茶水休息与档案机房' +
+          '分在两角。墨绿、原木、暖白与黄铜，和门店一副样子。' +
+          '现有办公室本就是装好的，照现在的样子应用不花钱，摆得更气派' +
+          '只补多花的差额。</div>' +
+        '<div class="hq3-tabs" id="hq3Tabs"></div>' +
+        '<div class="hq3-cards" id="hq3Cards"></div>' +
+        '<div class="hq3-tpl"><h4>已存摆法模板（套用先换过来看看，应用才花钱）</h4>' +
+        '<div id="hq3Tpls"></div></div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="hq3-bottom">' +
+      '<div class="hq3-stats" id="hq3Stats"></div>' +
+      '<div class="hq3-actions">' +
+        '<button class="hq3-btn" data-act="undo">撤销</button>' +
+        '<button class="hq3-btn" data-act="redo">重做</button>' +
+        '<button class="hq3-save" data-act="template">保存模板</button>' +
+        '<button class="hq3-apply" data-act="apply">应用装修</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(root);
+  function $(id) { return root.querySelector('#' + id); }
+  var toastTimer = null;
+  function toast(text) {
+    var el = $('hq3Toast');
+    el.textContent = text;
+    el.style.display = 'block';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.style.display = 'none'; }, 4200);
+  }
+  function metrics() { return hqDecorMetrics(S.items, S.plan); }
+  function pushUndo() {
+    S.undoStack.push(JSON.stringify(S.items));
+    if (S.undoStack.length > 50) S.undoStack.shift();
+    S.redoStack.length = 0;
+  }
+  function selectedItem() {
+    for (var i = 0; i < S.items.length; i++) {
+      if (String(S.items[i].uid) === String(S.selectedUid)) return S.items[i];
+    }
+    return null;
+  }
+  var sceneApi = null;
+  function renderTabs() {
+    $('hq3Tabs').innerHTML = HQDECOR_CATS.map(function (c) {
+      return '<button class="hq3-tab' + (S.cat === c.id ? ' on' : '') +
+        '" data-cat="' + c.id + '">' + c.name + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(root.querySelectorAll('.hq3-tab'), function (b) {
+      b.onclick = function () { S.cat = b.getAttribute('data-cat'); renderTabs(); renderCards(); };
+    });
+  }
+  function renderCards() {
+    var list = HQDECOR_CATALOG.filter(function (c) { return c.cat === S.cat; });
+    $('hq3Cards').innerHTML = list.map(function (c) {
+      var attr = c.seats > 0 ? ('工位 ' + c.seats + ' 个')
+        : c.meet > 0 ? ('能坐 ' + c.meet + ' 人') : c.desc;
+      var thumb = _hqThumbCache[c.id];
+      var pic = thumb
+        ? '<div class="hq3-thumb"><img src="' + thumb + '" alt="' + _d3Esc(c.name) + '"></div>'
+        : '<div class="hq3-swatch" style="background:linear-gradient(145deg,' +
+          _hqCatColor[c.cat] + ',#122c47)">' + _d3Esc(c.name.charAt(0)) + '</div>';
+      return '<button class="hq3-card' + (S.placingId === c.id ? ' on' : '') +
+        '" data-id="' + c.id + '">' + pic +
+        '<div class="nm">' + _d3Esc(c.name) + '</div>' +
+        '<div class="pr">造价 ' + _d3Money(c.price) + '</div>' +
+        '<div class="ds">' + _d3Esc(attr) + ' · 占地 ' + c.w + '×' + c.d + '</div>' +
+        ((c.seats > 0 || c.meet > 0)
+          ? '<div class="ds">' + _d3Esc(c.desc) + '</div>' : '') +
+      '</button>';
+    }).join('');
+    Array.prototype.forEach.call(root.querySelectorAll('.hq3-card'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-id');
+        if (S.placingId === id) { cancelPlacing(); return; }
+        S.placingId = id;
+        S.placingRot = 0;
+        S.selectedUid = null;
+        renderCards(); refreshHint(); refreshSelbar();
+        if (sceneApi) sceneApi.updateGhost();
+      };
+    });
+  }
+  function renderTemplates() {
+    var tpls = _hqTemplates() || [];
+    $('hq3Tpls').innerHTML = tpls.length ? tpls.map(function (t, i) {
+      var m = hqDecorMetrics(t.items, S.plan);
+      return '<div class="hq3-tplrow"><span class="nm">' + _d3Esc(t.name) +
+        ' · ' + m.seats + ' 工位 · ' + _d3Money(m.cost) + '</span>' +
+        '<button class="hq3-btn" data-tpl="' + i + '">套用</button>' +
+        '<button class="hq3-btn" data-tpldel="' + i + '">删</button></div>';
+    }).join('') : '<div style="color:#9fc6dd;font-size:12.5px">还没有存过摆法，' +
+      '摆出一套顺手的就存下来，下次一键套用。</div>';
+    Array.prototype.forEach.call(root.querySelectorAll('[data-tpl]'), function (b) {
+      b.onclick = function () {
+        var t = (_hqTemplates() || [])[+b.getAttribute('data-tpl')];
+        if (!t) return;
+        pushUndo();
+        S.items = _hqCloneItems(t.items);
+        S.selectedUid = null;
+        cancelPlacing();
+        afterItemsChange();
+        toast('已套用「' + t.name + '」先看看，满意了点「应用装修」才花钱。');
+      };
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-tpldel]'), function (b) {
+      b.onclick = function () {
+        var arr = _hqTemplates();
+        if (arr) arr.splice(+b.getAttribute('data-tpldel'), 1);
+        renderTemplates();
+      };
+    });
+  }
+  function refreshStats() {
+    var m = metrics();
+    var diff = Math.max(0, m.cost - S.appliedCost);
+    var over = m.cost > m.budgetLimit;
+    var seatBad = m.seats < m.staffNeed;
+    $('hq3Stats').innerHTML =
+      '<span>整套造价 <b class="' + (over ? 'bad' : 'gold') + '">' +
+        _d3Money(m.cost) + '</b> / 预算 ' + _d3Money(m.budgetLimit) +
+        '<span class="hq3-bar"><i style="width:' +
+        Math.min(100, Math.round(m.cost / m.budgetLimit * 100)) + '%"></i></span></span>' +
+      '<span>这次要补 <b>' + _d3Money(diff) + '</b></span>' +
+      '<span>工位 <b class="' + (seatBad ? 'bad' : '') + '">' + m.seats +
+        '</b> / 在册 ' + m.staffNeed + ' 人</span>' +
+      '<span>会议培训能坐 <b>' + m.meetCap + '</b> 人</span>' +
+      '<span>环境舒适度 <b>' + m.comfort.toFixed(2) + '</b></span>' +
+      '<span>动线通畅度 <b>' + m.flow + '</b></span>' +
+      '<span>分区 ' + m.zones.map(function (zn) { return zn.name; }).join(' · ') + '</span>';
+  }
+  function refreshHint() {
+    var el = $('hq3Hint');
+    if (!S.placingId) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    var c = _hqById[S.placingId];
+    el.style.display = 'flex';
+    el.innerHTML = '<span>正在摆放「' + _d3Esc(c.name) + '」：点地面放下，拖动转视角</span>' +
+      '<button class="hq3-btn" id="hq3HintRot">旋转90°</button>' +
+      '<button class="hq3-btn" id="hq3HintOff">不摆了</button>';
+    $('hq3HintRot').onclick = function () {
+      S.placingRot = (S.placingRot + 90) % 360;
+      if (sceneApi) sceneApi.updateGhost();
+    };
+    $('hq3HintOff').onclick = cancelPlacing;
+  }
+  function refreshSelbar() {
+    var el = $('hq3Selbar');
+    var it = selectedItem();
+    if (!it) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    var c = _hqById[it.id];
+    el.style.display = 'flex';
+    el.innerHTML = '<span>' + _d3Esc(c.name) + '</span>' +
+      '<button class="hq3-btn" id="hq3SelRot">旋转90°</button>' +
+      '<button class="hq3-btn" id="hq3SelDel">拆除</button>' +
+      '<button class="hq3-btn" id="hq3SelOff">✕</button>';
+    $('hq3SelRot').onclick = rotateSelected;
+    $('hq3SelDel').onclick = removeSelected;
+    $('hq3SelOff').onclick = function () {
+      S.selectedUid = null; refreshSelbar();
+      if (sceneApi) sceneApi.refreshSelection();
+    };
+    positionSelbar();
+  }
+  function positionSelbar() {
+    var it = selectedItem();
+    if (!it || !sceneApi) return;
+    var ctr = sceneApi.cellCenterOf(it);
+    var p = sceneApi.projectToScreen(ctr.x, ctr.z);
+    var el = $('hq3Selbar');
+    el.style.left = p.x + 'px';
+    el.style.top = p.y + 'px';
+  }
+  function cancelPlacing() {
+    S.placingId = null;
+    S.ghostCell = null;
+    renderCards(); refreshHint();
+    if (sceneApi) sceneApi.updateGhost();
+  }
+  function rotateSelected() {
+    var it = selectedItem();
+    if (!it) return;
+    var next = _hqCloneItems(S.items);
+    next.forEach(function (x) {
+      if (String(x.uid) === String(it.uid)) x.rot = ((x.rot || 0) + 90) % 360;
+    });
+    if (!hqDecorValidate(next, S.plan).ok) {
+      toast('转过来会撞上旁边的家具，先挪开一点再转。');
+      return;
+    }
+    pushUndo();
+    S.items = next;
+    afterItemsChange();
+  }
+  function removeSelected() {
+    var it = selectedItem();
+    if (!it) return;
+    pushUndo();
+    S.items = S.items.filter(function (x) { return String(x.uid) !== String(it.uid); });
+    S.selectedUid = null;
+    afterItemsChange();
+  }
+  function afterItemsChange() {
+    refreshStats();
+    refreshSelbar();
+    if (sceneApi) sceneApi.rebuild();
+  }
+  Array.prototype.forEach.call(root.querySelectorAll('[data-act]'), function (b) {
+    b.onclick = function () {
+      var act = b.getAttribute('data-act');
+      if (act === 'close') closeDecor();
+      else if (act === 'iso' && sceneApi) sceneApi.viewIso();
+      else if (act === 'top' && sceneApi) sceneApi.viewTop();
+      else if (act === 'roam') {
+        S.roam = !S.roam;
+        b.classList.toggle('on', S.roam);
+        if (sceneApi) sceneApi.setRoam(S.roam);
+      } else if (act === 'undo') {
+        if (!S.undoStack.length) { toast('没有可撤销的摆法了。'); return; }
+        S.redoStack.push(JSON.stringify(S.items));
+        S.items = JSON.parse(S.undoStack.pop());
+        S.selectedUid = null;
+        afterItemsChange();
+      } else if (act === 'redo') {
+        if (!S.redoStack.length) { toast('没有可重做的摆法了。'); return; }
+        S.undoStack.push(JSON.stringify(S.items));
+        S.items = JSON.parse(S.redoStack.pop());
+        S.selectedUid = null;
+        afterItemsChange();
+      } else if (act === 'template') {
+        var n = (_hqTemplates() || []).length + 1;
+        var r = hqDecorSaveTemplate('总部摆法' + n, S.items);
+        toast(r.ok ? '已存为模板「' + r.name + '」，下次一键套用。' : r.reason);
+        renderTemplates();
+      } else if (act === 'apply') {
+        var res = hqDecorApply(S.items);
+        if (!res.ok) { toast(res.reason); return; }
+        S.appliedCost = res.metrics.cost;
+        refreshStats();
+        toast(res.charged > 0
+          ? '总部已照新摆法布置好，这次补了 ' + _d3Money(res.charged) + '。'
+          : '总部已照新摆法布置好，没再花钱。');
+      }
+    };
+  });
+  function onKey(e) {
+    if (S.closed) return;
+    if (e.key === 'Escape') {
+      if (S.placingId) cancelPlacing();
+      else if (S.selectedUid) {
+        S.selectedUid = null; refreshSelbar();
+        if (sceneApi) sceneApi.refreshSelection();
+      } else closeDecor();
+    } else if ((e.key === 'r' || e.key === 'R') && S.placingId) {
+      S.placingRot = (S.placingRot + 90) % 360;
+      if (sceneApi) sceneApi.updateGhost();
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && S.selectedUid) {
+      removeSelected();
+    }
+  }
+  document.addEventListener('keydown', onKey);
+  function closeDecor() {
+    if (S.closed) return;
+    S.closed = true;
+    document.removeEventListener('keydown', onKey);
+    if (toastTimer) clearTimeout(toastTimer);
+    if (sceneApi) sceneApi.dispose();
+    if (root.parentNode) root.parentNode.removeChild(root);
+  }
+  root._hqClose = closeDecor;
+  renderTabs();
+  renderCards();
+  renderTemplates();
+  refreshStats();
+  var stage = $('hq3Stage');
+  import('three').then(function (THREE) {
+    if (S.closed) return;
+    var loading = $('hq3Loading');
+    if (loading) loading.style.display = 'none';
+    sceneApi = _hqBuildScene(THREE, stage, S, {
+      onPlace: function (cell) {
+        var cand = { uid: _hqNewUid(S.items), id: S.placingId,
+          x: cell.x, z: cell.z, rot: S.placingRot };
+        if (!hqDecorValidate(S.items.concat([cand]), S.plan).ok) {
+          toast('这里摆不下，换个空地再放。');
+          return;
+        }
+        pushUndo();
+        S.items.push(cand);
+        afterItemsChange();
+      },
+      onPick: function (uid) {
+        S.selectedUid = uid;
+        refreshSelbar();
+        if (sceneApi) sceneApi.refreshSelection();
+      },
+      onSelMoved: positionSelbar,
+    });
+    sceneApi.makeThumbs(function () { if (!S.closed) renderCards(); });
+  }).catch(function () {
+    var loading = $('hq3Loading');
+    if (loading) loading.textContent = '总部画面没搬进来，请关掉再进来看看。';
+  });
+  return true;
+}
+
+HQDECOR_READY = true;

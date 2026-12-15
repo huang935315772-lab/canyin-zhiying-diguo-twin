@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.05';
+var TWIN_GAME_VERSION = 'v3.06';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -219,6 +219,7 @@ var _SAVE_KNOWN_KEYS = [
   'governance', 'csr', 'guide', 'pace', 'monthreport', 'region',
   'scfinance', 'overseas', 'capops', 'riskmgmt', 'groupfin',
   'taxfile', 'summit', 'abtest', 'immersion', 'decorTemplates',
+  'hqDecor', 'hqDecorTemplates',
 ];
 function _saveStripUnknownKeys(obj) {
   if (!obj || typeof obj !== 'object') return 0;
@@ -270,6 +271,37 @@ function _saveCleanDecorTemplates(v) {
 }
 /* 清洗前后是否动过（长度或内容）：构建与恢复据此决定要不要
  * 写回清洗结果/标 partial；比不出来（坏到序列化不了）按动过算。 */
+/* v3.06 总部装修清洗（恢复与构建共用）：只保形状与量——摆法
+ * items 是数组且件数不超集团总部楼面格数，模板最多 12 套；
+ * 家具合不合规矩由总部装修页打开时再洗（hqDecorEnsure）。 */
+function _saveCleanHqDecor(v) {
+  if (!_saveIsObj(v) || !Array.isArray(v.items) || v.items.length > 608) return null;
+  var clean = { items: v.items };
+  if (typeof v.appliedCost === 'number' && isFinite(v.appliedCost) && v.appliedCost >= 0) {
+    clean.appliedCost = Math.min(Math.round(v.appliedCost), 1e9);
+  }
+  if (_saveIsObj(v.metrics)) clean.metrics = v.metrics;
+  if (typeof v.appliedDay === 'number' && isFinite(v.appliedDay) && v.appliedDay > 0) {
+    clean.appliedDay = Math.min(Math.floor(v.appliedDay), 36500);
+  }
+  return clean;
+}
+function _saveCleanHqDecorTemplates(v) {
+  if (!Array.isArray(v)) return null;
+  var out = [];
+  for (var i = 0; i < v.length && i < 100 && out.length < 12; i++) {
+    var t = v[i];
+    if (!_saveIsObj(t) || !Array.isArray(t.items) || t.items.length > 608) continue;
+    var clean = {};
+    if (typeof t.name === 'string' && t.name.trim()) clean.name = t.name.trim().slice(0, 24);
+    clean.items = t.items;
+    if (typeof t.savedDay === 'number' && isFinite(t.savedDay) && t.savedDay > 0) {
+      clean.savedDay = Math.min(Math.floor(t.savedDay), 36500);
+    }
+    out.push(clean);
+  }
+  return out;
+}
 function _saveDecorTemplatesChanged(before, after) {
   if (!Array.isArray(before) || !Array.isArray(after)) return true;
   if (before.length !== after.length) return true;
@@ -598,6 +630,20 @@ function _saveTrimPayloadArrays(payload) {
       if (!tplClean) { delete g.decorTemplates; applied.push('decor-templates'); }
       else if (_saveDecorTemplatesChanged(g.decorTemplates, tplClean)) {
         g.decorTemplates = tplClean; applied.push('decor-templates');
+      }
+    }
+    if (g.hqDecor !== undefined) {
+      var hqClean = _saveCleanHqDecor(g.hqDecor);
+      if (!hqClean) { delete g.hqDecor; applied.push('hq-decor'); }
+      else if (JSON.stringify(g.hqDecor) !== JSON.stringify(hqClean)) {
+        g.hqDecor = hqClean; applied.push('hq-decor');
+      }
+    }
+    if (g.hqDecorTemplates !== undefined) {
+      var hqTplClean = _saveCleanHqDecorTemplates(g.hqDecorTemplates);
+      if (!hqTplClean) { delete g.hqDecorTemplates; applied.push('hq-decor-templates'); }
+      else if (_saveDecorTemplatesChanged(g.hqDecorTemplates, hqTplClean)) {
+        g.hqDecorTemplates = hqTplClean; applied.push('hq-decor-templates');
       }
     }
     if (_saveIsObj(g.inventory)) {
@@ -1106,6 +1152,13 @@ function twinSaveRestorePayload(payload, opts) {
         !Array.isArray(g.decorTemplates)) {
       notePartial('domain:decorTemplates');
     }
+    if (g.hqDecor !== undefined && g.hqDecor !== null && !_saveIsObj(g.hqDecor)) {
+      notePartial('domain:hqDecor');
+    }
+    if (g.hqDecorTemplates !== undefined && g.hqDecorTemplates !== null &&
+        !Array.isArray(g.hqDecorTemplates)) {
+      notePartial('domain:hqDecorTemplates');
+    }
   }
   /* ① 时钟先拨到存档天数，再种子基线：缺失域用种子值补齐。
    * 活状态 time 本身被写坏时先换回普通对象，种子才落得下去。 */
@@ -1313,6 +1366,33 @@ function twinSaveRestorePayload(payload, opts) {
       if (_saveDecorTemplatesChanged(g.decorTemplates, tplKept)) notePartial('domain:decorTemplates:cleaned');
     } catch (e) { notePartial('domain:decorTemplates:restore-threw'); try { delete GAME.state.decorTemplates; } catch (e2) {} }
   } else { try { delete GAME.state.decorTemplates; } catch (e) {} }
+  /* v3.06 总部装修摆法与模板：以存档为准，有则清洗后恢复，
+   * 无键/整键写坏清残留（没应用过的总部照开局样子办公，
+   * 舒适系数恒 1），format 仍为 1。 */
+  if (g && _saveIsObj(g.hqDecor)) {
+    try {
+      var hqKept = _saveCleanHqDecor(g.hqDecor);
+      if (hqKept) {
+        GAME.state.hqDecor = _saveClone(hqKept);
+        if (JSON.stringify(g.hqDecor) !== JSON.stringify(hqKept)) {
+          notePartial('domain:hqDecor:cleaned');
+        }
+        if (typeof hqDecorEnsure === 'function') hqDecorEnsure();
+      } else {
+        delete GAME.state.hqDecor;
+        notePartial('domain:hqDecor:cleaned');
+      }
+    } catch (e) { notePartial('domain:hqDecor:restore-threw'); try { delete GAME.state.hqDecor; } catch (e2) {} }
+  } else { try { delete GAME.state.hqDecor; } catch (e) {} }
+  if (g && Array.isArray(g.hqDecorTemplates)) {
+    try {
+      var hqTplKept = _saveCleanHqDecorTemplates(g.hqDecorTemplates);
+      GAME.state.hqDecorTemplates = _saveClone(hqTplKept);
+      if (_saveDecorTemplatesChanged(g.hqDecorTemplates, hqTplKept)) {
+        notePartial('domain:hqDecorTemplates:cleaned');
+      }
+    } catch (e) { notePartial('domain:hqDecorTemplates:restore-threw'); try { delete GAME.state.hqDecorTemplates; } catch (e2) {} }
+  } else { try { delete GAME.state.hqDecorTemplates; } catch (e) {} }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;
