@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.17）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.18）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -36155,6 +36155,7 @@ function wbHome(el, B, d) {
   wbQaInspCard(el, d);
   wbOpsPatrolCard(el, d);
   if (typeof wbExpPrepCard === 'function') wbExpPrepCard(el, d);
+  if (typeof wbSatKitchenCard === 'function') wbSatKitchenCard(el, d);
   renderMod($('#modBody'), d, mod);
 }
 /* v2.80 入口盘点补挂：此前有数没处看的几处，摆回对应部门眼前。
@@ -38322,6 +38323,36 @@ var SCMOPS_INVESTIGATE_FEE = 1500;/* 差异追查（调监控、查出入库单�
 var SCMOPS_WRITEOFF_LINE = 10000; /* 盘点差异核销满这条线须老板亲手拍板 */
 var SCMOPS_ACCEPT_WINDOW = 14;    /* 到货后留给验收的日子，过了默认收货 */
 var SCMOPS_COUNT_GAP = 25;        /* 两次全仓盘点的最小间隔 */
+/* 订单农业合作基地（v3.18 A）：与产地基地签约锁定核心食材，
+ * 预付定金真扣公司现金、到期退回（提前解约扣违约金）；签约期
+ * 内这味食材按锁价进每份菜的食材钱（只经 dishUnitCost 一处，
+ * 进货价不另改、不双计），市价涨再多也至多省一成半，市价跌
+ * 破锁价照锁价付——锁的是波动，不是只占便宜。产地遇上伤产
+ * 的极端天气那天基地减产、锁价失效，缺口按市价加一成半从
+ * 外面补，界面与记录都明说。状态挂 scmOps.farm（库存域随
+ * 存档走，旧档没有时懒种子，format 仍为 1；没签约开局零
+ * 变化，读价不落键）。 */
+var SCMFARM_BASES = [
+  { id: 'farm-pork', name: '清远生态养殖基地', place: '广东清远', city: '广州',
+    inv: '五花肉（冷鲜）', unit: '斤', termDays: 90, deposit: 30000,
+    discountPct: 8, hurt: ['storm', 'heat'] },
+  { id: 'farm-veg', name: '从化时令菜合作社', place: '广东从化', city: '广州',
+    inv: '青菜（时令）', unit: '斤', termDays: 60, deposit: 8000,
+    discountPct: 10, hurt: ['storm', 'heat', 'cold'] },
+  { id: 'farm-egg', name: '惠州蛋鸡养殖基地', place: '广东惠州', city: '深圳',
+    inv: '鸡蛋', unit: '枚', termDays: 90, deposit: 12000,
+    discountPct: 7, hurt: ['heat', 'cold'] },
+  { id: 'farm-flour', name: '河南小麦订单基地', place: '河南', city: '北京',
+    inv: '面粉（高筋）', unit: '斤', termDays: 180, deposit: 10000,
+    discountPct: 6, hurt: ['storm', 'snow', 'cold'] },
+  { id: 'farm-shrimp', name: '湛江对虾养殖基地', place: '广东湛江', city: '广州',
+    inv: '冻品虾仁', unit: '斤', termDays: 90, deposit: 20000,
+    discountPct: 7, hurt: ['storm', 'cold'] },
+];
+var SCMFARM_SAVE_CAP_PCT = 15;    /* 市价暴涨时锁价至多比市价省这么多 */
+var SCMFARM_SHORTAGE_PCT = 15;    /* 减产日外面补货比市价贵这么多 */
+var SCMFARM_PENALTY_PCT = 20;     /* 提前解约违约金占定金的比例 */
+var SCMFARM_RENEW_WINDOW = 30;    /* 到期前这么多天内可以续约 */
 function _scmOpsNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
 function _scmOpsDay() {
   try {
@@ -38504,6 +38535,45 @@ function scmOpsState() {
     }
     if (bad) s.pendingCount = null;
   }
+  /* 合作基地台账懒种子与清洗（v3.18 A）：旧档没有 farm 时补空
+   * 台账，不签约不动现金、不改食材钱。写坏的合同整笔作废：
+   * 基地不在名册、锁价离谱（低于常价一半是凭空便宜、高于
+   * 常价两倍是凭空贵）、日子对不上都不认；定金钳到名册数，
+   * 到期退不回比交进去更多的钱。合同键只落自有键，原型键
+   * 写不进来。 */
+  if (!s.farm || typeof s.farm !== 'object' || Array.isArray(s.farm)) {
+    s.farm = { contracts: {} };
+  }
+  if (!s.farm.contracts || typeof s.farm.contracts !== 'object'
+      || Array.isArray(s.farm.contracts)) s.farm.contracts = {};
+  try { Object.setPrototypeOf(s.farm.contracts, null); } catch (e) {}
+  var farmClean = {};
+  try { Object.setPrototypeOf(farmClean, null); } catch (e) {}
+  SCMFARM_BASES.forEach(function (b) {
+    var c = s.farm.contracts[b.id];
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return;
+    var basePrice = SCMOPS_PRICE[b.inv] || 0;
+    if (_scmOpsNum(c.lockedPrice) == null || !(c.lockedPrice > 0)
+        || (basePrice > 0 && (c.lockedPrice < basePrice * 0.5
+            || c.lockedPrice > basePrice * 2))
+        || _scmOpsNum(c.startDay) == null || _scmOpsNum(c.endDay) == null
+        || c.endDay < c.startDay || c.endDay - c.startDay > 730
+        || c.startDay > day + 365 || c.endDay > day + 730) return;
+    farmClean[b.id] = {
+      baseId: b.id, inv: b.inv,
+      lockedPrice: Math.round(c.lockedPrice * 100) / 100,
+      deposit: Math.max(0, Math.min(b.deposit,
+        Math.round(_scmOpsNum(c.deposit) || 0))),
+      startDay: Math.floor(c.startDay), endDay: Math.floor(c.endDay),
+      docNo: typeof c.docNo === 'string' ? c.docNo.slice(0, 32) : '',
+      renewCount: Math.max(0, Math.min(99,
+        Math.floor(_scmOpsNum(c.renewCount) || 0))),
+      lastShortageDay: (_scmOpsNum(c.lastShortageDay) != null
+        && c.lastShortageDay > 0 && c.lastShortageDay <= day)
+        ? Math.floor(c.lastShortageDay) : 0,
+    };
+  });
+  s.farm.contracts = farmClean;
   return s;
 }
 function _scmOpsLog(s, text) {
@@ -38556,7 +38626,9 @@ function scmOpsTick() {
       _scmOpsFeed(sup.name + '把证照续下来了，有效期到' + _scmOpsFmtDate(c.expireDay) + '，往后照常收货。');
     }
   });
-  return { ok: true, renewed: done };
+  var farm = _scmFarmTick(s, day);
+  return { ok: true, renewed: done, farmExpired: farm.expired,
+    farmShortage: farm.shortage };
 }
 function _scmOpsCertView(sup, s, day) {
   var c = s.certs[sup.id] || { expireDay: day, renewingUntilDay: 0 };
@@ -38617,6 +38689,7 @@ function scmOpsInfo() {
     nextCountText: s.pendingCount ? ''
       : (day - s.lastCountDay >= SCMOPS_COUNT_GAP ? '可以盘了'
         : _scmOpsFmtDate(s.lastCountDay + SCMOPS_COUNT_GAP) + '以后再盘'),
+    farm: scmFarmInfo(s, day),
     ledger: s.ledger.slice(-8).reverse(),
     strictFee: SCMOPS_STRICT_FEE, countFee: SCMOPS_COUNT_FEE,
     investigateFee: SCMOPS_INVESTIGATE_FEE, writeoffLine: SCMOPS_WRITEOFF_LINE,
@@ -39021,6 +39094,418 @@ function scmOpsResolveStocktake(mode, opts) {
     recovered: recovered, fee: mode === 'investigate' ? SCMOPS_INVESTIGATE_FEE : 0,
     day: day, text: text };
 }
+/* ================= 订单农业合作基地（v3.18 A） =================
+ * 签约锁核心食材：预付定金真扣公司现金（大额进大事聚合口径，
+ * 被拦一分不动），锁价按签约当天市价打折定死，签约期内每份
+ * 菜的这味食材钱按锁价算——只经 dishUnitCost 一处进菜品毛利，
+ * 供应商进货价不另改，同一笔便宜不算两遍。市价涨过头时至多
+ * 比市价省一成半（封顶）；市价跌破锁价照锁价付，锁波动的
+ * 代价明说。产地天气读城里天气那本账（DynCity.wxOfDay 按产
+ * 地所在城市查），伤产的极端天气那天基地减产、锁价失效，
+ * 缺口按市价加一成半从外面补。到期定金全额退回，也可提前
+ * 续约（定金滚存、按续约当天市价重新锁）；提前解约扣定金
+ * 两成违约金、余款退回。 */
+function _scmFarmBase(baseId) {
+  for (var i = 0; i < SCMFARM_BASES.length; i++) {
+    if (SCMFARM_BASES[i].id === baseId) return SCMFARM_BASES[i];
+  }
+  return null;
+}
+function _scmFarmRound2(n) { return Math.round(n * 100) / 100; }
+/* 读价不落键：没打开过供应链页、没签过约时这里什么都不建，
+ * 开局每份菜的食材钱与从前逐分一致。 */
+function _scmFarmPeekContracts() {
+  try {
+    var inv = (typeof GAME !== 'undefined' && GAME && GAME.state)
+      ? GAME.state.inventory : null;
+    var s = inv && inv.scmOps;
+    var c = s && s.farm && s.farm.contracts;
+    if (c && typeof c === 'object' && !Array.isArray(c)) return c;
+  } catch (e) {}
+  return null;
+}
+function _scmFarmWeather(base, day) {
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity
+        && typeof DynCity.wxOfDay === 'function') {
+      var w = DynCity.wxOfDay(day, { city: base.city });
+      if (w && typeof w.weather === 'string') {
+        return { weather: w.weather, name: w.name || w.weather,
+          hurt: base.hurt.indexOf(w.weather) >= 0 };
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+function _scmFarmTomorrowWarn(base, day) {
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity
+        && typeof DynCity.wxOutlook === 'function') {
+      var out = DynCity.wxOutlook(day + 1, { city: base.city }, 1);
+      if (out && out[0] && base.hurt.indexOf(out[0].weather) >= 0) {
+        return out[0].name || out[0].weather;
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+/* 这味食材今天按什么价进菜品食材钱：没签约、合同到期或台账
+ * 写坏都返回 null（照市价算）；锁价中返回锁价（省幅封顶）；
+ * 减产日返回外面补货价。dishUnitCost 是唯一调用处。 */
+function scmFarmPriceView(invName, day, marketPrice) {
+  if (typeof invName !== 'string' || !invName) return null;
+  var base = null;
+  for (var i = 0; i < SCMFARM_BASES.length; i++) {
+    if (SCMFARM_BASES[i].inv === invName) { base = SCMFARM_BASES[i]; break; }
+  }
+  if (!base) return null;
+  var contracts = _scmFarmPeekContracts();
+  var c = contracts ? contracts[base.id] : null;
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+  var d = (_scmOpsNum(day) != null) ? Math.floor(day) : _scmOpsDay();
+  var basePrice = SCMOPS_PRICE[base.inv] || 0;
+  if (_scmOpsNum(c.lockedPrice) == null || !(c.lockedPrice > 0)
+      || (basePrice > 0 && (c.lockedPrice < basePrice * 0.5
+          || c.lockedPrice > basePrice * 2))
+      || _scmOpsNum(c.startDay) == null || _scmOpsNum(c.endDay) == null
+      || d < c.startDay || d > c.endDay) return null;
+  var market = (_scmOpsNum(marketPrice) != null && marketPrice > 0)
+    ? marketPrice : _scmOpsUnitPrice(base.inv);
+  if (!(market > 0)) return null;
+  var wx = _scmFarmWeather(base, d);
+  if (wx && wx.hurt) {
+    return { baseId: base.id, inv: base.inv, shortage: true,
+      weather: wx.weather, weatherName: wx.name,
+      marketPrice: _scmFarmRound2(market),
+      lockedPrice: _scmFarmRound2(c.lockedPrice),
+      effPrice: _scmFarmRound2(market * (100 + SCMFARM_SHORTAGE_PCT) / 100) };
+  }
+  var eff = Math.max(c.lockedPrice,
+    market * (100 - SCMFARM_SAVE_CAP_PCT) / 100);
+  return { baseId: base.id, inv: base.inv, shortage: false,
+    weather: wx ? wx.weather : '', weatherName: wx ? wx.name : '',
+    marketPrice: _scmFarmRound2(market),
+    lockedPrice: _scmFarmRound2(c.lockedPrice),
+    effPrice: _scmFarmRound2(eff) };
+}
+/* 定金与续约承诺进大事聚合口径（同研发立项那道门）：近来同类
+ * 加起来满线、或董事会/退居二线要拍板时先拦下，被拦零副作用；
+ * 办不成凭据撤回，办成才销账。 */
+function _scmFarmGate(amount, opts) {
+  amount = Math.round(amount || 0);
+  if (!(amount > 0)) return null;
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try {
+      var r = governanceMajorExecuteGate('invest', amount, opts,
+        { boardCheck: true, boardConsume: true });
+      return r && r.ok === false ? r : null;
+    } catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: 'invest',
+        amountYuan: amount,
+        reason: '老板那边还没核对清楚，这笔定金先放一放，核对完再办。' };
+    }
+  }
+  if (opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel
+        && typeof GAME.sel.fdrBackstageMajorGate === 'function') {
+      fn = GAME.sel.fdrBackstageMajorGate;
+    }
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') {
+    fn = fdr2BackstageMajorGate;
+  }
+  if (!fn) return null;
+  var g = null;
+  try { g = fn('invest', amount, undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: 'invest',
+      amountYuan: amount,
+      reason: '老板那边还没核对清楚，这笔定金先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: 'invest', amountYuan: amount,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
+      reason: (g.reason || '这件大事须你亲手拍板')
+        + '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+function _scmFarmGateCommit(opts) {
+  try {
+    if (typeof governanceMajorGateCommit === 'function') {
+      governanceMajorGateCommit(opts || {});
+    }
+  } catch (e) {}
+}
+function _scmFarmGateRollback(opts) {
+  try {
+    if (typeof governanceMajorGateRollback === 'function') {
+      governanceMajorGateRollback(opts || {});
+    }
+  } catch (e) {}
+}
+function _scmFarmOpts(opts) {
+  if (opts == null) return {};
+  if (typeof opts !== 'object' || Array.isArray(opts)) return null;
+  return opts;
+}
+function scmFarmSign(baseId, opts) {
+  if (typeof baseId !== 'string' || !baseId) {
+    return { ok: false, reason: '先说清跟哪家基地签约。' };
+  }
+  opts = _scmFarmOpts(opts);
+  if (!opts) return { ok: false, reason: '这件事的交代没说清，先别办。' };
+  var base = _scmFarmBase(baseId);
+  if (!base) return { ok: false, reason: '台账里没有这家基地，签约无从下手。' };
+  var s = scmOpsState();
+  if (!s) return { ok: false, reason: '供应链的账眼下打不开，稍后再试。' };
+  var day = _scmOpsDay();
+  var old = s.farm.contracts[base.id];
+  if (old && day <= old.endDay) {
+    return { ok: false, reason: base.name + '已经签着了，锁价到'
+      + _scmOpsFmtDate(old.endDay) + '，不用重复签；想换价等临近到期再续约。' };
+  }
+  if (old) {
+    return { ok: false, reason: base.name + '上一份合同'
+      + _scmOpsFmtDate(old.endDay) + '已经到期，定金还没退回来。'
+      + '先续约让定金滚存，或等定金退回账上再签新约。' };
+  }
+  var market = _scmOpsUnitPrice(base.inv);
+  if (!(market > 0)) {
+    return { ok: false, reason: base.inv + '今天问不到市价，锁价定不下来，先别签。' };
+  }
+  var locked = _scmFarmRound2(market * (100 - base.discountPct) / 100);
+  var gate = _scmFarmGate(base.deposit, opts);
+  if (gate) return gate;
+  if (!_scmOpsSpend(base.deposit,
+      '订单农业定金 · ' + base.name + '锁' + base.inv)) {
+    _scmFarmGateRollback(opts);
+    return { ok: false, reason: '账上现金不够交这笔定金（要 '
+      + _scmOpsMoney(base.deposit) + '），先缓一缓，现金宽裕了再签。' };
+  }
+  var docNo = _scmOpsDocNo(s, 'HT', day);
+  var contract = { baseId: base.id, inv: base.inv, lockedPrice: locked,
+    deposit: base.deposit, startDay: day,
+    endDay: day + base.termDays - 1, docNo: docNo,
+    renewCount: 0, lastShortageDay: 0 };
+  s.farm.contracts[base.id] = contract;
+  _scmFarmGateCommit(opts);
+  var text = '跟' + base.name + '签了订单农业合同 ' + docNo + '：'
+    + base.inv + '锁价 ¥' + locked + '/' + base.unit + '（今天市价 ¥'
+    + _scmFarmRound2(market) + '，便宜 ' + base.discountPct + '%），'
+    + '锁到' + _scmOpsFmtDate(contract.endDay) + '；预付定金 '
+    + _scmOpsMoney(base.deposit) + ' 已从公司账上付出，到期全额退回，'
+    + '提前解约扣两成违约金。市价涨过头至多比市价省一成半，'
+    + '市价跌破锁价也照锁价付；产地遇上伤产的天气减产那天锁价失效，'
+    + '缺口按市价加一成半从外面补。';
+  _scmOpsLog(s, text);
+  _scmOpsFeed(text);
+  return { ok: true, baseId: base.id, docNo: docNo, lockedPrice: locked,
+    marketPrice: _scmFarmRound2(market), deposit: base.deposit,
+    startDay: day, endDay: contract.endDay,
+    endText: _scmOpsFmtDate(contract.endDay), text: text };
+}
+function scmFarmRenew(baseId, opts) {
+  if (typeof baseId !== 'string' || !baseId) {
+    return { ok: false, reason: '先说清续哪家基地的约。' };
+  }
+  opts = _scmFarmOpts(opts);
+  if (!opts) return { ok: false, reason: '这件事的交代没说清，先别办。' };
+  var base = _scmFarmBase(baseId);
+  if (!base) return { ok: false, reason: '台账里没有这家基地，续约无从下手。' };
+  var s = scmOpsState();
+  if (!s) return { ok: false, reason: '供应链的账眼下打不开，稍后再试。' };
+  var day = _scmOpsDay();
+  var c = s.farm.contracts[base.id];
+  if (!c) {
+    return { ok: false, reason: base.name + '还没签约，谈不上续约，先签约再说。' };
+  }
+  if (c.endDay - day > SCMFARM_RENEW_WINDOW) {
+    return { ok: false, reason: base.name + '的合同到'
+      + _scmOpsFmtDate(c.endDay) + '才到期，还早，临近到期一个月内再续不迟。' };
+  }
+  var market = _scmOpsUnitPrice(base.inv);
+  if (!(market > 0)) {
+    return { ok: false, reason: base.inv + '今天问不到市价，新锁价定不下来，先别续。' };
+  }
+  var locked = _scmFarmRound2(market * (100 - base.discountPct) / 100);
+  var gate = _scmFarmGate(c.deposit || base.deposit, opts);
+  if (gate) return gate;
+  var docNo = _scmOpsDocNo(s, 'HT', day);
+  c.lockedPrice = locked;
+  c.startDay = day; /* 续约单起算，免得续很多次后合同跨度被清洗误判 */
+  c.endDay = Math.max(c.endDay, day) + base.termDays;
+  c.renewCount = Math.min(99, (c.renewCount || 0) + 1);
+  c.docNo = docNo;
+  _scmFarmGateCommit(opts);
+  var text = base.name + '的订单农业合同续上了（续约单 ' + docNo + '）：'
+    + base.inv + '按今天市价 ¥' + _scmFarmRound2(market) + ' 重新锁 ¥'
+    + locked + '/' + base.unit + '，锁到' + _scmOpsFmtDate(c.endDay)
+    + '；原定金 ' + _scmOpsMoney(c.deposit) + ' 滚存不退不补，'
+    + '到期全额退回，提前解约照扣两成违约金。';
+  _scmOpsLog(s, text);
+  _scmOpsFeed(text);
+  return { ok: true, baseId: base.id, docNo: docNo, lockedPrice: locked,
+    marketPrice: _scmFarmRound2(market), deposit: c.deposit,
+    endDay: c.endDay, endText: _scmOpsFmtDate(c.endDay), text: text };
+}
+function scmFarmTerminate(baseId, opts) {
+  if (typeof baseId !== 'string' || !baseId) {
+    return { ok: false, reason: '先说清解哪家基地的约。' };
+  }
+  opts = _scmFarmOpts(opts);
+  if (!opts) return { ok: false, reason: '这件事的交代没说清，先别办。' };
+  var base = _scmFarmBase(baseId);
+  if (!base) return { ok: false, reason: '台账里没有这家基地，解约无从下手。' };
+  var s = scmOpsState();
+  if (!s) return { ok: false, reason: '供应链的账眼下打不开，稍后再试。' };
+  var day = _scmOpsDay();
+  var c = s.farm.contracts[base.id];
+  if (!c) {
+    return { ok: false, reason: base.name + '还没签约，没什么可解的。' };
+  }
+  var early = day <= c.endDay;
+  var penalty = early ? Math.round(c.deposit * SCMFARM_PENALTY_PCT / 100) : 0;
+  var refund = Math.max(0, c.deposit - penalty);
+  if (refund > 0 && !_scmOpsEarn(refund,
+      '订单农业解约退定金 · ' + base.name)) {
+    return { ok: false, reason: '退回的定金没能进公司账户，这约先别解，核对清楚再办。' };
+  }
+  delete s.farm.contracts[base.id];
+  var text = early
+    ? '跟' + base.name + '提前解约了：合同原本锁到'
+      + _scmOpsFmtDate(c.endDay) + '，违约金扣定金两成 '
+      + _scmOpsMoney(penalty) + '，余下定金 ' + _scmOpsMoney(refund)
+      + ' 已退回公司账上；往后' + base.inv + '照市价进货，涨跌自己担。'
+    : base.name + '的合同已经到期，定金 ' + _scmOpsMoney(refund)
+      + ' 全额退回公司账上，没有违约金；往后' + base.inv + '照市价进货。';
+  _scmOpsLog(s, text);
+  _scmOpsFeed(text);
+  return { ok: true, baseId: base.id, penalty: penalty, refund: refund,
+    early: early, text: text };
+}
+/* 到期退定金与减产提醒：锁价到期那天之后自动失效，不等退钱；
+ * 定金退不进账就挂着下次再退，不重复退。减产同一天只记一笔。 */
+function _scmFarmTick(s, day) {
+  var expired = [], shortage = [];
+  if (!s || !s.farm || !s.farm.contracts) {
+    return { expired: expired, shortage: shortage };
+  }
+  SCMFARM_BASES.forEach(function (base) {
+    var c = s.farm.contracts[base.id];
+    if (!c) return;
+    if (day > c.endDay) {
+      if (c.deposit > 0 && !_scmOpsEarn(c.deposit,
+          '订单农业到期退定金 · ' + base.name)) return;
+      delete s.farm.contracts[base.id];
+      expired.push(base.id);
+      var text = base.name + '的订单农业合同到期了（锁到'
+        + _scmOpsFmtDate(c.endDay) + '），定金 ' + _scmOpsMoney(c.deposit)
+        + ' 全额退回公司账上；想接着锁价，去供应链中心重新签约。';
+      _scmOpsLog(s, text);
+      _scmOpsFeed(text);
+      return;
+    }
+    if (day < c.startDay) return;
+    var wx = _scmFarmWeather(base, day);
+    if (wx && wx.hurt && c.lastShortageDay !== day) {
+      c.lastShortageDay = day;
+      shortage.push(base.id);
+      var market = _scmOpsUnitPrice(base.inv);
+      var stext = base.place + '今天' + wx.name + '，' + base.name
+        + '减产，' + base.inv + '的锁价 ¥' + c.lockedPrice + '/'
+        + base.unit + ' 今天失效，缺口从外面按市价加一成半补'
+        + (market > 0 ? '（市价 ¥' + _scmFarmRound2(market) + '，补货 ¥'
+          + _scmFarmRound2(market * (100 + SCMFARM_SHORTAGE_PCT) / 100)
+          + '/' + base.unit + '）' : '')
+        + '，今天这味食材的钱会贵一截；天气过去锁价照常。';
+      _scmOpsLog(s, stext);
+      _scmOpsFeed(stext);
+    }
+  });
+  return { expired: expired, shortage: shortage };
+}
+function scmFarmInfo(s, day) {
+  var rows = SCMFARM_BASES.map(function (base) {
+    var c = s.farm.contracts[base.id] || null;
+    var market = _scmOpsUnitPrice(base.inv);
+    var offerLocked = market > 0
+      ? _scmFarmRound2(market * (100 - base.discountPct) / 100) : 0;
+    var view = c ? scmFarmPriceView(base.inv, day, market) : null;
+    var wx = _scmFarmWeather(base, day);
+    var warnName = c && day <= c.endDay
+      ? _scmFarmTomorrowWarn(base, day) : '';
+    var state = !c ? '未签约'
+      : day > c.endDay ? '到期等退定金'
+      : view && view.shortage ? '基地减产'
+      : c.endDay - day <= SCMFARM_RENEW_WINDOW ? '临近到期' : '锁价中';
+    var note;
+    if (!c) {
+      note = '签约交定金 ' + _scmOpsMoney(base.deposit) + '，'
+        + base.inv + '按签约当天市价便宜 ' + base.discountPct
+        + '% 锁 ' + base.termDays + ' 天；到期定金全额退回，'
+        + '提前解约扣两成违约金。市价跌破锁价也照锁价付，'
+        + '产地遇上伤产的天气减产那天锁价失效、补货贵一成半。';
+    } else if (state === '到期等退定金') {
+      note = '合同锁到' + _scmOpsFmtDate(c.endDay) + '已经到期，锁价不再算数，'
+        + '定金 ' + _scmOpsMoney(c.deposit) + ' 等着退回账上；'
+        + '也可以续约让定金滚存、按今天市价重新锁。';
+    } else if (state === '基地减产') {
+      note = base.place + '今天' + (view.weatherName || '天气恶劣') + '，基地减产，'
+        + '锁价 ¥' + c.lockedPrice + '/' + base.unit + ' 今天失效，'
+        + '缺口按市价加一成半补（¥' + view.effPrice + '/' + base.unit
+        + '），今天这味食材的钱贵一截；天气过去锁价照常。';
+    } else if (view && view.effPrice > view.marketPrice) {
+      note = '市价已经跌到锁价下面，今天照锁价 ¥' + view.effPrice + '/'
+        + base.unit + ' 付，比市价贵——锁波动就是涨跌都锁。'
+        + '锁到' + _scmOpsFmtDate(c.endDay) + '，定金 '
+        + _scmOpsMoney(c.deposit) + ' 押在基地。';
+    } else if (view) {
+      note = '今天按 ¥' + view.effPrice + '/' + base.unit + ' 算食材钱，'
+        + '市价 ¥' + view.marketPrice + '，锁价省着；锁到'
+        + _scmOpsFmtDate(c.endDay) + '，定金 ' + _scmOpsMoney(c.deposit)
+        + ' 押在基地，到期全额退回。';
+    } else {
+      note = '合同锁到' + _scmOpsFmtDate(c.endDay) + '，定金 '
+        + _scmOpsMoney(c.deposit) + ' 押在基地。';
+    }
+    if (warnName && state !== '基地减产') {
+      note += '提醒：明天' + base.place + '预报' + warnName
+        + '，基地可能减产，锁价那天会失效、补货贵一成半，提前备点货。';
+    }
+    return {
+      id: base.id, name: base.name, place: base.place, inv: base.inv,
+      unit: base.unit, termDays: base.termDays, deposit: base.deposit,
+      discountPct: base.discountPct, state: state, note: note,
+      marketPrice: _scmFarmRound2(market), offerLockedPrice: offerLocked,
+      lockedPrice: c ? c.lockedPrice : null,
+      effPrice: view ? view.effPrice : null,
+      shortage: !!(view && view.shortage),
+      weatherName: wx ? wx.name : '',
+      weatherText: wx ? base.place + '今天' + wx.name
+        : base.place + '的天气眼下读不到，锁价照常算',
+      tomorrowWarn: warnName,
+      startDay: c ? c.startDay : null, endDay: c ? c.endDay : null,
+      endText: c ? _scmOpsFmtDate(c.endDay) : '',
+      docNo: c ? c.docNo : '', renewCount: c ? c.renewCount : 0,
+      heldDeposit: c ? c.deposit : 0,
+      penalty: c && day <= c.endDay
+        ? Math.round(c.deposit * SCMFARM_PENALTY_PCT / 100) : 0,
+      canSign: !c,
+      canRenew: !!c && c.endDay - day <= SCMFARM_RENEW_WINDOW,
+      canTerminate: !!c,
+    };
+  });
+  return { rows: rows,
+    signed: rows.filter(function (r) { return r.state !== '未签约'; }).length,
+    shortage: rows.filter(function (r) { return r.shortage; }).length,
+    depositHeld: rows.reduce(function (n, r) {
+      return n + (r.heldDeposit || 0);
+    }, 0) };
+}
 function _scmOpsEsc(t) {
   return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -39080,6 +39565,51 @@ function scmOpsHTML(info) {
         : '<span class="pill mid">' + _scmOpsEsc(info.nextCountText) + '</span>')
       + '</div>';
   }
+  var farmRows = (info.farm && info.farm.rows ? info.farm.rows : []).map(function (r) {
+    var pill = r.shortage ? ' warn'
+      : (r.state === '临近到期' || r.state === '到期等退定金') ? ' mid' : '';
+    var priceLine = r.state === '未签约'
+      ? '今天市价 ¥' + r.marketPrice + '/' + r.unit + '，今天签能锁 ¥'
+        + r.offerLockedPrice + '/' + r.unit
+      : '锁价 ¥' + r.lockedPrice + '/' + r.unit + ' · 今天市价 ¥'
+        + r.marketPrice + '/' + r.unit
+        + (r.effPrice != null ? ' · 今天按 ¥' + r.effPrice + '/' + r.unit + ' 算' : '')
+        + ' · 锁到' + r.endText;
+    var btns = '';
+    if (r.canSign) {
+      btns += '<button class="actBtn blue" data-scmfarm-sign="' + _scmOpsEsc(r.id)
+        + '">签约交定金 ' + _scmOpsMoney(r.deposit) + '</button>';
+    }
+    if (r.canRenew) {
+      btns += '<button class="actBtn blue" data-scmfarm-renew="' + _scmOpsEsc(r.id)
+        + '">续约重新锁价</button>';
+    }
+    if (r.canTerminate) {
+      btns += '<button class="actBtn red" data-scmfarm-terminate="' + _scmOpsEsc(r.id)
+        + '" data-scmfarm-penalty="' + r.penalty + '">解约'
+        + (r.penalty ? '（违约金 ' + _scmOpsMoney(r.penalty) + '）' : '（退定金）')
+        + '</button>';
+    }
+    return '<div class="kvR"><span>' + _scmOpsEsc(r.name) + '（'
+      + _scmOpsEsc(r.place) + '）· ' + _scmOpsEsc(r.inv)
+      + '<br><small style="color:var(--mut)">' + _scmOpsEsc(priceLine)
+      + ' · ' + _scmOpsEsc(r.weatherText) + '<br>' + _scmOpsEsc(r.note)
+      + '</small></span>'
+      + '<span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">'
+      + '<span class="pill' + pill + '">' + r.state + '</span>' + btns
+      + '</span></div>';
+  }).join('');
+  var farmHead = '<h4 style="margin-top:14px">订单农业合作基地'
+    + (info.farm && info.farm.signed
+      ? '（签着 ' + info.farm.signed + ' 家，定金押着 '
+        + _scmOpsMoney(info.farm.depositHeld) + '）' : '')
+    + (info.farm && info.farm.shortage
+      ? '（' + info.farm.shortage + ' 家今天减产）' : '') + '</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">'
+    + '跟产地基地签约锁核心食材：定金先交、到期退回，签约期内这味食材照锁价进每份菜的食材钱，'
+    + '市价涨跌都不跟着动（涨过头至多比市价省一成半，跌破锁价也照锁价付）。'
+    + '产地遇上伤产的天气减产那天锁价失效，缺口按市价加一成半从外面补。</div>'
+    + farmRows;
   var logRows = info.ledger.length ? info.ledger.map(function (x) {
     return '<div style="font-size:12px;color:var(--mut);font-weight:700;padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.07)">'
       + _scmOpsFmtDate(x.day) + ' · ' + _scmOpsEsc(x.text) + '</div>';
@@ -39091,6 +39621,7 @@ function scmOpsHTML(info) {
     + '<h4 style="margin-top:10px">准入证照' + (info.certWarn ? '（' + info.certWarn + ' 家要盯紧）' : '') + '</h4>' + certRows
     + '<h4 style="margin-top:14px">到货验收' + (info.pendingAccept ? '（' + info.pendingAccept + ' 批等着验）' : '') + '</h4>' + dlvRows
     + '<h4 style="margin-top:14px">中央仓盘点</h4>' + countBox
+    + farmHead
     + '<div id="scmOpsMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>'
     + '<h4 style="margin-top:14px">最近的记录</h4>' + logRows;
 }
@@ -39124,6 +39655,26 @@ function scmOpsBind(el, redraw) {
   el.querySelectorAll('[data-scmops-resolve]').forEach(function (b) {
     b.addEventListener('click', function () {
       if (msg(retry(function (o) { return scmOpsResolveStocktake(b.dataset.scmopsResolve, o); }))) redraw();
+    });
+  });
+  el.querySelectorAll('[data-scmfarm-sign]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (msg(retry(function (o) { return scmFarmSign(b.dataset.scmfarmSign, o); }))) redraw();
+    });
+  });
+  el.querySelectorAll('[data-scmfarm-renew]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (msg(retry(function (o) { return scmFarmRenew(b.dataset.scmfarmRenew, o); }))) redraw();
+    });
+  });
+  el.querySelectorAll('[data-scmfarm-terminate]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var penalty = Math.round(+b.dataset.scmfarmPenalty || 0);
+      if (penalty > 0 && typeof window !== 'undefined' && window
+          && typeof window.confirm === 'function'
+          && !window.confirm('提前解约要扣违约金 ¥' + penalty.toLocaleString('zh-CN')
+            + '（定金两成），余下定金退回账上。确认解约吗？')) return;
+      if (msg(scmFarmTerminate(b.dataset.scmfarmTerminate))) redraw();
     });
   });
 }
@@ -58416,7 +58967,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.17</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.18</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -60521,6 +61072,548 @@ try {
     equip: expPrepEquip, payIdle: expPrepPayIdle, payEscalation: expPrepPayEscalation, open: expPrepOpen,
     review: expPrepReview, abandon: expPrepAbandon, tick: expPrepTick,
   };
+} catch (e) {}
+
+/* ================= 卫星厨房（v3.18 B 组：只做外卖自提的小厨房） =================
+ * 真实连锁的外卖卫星店打法：在大店够不着的商圈后巷租一间小铺，
+ * 只出外卖和自提单、不设堂食，租金只有正经门店的一截；食品经营
+ * 许可挂靠附近自家大店，附近没有自家大店就不许开（资质无处挂靠，
+ * 明说拒绝）。开设付简装设备钱加首月租金，之后租金按天真扣，欠租
+ * 就停单、现金回来先补扣；关停付半个月租金退租，现金不够也先关
+ * 停止损、欠着的钱记在账上慢慢补。
+ * 单量只从一处进：satKitchenFactor() 给平台曝光那一处读，与活动、
+ * 竞价、自家入口推广共用同一道封顶，堂食来客和口碑都不碰，不双计。
+ * 同城开得太密会同品牌内卷：同城第二座起边际增量逐座打六折，离
+ * 已有卫星厨房太近再打对折，预览和台账都明说；同商圈已有营业中
+ * 的卫星厨房直接拒绝重复开。没开过之前只看页面不落账、不扣钱；
+ * 台账随存档走，写坏的读时清洗。 */
+var SAT_KITCHEN_PARAMS = {
+  areaSqm: 40,          /* 后巷小铺面积 */
+  rentPerSqm: 90,       /* 月租 ¥/㎡：无堂食后巷铺，比正经门店的 120 低一截 */
+  setupCost: 32000,     /* 简装加设备（灶台、冷柜、打包台），一次付清 */
+  anchorRadiusKm: 6,    /* 挂靠大店须在这圈内，太远资质和督导都够不着 */
+  baseBoost: 0.04,      /* 第一座约多来 4% 外卖单 */
+  decayPerSameCity: 0.6, /* 同城每多一座，边际增量打六折（内卷） */
+  nearOtherKm: 1.5,     /* 离已有卫星厨房这么近，覆盖圈大半重叠 */
+  nearOtherMul: 0.5,
+  boostCap: 0.10,       /* 卫星厨房合计最多多来一成单，再多也不涨 */
+  closeFeeMonths: 0.5,  /* 关停退租费：半个月租金 */
+};
+function _satKitchenDefault() { return { v: 1, seq: 0, list: [] }; }
+function _satKitchenSiteCoord(city, area) {
+  var idx = PLAN_CITIES[city].indexOf(area);
+  return cityCoord(city, idx * 7 + 3);
+}
+function _satKitchenNormOne(k) {
+  if (!k || typeof k !== 'object' || typeof k.id !== 'string' || !k.id) return null;
+  if (!PLAN_CITIES[k.city] || PLAN_CITIES[k.city].indexOf(k.area) < 0) return null;
+  if (['营业中', '已关停'].indexOf(k.status) < 0) return null;
+  var areaSqm = Math.round(_expPrepClamp(_expPrepNumOr(k.areaSqm, SAT_KITCHEN_PARAMS.areaSqm), 20, 80));
+  /* 月租不低于面积口径：坏档把月租改小/改 0 也不能白占铺子 */
+  var rentFloor = areaSqm * SAT_KITCHEN_PARAMS.rentPerSqm;
+  var coord = _satKitchenSiteCoord(k.city, k.area);
+  var openDay = Math.max(0, Math.floor(_expPrepNumOr(k.openDay, 0)));
+  return { id: k.id.slice(0, 40), city: k.city, area: k.area,
+    lat: coord[0], lng: coord[1],
+    anchorId: k.anchorId != null ? k.anchorId : null,
+    anchorName: String(k.anchorName || '').slice(0, 60),
+    anchorDistKm: _expPrepNum(k.anchorDistKm) != null
+      ? Math.round(_expPrepClamp(k.anchorDistKm, 0, 100) * 100) / 100 : null,
+    areaSqm: areaSqm,
+    rentMonthly: Math.round(_expPrepClamp(_expPrepNumOr(k.rentMonthly, rentFloor), rentFloor, 20000)),
+    setupCost: Math.round(_expPrepClamp(_expPrepNumOr(k.setupCost, SAT_KITCHEN_PARAMS.setupCost),
+      SAT_KITCHEN_PARAMS.setupCost, 500000)),
+    openDay: openDay,
+    prepaidThroughDay: Math.max(openDay - 1,
+      Math.floor(_expPrepNumOr(k.prepaidThroughDay, openDay + 29))),
+    status: k.status,
+    closedDay: _expPrepNum(k.closedDay) != null ? Math.max(0, Math.floor(k.closedDay)) : null,
+    dueAmount: Math.max(0, Math.round(_expPrepNumOr(k.dueAmount, 0))),
+    spent: Math.max(0, Math.round(_expPrepNumOr(k.spent, 0))),
+    blockedDay: _expPrepNum(k.blockedDay) != null ? Math.floor(k.blockedDay) : null,
+    arrearsFeedDay: _expPrepNum(k.arrearsFeedDay) != null ? Math.floor(k.arrearsFeedDay) : null };
+}
+function _satKitchenNorm(st) {
+  var out = _satKitchenDefault();
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return out;
+  out.seq = Math.max(0, Math.floor(_expPrepNumOr(st.seq, 0)));
+  var seenId = Object.create(null);
+  out.list = (Array.isArray(st.list) ? st.list : [])
+    .map(_satKitchenNormOne).filter(Boolean)
+    .filter(function (k) {
+      if (seenId[k.id]) return false; /* 重号厨房只留一本账 */
+      seenId[k.id] = true;
+      return true;
+    }).slice(0, 40);
+  out.list.forEach(function (k) {
+    var m = /^sat-(\d+)$/.exec(k.id);
+    if (m) out.seq = Math.max(out.seq, +m[1]);
+  });
+  return out;
+}
+function _satKitchenHasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross
+      && GAME.state.cross.satKitchen && typeof GAME.state.cross.satKitchen === 'object'
+      && !Array.isArray(GAME.state.cross.satKitchen));
+  } catch (e) { return false; }
+}
+function satKitchenState(create) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _satKitchenDefault();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') {
+    if (!create) return _satKitchenDefault();
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  var cur = GAME.state.cross.satKitchen;
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) {
+    var norm = _satKitchenNorm(cur);
+    if (!create) return norm;
+    /* 原地清洗、保住厨房对象身份，动作中途懒结算不落空账 */
+    var byId = Object.create(null);
+    (Array.isArray(cur.list) ? cur.list : []).forEach(function (k) {
+      if (k && typeof k.id === 'string' && !byId[k.id]) byId[k.id] = k;
+    });
+    cur.v = 1;
+    cur.seq = norm.seq;
+    cur.list = norm.list.map(function (nk) {
+      var orig = byId[nk.id];
+      if (orig) { Object.assign(orig, nk); return orig; }
+      return nk;
+    });
+    return cur;
+  }
+  var fresh = _satKitchenDefault();
+  if (create) GAME.state.cross.satKitchen = fresh;
+  return fresh;
+}
+/* 读档后以存档为准：传存档里的台账（或 undefined 表示旧档没有），
+ * 坏数据清洗、原型键不进账；不传参只自愈现有台账。 */
+function satKitchenRestore(saved) {
+  if (arguments.length === 0) {
+    if (_satKitchenHasState()) satKitchenState(true);
+    return satKitchenState(false);
+  }
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _satKitchenDefault();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.satKitchen = _satKitchenNorm(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.satKitchen;
+  }
+  return satKitchenState(false);
+}
+/* 挂靠大店：同城营业中的自家大店里离选址最近的一家。大店看在册
+ * 人数、面积或日营业额，任一够格；三样都没记的店按大店算（老账
+ * 不误伤）。坐标没记的店只能同城挂靠，距离明说暂无。 */
+function _satKitchenIsBigStore(s) {
+  var staff = _expPrepNum(s.staff), area = _expPrepNum(s.area), rev = _expPrepNum(s.revenue);
+  if (staff == null && area == null && rev == null) return true;
+  return (staff != null && staff >= 8) || (area != null && area >= 100)
+    || (rev != null && rev >= 4000);
+}
+function _satKitchenAnchor(city, coord) {
+  var list = [];
+  try { list = (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { list = []; }
+  var closed = ['已关店', '已关闭', '暂停营业', '装修中', '筹建中'];
+  var best = null, fallback = null;
+  list.forEach(function (s) {
+    if (!s || s.city !== city || closed.indexOf(s.status) >= 0) return;
+    if (!_satKitchenIsBigStore(s)) return;
+    var lat = _expPrepNum(s.lat), lng = _expPrepNum(s.lng);
+    if (lat == null || lng == null || (lat === 0 && lng === 0)) {
+      if (!fallback) fallback = { store: s, distKm: null };
+      return;
+    }
+    var d = cityDistKm(coord, [lat, lng]);
+    if (!best || d < best.distKm) best = { store: s, distKm: d };
+  });
+  return best || fallback;
+}
+function _satKitchenDailyRent(k) { return Math.round(k.rentMonthly / 30); }
+function _satKitchenArrears(k, today) {
+  if (k.status !== '营业中') return { days: 0, amount: 0 };
+  var days = Math.max(0, today - k.prepaidThroughDay);
+  return { days: days, amount: days * _satKitchenDailyRent(k) };
+}
+/* 每座营业中卫星厨房的边际增量：同城按开设先后逐座打六折，离别家
+ * 卫星厨房太近再对折，欠租停单的那座增量为零。合计封顶一成。 */
+function _satKitchenContribs(list, today) {
+  var open = list.filter(function (k) { return k.status === '营业中'; })
+    .slice().sort(function (a, b) {
+      return (a.openDay - b.openDay) || (a.id < b.id ? -1 : 1);
+    });
+  var rankByCity = Object.create(null), byId = Object.create(null), total = 0;
+  open.forEach(function (k) {
+    var rank = rankByCity[k.city] || 0;
+    rankByCity[k.city] = rank + 1;
+    var near = open.some(function (o) {
+      return o.id !== k.id && cityDistKm([k.lat, k.lng], [o.lat, o.lng]) < SAT_KITCHEN_PARAMS.nearOtherKm;
+    });
+    var arrears = _satKitchenArrears(k, today);
+    var contrib = arrears.days > 0 ? 0
+      : SAT_KITCHEN_PARAMS.baseBoost * Math.pow(SAT_KITCHEN_PARAMS.decayPerSameCity, rank)
+        * (near ? SAT_KITCHEN_PARAMS.nearOtherMul : 1);
+    byId[k.id] = { rank: rank, nearOther: near, arrears: arrears, contrib: contrib };
+    total += contrib;
+  });
+  return { byId: byId, total: Math.min(SAT_KITCHEN_PARAMS.boostCap, total), rawTotal: total };
+}
+/* 外卖单量唯一出口读这里：没开过恒为 1，开局零变化。 */
+function satKitchenFactor() {
+  if (!_satKitchenHasState()) return 1;
+  var c = _satKitchenContribs(satKitchenState(false).list, _expPrepDay());
+  return 1 + c.total;
+}
+function satKitchenPreview(city, area) {
+  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (PLAN_CITIES[city].indexOf(area) < 0) {
+    return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
+  }
+  var st = satKitchenState(false);
+  var dup = st.list.find(function (k) {
+    return k.status === '营业中' && k.city === city && k.area === area;
+  });
+  if (dup) {
+    return { ok: false, dup: true,
+      reason: city + '·' + area + '已经有一座营业中的卫星厨房，同商圈再开一座只会抢自家单，先换个商圈。' };
+  }
+  var coord = _satKitchenSiteCoord(city, area);
+  var anchor = _satKitchenAnchor(city, coord);
+  if (!anchor) {
+    return { ok: false, noAnchor: true,
+      reason: city + '还没有自家大店，卫星厨房的食品经营许可无处挂靠，先在' + city + '开一家大店再说。' };
+  }
+  if (anchor.distKm != null && anchor.distKm > SAT_KITCHEN_PARAMS.anchorRadiusKm) {
+    return { ok: false, noAnchor: true,
+      reason: '离' + city + '·' + area + '最近的自家大店是' + anchor.store.name + '，隔着约 '
+        + anchor.distKm + ' 公里，超出挂靠圈，资质和督导都够不着，这里开不了。' };
+  }
+  var today = _expPrepDay();
+  var open = st.list.filter(function (k) { return k.status === '营业中'; });
+  var rank = open.filter(function (k) { return k.city === city; }).length;
+  var near = open.some(function (k) {
+    return cityDistKm(coord, [k.lat, k.lng]) < SAT_KITCHEN_PARAMS.nearOtherKm;
+  });
+  var contrib = SAT_KITCHEN_PARAMS.baseBoost
+    * Math.pow(SAT_KITCHEN_PARAMS.decayPerSameCity, rank)
+    * (near ? SAT_KITCHEN_PARAMS.nearOtherMul : 1);
+  var curTotal = _satKitchenContribs(st.list, today).total;
+  var warnings = [];
+  if (rank >= 1) {
+    warnings.push(city + '已经有 ' + rank + ' 座卫星厨房在营业，同品牌覆盖圈越叠越密，这一座的边际增量只剩约 '
+      + Math.round(contrib * 1000) / 10 + '%，内卷在吃掉增量');
+  }
+  if (near) warnings.push('选址离已有卫星厨房不到 ' + SAT_KITCHEN_PARAMS.nearOtherKm + ' 公里，两座覆盖的客人高度重叠，增量再打对折');
+  if (curTotal + contrib > SAT_KITCHEN_PARAMS.boostCap) {
+    warnings.push('卫星厨房合计增量已经接近一成封顶，再开也多来不了几单');
+  }
+  var rentMonthly = SAT_KITCHEN_PARAMS.areaSqm * SAT_KITCHEN_PARAMS.rentPerSqm;
+  return { ok: true, city: city, area: area, coord: coord,
+    anchorId: anchor.store.id != null ? anchor.store.id : null,
+    anchorName: anchor.store.name || '', anchorDistKm: anchor.distKm,
+    areaSqm: SAT_KITCHEN_PARAMS.areaSqm, rentMonthly: rentMonthly,
+    setupCost: SAT_KITCHEN_PARAMS.setupCost,
+    openCost: SAT_KITCHEN_PARAMS.setupCost + rentMonthly,
+    contrib: contrib, contribPct: Math.round(contrib * 1000) / 10,
+    rank: rank, nearOther: near, warnings: warnings };
+}
+function satKitchenOpen(city, area, opts) {
+  opts = opts || {};
+  var pv = satKitchenPreview(city, area);
+  if (!pv.ok) return pv;
+  var pay = _expPrepPay(pv.openCost,
+    city + '·' + area + '卫星厨房简装设备与首月租金', opts);
+  if (!pay.ok) return pay;
+  var st = satKitchenState(true);
+  var today = _expPrepDay();
+  var k = { id: 'sat-' + (++st.seq), city: city, area: area,
+    lat: pv.coord[0], lng: pv.coord[1],
+    anchorId: pv.anchorId, anchorName: pv.anchorName, anchorDistKm: pv.anchorDistKm,
+    areaSqm: pv.areaSqm, rentMonthly: pv.rentMonthly, setupCost: pv.setupCost,
+    openDay: today, prepaidThroughDay: today + 29,
+    status: '营业中', closedDay: null, dueAmount: 0, spent: pay.cost,
+    blockedDay: null, arrearsFeedDay: null };
+  st.list.push(k);
+  _expPrepFeed(city + '·' + area + '卫星厨房开业了：只做外卖和自提、不设堂食，食品经营许可挂靠'
+    + pv.anchorName + '，月租 ' + _expPrepMoney(pv.rentMonthly) + '。');
+  return { ok: true, cost: pay.cost, kitchen: _satKitchenView(k, today), preview: pv };
+}
+function satKitchenClose(id, opts) {
+  opts = opts || {};
+  if (typeof id !== 'string' || !_satKitchenHasState()) {
+    return { ok: false, reason: '没找到这座卫星厨房，先刷新再看。' };
+  }
+  var st = satKitchenState(true);
+  var k = st.list.find(function (x) { return x.id === id; });
+  if (!k) return { ok: false, reason: '没找到这座卫星厨房，先刷新再看。' };
+  if (k.status !== '营业中') return { ok: false, reason: '这座卫星厨房已经关停了。' };
+  var today = _expPrepDay();
+  satKitchenTick(today);
+  var arrears = _satKitchenArrears(k, today);
+  var fee = Math.round(k.rentMonthly * SAT_KITCHEN_PARAMS.closeFeeMonths);
+  var total = fee + arrears.amount + k.dueAmount;
+  var pay = _expPrepPay(total, k.city + '·' + k.area + '卫星厨房退租与欠租结清', opts);
+  if (!pay.ok && pay.reason !== 'cash') return pay; /* 大事门拦下先不关，老板拍板再办 */
+  k.status = '已关停';
+  k.closedDay = today;
+  if (pay.ok) {
+    k.spent += pay.cost;
+    k.dueAmount = 0;
+    k.prepaidThroughDay = Math.max(k.prepaidThroughDay, today);
+  } else {
+    /* 现金不够也先关停止损，欠着的退租费和租金记账，现金回来补扣 */
+    k.dueAmount = total;
+  }
+  _expPrepFeed(k.city + '·' + k.area + '卫星厨房关停了，租金从此停扣。'
+    + (pay.ok ? '退租与欠租一共结清 ' + _expPrepMoney(total) + '。'
+      : '还欠着 ' + _expPrepMoney(total) + '，记在账上，现金宽裕了先补上。'));
+  return { ok: true, cost: pay.ok ? pay.cost : 0, dueAmount: k.dueAmount,
+    kitchen: _satKitchenView(k, today) };
+}
+/* 日推进：预付租金用完后按天真扣，现金够几天的先扣几天，欠租期间
+ * 停单；关停后欠着的钱现金回来自动补扣。没开过不落键、不动账。 */
+function satKitchenTick(day) {
+  var out = { charged: [] };
+  if (!_satKitchenHasState()) return out;
+  var today = day == null ? _expPrepDay() : Math.floor(+day);
+  if (!isFinite(today)) today = _expPrepDay();
+  var st = satKitchenState(true);
+  st.list.forEach(function (k) {
+    if (k.status === '营业中') {
+      var arrears = _satKitchenArrears(k, today);
+      if (arrears.days > 0 && k.blockedDay !== today) {
+        var cash = 0;
+        try { cash = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
+        var daily = _satKitchenDailyRent(k);
+        var payDays = arrears.days;
+        while (payDays > 0 && payDays * daily > cash) payDays--;
+        if (payDays > 0) {
+          var pay = _expPrepPay(payDays * daily,
+            k.city + '·' + k.area + '卫星厨房租金', {});
+          if (!pay.ok) { k.blockedDay = today; }
+          else {
+            k.prepaidThroughDay += payDays;
+            k.spent += pay.cost;
+            out.charged.push({ id: k.id, days: payDays, cost: pay.cost });
+            if (payDays < arrears.days) {
+              _expPrepFeed(k.city + '·' + k.area + '卫星厨房租金只补上 ' + payDays
+                + ' 天，还欠 ' + (arrears.days - payDays) + ' 天，欠租期间先停单。');
+            }
+          }
+        } else if (arrears.days > 0 && k.arrearsFeedDay !== today) {
+          /* 现金不够只提醒一次，不记 blockedDay：同日现金回来还要能补扣 */
+          _expPrepFeed(k.city + '·' + k.area + '卫星厨房欠租 ' + arrears.days
+            + ' 天、' + _expPrepMoney(arrears.amount) + '，现金不够补，欠租期间先停单。');
+          k.arrearsFeedDay = today;
+        }
+      }
+    } else if (k.dueAmount > 0 && k.blockedDay !== today) {
+      var cash2 = 0;
+      try { cash2 = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
+      var amount = Math.min(k.dueAmount, Math.floor(cash2));
+      if (amount > 0) {
+        var pay2 = _expPrepPay(amount,
+          k.city + '·' + k.area + '卫星厨房欠款补扣', {});
+        if (!pay2.ok) { k.blockedDay = today; }
+        else {
+          k.dueAmount -= pay2.cost;
+          k.spent += pay2.cost;
+          out.charged.push({ id: k.id, days: 0, cost: pay2.cost });
+        }
+      }
+    }
+  });
+  return out;
+}
+function _satKitchenView(k, today, contribInfo) {
+  var arrears = _satKitchenArrears(k, today);
+  var ci = contribInfo
+    || _satKitchenContribs(satKitchenState(false).list, today).byId[k.id]
+    || { rank: 0, nearOther: false, contrib: 0 };
+  var warnings = [];
+  if (k.status === '营业中' && ci.rank >= 1) {
+    warnings.push('同城已有 ' + ci.rank + ' 座卫星厨房排在它前面，覆盖圈叠着，这一座边际增量只剩约 '
+      + Math.round(ci.contrib * 1000) / 10 + '%');
+  }
+  if (k.status === '营业中' && ci.nearOther) {
+    warnings.push('离另一座卫星厨房不到 ' + SAT_KITCHEN_PARAMS.nearOtherKm + ' 公里，客人高度重叠，增量打了对折');
+  }
+  if (arrears.days > 0) {
+    warnings.push('欠租 ' + arrears.days + ' 天、' + _expPrepMoney(arrears.amount) + '，欠租期间停单，补上才恢复');
+  }
+  return { id: k.id, city: k.city, area: k.area, status: k.status,
+    anchorName: k.anchorName, anchorDistKm: k.anchorDistKm,
+    areaSqm: k.areaSqm, rentMonthly: k.rentMonthly,
+    dailyRent: _satKitchenDailyRent(k), setupCost: k.setupCost,
+    openText: _expPrepDate(k.openDay),
+    prepaidThroughText: _expPrepDate(k.prepaidThroughDay),
+    closedText: k.closedDay != null ? _expPrepDate(k.closedDay) : null,
+    arrearsDays: arrears.days, arrearsAmount: arrears.amount,
+    dueAmount: k.dueAmount, spent: k.spent,
+    contrib: ci.contrib, contribPct: Math.round(ci.contrib * 1000) / 10,
+    rank: ci.rank, nearOther: ci.nearOther, warnings: warnings };
+}
+function satKitchenInfo() {
+  var today = _expPrepDay();
+  if (_satKitchenHasState()) satKitchenTick(today);
+  var st = satKitchenState(false);
+  var contribs = _satKitchenContribs(st.list, today);
+  return { ok: true, dateText: _expPrepDate(today),
+    factor: 1 + contribs.total,
+    boostPct: Math.round(contribs.total * 1000) / 10,
+    openCount: st.list.filter(function (k) { return k.status === '营业中'; }).length,
+    kitchens: st.list.map(function (k) {
+      return _satKitchenView(k, today, contribs.byId[k.id]);
+    }) };
+}
+/* ---- 界面：拓展建设中心工作台的「卫星厨房」卡 ---- */
+var _satKitchenViewState = { city: '广州', area: null, msg: '' };
+function satKitchenHTML(info) {
+  info = info && info.ok ? info : satKitchenInfo();
+  var v = _satKitchenViewState;
+  if (!PLAN_CITIES[v.city]) v.city = '广州';
+  if (!v.area || PLAN_CITIES[v.city].indexOf(v.area) < 0) v.area = PLAN_CITIES[v.city][0];
+  var row = function (k, val) { return '<div class="kvR"><span>' + k + '</span><b>' + val + '</b></div>'; };
+  var cityOpts = Object.keys(PLAN_CITIES).map(function (c) {
+    return '<option' + (c === v.city ? ' selected' : '') + '>' + c + '</option>';
+  }).join('');
+  var areaOpts = PLAN_CITIES[v.city].map(function (a) {
+    return '<option' + (a === v.area ? ' selected' : '') + '>' + a + '</option>';
+  }).join('');
+  var pv = satKitchenPreview(v.city, v.area);
+  var h = '<h4>卫星厨房</h4>'
+    + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:10px">在大店够不着的商圈后巷租一间小铺，只做外卖和自提、不设堂食，租金只有正经门店的一截。食品经营许可挂靠附近自家大店，附近没有大店就开不了。同城开得太密会抢自家单，增量逐座变少，账摆在下面。今天是 ' + info.dateText + '。</div>'
+    + '<div class="formGrid"><div><label>城市</label><select id="satKitchenCity">' + cityOpts + '</select></div>'
+    + '<div><label>商圈</label><select id="satKitchenArea">' + areaOpts + '</select></div></div>';
+  if (pv.ok) {
+    h += row('挂靠大店', _expPrepEsc(pv.anchorName)
+      + (pv.anchorDistKm != null ? '（约 ' + pv.anchorDistKm + ' 公里）' : '（同城，距离暂无）')
+      + '，食品经营许可挂靠这家店');
+    h += row('铺子与租金', pv.areaSqm + '㎡ 后巷铺 · 月租 ' + _expPrepMoney(pv.rentMonthly)
+      + ' · 简装设备 ' + _expPrepMoney(pv.setupCost));
+    h += row('开设要付', _expPrepMoney(pv.openCost) + '（简装设备加首月租金，之后租金按天扣）');
+    h += row('预计多来的外卖单', '约 +' + pv.contribPct + '%');
+    if (pv.warnings.length) {
+      h += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">内卷提醒：'
+        + _expPrepEsc(pv.warnings.join('；')) + '。</div>';
+    }
+    h += '<button class="actBtn" data-sat-kitchen-act="open" style="margin-top:10px">在'
+      + _expPrepEsc(v.city) + '·' + _expPrepEsc(v.area) + '开卫星厨房</button>';
+  } else {
+    h += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">'
+      + _expPrepEsc(pv.reason) + '</div>';
+  }
+  h += '<div id="satKitchenMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px">'
+    + _expPrepEsc(v.msg) + '</div>';
+  if (!info.kitchens.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:10px">还没有卫星厨房。挑个大店覆盖不到的商圈，先看挂靠哪家大店、租金多少，再决定开不开。</div>';
+  } else {
+    h += row('营业中的卫星厨房', info.openCount + ' 座 · 合计约多来 ' + info.boostPct + '% 外卖单');
+  }
+  h += info.kitchens.map(function (k) {
+    var s = '<div style="border-top:1px solid rgba(255,255,255,.08);margin-top:12px;padding-top:12px">'
+      + '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="font-size:14px;font-weight:900;color:#FFF3D6">'
+      + _expPrepEsc(k.city) + '·' + _expPrepEsc(k.area) + '卫星厨房（' + k.areaSqm + '㎡）</div>'
+      + '<span class="pill mid">' + k.status + '</span>'
+      + '<span style="font-size:12px;color:var(--mut);font-weight:700">月租 ' + _expPrepMoney(k.rentMonthly)
+      + ' · ' + k.openText + ' 开业</span></div>';
+    s += row('挂靠大店', _expPrepEsc(k.anchorName)
+      + (k.anchorDistKm != null ? '（约 ' + k.anchorDistKm + ' 公里）' : '（同城）')
+      + '，只做外卖和自提');
+    if (k.status === '营业中') {
+      s += row('租金预付到', k.prepaidThroughText + '，之后每天扣 ' + _expPrepMoney(k.dailyRent));
+      s += row('多来的外卖单', '约 +' + k.contribPct + '%');
+    } else {
+      s += row('关停', k.closedText || '');
+      if (k.dueAmount > 0) s += row('还欠着', _expPrepMoney(k.dueAmount) + '，现金宽裕了自动补扣');
+    }
+    if (k.warnings.length) {
+      s += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">要当心：'
+        + _expPrepEsc(k.warnings.join('；')) + '。</div>';
+    }
+    s += row('这座厨房已花', _expPrepMoney(k.spent));
+    if (k.status === '营业中') {
+      s += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">'
+        + '<button class="actBtn red" data-sat-kitchen-act="close" data-id="' + k.id + '">关停止损</button>'
+        + '<span style="font-size:12px;color:var(--mut);font-weight:700">关停付半个月租金退租，欠租一并结清；现金不够也先关，欠着的记账补扣。</span></div>';
+    }
+    return s + '</div>';
+  }).join('');
+  return h;
+}
+function satKitchenBind(el, redraw) {
+  if (!el || !el.querySelectorAll) return;
+  var citySel = el.querySelector('#satKitchenCity');
+  var areaSel = el.querySelector('#satKitchenArea');
+  if (citySel) citySel.addEventListener('change', function () {
+    _satKitchenViewState.city = citySel.value;
+    _satKitchenViewState.area = PLAN_CITIES[citySel.value][0];
+    redraw();
+  });
+  if (areaSel) areaSel.addEventListener('change', function () {
+    _satKitchenViewState.area = areaSel.value;
+    redraw();
+  });
+  el.querySelectorAll('[data-sat-kitchen-act]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var act = b.dataset.satKitchenAct, id = b.dataset.id;
+      var run = function (opts) {
+        if (act === 'open') return satKitchenOpen(_satKitchenViewState.city, _satKitchenViewState.area, opts);
+        if (act === 'close') return satKitchenClose(id, opts);
+        return null;
+      };
+      if (act === 'close' && b.dataset.armed !== '1') {
+        b.dataset.armed = '1';
+        b.textContent = '确认关停这座卫星厨房';
+        _satKitchenViewState.msg = '关停后这座厨房不再出单，租金停扣，退租费和欠租要结清。想好了再点一次。';
+        redraw();
+        return;
+      }
+      var r = run({});
+      if (r && !r.ok && r.needFounderConfirm) {
+        var yes = false;
+        try {
+          yes = typeof window !== 'undefined' && window && typeof window.confirm === 'function'
+            ? !!window.confirm(r.reason + '\n\n你确认亲手拍板办这件事吗？') : false;
+        } catch (e) {}
+        if (yes) r = run({ founderConfirmed: true });
+      }
+      if (r) {
+        _satKitchenViewState.msg = r.ok
+          ? (act === 'open'
+            ? '✔ ' + r.kitchen.city + '·' + r.kitchen.area + '卫星厨房开业了，挂靠' + r.kitchen.anchorName + '。'
+            : '✔ 关停了，租金停扣。')
+          : (r.text || r.reason || '没办成，再看看。');
+      }
+      redraw();
+    });
+  });
+}
+/* 拓展建设中心工作台挂卡（wb.js wbHome 里一行调用，同新店筹开卡挂法） */
+function wbSatKitchenCard(el, d) {
+  if (!d || d.id !== 'exp') return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px" id="satKitchenCard"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#satKitchenCard');
+  var draw = function () {
+    box.innerHTML = satKitchenHTML();
+    satKitchenBind(box, draw);
+  };
+  draw();
+}
+try {
+  if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.satKitchen = {
+    preview: satKitchenPreview, open: satKitchenOpen, close: satKitchenClose,
+    info: satKitchenInfo, tick: satKitchenTick, factor: satKitchenFactor,
+  };
+} catch (e) {}
+try {
+  if (typeof GAME !== 'undefined' && GAME && typeof GAME.on === 'function') {
+    GAME.on('time', function () { try { satKitchenTick(_expPrepDay()); } catch (e) {} });
+  }
 } catch (e) {}
 /* ================= 总部 · 8 大跨部门管理系统 ================= */
 /* v2.4：城市面板订阅（原在扩张计划块内，expand.js 纳入 BLOCKS 前移到块外，行为不变） */
@@ -74504,7 +75597,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.17';
+var TWIN_GAME_VERSION = 'v3.18';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -76039,6 +77132,8 @@ function twinSaveRestorePayload(payload, opts) {
   _saveForceSubkey(GAME.state.cross, g && g.cross, 'opsPatrol');
   /* v2.48 组织深化状态以存档为准强制覆盖，旧档无键清残留防串档。 */
   try { if (typeof org248Restore === 'function') org248Restore(g && g.cross ? _saveClone(g.cross.org248) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'org248'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.18 卫星厨房台账以存档为准强制覆盖，旧档无键清残留防串档，坏数据读时清洗。 */
+  try { if (typeof satKitchenRestore === 'function') satKitchenRestore(g && g.cross ? _saveClone(g.cross.satKitchen) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'satKitchen'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* ④b 补跑基线跨度封顶：各域 _day/_tickDay 与今天差超 370 天
    * 对齐今天，不让下一次日推进逐日重放远古跨度挂死。 */
@@ -95693,12 +96788,29 @@ function _dishIngredientNote() {
   } catch (e) {}
   return null;
 }
-/* 单份食材成本（元）与成本率（稿 §3④ / §7） */
+/* 单份食材成本（元）与成本率（稿 §3④ / §7）。
+ * v3.18 A 订单农业：签了合作基地的那味食材按锁价算（减产日
+ * 按补货价），只在这一处进菜品毛利——菜单食材钱、成本率、
+ * 销量归属的配方成本差额读的都是它；供应商进货价
+ * dishInvUnitPrice 不改，同一笔便宜不算两遍。锁价那截也不
+ * 吃城里食材涨价的上浮（锁的就是波动），没签约的照旧上浮。
+ * 没签约时 scmFarmPriceView 恒返回 null，本函数与从前逐分
+ * 一致，开局零变化。 */
 function dishUnitCost(dish, day) {
   if (!dish || !dish.recipe) return 0;
-  var sum = 0;
-  dish.recipe.forEach(function (r) { sum += (r.qty || 0) * dishInvUnitPrice(r.inv, day); });
-  return _dishRound2(sum * _dishIngredientMul(day));
+  var open = 0, lockedSum = 0;
+  dish.recipe.forEach(function (r) {
+    var market = dishInvUnitPrice(r.inv, day);
+    var view = null;
+    try {
+      if (typeof scmFarmPriceView === 'function') {
+        view = scmFarmPriceView(r.inv, day, market);
+      }
+    } catch (e) { view = null; }
+    if (view && view.effPrice > 0) lockedSum += (r.qty || 0) * view.effPrice;
+    else open += (r.qty || 0) * market;
+  });
+  return _dishRound2(lockedSum + open * _dishIngredientMul(day));
 }
 function dishCostRate(dish, day) {
   if (!dish || !(dish.price > 0)) return 0;
@@ -160531,9 +161643,18 @@ function platExposureFactor(storeId) {
       if (typeof mf === 'number' && isFinite(mf) && mf > 0) mktBoost = platClamp(mf, 1, 1.15);
     }
   } catch (e) { mktBoost = 1; }
-  if (!fs.length) return platClamp(ownBoost * mktBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
+  /* v3.18 卫星厨房多来的外卖单从这里进，与自家入口推广、营销曝光
+   * 同乘同一注入口、同一钳制；没开过恒 1，零变化，堂食那边不碰。 */
+  var satBoost = 1;
+  try {
+    if (typeof satKitchenFactor === 'function') {
+      var sf = satKitchenFactor();
+      if (typeof sf === 'number' && isFinite(sf) && sf > 0) satBoost = platClamp(sf, 1, 1.10);
+    }
+  } catch (e) { satBoost = 1; }
+  if (!fs.length) return platClamp(ownBoost * mktBoost * satBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
   var v = fs.reduce(function (n, f) { return n + (f.exposure || 1); }, 0) / fs.length;
-  return platClamp(v * ownBoost * mktBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
+  return platClamp(v * ownBoost * mktBoost * satBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
 }
 /* 注入口分项②：对手平台促销（点都德促销期 0.92）。唯一来源 = rivals 域
  * rivalDelivFactor(day)（COMPETITION §6.2 原口径迁入此处记账）；除本函数与
@@ -181606,6 +182727,8 @@ function _abBrandNormalize(b, day) {
   b.collabs.forEach(function (item) { if (item) _abBrandCollabHeal(item); });
   /* v3.12 预算排期/活动立项子域：有才清洗，没有不凭空造（开局零变化） */
   if (b.plan && typeof _abMktNormalizePlan === 'function') { try { _abMktNormalizePlan(b); } catch (e) {} }
+  /* v3.18 虚拟IP联名子域：有才清洗，没有不凭空造（开局零变化） */
+  if (b.ipCollabs && typeof _abIpNormalize === 'function') { try { _abIpNormalize(b); } catch (e) {} }
   return b;
 }
 function abBrandPeek() {
@@ -181687,6 +182810,16 @@ function abBrandTrafficFactor(store, day) {
         bonus += (x.traffic || 0) * (x.mktChannel === 'delivery' ? 0.2 : 1);
       });
     }
+    /* v3.18 虚拟IP限定活动同乘这一处来客入口，总封顶不变；
+     * 暗号日多招一截，翻车后剩下的日子招客打对折。 */
+    if (Array.isArray(b.ipCollabs)) {
+      _abBrandActive(b.ipCollabs, day).forEach(function (x) {
+        var t = Math.max(0, +x.traffic || 0);
+        if (x.flop) t *= 0.5;
+        if (day === x.codeDay && !x.flop) t += Math.max(0, +x.codeTraffic || 0);
+        bonus += t;
+      });
+    }
     /* 风波已传开还大张旗鼓：客人看着别扭，推广效果先打对折，
      * 议论放大那一截在 crisis 侧 heat 里算（crisisHeatDailyDelta）。 */
     if (bonus > 0 && abBrandCrisisLevel() >= AB_BRAND_PARAMS.crisisBonusHalveLevel) bonus *= 0.5;
@@ -181706,6 +182839,7 @@ function abBrandCampaignRunning(day) {
   if (typeof day !== 'number') day = abDay();
   return _abBrandActive(b.promos, day).length + _abBrandActive(b.collabs, day).length +
     _abBrandActive(b.media, day).length +
+    (Array.isArray(b.ipCollabs) ? _abBrandActive(b.ipCollabs, day).length : 0) +
     (b.plan && Array.isArray(b.plan.campaigns) ? _abBrandActive(b.plan.campaigns, day).length : 0) +
     _abBrandActive(b.endorsers, day).filter(function (x) { return !(x.scandal && !x.scandalResolved); }).length > 0;
 }
@@ -182616,7 +183750,7 @@ function _abBrandExpire(b, item, day, label) {
     item.collabSales = ct.collabSales;
   }
   item.summary = _abBrandSummary(item);
-  if (item.mktChannel && typeof abMktReviewOf === 'function') {
+  if ((item.mktChannel || item.ipKey) && typeof abMktReviewOf === 'function') {
     try { item.review = abMktReviewOf(item); } catch (e) {}
   }
   if (item.partner) {
@@ -182627,7 +183761,7 @@ function _abBrandExpire(b, item, day, label) {
     item.summary.shareOwed = item.shareOwed || 0;
     item.summary.statements = (item.statements || []).length;
   }
-  if (item.channel || item.partner || item.kind || item.endorser || item.dishId) {
+  if (item.channel || item.partner || item.kind || item.endorser || item.dishId || item.ipKey) {
     var s = item.summary;
     abBrandLog(b, day, label + '结束了：期间卖了 ' + abMoney(s.revenue) +
       '，比开办前账面' + (s.revenueChange >= 0 ? '多 ' : '少 ') + abMoney(Math.abs(s.revenueChange)) +
@@ -182645,13 +183779,21 @@ function abBrandDayTick(day) {
   for (var d = from + 1; d <= day; d++) {
     var ended = d - 1; // 刚结束的那一天记实账
     [b.promos, b.collabs, b.endorsers, b.launches, b.media,
+     Array.isArray(b.ipCollabs) ? b.ipCollabs : [],
      (b.plan && Array.isArray(b.plan.campaigns)) ? b.plan.campaigns : []].forEach(function (list) {
       list.forEach(function (item) {
         if (!item || item.status !== '进行中') return;
         var actual = _abBrandRecordActual(item, ended);
         if (actual && item.partner) _abBrandCollabSettleDay(item, ended);
+        if (actual && item.ipKey && typeof _abIpDigestDay === 'function') _abIpDigestDay(b, item, ended, actual);
         if (item.dishId) _abBrandLaunchSales(item);
       });
+    });
+    /* v3.18 IP联名翻车判定（种子定：日 + 活动 id，快进与逐日一致） */
+    if (Array.isArray(b.ipCollabs)) b.ipCollabs.forEach(function (item) {
+      if (item && item.status === '进行中' && !item.flop && typeof _abIpFlopCheck === 'function') {
+        _abIpFlopCheck(b, item, d);
+      }
     });
     /* 联名欠账补付、对账单与收摊判定 */
     b.collabs.forEach(function (item) {
@@ -182728,6 +183870,11 @@ function abBrandDayTick(day) {
       }
     });
     b.endorsers.forEach(function (x) { _abBrandExpire(b, x, d, '「' + x.name + '」代言'); });
+    if (Array.isArray(b.ipCollabs)) b.ipCollabs.forEach(function (x) {
+      if (_abBrandExpire(b, x, d, '「' + x.name + '」限定活动') && typeof _abIpCloseOut === 'function') {
+        _abIpCloseOut(b, x, d);
+      }
+    });
     if (b.plan && Array.isArray(b.plan.campaigns)) {
       b.plan.campaigns.forEach(function (x) {
         if (_abBrandExpire(b, x, d, '「' + x.name + '」投放') && x.review) {
@@ -182766,6 +183913,7 @@ function abBrandView() {
     day: day, pausedAll: b.pausedAll, crisisLevel: abBrandCrisisLevel(),
     trafficFactor: abBrandTrafficFactor(null, day),
     promos: pub(b.promos), collabs: pub(b.collabs), endorsers: pub(b.endorsers),
+    ipCollabs: pub(Array.isArray(b.ipCollabs) ? b.ipCollabs : []),
     launches: pub(b.launches), media: pub(b.media), log: b.log.slice(0, 12),
     plan: (typeof abMktView === 'function') ? abMktView() : null,
     launchable: abBrandLaunchableDishes(),
@@ -183050,12 +184198,14 @@ function abBrandBindCenter(el, rerender) {
 function abCenterHTML() {
   return abExperimentHTML() +
     ((typeof abMktPlanHTML === 'function') ? abMktPlanHTML() : '') +
-    abBrandCenterHTML();
+    abBrandCenterHTML() +
+    ((typeof abIpCenterHTML === 'function') ? abIpCenterHTML() : '');
 }
 function abBindCenter(el, rerender) {
   abBindExperiment(el, rerender);
   if (typeof abMktBindPlan === 'function') abMktBindPlan(el, rerender);
   abBrandBindCenter(el, rerender);
+  if (typeof abIpBindCenter === 'function') abIpBindCenter(el, rerender);
 }
 
 /* ================= 注册 GAME.sel / GAME.mut（品牌） ================= */
@@ -183322,6 +184472,7 @@ function abMktChannelSpent(fromDay, toDay) {
   b.endorsers.forEach(function (x) { add('brand', x); });
   b.launches.forEach(function (x) { add('brand', x); });
   b.media.forEach(function (x) { add(abMktMediaChannel(x.channel), x); });
+  if (Array.isArray(b.ipCollabs)) b.ipCollabs.forEach(function (x) { if (x.cost > 0) add('brand', x); });
   abMktCampaigns().forEach(function (x) { if (x.cost > 0) add(x.mktChannel, x); });
   try {
     var st = GAME.state.abtest;
@@ -183638,7 +184789,8 @@ function abMktCancelCampaign(id) {
 function _abMktAllMarketingItems() {
   var b = abBrandPeek();
   var out = [];
-  [b.promos, b.collabs, b.endorsers, b.launches, b.media, abMktCampaigns()].forEach(function (list) {
+  [b.promos, b.collabs, b.endorsers, b.launches, b.media,
+   Array.isArray(b.ipCollabs) ? b.ipCollabs : [], abMktCampaigns()].forEach(function (list) {
     list.forEach(function (x) {
       if (x && x.status !== '已取消' && x.startDay > 0 && x.endDay >= x.startDay) out.push(x);
     });
@@ -183723,6 +184875,7 @@ function abMktReviewList(limit) {
   push(b.collabs, function (x) { return '和「' + x.name + '」的联名'; });
   push(b.launches, function (x) { return '「' + x.dishName + '」发布会首周'; });
   push(b.endorsers, function (x) { return '「' + x.name + '」代言'; });
+  push(Array.isArray(b.ipCollabs) ? b.ipCollabs : [], function (x) { return '「' + x.name + '」限定活动'; });
   rows.sort(function (a, c) { return c.endDay - a.endDay; });
   return rows.slice(0, limit || 6);
 }
@@ -183911,6 +185064,558 @@ function abMktInstall() {
   } catch (e) { return false; }
 }
 abMktInstall();
+
+
+/* ================= v3.18 品牌联名限定活动：虚拟IP排期 =================
+ * 和 v2.40 普通联名（茶饮/烘焙/便利站/商场，逐单分成）分开记账：
+ * 这一档是跟动画/游戏/绘本里的虚拟角色联名，玩法按真实餐饮
+ * 联名限定活动的样子走：
+ *   · 先排期再送审：选IP、定开场日（提前 3/7/14 天排，素材和
+ *     周边都要时间）、定天数与周边备货档；排期不花钱，素材送审
+ *     过不了夸大说法就驳回改文案，过审才能付钱开场。
+ *   · 授权费真扣现金：开场时授权费 + 限定周边备货费一次付清，
+ *     过品牌声量份额与大事聚合门（与会员/外卖/营销同一口径），
+ *     被拦一分不动。周边随联名套餐赠送、不另卖钱，免得和门店
+ *     营收算两遍；备多了活动结束剩下的印着IP不能再用，作废
+ *     多少钱在复盘里明说。
+ *   · 限定周边/暗号日：周边逐日按门店真实单量消化（暗号日那天
+ *     对暗号多送一截、客人也多来一截），库存剩多少看得见。
+ *   · 翻车风险明说：IP调性与店里客人越不合，越容易被议论
+ *     「硬凑」；翻车后剩下的日子招客打对折、周边也送不动，
+ *     口碑跟着受损。判定按日+活动定种子，快进与逐日一致。
+ *   · 增量只算一遍：招客只乘 abBrandTrafficFactor 这一处既有
+ *     来客入口、总封顶不变；复盘走 abMktReviewOf 同一本归因账，
+ *     同一天会员发券、外卖做活动先给它们留份额，不重复算。
+ * 状态挂 abtest.brand.ipCollabs，随存档整体克隆；旧档没有此键
+ * 只读空视图、客流恒 1、开局零变化；坏数据清洗只认白名单
+ * IP/状态、数值收回界内、原型键不进账。
+ */
+var AB_IP_PARAMS = {
+  ips: {
+    xingtu: { key: 'xingtu', name: '星兔漫游记', kind: '动画', fee: 80000, traffic: 0.10,
+      fit: 0.85, seg: 'student', segDelta: 2, merchName: '星兔杯套与徽章', code: '星兔喊你吃饭',
+      desc: '太空兔子的动画，年轻人追得紧，杯套徽章随套餐送' },
+    jianghu: { key: 'jianghu', name: '江湖食客传', kind: '国风游戏', fee: 120000, traffic: 0.12,
+      fit: 0.70, seg: 'office', segDelta: 1, merchName: '江湖侠客立牌', code: '江湖人先吃饭',
+      desc: '国风武侠游戏，声量最大，可店里客人跟江湖气不算太合' },
+    miaozhanggui: { key: 'miaozhanggui', name: '喵掌柜日记', kind: '绘本', fee: 50000, traffic: 0.07,
+      fit: 0.95, seg: 'family', segDelta: 2, merchName: '喵掌柜贴纸与餐垫', code: '喵掌柜上菜啦',
+      desc: '开饭馆的猫掌柜绘本，跟吃饭这件事最贴，带孩子的家庭最喜欢' },
+  },
+  days: [7, 14],
+  offsets: [3, 7, 14],          // 提前几天排期：素材送审与周边备货都要时间
+  merchTiers: {
+    lean:   { key: 'lean',   name: '少备一点', perStoreDay: 12 },
+    normal: { key: 'normal', name: '照常备',   perStoreDay: 25 },
+    big:    { key: 'big',    name: '多备一点', perStoreDay: 45 },
+  },
+  merchUnitCost: 6,             // 每份周边成本（随套餐赠送，不另卖钱）
+  attachRate: 0.08,             // 每日单量里约八成客人带走一份周边
+  codeTraffic: 0.04,            // 暗号日多招的那一截（内部计量，不进界面）
+  codeDigestMult: 1.5,          // 暗号日周边多送一半
+  flopDigestMult: 0.5,          // 翻车后周边送不动，只剩一半速度
+  flopDailyBase: 0.06,          // 调性越不合，逐日翻车机会越大
+  cancelLicenseRefundRate: 0.8, // 未开场取消：授权费退八成，周边已印IP不退
+  historyCap: 24,
+};
+function abIpDef(key) {
+  return (typeof key === 'string' && Object.prototype.hasOwnProperty.call(AB_IP_PARAMS.ips, key))
+    ? AB_IP_PARAMS.ips[key] : null;
+}
+function _abIpTier(key) {
+  return (typeof key === 'string' && Object.prototype.hasOwnProperty.call(AB_IP_PARAMS.merchTiers, key))
+    ? AB_IP_PARAMS.merchTiers[key] : AB_IP_PARAMS.merchTiers.normal;
+}
+/* 调性合不合直接写进招客与翻车机会：合的招得满，不合的先打折、
+ * 还容易被议论。开场前预览就把这话说在前面，不藏着。 */
+function _abIpTrafficOf(def) {
+  return Math.round(def.traffic * (0.7 + 0.3 * def.fit) * 10000) / 10000;
+}
+function _abIpFlopDaily(def) {
+  return Math.round((1 - def.fit) * AB_IP_PARAMS.flopDailyBase * 10000) / 10000;
+}
+
+/* —— 状态清洗：只认白名单、数值收回界内、原型键不进账 —— */
+function _abIpNormalize(b) {
+  if (!Array.isArray(b.ipCollabs)) { b.ipCollabs = []; return b.ipCollabs; }
+  var statusOk = ['待素材审核', '素材被驳回', '已过审', '进行中', '已结束', '已取消'];
+  b.ipCollabs = b.ipCollabs.filter(function (x) {
+    return x && typeof x === 'object' && abIpDef(x.ipKey);
+  }).slice(-AB_IP_PARAMS.historyCap).map(function (x) {
+    var def = abIpDef(x.ipKey);
+    var daily = Array.isArray(x.daily) ? x.daily.filter(function (d) { return d && typeof d === 'object'; })
+      .slice(-40).map(function (d) {
+        return { day: Math.round(_abMktClamp(d.day, 1, 36500)),
+          orders: Math.round(_abMktClamp(d.orders, 0, 1e7)),
+          revenue: abR2(_abMktClamp(d.revenue, 0, 1e9)),
+          source: d.source === 'dayStats' || d.source === 'mixed' ? d.source : 'store-snapshot' };
+      }) : [];
+    var clean = {
+      id: String(x.id || '').slice(0, 40), ipKey: def.key, name: def.name, kind: def.kind,
+      status: statusOk.indexOf(x.status) >= 0 ? x.status : '已取消',
+      days: Math.round(_abMktClamp(x.days, 1, 30)),
+      startOffset: Math.round(_abMktClamp(x.startOffset, 0, 30)),
+      startDay: Math.round(_abMktClamp(x.startDay, 0, 36500)),
+      endDay: Math.round(_abMktClamp(x.endDay, 0, 36500)),
+      codeDay: Math.round(_abMktClamp(x.codeDay, 0, 36500)),
+      code: def.code, merchName: def.merchName, merchTier: _abIpTier(x.merchTier).key,
+      licenseFee: Math.round(_abMktClamp(x.licenseFee, 0, 1e7)),
+      merchStock: Math.round(_abMktClamp(x.merchStock, 0, 1e7)),
+      merchCost: Math.round(_abMktClamp(x.merchCost, 0, 1e7)),
+      merchGiven: Math.round(_abMktClamp(x.merchGiven, 0, 1e7)),
+      merchLeft: Math.round(_abMktClamp(x.merchLeft, 0, 1e7)),
+      merchWaste: Math.round(_abMktClamp(x.merchWaste, 0, 1e7)),
+      cost: Math.round(_abMktClamp(x.cost, 0, 1e7)),
+      refund: Math.round(_abMktClamp(x.refund, 0, 1e7)),
+      traffic: _abMktClamp(x.traffic, 0, 0.2),
+      codeTraffic: _abMktClamp(x.codeTraffic, 0, 0.1),
+      flop: !!x.flop,
+      flopDay: Math.round(_abMktClamp(x.flopDay, 0, 36500)),
+      creative: String(x.creative || '').slice(0, 120),
+      reviewNote: String(x.reviewNote || '').slice(0, 160),
+      baseline: (x.baseline && typeof x.baseline === 'object')
+        ? { stores: Math.round(_abMktClamp(x.baseline.stores, 0, 10000)),
+            dailyRevenue: abR2(_abMktClamp(x.baseline.dailyRevenue, 0, 1e9)) } : null,
+      daily: daily,
+      summary: (x.summary && typeof x.summary === 'object') ? x.summary : null,
+      review: (x.review && typeof x.review === 'object') ? x.review : null,
+      createdDay: Math.round(_abMktClamp(x.createdDay, 0, 36500)),
+    };
+    if (clean.merchGiven > clean.merchStock) clean.merchGiven = clean.merchStock;
+    clean.merchLeft = Math.max(0, clean.merchStock - clean.merchGiven);
+    Object.keys(x).forEach(function (k) { if (!(k in clean)) delete x[k]; });
+    Object.keys(clean).forEach(function (k) { x[k] = clean[k]; });
+    return x;
+  });
+  return b.ipCollabs;
+}
+function abIpList() {
+  var b = abBrandPeek();
+  return Array.isArray(b.ipCollabs) ? b.ipCollabs : [];
+}
+function _abIpStateList() {
+  var b = abBrandState();
+  if (!Array.isArray(b.ipCollabs)) b.ipCollabs = [];
+  return b.ipCollabs;
+}
+
+/* —— 排期预览：授权费、周边备货、预计多来多少客人、翻车话说在前面 —— */
+function abIpPreview(ipKey, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var def = abIpDef(ipKey);
+  var day = abDay();
+  var days = AB_IP_PARAMS.days.indexOf(+opts.days) >= 0 ? +opts.days : 7;
+  var offset = AB_IP_PARAMS.offsets.indexOf(+opts.startOffset) >= 0 ? +opts.startOffset : 7;
+  var tier = _abIpTier(opts.merchTier);
+  var base = { ipKey: ipKey, days: days, startOffset: offset, merchTier: tier.key,
+    startDay: day + offset, endDay: day + offset + days - 1, cash: abCash() };
+  if (!def) { base.ok = false; base.reason = '先选一个想联名的角色，再排期。'; return base; }
+  base.name = def.name;
+  base.codeDay = base.startDay + Math.floor(days / 2);
+  base.code = def.code;
+  var stores = abEligibleStores().length;
+  if (!stores) { base.ok = false; base.reason = '还没有营业中的门店，联名没地方办。'; return base; }
+  var dup = abIpList().some(function (x) {
+    return x.ipKey === ipKey && ['待素材审核', '素材被驳回', '已过审', '进行中'].indexOf(x.status) >= 0;
+  });
+  if (dup) {
+    base.ok = false;
+    base.reason = '「' + def.name + '」已经排上了，同一角色别叠着办，先把这一场办完看复盘。';
+    return base;
+  }
+  var overlap = abIpList().some(function (x) {
+    return x.status !== '已取消' && x.startDay > 0 &&
+      base.startDay <= x.endDay && base.endDay >= x.startDay;
+  });
+  if (overlap) {
+    base.ok = false;
+    base.reason = '那几天已经排了另一场限定活动，两场撞在一起客人记不住、店里也忙不过来，换个日子。';
+    return base;
+  }
+  base.stores = stores;
+  base.licenseFee = def.fee;
+  base.merchStock = tier.perStoreDay * stores * days;
+  base.merchCost = base.merchStock * AB_IP_PARAMS.merchUnitCost;
+  base.cost = base.licenseFee + base.merchCost;
+  base.traffic = _abIpTrafficOf(def);
+  base.flopDaily = _abIpFlopDaily(def);
+  base.fitNote = def.fit >= 0.9 ? '调性和店里客人很合，翻车的机会小。'
+    : def.fit >= 0.8 ? '调性和店里客人比较合，偶尔有人议论也压得住。'
+    : '调性和店里客人不太合，声量大，可容易被议论是硬凑，翻车后招客打对折、周边也送不动。';
+  var baseline = abBrandBaseline();
+  var baseOrdersDay = baseline.dailyRevenue > 0 ? baseline.dailyRevenue / ABTEST_PARAMS.fallbackTicket : 0;
+  base.baseline = baseline;
+  base.forecastVisits = Math.round(baseOrdersDay * days * base.traffic +
+    baseOrdersDay * AB_IP_PARAMS.codeTraffic);
+  base.forecastRevenue = Math.round(base.forecastVisits * ABTEST_PARAMS.fallbackTicket);
+  base.forecastMerchGiven = Math.min(base.merchStock,
+    Math.round(baseOrdersDay * days * AB_IP_PARAMS.attachRate));
+  if (base.cash < base.cost) {
+    base.ok = false;
+    base.reason = '手头现金 ' + abMoney(base.cash) + '，还差 ' + abMoney(base.cost - base.cash) +
+      '，不够付「' + def.name + '」的授权费加周边备货 ' + abMoney(base.cost) + '。';
+    return base;
+  }
+  base.ok = true; base.reason = '';
+  return base;
+}
+/* 排期：先占日子、送素材，不花钱；付钱在过审开场时 */
+function abIpSchedule(ipKey, opts) {
+  var pre = abIpPreview(ipKey, opts);
+  if (!pre.ok) return { ok: false, reason: pre.reason };
+  var def = abIpDef(ipKey);
+  var b = abBrandState();
+  var list = _abIpStateList();
+  b.seq++;
+  var item = { id: 'ip' + b.seq, ipKey: ipKey, name: def.name, kind: def.kind,
+    status: '待素材审核', days: pre.days, startOffset: pre.startOffset,
+    startDay: pre.startDay, endDay: pre.endDay, codeDay: pre.codeDay, code: def.code,
+    merchName: def.merchName, merchTier: pre.merchTier,
+    licenseFee: pre.licenseFee, merchStock: pre.merchStock, merchCost: pre.merchCost,
+    merchGiven: 0, merchLeft: pre.merchStock, merchWaste: 0,
+    cost: 0, refund: 0, traffic: pre.traffic, codeTraffic: AB_IP_PARAMS.codeTraffic,
+    flop: false, flopDay: 0, creative: '', reviewNote: '',
+    baseline: pre.baseline, daily: [], summary: null, review: null, createdDay: abDay() };
+  list.push(item);
+  if (list.length > AB_IP_PARAMS.historyCap) list.splice(0, list.length - AB_IP_PARAMS.historyCap);
+  abBrandLog(b, abDay(), '排上「' + def.name + '」限定活动：' + abFmtDate(item.startDay) + ' 开场、办 ' +
+    item.days + ' 天，授权费加周边备货约 ' + abMoney(pre.cost) + '，素材过审才付钱。' + pre.fitNote);
+  abBrandEmit('ipSchedule');
+  return { ok: true, campaign: item, preview: pre };
+}
+/* 素材送审：夸大说法一律驳回，改完再送（与立项投放同一把尺） */
+function abIpReviewCreative(id, creative) {
+  var item = _abBrandFind(abIpList(), id);
+  if (!item) return { ok: false, reason: '这一场限定活动不在排期里了。' };
+  if (['待素材审核', '素材被驳回'].indexOf(item.status) < 0) {
+    return { ok: false, reason: '这一场的素材已经审过了，不用再送。' };
+  }
+  var text = String(creative == null ? '' : creative).trim().slice(0, 120);
+  if (text.length < 6) {
+    return { ok: false, reason: '素材文案太短了，客人看不出和谁联名、送什么，写清楚再送审。' };
+  }
+  var hit = AB_MKT_PARAMS.bannedClaims.filter(function (w) { return text.indexOf(w) >= 0; })[0];
+  item.creative = text;
+  var b = abBrandState();
+  if (hit) {
+    item.status = '素材被驳回';
+    item.reviewNote = '文案里有「' + hit + '」这类夸大说法，投出去容易被投诉、被平台下架，改成实实在在的说法再送。';
+    abBrandLog(b, abDay(), '「' + item.name + '」限定活动素材被驳回：' + item.reviewNote);
+    abBrandEmit('ipCreative');
+    return { ok: false, rejected: true, campaign: item, reason: item.reviewNote };
+  }
+  item.status = '已过审';
+  item.reviewNote = '素材过审，可以付授权费开场了。';
+  abBrandLog(b, abDay(), '「' + item.name + '」限定活动素材过审：「' + text + '」。');
+  abBrandEmit('ipCreative');
+  return { ok: true, campaign: item };
+}
+/* 开场付钱：授权费 + 周边备货一次付清，过品牌声量份额与大事门 */
+function abIpLaunch(id, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var item = _abBrandFind(abIpList(), id);
+  if (!item) return { ok: false, reason: '这一场限定活动不在排期里了。' };
+  if (item.status !== '已过审') {
+    return { ok: false, reason: '素材还没过审，先送审、改好文案再付授权费开场。' };
+  }
+  var total = item.licenseFee + item.merchCost;
+  if (abCash() < total) {
+    return { ok: false, reason: '手头现金 ' + abMoney(abCash()) + '，还差 ' + abMoney(total - abCash()) +
+      '，不够付授权费加周边备货 ' + abMoney(total) + '。' };
+  }
+  var guard = abMktSpendGuard(opts, total, 'brand', '办「' + item.name + '」限定活动');
+  if (guard) return guard;
+  if (!abSpend(total, '「' + item.name + '」联名授权费 ' + abMoney(item.licenseFee) +
+      ' 加限定周边备货 ' + abMoney(item.merchCost) + '（' + item.days + ' 天，周边随套餐赠送）')) {
+    return { ok: false, reason: '手头现金不够付授权费加周边备货 ' + abMoney(total) + '。' };
+  }
+  var day = abDay();
+  if (day >= item.startDay) { // 排期日子已过才付钱：顺延到明天开场，天数不变
+    item.startDay = day + 1;
+    item.endDay = item.startDay + item.days - 1;
+    item.codeDay = item.startDay + Math.floor(item.days / 2);
+  }
+  item.cost = total;
+  item.baseline = abBrandBaseline();
+  item.status = '进行中';
+  var def = abIpDef(item.ipKey);
+  abBrandImpulse(def.seg, def.segDelta);
+  var b = abBrandState();
+  abBrandLog(b, day, '「' + item.name + '」限定活动定下来了：授权费加周边备货 ' + abMoney(total) +
+    ' 已付清，' + abFmtDate(item.startDay) + ' 开场，暗号日是 ' + abFmtDate(item.codeDay) +
+    '，对暗号「' + item.code + '」多送一份' + item.merchName + '。');
+  abBrandFeed('「' + item.name + '」限定活动' + abFmtDate(item.startDay) + ' 开场，' +
+    abFmtDate(item.codeDay) + ' 是暗号日。');
+  abBrandEmit('ipLaunch');
+  return { ok: true, campaign: item, cost: total };
+}
+function abIpCancel(id) {
+  var item = _abBrandFind(abIpList(), id);
+  if (!item || ['待素材审核', '素材被驳回', '已过审', '进行中'].indexOf(item.status) < 0) {
+    return { ok: false, reason: '这一场限定活动已经不在排期里了。' };
+  }
+  if (item.status === '进行中' && abDay() >= item.startDay) {
+    return { ok: false, reason: '这一场已经开场了，授权费和周边都花出去了，停不下来。' };
+  }
+  /* 未付钱取消不花钱；已付未开场：授权费退八成，周边印了IP退不了 */
+  var refund = item.cost > 0 ? Math.round(item.licenseFee * AB_IP_PARAMS.cancelLicenseRefundRate) : 0;
+  if (refund > 0 && !abBrandEarn(refund, '取消「' + item.name + '」限定活动退回授权费八成（周边已备货不退）')) {
+    return { ok: false, reason: '退款没到账，这一场先不取消。' };
+  }
+  item.status = '已取消';
+  item.refund = refund;
+  var b = abBrandState();
+  abBrandLog(b, abDay(), '取消了「' + item.name + '」限定活动' +
+    (refund ? '，授权费退回 ' + abMoney(refund) + '，备好的周边作废。' : '，还没花钱。'));
+  abBrandEmit('ipCancel');
+  return { ok: true, campaign: item, refund: refund };
+}
+
+/* —— 逐日：周边按真实单量消化，暗号日多送、翻车后送不动 —— */
+function _abIpDigestDay(b, item, day, actual) {
+  if (!actual || day < item.startDay || day > item.endDay) return 0;
+  var mult = day === item.codeDay && !item.flop ? AB_IP_PARAMS.codeDigestMult
+    : item.flop ? AB_IP_PARAMS.flopDigestMult : 1;
+  var want = Math.round((+actual.orders || 0) * AB_IP_PARAMS.attachRate * mult);
+  var give = Math.max(0, Math.min(item.merchLeft, want));
+  item.merchGiven += give;
+  item.merchLeft = Math.max(0, item.merchStock - item.merchGiven);
+  if (day === item.codeDay && give > 0) {
+    abBrandLog(b, day, '「' + item.name + '」暗号日：对暗号「' + item.code + '」的客人不少，' +
+      item.merchName + '送出 ' + give + ' 份，还剩 ' + item.merchLeft + ' 份。');
+  }
+  if (item.merchLeft === 0 && day < item.endDay) {
+    abBrandLog(b, day, '「' + item.name + '」的' + item.merchName + '送完了，后面来的客人只能看海报，店员得好好解释。');
+  }
+  return give;
+}
+/* 翻车：调性不合被议论硬凑；招客打对折在来客入口算，这里记账与口碑 */
+function _abIpFlopCheck(b, item, day) {
+  if (day < item.startDay || day > item.endDay) return false;
+  var def = abIpDef(item.ipKey);
+  if (!def) return false;
+  if (abBrandSeedRand(day, 'ipFlop|' + item.id) >= _abIpFlopDaily(def)) return false;
+  item.flop = true;
+  item.flopDay = day;
+  abBrandImpulse(def.seg, -2);
+  abBrandLog(b, day, '「' + item.name + '」限定活动翻车了：客人议论说和店里不搭、硬凑热闹，' +
+    '后面几天来客明显少了，' + item.merchName + '也送不动。');
+  abBrandFeed('「' + item.name + '」限定活动被议论硬凑，店里先低调把剩下的日子办完。');
+  abBrandEmit('ipFlop');
+  return true;
+}
+/* 收尾：周边剩多少作废多少钱、投入产出复盘，明说不藏 */
+function _abIpCloseOut(b, item, day) {
+  item.merchWaste = Math.max(0, item.merchLeft) * AB_IP_PARAMS.merchUnitCost;
+  if (item.summary) {
+    item.summary.merchGiven = item.merchGiven;
+    item.summary.merchLeft = item.merchLeft;
+    item.summary.merchWaste = item.merchWaste;
+    item.summary.flop = item.flop;
+  }
+  var v = item.review;
+  abBrandLog(b, day, '「' + item.name + '」限定活动复盘：授权费加周边一共花了 ' + abMoney(item.cost) +
+    '，周边送出 ' + item.merchGiven + ' 份、剩 ' + item.merchLeft + ' 份作废（值 ' +
+    abMoney(item.merchWaste) + '）' +
+    (item.flop ? '，中途翻过车' : '') +
+    (v ? '；多来的客人约 ' + v.attributedOrders + ' 单、多卖约 ' + abMoney(v.attributedRevenue) +
+      '，' + v.verdict + '。' : '。'));
+  abBrandFeed('「' + item.name + '」限定活动办完了，复盘账记好了。');
+  abBrandEmit('ipClose');
+}
+
+/* —— 读口：排期与倒计时 —— */
+function abIpView() {
+  var day = abDay();
+  return {
+    day: day,
+    campaigns: abIpList().map(function (x) {
+      var copy = {};
+      Object.keys(x).forEach(function (k) { if (k !== 'daily') copy[k] = x[k]; });
+      copy.recordedDays = (x.daily || []).length;
+      copy.active = x.status === '进行中' && day >= x.startDay && day <= x.endDay;
+      copy.daysToStart = x.status !== '已结束' && x.status !== '已取消'
+        ? Math.max(0, x.startDay - day) : 0;
+      copy.daysLeft = x.status === '进行中' ? Math.max(0, x.endDay - day + 1) : 0;
+      copy.isCodeDay = x.status === '进行中' && day === x.codeDay;
+      if (x.status === '已结束' && !copy.review && typeof abMktReviewOf === 'function') {
+        try { copy.review = abMktReviewOf(x); } catch (e) {}
+      }
+      return copy;
+    }),
+  };
+}
+
+/* ================= 界面：限定活动排期 + 日历条（本版 UI 交互） =================
+ * 日历条把往后两周摊开：哪天开场、哪天暗号日、哪天收尾一眼看清，
+ * 徽标写还有几天开场/还剩几天。文案只写店里世界的事。 */
+function _abIpBtn(act, arg, label, hot) {
+  return '<button class="actBtn' + (hot ? '' : ' blue') + '" data-ab-ip-act="' + act + '"' +
+    (arg ? ' data-ab-ip-arg="' + abEsc(arg) + '"' : '') + ' style="margin:4px 6px 0 0">' + label + '</button>';
+}
+function _abIpBadge(x, day) {
+  var text = null, color = '#7BC98F';
+  if (x.status === '进行中' && day === x.codeDay && !x.flop) { text = '今天暗号日'; color = '#F5C86B'; }
+  else if (x.status === '进行中' && day >= x.startDay) text = '还剩 ' + Math.max(0, x.endDay - day + 1) + ' 天';
+  else if (x.status === '进行中' || x.status === '已过审') { text = '还有 ' + Math.max(0, x.startDay - day) + ' 天开场'; color = '#F5C86B'; }
+  else if (x.status === '待素材审核' || x.status === '素材被驳回') { text = x.status; color = '#FF9D9D'; }
+  if (!text) return '';
+  return ' <span style="display:inline-block;padding:1px 8px;border:1px solid ' + color +
+    ';border-radius:999px;color:' + color + ';font-size:11.5px;font-weight:800">' + text + '</span>';
+}
+function abIpCalendarHTML() {
+  var day = abDay();
+  var items = abIpList().filter(function (x) {
+    return ['待素材审核', '素材被驳回', '已过审', '进行中'].indexOf(x.status) >= 0;
+  });
+  var h = '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:8px" aria-label="限定活动排期日历">';
+  for (var i = 0; i < 14; i++) {
+    var d = day + i;
+    var dt = _abMktDateOf(d);
+    var hit = null, isCode = false;
+    items.forEach(function (x) {
+      if (d >= x.startDay && d <= x.endDay) { hit = x; if (d === x.codeDay) isCode = true; }
+    });
+    var bg = isCode ? '#F5C86B' : hit ? 'rgba(123,201,143,.28)' : 'transparent';
+    var fg = isCode ? '#231a05' : 'var(--mut)';
+    h += '<div style="min-width:44px;text-align:center;padding:4px 2px;border:1px solid var(--line);' +
+      'border-radius:8px;background:' + bg + ';color:' + fg + ';font-size:11px;line-height:1.5">' +
+      (i === 0 ? '今天<br>' : '') + (dt.getMonth() + 1) + '月' + dt.getDate() + '日' +
+      (hit ? '<br><b>' + abEsc(hit.name) + '</b>' + (isCode ? '<br>暗号日' : '') : '') + '</div>';
+  }
+  return h + '</div>';
+}
+function abIpCenterHTML() {
+  var day = abDay();
+  var h = '<div style="border-top:1px solid var(--line);margin-top:16px;padding-top:12px">';
+  h += '<h4>和虚拟角色联名，办限定活动</h4>';
+  h += '<div style="font-size:12.5px;color:var(--mut);line-height:1.8">' +
+    '先排期、素材过审，再付授权费开场。限定周边随套餐送、备多了剩下的作废；' +
+    '暗号日对暗号多送一份。调性和店里客人越不合，越容易被议论硬凑、翻车后招客打对折。</div>';
+  h += abIpCalendarHTML();
+  Object.keys(AB_IP_PARAMS.ips).forEach(function (key) {
+    var def = AB_IP_PARAMS.ips[key];
+    var pre = abIpPreview(key, { days: 7, startOffset: 7, merchTier: 'normal' });
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:6px"><b>' + def.name + '</b>（' + def.kind +
+      '）：' + def.desc + '。授权费 ' + abMoney(def.fee) + '，周边是' + def.merchName + '。' +
+      (pre.ok
+        ? abFmtDate(pre.startDay) + ' 开场办 7 天，授权费加周边备货约 ' + abMoney(pre.cost) +
+          '，预计多来约 ' + pre.forecastVisits + ' 位客人、多卖约 ' + abMoney(pre.forecastRevenue) +
+          '，周边备 ' + pre.merchStock + ' 份预计送出约 ' + pre.forecastMerchGiven + ' 份。' + pre.fitNote
+        : abEsc(pre.reason)) + '</div>';
+    if (pre.ok) {
+      h += '<div>' + _abIpBtn('schedule', key + '|7|7|normal', '排期：7 天后开场办 7 天', true) +
+        _abIpBtn('schedule', key + '|14|7|normal', '排期：7 天后开场办 14 天') +
+        _abIpBtn('schedule', key + '|7|3|lean', '排期：3 天后开场，周边少备') + '</div>';
+    }
+  });
+  abIpList().filter(function (x) {
+    return ['待素材审核', '素材被驳回', '已过审', '进行中'].indexOf(x.status) >= 0;
+  }).forEach(function (x) {
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:6px">· <b>' + abEsc(x.name) + '</b>限定活动' +
+      _abIpBadge(x, day) + '（' + abFmtDate(x.startDay) + ' 到 ' + abFmtDate(x.endDay) +
+      '，暗号日 ' + abFmtDate(x.codeDay) + ' 对暗号「' + abEsc(x.code) + '」；' +
+      (x.cost > 0
+        ? '已花 ' + abMoney(x.cost) + '，周边送出 ' + x.merchGiven + ' 份、还剩 ' + x.merchLeft + ' 份'
+        : '授权费加周边约 ' + abMoney(x.licenseFee + x.merchCost) + '，还没付') +
+      (x.flop ? '；已经翻车了，后面招客打对折' : '') + '）</div>';
+    if (x.status === '待素材审核' || x.status === '素材被驳回') {
+      if (x.reviewNote) h += '<div style="font-size:12.5px;color:#FF9D9D;line-height:1.8">' + abEsc(x.reviewNote) + '</div>';
+      h += '<div>' + _abIpBtn('creativeOk', x.id, '用稳妥文案送审', true) +
+        _abIpBtn('creativeBad', x.id, '用夸大文案送审') +
+        _abIpBtn('cancel', x.id, '取消排期') + '</div>';
+    } else if (x.status === '已过审') {
+      h += '<div>' + _abIpBtn('launch', x.id,
+        '付授权费开场，花' + abMoney(x.licenseFee + x.merchCost), true) +
+        _abIpBtn('cancel', x.id, '取消排期') + '</div>';
+    } else if (x.status === '进行中' && day < x.startDay) {
+      h += '<div>' + _abIpBtn('cancel', x.id, '取消，授权费退八成、周边作废') + '</div>';
+    }
+  });
+  var done = abIpList().filter(function (x) { return x.status === '已结束'; }).slice(-3).reverse();
+  done.forEach(function (x) {
+    var v = x.review || (typeof abMktReviewOf === 'function' ? abMktReviewOf(x) : null);
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:6px">· <b>' + abEsc(x.name) + '</b>限定活动复盘（' +
+      abFmtDate(x.endDay) + ' 办完）：花了 ' + abMoney(x.cost) + '，周边送出 ' + x.merchGiven +
+      ' 份、剩 ' + x.merchLeft + ' 份作废值 ' + abMoney(x.merchWaste || 0) +
+      (x.flop ? '，中途翻过车' : '') +
+      (v ? '；多来的客人约 ' + v.attributedOrders + ' 单、多卖约 ' + abMoney(v.attributedRevenue) +
+        '，' + v.verdict : '') + '。</div>';
+  });
+  h += '<div style="font-size:12.5px;color:var(--mut);line-height:1.8">' +
+    '多卖的那一截只算一遍：同一天会员在发券、外卖在做活动，先给它们留一份，不算到限定活动头上。</div>';
+  h += '<div id="abIpMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:10px"></div></div>';
+  return h;
+}
+function abIpBindCenter(el, rerender) {
+  if (!el || typeof el.querySelectorAll !== 'function') return;
+  function say(text, bad) {
+    var m = el.querySelector('#abIpMsg');
+    if (m) { if (m.style) m.style.color = bad ? '#FF9D9D' : '#7BC98F'; m.textContent = text; }
+  }
+  function refresh(text, bad) {
+    if (typeof rerender === 'function') rerender();
+    else abRenderCenter(el, rerender);
+    if (text) say(text, bad);
+  }
+  function confirmDo(text) {
+    try {
+      if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text);
+    } catch (e) {}
+    return true;
+  }
+  el.querySelectorAll('[data-ab-ip-act]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var act = btn.dataset.abIpAct;
+      var arg = btn.dataset.abIpArg || '';
+      var parts = arg.split('|');
+      var r = null;
+      if (act === 'schedule') {
+        r = abIpSchedule(parts[0], { days: +parts[1], startOffset: +parts[2], merchTier: parts[3] });
+      } else if (act === 'creativeOk' || act === 'creativeBad') {
+        var item = _abBrandFind(abIpList(), arg);
+        var text = act === 'creativeOk'
+          ? '行无疆和「' + (item ? item.name : '') + '」联名限定活动开场，套餐送' +
+            (item ? item.merchName : '限定周边') + '，暗号日对暗号多送一份，欢迎来尝。'
+          : '行无疆全城第一、最好吃，联名限定不来就亏大了！';
+        r = abIpReviewCreative(arg, text);
+      } else if (act === 'launch') {
+        var camp = _abBrandFind(abIpList(), arg);
+        if (!camp) { say('这一场限定活动不在排期里了。', true); return; }
+        var confirmed = _abMktConfirmKey === 'ipLaunch|' + arg;
+        if (!confirmed && !confirmDo('付「' + camp.name + '」授权费加周边备货 ' +
+          abMoney(camp.licenseFee + camp.merchCost) + '，' + abFmtDate(camp.startDay) +
+          ' 开场办 ' + camp.days + ' 天？周边备多了剩下的作废。')) return;
+        r = abIpLaunch(arg, confirmed ? { founderConfirmed: true } : {});
+        if (r && r.needFounderConfirm) _abMktConfirmKey = 'ipLaunch|' + arg;
+        else _abMktConfirmKey = '';
+      } else if (act === 'cancel') {
+        if (!confirmDo('取消这一场限定活动？还没付钱的不花钱；已付未开场的授权费退八成，周边作废不退。')) return;
+        r = abIpCancel(arg);
+      }
+      if (r && r.ok) refresh('办妥了，账记在下面。');
+      else if (r) say(r.reason || '没能办成。', true);
+    });
+  });
+}
+
+/* —— 注册读口与动作（并入品牌营销既有入口，不另开部门） —— */
+function abIpInstall() {
+  try {
+    if (typeof GAME === 'undefined' || !GAME) return false;
+    if (GAME.sel && !GAME.sel.ipCollab) GAME.sel.ipCollab = abIpView;
+    if (GAME.mut && GAME.mut.brand && !GAME.mut.brand.ipSchedule) {
+      GAME.mut.brand.ipPreview = abIpPreview;
+      GAME.mut.brand.ipSchedule = abIpSchedule;
+      GAME.mut.brand.ipReviewCreative = abIpReviewCreative;
+      GAME.mut.brand.ipLaunch = abIpLaunch;
+      GAME.mut.brand.ipCancel = abIpCancel;
+      GAME.mut.brand.ipView = abIpView;
+    }
+    return true;
+  } catch (e) { return false; }
+}
+abIpInstall();
 
 
 ABTEST_READY = true; // 本文件全部执行完，常量与函数都已就位

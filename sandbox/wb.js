@@ -164,6 +164,7 @@ function wbHome(el, B, d) {
   wbQaInspCard(el, d);
   wbOpsPatrolCard(el, d);
   if (typeof wbExpPrepCard === 'function') wbExpPrepCard(el, d);
+  if (typeof wbSatKitchenCard === 'function') wbSatKitchenCard(el, d);
   renderMod($('#modBody'), d, mod);
 }
 /* v2.80 入口盘点补挂：此前有数没处看的几处，摆回对应部门眼前。

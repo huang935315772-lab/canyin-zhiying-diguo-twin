@@ -1704,9 +1704,18 @@ function platExposureFactor(storeId) {
       if (typeof mf === 'number' && isFinite(mf) && mf > 0) mktBoost = platClamp(mf, 1, 1.15);
     }
   } catch (e) { mktBoost = 1; }
-  if (!fs.length) return platClamp(ownBoost * mktBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
+  /* v3.18 卫星厨房多来的外卖单从这里进，与自家入口推广、营销曝光
+   * 同乘同一注入口、同一钳制；没开过恒 1，零变化，堂食那边不碰。 */
+  var satBoost = 1;
+  try {
+    if (typeof satKitchenFactor === 'function') {
+      var sf = satKitchenFactor();
+      if (typeof sf === 'number' && isFinite(sf) && sf > 0) satBoost = platClamp(sf, 1, 1.10);
+    }
+  } catch (e) { satBoost = 1; }
+  if (!fs.length) return platClamp(ownBoost * mktBoost * satBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
   var v = fs.reduce(function (n, f) { return n + (f.exposure || 1); }, 0) / fs.length;
-  return platClamp(v * ownBoost * mktBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
+  return platClamp(v * ownBoost * mktBoost * satBoost, PLAT_PARAMS.exposureClamp[0], PLAT_PARAMS.exposureClamp[1]);
 }
 /* 注入口分项②：对手平台促销（点都德促销期 0.92）。唯一来源 = rivals 域
  * rivalDelivFactor(day)（COMPETITION §6.2 原口径迁入此处记账）；除本函数与

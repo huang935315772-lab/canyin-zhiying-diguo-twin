@@ -1993,3 +1993,545 @@ try {
     review: expPrepReview, abandon: expPrepAbandon, tick: expPrepTick,
   };
 } catch (e) {}
+
+/* ================= 卫星厨房（v3.18 B 组：只做外卖自提的小厨房） =================
+ * 真实连锁的外卖卫星店打法：在大店够不着的商圈后巷租一间小铺，
+ * 只出外卖和自提单、不设堂食，租金只有正经门店的一截；食品经营
+ * 许可挂靠附近自家大店，附近没有自家大店就不许开（资质无处挂靠，
+ * 明说拒绝）。开设付简装设备钱加首月租金，之后租金按天真扣，欠租
+ * 就停单、现金回来先补扣；关停付半个月租金退租，现金不够也先关
+ * 停止损、欠着的钱记在账上慢慢补。
+ * 单量只从一处进：satKitchenFactor() 给平台曝光那一处读，与活动、
+ * 竞价、自家入口推广共用同一道封顶，堂食来客和口碑都不碰，不双计。
+ * 同城开得太密会同品牌内卷：同城第二座起边际增量逐座打六折，离
+ * 已有卫星厨房太近再打对折，预览和台账都明说；同商圈已有营业中
+ * 的卫星厨房直接拒绝重复开。没开过之前只看页面不落账、不扣钱；
+ * 台账随存档走，写坏的读时清洗。 */
+var SAT_KITCHEN_PARAMS = {
+  areaSqm: 40,          /* 后巷小铺面积 */
+  rentPerSqm: 90,       /* 月租 ¥/㎡：无堂食后巷铺，比正经门店的 120 低一截 */
+  setupCost: 32000,     /* 简装加设备（灶台、冷柜、打包台），一次付清 */
+  anchorRadiusKm: 6,    /* 挂靠大店须在这圈内，太远资质和督导都够不着 */
+  baseBoost: 0.04,      /* 第一座约多来 4% 外卖单 */
+  decayPerSameCity: 0.6, /* 同城每多一座，边际增量打六折（内卷） */
+  nearOtherKm: 1.5,     /* 离已有卫星厨房这么近，覆盖圈大半重叠 */
+  nearOtherMul: 0.5,
+  boostCap: 0.10,       /* 卫星厨房合计最多多来一成单，再多也不涨 */
+  closeFeeMonths: 0.5,  /* 关停退租费：半个月租金 */
+};
+function _satKitchenDefault() { return { v: 1, seq: 0, list: [] }; }
+function _satKitchenSiteCoord(city, area) {
+  var idx = PLAN_CITIES[city].indexOf(area);
+  return cityCoord(city, idx * 7 + 3);
+}
+function _satKitchenNormOne(k) {
+  if (!k || typeof k !== 'object' || typeof k.id !== 'string' || !k.id) return null;
+  if (!PLAN_CITIES[k.city] || PLAN_CITIES[k.city].indexOf(k.area) < 0) return null;
+  if (['营业中', '已关停'].indexOf(k.status) < 0) return null;
+  var areaSqm = Math.round(_expPrepClamp(_expPrepNumOr(k.areaSqm, SAT_KITCHEN_PARAMS.areaSqm), 20, 80));
+  /* 月租不低于面积口径：坏档把月租改小/改 0 也不能白占铺子 */
+  var rentFloor = areaSqm * SAT_KITCHEN_PARAMS.rentPerSqm;
+  var coord = _satKitchenSiteCoord(k.city, k.area);
+  var openDay = Math.max(0, Math.floor(_expPrepNumOr(k.openDay, 0)));
+  return { id: k.id.slice(0, 40), city: k.city, area: k.area,
+    lat: coord[0], lng: coord[1],
+    anchorId: k.anchorId != null ? k.anchorId : null,
+    anchorName: String(k.anchorName || '').slice(0, 60),
+    anchorDistKm: _expPrepNum(k.anchorDistKm) != null
+      ? Math.round(_expPrepClamp(k.anchorDistKm, 0, 100) * 100) / 100 : null,
+    areaSqm: areaSqm,
+    rentMonthly: Math.round(_expPrepClamp(_expPrepNumOr(k.rentMonthly, rentFloor), rentFloor, 20000)),
+    setupCost: Math.round(_expPrepClamp(_expPrepNumOr(k.setupCost, SAT_KITCHEN_PARAMS.setupCost),
+      SAT_KITCHEN_PARAMS.setupCost, 500000)),
+    openDay: openDay,
+    prepaidThroughDay: Math.max(openDay - 1,
+      Math.floor(_expPrepNumOr(k.prepaidThroughDay, openDay + 29))),
+    status: k.status,
+    closedDay: _expPrepNum(k.closedDay) != null ? Math.max(0, Math.floor(k.closedDay)) : null,
+    dueAmount: Math.max(0, Math.round(_expPrepNumOr(k.dueAmount, 0))),
+    spent: Math.max(0, Math.round(_expPrepNumOr(k.spent, 0))),
+    blockedDay: _expPrepNum(k.blockedDay) != null ? Math.floor(k.blockedDay) : null,
+    arrearsFeedDay: _expPrepNum(k.arrearsFeedDay) != null ? Math.floor(k.arrearsFeedDay) : null };
+}
+function _satKitchenNorm(st) {
+  var out = _satKitchenDefault();
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return out;
+  out.seq = Math.max(0, Math.floor(_expPrepNumOr(st.seq, 0)));
+  var seenId = Object.create(null);
+  out.list = (Array.isArray(st.list) ? st.list : [])
+    .map(_satKitchenNormOne).filter(Boolean)
+    .filter(function (k) {
+      if (seenId[k.id]) return false; /* 重号厨房只留一本账 */
+      seenId[k.id] = true;
+      return true;
+    }).slice(0, 40);
+  out.list.forEach(function (k) {
+    var m = /^sat-(\d+)$/.exec(k.id);
+    if (m) out.seq = Math.max(out.seq, +m[1]);
+  });
+  return out;
+}
+function _satKitchenHasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross
+      && GAME.state.cross.satKitchen && typeof GAME.state.cross.satKitchen === 'object'
+      && !Array.isArray(GAME.state.cross.satKitchen));
+  } catch (e) { return false; }
+}
+function satKitchenState(create) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _satKitchenDefault();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') {
+    if (!create) return _satKitchenDefault();
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  var cur = GAME.state.cross.satKitchen;
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) {
+    var norm = _satKitchenNorm(cur);
+    if (!create) return norm;
+    /* 原地清洗、保住厨房对象身份，动作中途懒结算不落空账 */
+    var byId = Object.create(null);
+    (Array.isArray(cur.list) ? cur.list : []).forEach(function (k) {
+      if (k && typeof k.id === 'string' && !byId[k.id]) byId[k.id] = k;
+    });
+    cur.v = 1;
+    cur.seq = norm.seq;
+    cur.list = norm.list.map(function (nk) {
+      var orig = byId[nk.id];
+      if (orig) { Object.assign(orig, nk); return orig; }
+      return nk;
+    });
+    return cur;
+  }
+  var fresh = _satKitchenDefault();
+  if (create) GAME.state.cross.satKitchen = fresh;
+  return fresh;
+}
+/* 读档后以存档为准：传存档里的台账（或 undefined 表示旧档没有），
+ * 坏数据清洗、原型键不进账；不传参只自愈现有台账。 */
+function satKitchenRestore(saved) {
+  if (arguments.length === 0) {
+    if (_satKitchenHasState()) satKitchenState(true);
+    return satKitchenState(false);
+  }
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _satKitchenDefault();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.satKitchen = _satKitchenNorm(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.satKitchen;
+  }
+  return satKitchenState(false);
+}
+/* 挂靠大店：同城营业中的自家大店里离选址最近的一家。大店看在册
+ * 人数、面积或日营业额，任一够格；三样都没记的店按大店算（老账
+ * 不误伤）。坐标没记的店只能同城挂靠，距离明说暂无。 */
+function _satKitchenIsBigStore(s) {
+  var staff = _expPrepNum(s.staff), area = _expPrepNum(s.area), rev = _expPrepNum(s.revenue);
+  if (staff == null && area == null && rev == null) return true;
+  return (staff != null && staff >= 8) || (area != null && area >= 100)
+    || (rev != null && rev >= 4000);
+}
+function _satKitchenAnchor(city, coord) {
+  var list = [];
+  try { list = (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { list = []; }
+  var closed = ['已关店', '已关闭', '暂停营业', '装修中', '筹建中'];
+  var best = null, fallback = null;
+  list.forEach(function (s) {
+    if (!s || s.city !== city || closed.indexOf(s.status) >= 0) return;
+    if (!_satKitchenIsBigStore(s)) return;
+    var lat = _expPrepNum(s.lat), lng = _expPrepNum(s.lng);
+    if (lat == null || lng == null || (lat === 0 && lng === 0)) {
+      if (!fallback) fallback = { store: s, distKm: null };
+      return;
+    }
+    var d = cityDistKm(coord, [lat, lng]);
+    if (!best || d < best.distKm) best = { store: s, distKm: d };
+  });
+  return best || fallback;
+}
+function _satKitchenDailyRent(k) { return Math.round(k.rentMonthly / 30); }
+function _satKitchenArrears(k, today) {
+  if (k.status !== '营业中') return { days: 0, amount: 0 };
+  var days = Math.max(0, today - k.prepaidThroughDay);
+  return { days: days, amount: days * _satKitchenDailyRent(k) };
+}
+/* 每座营业中卫星厨房的边际增量：同城按开设先后逐座打六折，离别家
+ * 卫星厨房太近再对折，欠租停单的那座增量为零。合计封顶一成。 */
+function _satKitchenContribs(list, today) {
+  var open = list.filter(function (k) { return k.status === '营业中'; })
+    .slice().sort(function (a, b) {
+      return (a.openDay - b.openDay) || (a.id < b.id ? -1 : 1);
+    });
+  var rankByCity = Object.create(null), byId = Object.create(null), total = 0;
+  open.forEach(function (k) {
+    var rank = rankByCity[k.city] || 0;
+    rankByCity[k.city] = rank + 1;
+    var near = open.some(function (o) {
+      return o.id !== k.id && cityDistKm([k.lat, k.lng], [o.lat, o.lng]) < SAT_KITCHEN_PARAMS.nearOtherKm;
+    });
+    var arrears = _satKitchenArrears(k, today);
+    var contrib = arrears.days > 0 ? 0
+      : SAT_KITCHEN_PARAMS.baseBoost * Math.pow(SAT_KITCHEN_PARAMS.decayPerSameCity, rank)
+        * (near ? SAT_KITCHEN_PARAMS.nearOtherMul : 1);
+    byId[k.id] = { rank: rank, nearOther: near, arrears: arrears, contrib: contrib };
+    total += contrib;
+  });
+  return { byId: byId, total: Math.min(SAT_KITCHEN_PARAMS.boostCap, total), rawTotal: total };
+}
+/* 外卖单量唯一出口读这里：没开过恒为 1，开局零变化。 */
+function satKitchenFactor() {
+  if (!_satKitchenHasState()) return 1;
+  var c = _satKitchenContribs(satKitchenState(false).list, _expPrepDay());
+  return 1 + c.total;
+}
+function satKitchenPreview(city, area) {
+  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (PLAN_CITIES[city].indexOf(area) < 0) {
+    return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
+  }
+  var st = satKitchenState(false);
+  var dup = st.list.find(function (k) {
+    return k.status === '营业中' && k.city === city && k.area === area;
+  });
+  if (dup) {
+    return { ok: false, dup: true,
+      reason: city + '·' + area + '已经有一座营业中的卫星厨房，同商圈再开一座只会抢自家单，先换个商圈。' };
+  }
+  var coord = _satKitchenSiteCoord(city, area);
+  var anchor = _satKitchenAnchor(city, coord);
+  if (!anchor) {
+    return { ok: false, noAnchor: true,
+      reason: city + '还没有自家大店，卫星厨房的食品经营许可无处挂靠，先在' + city + '开一家大店再说。' };
+  }
+  if (anchor.distKm != null && anchor.distKm > SAT_KITCHEN_PARAMS.anchorRadiusKm) {
+    return { ok: false, noAnchor: true,
+      reason: '离' + city + '·' + area + '最近的自家大店是' + anchor.store.name + '，隔着约 '
+        + anchor.distKm + ' 公里，超出挂靠圈，资质和督导都够不着，这里开不了。' };
+  }
+  var today = _expPrepDay();
+  var open = st.list.filter(function (k) { return k.status === '营业中'; });
+  var rank = open.filter(function (k) { return k.city === city; }).length;
+  var near = open.some(function (k) {
+    return cityDistKm(coord, [k.lat, k.lng]) < SAT_KITCHEN_PARAMS.nearOtherKm;
+  });
+  var contrib = SAT_KITCHEN_PARAMS.baseBoost
+    * Math.pow(SAT_KITCHEN_PARAMS.decayPerSameCity, rank)
+    * (near ? SAT_KITCHEN_PARAMS.nearOtherMul : 1);
+  var curTotal = _satKitchenContribs(st.list, today).total;
+  var warnings = [];
+  if (rank >= 1) {
+    warnings.push(city + '已经有 ' + rank + ' 座卫星厨房在营业，同品牌覆盖圈越叠越密，这一座的边际增量只剩约 '
+      + Math.round(contrib * 1000) / 10 + '%，内卷在吃掉增量');
+  }
+  if (near) warnings.push('选址离已有卫星厨房不到 ' + SAT_KITCHEN_PARAMS.nearOtherKm + ' 公里，两座覆盖的客人高度重叠，增量再打对折');
+  if (curTotal + contrib > SAT_KITCHEN_PARAMS.boostCap) {
+    warnings.push('卫星厨房合计增量已经接近一成封顶，再开也多来不了几单');
+  }
+  var rentMonthly = SAT_KITCHEN_PARAMS.areaSqm * SAT_KITCHEN_PARAMS.rentPerSqm;
+  return { ok: true, city: city, area: area, coord: coord,
+    anchorId: anchor.store.id != null ? anchor.store.id : null,
+    anchorName: anchor.store.name || '', anchorDistKm: anchor.distKm,
+    areaSqm: SAT_KITCHEN_PARAMS.areaSqm, rentMonthly: rentMonthly,
+    setupCost: SAT_KITCHEN_PARAMS.setupCost,
+    openCost: SAT_KITCHEN_PARAMS.setupCost + rentMonthly,
+    contrib: contrib, contribPct: Math.round(contrib * 1000) / 10,
+    rank: rank, nearOther: near, warnings: warnings };
+}
+function satKitchenOpen(city, area, opts) {
+  opts = opts || {};
+  var pv = satKitchenPreview(city, area);
+  if (!pv.ok) return pv;
+  var pay = _expPrepPay(pv.openCost,
+    city + '·' + area + '卫星厨房简装设备与首月租金', opts);
+  if (!pay.ok) return pay;
+  var st = satKitchenState(true);
+  var today = _expPrepDay();
+  var k = { id: 'sat-' + (++st.seq), city: city, area: area,
+    lat: pv.coord[0], lng: pv.coord[1],
+    anchorId: pv.anchorId, anchorName: pv.anchorName, anchorDistKm: pv.anchorDistKm,
+    areaSqm: pv.areaSqm, rentMonthly: pv.rentMonthly, setupCost: pv.setupCost,
+    openDay: today, prepaidThroughDay: today + 29,
+    status: '营业中', closedDay: null, dueAmount: 0, spent: pay.cost,
+    blockedDay: null, arrearsFeedDay: null };
+  st.list.push(k);
+  _expPrepFeed(city + '·' + area + '卫星厨房开业了：只做外卖和自提、不设堂食，食品经营许可挂靠'
+    + pv.anchorName + '，月租 ' + _expPrepMoney(pv.rentMonthly) + '。');
+  return { ok: true, cost: pay.cost, kitchen: _satKitchenView(k, today), preview: pv };
+}
+function satKitchenClose(id, opts) {
+  opts = opts || {};
+  if (typeof id !== 'string' || !_satKitchenHasState()) {
+    return { ok: false, reason: '没找到这座卫星厨房，先刷新再看。' };
+  }
+  var st = satKitchenState(true);
+  var k = st.list.find(function (x) { return x.id === id; });
+  if (!k) return { ok: false, reason: '没找到这座卫星厨房，先刷新再看。' };
+  if (k.status !== '营业中') return { ok: false, reason: '这座卫星厨房已经关停了。' };
+  var today = _expPrepDay();
+  satKitchenTick(today);
+  var arrears = _satKitchenArrears(k, today);
+  var fee = Math.round(k.rentMonthly * SAT_KITCHEN_PARAMS.closeFeeMonths);
+  var total = fee + arrears.amount + k.dueAmount;
+  var pay = _expPrepPay(total, k.city + '·' + k.area + '卫星厨房退租与欠租结清', opts);
+  if (!pay.ok && pay.reason !== 'cash') return pay; /* 大事门拦下先不关，老板拍板再办 */
+  k.status = '已关停';
+  k.closedDay = today;
+  if (pay.ok) {
+    k.spent += pay.cost;
+    k.dueAmount = 0;
+    k.prepaidThroughDay = Math.max(k.prepaidThroughDay, today);
+  } else {
+    /* 现金不够也先关停止损，欠着的退租费和租金记账，现金回来补扣 */
+    k.dueAmount = total;
+  }
+  _expPrepFeed(k.city + '·' + k.area + '卫星厨房关停了，租金从此停扣。'
+    + (pay.ok ? '退租与欠租一共结清 ' + _expPrepMoney(total) + '。'
+      : '还欠着 ' + _expPrepMoney(total) + '，记在账上，现金宽裕了先补上。'));
+  return { ok: true, cost: pay.ok ? pay.cost : 0, dueAmount: k.dueAmount,
+    kitchen: _satKitchenView(k, today) };
+}
+/* 日推进：预付租金用完后按天真扣，现金够几天的先扣几天，欠租期间
+ * 停单；关停后欠着的钱现金回来自动补扣。没开过不落键、不动账。 */
+function satKitchenTick(day) {
+  var out = { charged: [] };
+  if (!_satKitchenHasState()) return out;
+  var today = day == null ? _expPrepDay() : Math.floor(+day);
+  if (!isFinite(today)) today = _expPrepDay();
+  var st = satKitchenState(true);
+  st.list.forEach(function (k) {
+    if (k.status === '营业中') {
+      var arrears = _satKitchenArrears(k, today);
+      if (arrears.days > 0 && k.blockedDay !== today) {
+        var cash = 0;
+        try { cash = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
+        var daily = _satKitchenDailyRent(k);
+        var payDays = arrears.days;
+        while (payDays > 0 && payDays * daily > cash) payDays--;
+        if (payDays > 0) {
+          var pay = _expPrepPay(payDays * daily,
+            k.city + '·' + k.area + '卫星厨房租金', {});
+          if (!pay.ok) { k.blockedDay = today; }
+          else {
+            k.prepaidThroughDay += payDays;
+            k.spent += pay.cost;
+            out.charged.push({ id: k.id, days: payDays, cost: pay.cost });
+            if (payDays < arrears.days) {
+              _expPrepFeed(k.city + '·' + k.area + '卫星厨房租金只补上 ' + payDays
+                + ' 天，还欠 ' + (arrears.days - payDays) + ' 天，欠租期间先停单。');
+            }
+          }
+        } else if (arrears.days > 0 && k.arrearsFeedDay !== today) {
+          /* 现金不够只提醒一次，不记 blockedDay：同日现金回来还要能补扣 */
+          _expPrepFeed(k.city + '·' + k.area + '卫星厨房欠租 ' + arrears.days
+            + ' 天、' + _expPrepMoney(arrears.amount) + '，现金不够补，欠租期间先停单。');
+          k.arrearsFeedDay = today;
+        }
+      }
+    } else if (k.dueAmount > 0 && k.blockedDay !== today) {
+      var cash2 = 0;
+      try { cash2 = _expPrepNum(GAME.state.money.cash) || 0; } catch (e) {}
+      var amount = Math.min(k.dueAmount, Math.floor(cash2));
+      if (amount > 0) {
+        var pay2 = _expPrepPay(amount,
+          k.city + '·' + k.area + '卫星厨房欠款补扣', {});
+        if (!pay2.ok) { k.blockedDay = today; }
+        else {
+          k.dueAmount -= pay2.cost;
+          k.spent += pay2.cost;
+          out.charged.push({ id: k.id, days: 0, cost: pay2.cost });
+        }
+      }
+    }
+  });
+  return out;
+}
+function _satKitchenView(k, today, contribInfo) {
+  var arrears = _satKitchenArrears(k, today);
+  var ci = contribInfo
+    || _satKitchenContribs(satKitchenState(false).list, today).byId[k.id]
+    || { rank: 0, nearOther: false, contrib: 0 };
+  var warnings = [];
+  if (k.status === '营业中' && ci.rank >= 1) {
+    warnings.push('同城已有 ' + ci.rank + ' 座卫星厨房排在它前面，覆盖圈叠着，这一座边际增量只剩约 '
+      + Math.round(ci.contrib * 1000) / 10 + '%');
+  }
+  if (k.status === '营业中' && ci.nearOther) {
+    warnings.push('离另一座卫星厨房不到 ' + SAT_KITCHEN_PARAMS.nearOtherKm + ' 公里，客人高度重叠，增量打了对折');
+  }
+  if (arrears.days > 0) {
+    warnings.push('欠租 ' + arrears.days + ' 天、' + _expPrepMoney(arrears.amount) + '，欠租期间停单，补上才恢复');
+  }
+  return { id: k.id, city: k.city, area: k.area, status: k.status,
+    anchorName: k.anchorName, anchorDistKm: k.anchorDistKm,
+    areaSqm: k.areaSqm, rentMonthly: k.rentMonthly,
+    dailyRent: _satKitchenDailyRent(k), setupCost: k.setupCost,
+    openText: _expPrepDate(k.openDay),
+    prepaidThroughText: _expPrepDate(k.prepaidThroughDay),
+    closedText: k.closedDay != null ? _expPrepDate(k.closedDay) : null,
+    arrearsDays: arrears.days, arrearsAmount: arrears.amount,
+    dueAmount: k.dueAmount, spent: k.spent,
+    contrib: ci.contrib, contribPct: Math.round(ci.contrib * 1000) / 10,
+    rank: ci.rank, nearOther: ci.nearOther, warnings: warnings };
+}
+function satKitchenInfo() {
+  var today = _expPrepDay();
+  if (_satKitchenHasState()) satKitchenTick(today);
+  var st = satKitchenState(false);
+  var contribs = _satKitchenContribs(st.list, today);
+  return { ok: true, dateText: _expPrepDate(today),
+    factor: 1 + contribs.total,
+    boostPct: Math.round(contribs.total * 1000) / 10,
+    openCount: st.list.filter(function (k) { return k.status === '营业中'; }).length,
+    kitchens: st.list.map(function (k) {
+      return _satKitchenView(k, today, contribs.byId[k.id]);
+    }) };
+}
+/* ---- 界面：拓展建设中心工作台的「卫星厨房」卡 ---- */
+var _satKitchenViewState = { city: '广州', area: null, msg: '' };
+function satKitchenHTML(info) {
+  info = info && info.ok ? info : satKitchenInfo();
+  var v = _satKitchenViewState;
+  if (!PLAN_CITIES[v.city]) v.city = '广州';
+  if (!v.area || PLAN_CITIES[v.city].indexOf(v.area) < 0) v.area = PLAN_CITIES[v.city][0];
+  var row = function (k, val) { return '<div class="kvR"><span>' + k + '</span><b>' + val + '</b></div>'; };
+  var cityOpts = Object.keys(PLAN_CITIES).map(function (c) {
+    return '<option' + (c === v.city ? ' selected' : '') + '>' + c + '</option>';
+  }).join('');
+  var areaOpts = PLAN_CITIES[v.city].map(function (a) {
+    return '<option' + (a === v.area ? ' selected' : '') + '>' + a + '</option>';
+  }).join('');
+  var pv = satKitchenPreview(v.city, v.area);
+  var h = '<h4>卫星厨房</h4>'
+    + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:10px">在大店够不着的商圈后巷租一间小铺，只做外卖和自提、不设堂食，租金只有正经门店的一截。食品经营许可挂靠附近自家大店，附近没有大店就开不了。同城开得太密会抢自家单，增量逐座变少，账摆在下面。今天是 ' + info.dateText + '。</div>'
+    + '<div class="formGrid"><div><label>城市</label><select id="satKitchenCity">' + cityOpts + '</select></div>'
+    + '<div><label>商圈</label><select id="satKitchenArea">' + areaOpts + '</select></div></div>';
+  if (pv.ok) {
+    h += row('挂靠大店', _expPrepEsc(pv.anchorName)
+      + (pv.anchorDistKm != null ? '（约 ' + pv.anchorDistKm + ' 公里）' : '（同城，距离暂无）')
+      + '，食品经营许可挂靠这家店');
+    h += row('铺子与租金', pv.areaSqm + '㎡ 后巷铺 · 月租 ' + _expPrepMoney(pv.rentMonthly)
+      + ' · 简装设备 ' + _expPrepMoney(pv.setupCost));
+    h += row('开设要付', _expPrepMoney(pv.openCost) + '（简装设备加首月租金，之后租金按天扣）');
+    h += row('预计多来的外卖单', '约 +' + pv.contribPct + '%');
+    if (pv.warnings.length) {
+      h += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">内卷提醒：'
+        + _expPrepEsc(pv.warnings.join('；')) + '。</div>';
+    }
+    h += '<button class="actBtn" data-sat-kitchen-act="open" style="margin-top:10px">在'
+      + _expPrepEsc(v.city) + '·' + _expPrepEsc(v.area) + '开卫星厨房</button>';
+  } else {
+    h += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">'
+      + _expPrepEsc(pv.reason) + '</div>';
+  }
+  h += '<div id="satKitchenMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px">'
+    + _expPrepEsc(v.msg) + '</div>';
+  if (!info.kitchens.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:10px">还没有卫星厨房。挑个大店覆盖不到的商圈，先看挂靠哪家大店、租金多少，再决定开不开。</div>';
+  } else {
+    h += row('营业中的卫星厨房', info.openCount + ' 座 · 合计约多来 ' + info.boostPct + '% 外卖单');
+  }
+  h += info.kitchens.map(function (k) {
+    var s = '<div style="border-top:1px solid rgba(255,255,255,.08);margin-top:12px;padding-top:12px">'
+      + '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="font-size:14px;font-weight:900;color:#FFF3D6">'
+      + _expPrepEsc(k.city) + '·' + _expPrepEsc(k.area) + '卫星厨房（' + k.areaSqm + '㎡）</div>'
+      + '<span class="pill mid">' + k.status + '</span>'
+      + '<span style="font-size:12px;color:var(--mut);font-weight:700">月租 ' + _expPrepMoney(k.rentMonthly)
+      + ' · ' + k.openText + ' 开业</span></div>';
+    s += row('挂靠大店', _expPrepEsc(k.anchorName)
+      + (k.anchorDistKm != null ? '（约 ' + k.anchorDistKm + ' 公里）' : '（同城）')
+      + '，只做外卖和自提');
+    if (k.status === '营业中') {
+      s += row('租金预付到', k.prepaidThroughText + '，之后每天扣 ' + _expPrepMoney(k.dailyRent));
+      s += row('多来的外卖单', '约 +' + k.contribPct + '%');
+    } else {
+      s += row('关停', k.closedText || '');
+      if (k.dueAmount > 0) s += row('还欠着', _expPrepMoney(k.dueAmount) + '，现金宽裕了自动补扣');
+    }
+    if (k.warnings.length) {
+      s += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">要当心：'
+        + _expPrepEsc(k.warnings.join('；')) + '。</div>';
+    }
+    s += row('这座厨房已花', _expPrepMoney(k.spent));
+    if (k.status === '营业中') {
+      s += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">'
+        + '<button class="actBtn red" data-sat-kitchen-act="close" data-id="' + k.id + '">关停止损</button>'
+        + '<span style="font-size:12px;color:var(--mut);font-weight:700">关停付半个月租金退租，欠租一并结清；现金不够也先关，欠着的记账补扣。</span></div>';
+    }
+    return s + '</div>';
+  }).join('');
+  return h;
+}
+function satKitchenBind(el, redraw) {
+  if (!el || !el.querySelectorAll) return;
+  var citySel = el.querySelector('#satKitchenCity');
+  var areaSel = el.querySelector('#satKitchenArea');
+  if (citySel) citySel.addEventListener('change', function () {
+    _satKitchenViewState.city = citySel.value;
+    _satKitchenViewState.area = PLAN_CITIES[citySel.value][0];
+    redraw();
+  });
+  if (areaSel) areaSel.addEventListener('change', function () {
+    _satKitchenViewState.area = areaSel.value;
+    redraw();
+  });
+  el.querySelectorAll('[data-sat-kitchen-act]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var act = b.dataset.satKitchenAct, id = b.dataset.id;
+      var run = function (opts) {
+        if (act === 'open') return satKitchenOpen(_satKitchenViewState.city, _satKitchenViewState.area, opts);
+        if (act === 'close') return satKitchenClose(id, opts);
+        return null;
+      };
+      if (act === 'close' && b.dataset.armed !== '1') {
+        b.dataset.armed = '1';
+        b.textContent = '确认关停这座卫星厨房';
+        _satKitchenViewState.msg = '关停后这座厨房不再出单，租金停扣，退租费和欠租要结清。想好了再点一次。';
+        redraw();
+        return;
+      }
+      var r = run({});
+      if (r && !r.ok && r.needFounderConfirm) {
+        var yes = false;
+        try {
+          yes = typeof window !== 'undefined' && window && typeof window.confirm === 'function'
+            ? !!window.confirm(r.reason + '\n\n你确认亲手拍板办这件事吗？') : false;
+        } catch (e) {}
+        if (yes) r = run({ founderConfirmed: true });
+      }
+      if (r) {
+        _satKitchenViewState.msg = r.ok
+          ? (act === 'open'
+            ? '✔ ' + r.kitchen.city + '·' + r.kitchen.area + '卫星厨房开业了，挂靠' + r.kitchen.anchorName + '。'
+            : '✔ 关停了，租金停扣。')
+          : (r.text || r.reason || '没办成，再看看。');
+      }
+      redraw();
+    });
+  });
+}
+/* 拓展建设中心工作台挂卡（wb.js wbHome 里一行调用，同新店筹开卡挂法） */
+function wbSatKitchenCard(el, d) {
+  if (!d || d.id !== 'exp') return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px" id="satKitchenCard"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#satKitchenCard');
+  var draw = function () {
+    box.innerHTML = satKitchenHTML();
+    satKitchenBind(box, draw);
+  };
+  draw();
+}
+try {
+  if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.satKitchen = {
+    preview: satKitchenPreview, open: satKitchenOpen, close: satKitchenClose,
+    info: satKitchenInfo, tick: satKitchenTick, factor: satKitchenFactor,
+  };
+} catch (e) {}
+try {
+  if (typeof GAME !== 'undefined' && GAME && typeof GAME.on === 'function') {
+    GAME.on('time', function () { try { satKitchenTick(_expPrepDay()); } catch (e) {} });
+  }
+} catch (e) {}

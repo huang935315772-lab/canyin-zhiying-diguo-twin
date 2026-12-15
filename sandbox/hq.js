@@ -998,6 +998,36 @@ var SCMOPS_INVESTIGATE_FEE = 1500;/* 差异追查（调监控、查出入库单�
 var SCMOPS_WRITEOFF_LINE = 10000; /* 盘点差异核销满这条线须老板亲手拍板 */
 var SCMOPS_ACCEPT_WINDOW = 14;    /* 到货后留给验收的日子，过了默认收货 */
 var SCMOPS_COUNT_GAP = 25;        /* 两次全仓盘点的最小间隔 */
+/* 订单农业合作基地（v3.18 A）：与产地基地签约锁定核心食材，
+ * 预付定金真扣公司现金、到期退回（提前解约扣违约金）；签约期
+ * 内这味食材按锁价进每份菜的食材钱（只经 dishUnitCost 一处，
+ * 进货价不另改、不双计），市价涨再多也至多省一成半，市价跌
+ * 破锁价照锁价付——锁的是波动，不是只占便宜。产地遇上伤产
+ * 的极端天气那天基地减产、锁价失效，缺口按市价加一成半从
+ * 外面补，界面与记录都明说。状态挂 scmOps.farm（库存域随
+ * 存档走，旧档没有时懒种子，format 仍为 1；没签约开局零
+ * 变化，读价不落键）。 */
+var SCMFARM_BASES = [
+  { id: 'farm-pork', name: '清远生态养殖基地', place: '广东清远', city: '广州',
+    inv: '五花肉（冷鲜）', unit: '斤', termDays: 90, deposit: 30000,
+    discountPct: 8, hurt: ['storm', 'heat'] },
+  { id: 'farm-veg', name: '从化时令菜合作社', place: '广东从化', city: '广州',
+    inv: '青菜（时令）', unit: '斤', termDays: 60, deposit: 8000,
+    discountPct: 10, hurt: ['storm', 'heat', 'cold'] },
+  { id: 'farm-egg', name: '惠州蛋鸡养殖基地', place: '广东惠州', city: '深圳',
+    inv: '鸡蛋', unit: '枚', termDays: 90, deposit: 12000,
+    discountPct: 7, hurt: ['heat', 'cold'] },
+  { id: 'farm-flour', name: '河南小麦订单基地', place: '河南', city: '北京',
+    inv: '面粉（高筋）', unit: '斤', termDays: 180, deposit: 10000,
+    discountPct: 6, hurt: ['storm', 'snow', 'cold'] },
+  { id: 'farm-shrimp', name: '湛江对虾养殖基地', place: '广东湛江', city: '广州',
+    inv: '冻品虾仁', unit: '斤', termDays: 90, deposit: 20000,
+    discountPct: 7, hurt: ['storm', 'cold'] },
+];
+var SCMFARM_SAVE_CAP_PCT = 15;    /* 市价暴涨时锁价至多比市价省这么多 */
+var SCMFARM_SHORTAGE_PCT = 15;    /* 减产日外面补货比市价贵这么多 */
+var SCMFARM_PENALTY_PCT = 20;     /* 提前解约违约金占定金的比例 */
+var SCMFARM_RENEW_WINDOW = 30;    /* 到期前这么多天内可以续约 */
 function _scmOpsNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
 function _scmOpsDay() {
   try {
@@ -1180,6 +1210,45 @@ function scmOpsState() {
     }
     if (bad) s.pendingCount = null;
   }
+  /* 合作基地台账懒种子与清洗（v3.18 A）：旧档没有 farm 时补空
+   * 台账，不签约不动现金、不改食材钱。写坏的合同整笔作废：
+   * 基地不在名册、锁价离谱（低于常价一半是凭空便宜、高于
+   * 常价两倍是凭空贵）、日子对不上都不认；定金钳到名册数，
+   * 到期退不回比交进去更多的钱。合同键只落自有键，原型键
+   * 写不进来。 */
+  if (!s.farm || typeof s.farm !== 'object' || Array.isArray(s.farm)) {
+    s.farm = { contracts: {} };
+  }
+  if (!s.farm.contracts || typeof s.farm.contracts !== 'object'
+      || Array.isArray(s.farm.contracts)) s.farm.contracts = {};
+  try { Object.setPrototypeOf(s.farm.contracts, null); } catch (e) {}
+  var farmClean = {};
+  try { Object.setPrototypeOf(farmClean, null); } catch (e) {}
+  SCMFARM_BASES.forEach(function (b) {
+    var c = s.farm.contracts[b.id];
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return;
+    var basePrice = SCMOPS_PRICE[b.inv] || 0;
+    if (_scmOpsNum(c.lockedPrice) == null || !(c.lockedPrice > 0)
+        || (basePrice > 0 && (c.lockedPrice < basePrice * 0.5
+            || c.lockedPrice > basePrice * 2))
+        || _scmOpsNum(c.startDay) == null || _scmOpsNum(c.endDay) == null
+        || c.endDay < c.startDay || c.endDay - c.startDay > 730
+        || c.startDay > day + 365 || c.endDay > day + 730) return;
+    farmClean[b.id] = {
+      baseId: b.id, inv: b.inv,
+      lockedPrice: Math.round(c.lockedPrice * 100) / 100,
+      deposit: Math.max(0, Math.min(b.deposit,
+        Math.round(_scmOpsNum(c.deposit) || 0))),
+      startDay: Math.floor(c.startDay), endDay: Math.floor(c.endDay),
+      docNo: typeof c.docNo === 'string' ? c.docNo.slice(0, 32) : '',
+      renewCount: Math.max(0, Math.min(99,
+        Math.floor(_scmOpsNum(c.renewCount) || 0))),
+      lastShortageDay: (_scmOpsNum(c.lastShortageDay) != null
+        && c.lastShortageDay > 0 && c.lastShortageDay <= day)
+        ? Math.floor(c.lastShortageDay) : 0,
+    };
+  });
+  s.farm.contracts = farmClean;
   return s;
 }
 function _scmOpsLog(s, text) {
@@ -1232,7 +1301,9 @@ function scmOpsTick() {
       _scmOpsFeed(sup.name + '把证照续下来了，有效期到' + _scmOpsFmtDate(c.expireDay) + '，往后照常收货。');
     }
   });
-  return { ok: true, renewed: done };
+  var farm = _scmFarmTick(s, day);
+  return { ok: true, renewed: done, farmExpired: farm.expired,
+    farmShortage: farm.shortage };
 }
 function _scmOpsCertView(sup, s, day) {
   var c = s.certs[sup.id] || { expireDay: day, renewingUntilDay: 0 };
@@ -1293,6 +1364,7 @@ function scmOpsInfo() {
     nextCountText: s.pendingCount ? ''
       : (day - s.lastCountDay >= SCMOPS_COUNT_GAP ? '可以盘了'
         : _scmOpsFmtDate(s.lastCountDay + SCMOPS_COUNT_GAP) + '以后再盘'),
+    farm: scmFarmInfo(s, day),
     ledger: s.ledger.slice(-8).reverse(),
     strictFee: SCMOPS_STRICT_FEE, countFee: SCMOPS_COUNT_FEE,
     investigateFee: SCMOPS_INVESTIGATE_FEE, writeoffLine: SCMOPS_WRITEOFF_LINE,
@@ -1697,6 +1769,418 @@ function scmOpsResolveStocktake(mode, opts) {
     recovered: recovered, fee: mode === 'investigate' ? SCMOPS_INVESTIGATE_FEE : 0,
     day: day, text: text };
 }
+/* ================= 订单农业合作基地（v3.18 A） =================
+ * 签约锁核心食材：预付定金真扣公司现金（大额进大事聚合口径，
+ * 被拦一分不动），锁价按签约当天市价打折定死，签约期内每份
+ * 菜的这味食材钱按锁价算——只经 dishUnitCost 一处进菜品毛利，
+ * 供应商进货价不另改，同一笔便宜不算两遍。市价涨过头时至多
+ * 比市价省一成半（封顶）；市价跌破锁价照锁价付，锁波动的
+ * 代价明说。产地天气读城里天气那本账（DynCity.wxOfDay 按产
+ * 地所在城市查），伤产的极端天气那天基地减产、锁价失效，
+ * 缺口按市价加一成半从外面补。到期定金全额退回，也可提前
+ * 续约（定金滚存、按续约当天市价重新锁）；提前解约扣定金
+ * 两成违约金、余款退回。 */
+function _scmFarmBase(baseId) {
+  for (var i = 0; i < SCMFARM_BASES.length; i++) {
+    if (SCMFARM_BASES[i].id === baseId) return SCMFARM_BASES[i];
+  }
+  return null;
+}
+function _scmFarmRound2(n) { return Math.round(n * 100) / 100; }
+/* 读价不落键：没打开过供应链页、没签过约时这里什么都不建，
+ * 开局每份菜的食材钱与从前逐分一致。 */
+function _scmFarmPeekContracts() {
+  try {
+    var inv = (typeof GAME !== 'undefined' && GAME && GAME.state)
+      ? GAME.state.inventory : null;
+    var s = inv && inv.scmOps;
+    var c = s && s.farm && s.farm.contracts;
+    if (c && typeof c === 'object' && !Array.isArray(c)) return c;
+  } catch (e) {}
+  return null;
+}
+function _scmFarmWeather(base, day) {
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity
+        && typeof DynCity.wxOfDay === 'function') {
+      var w = DynCity.wxOfDay(day, { city: base.city });
+      if (w && typeof w.weather === 'string') {
+        return { weather: w.weather, name: w.name || w.weather,
+          hurt: base.hurt.indexOf(w.weather) >= 0 };
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+function _scmFarmTomorrowWarn(base, day) {
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity
+        && typeof DynCity.wxOutlook === 'function') {
+      var out = DynCity.wxOutlook(day + 1, { city: base.city }, 1);
+      if (out && out[0] && base.hurt.indexOf(out[0].weather) >= 0) {
+        return out[0].name || out[0].weather;
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+/* 这味食材今天按什么价进菜品食材钱：没签约、合同到期或台账
+ * 写坏都返回 null（照市价算）；锁价中返回锁价（省幅封顶）；
+ * 减产日返回外面补货价。dishUnitCost 是唯一调用处。 */
+function scmFarmPriceView(invName, day, marketPrice) {
+  if (typeof invName !== 'string' || !invName) return null;
+  var base = null;
+  for (var i = 0; i < SCMFARM_BASES.length; i++) {
+    if (SCMFARM_BASES[i].inv === invName) { base = SCMFARM_BASES[i]; break; }
+  }
+  if (!base) return null;
+  var contracts = _scmFarmPeekContracts();
+  var c = contracts ? contracts[base.id] : null;
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+  var d = (_scmOpsNum(day) != null) ? Math.floor(day) : _scmOpsDay();
+  var basePrice = SCMOPS_PRICE[base.inv] || 0;
+  if (_scmOpsNum(c.lockedPrice) == null || !(c.lockedPrice > 0)
+      || (basePrice > 0 && (c.lockedPrice < basePrice * 0.5
+          || c.lockedPrice > basePrice * 2))
+      || _scmOpsNum(c.startDay) == null || _scmOpsNum(c.endDay) == null
+      || d < c.startDay || d > c.endDay) return null;
+  var market = (_scmOpsNum(marketPrice) != null && marketPrice > 0)
+    ? marketPrice : _scmOpsUnitPrice(base.inv);
+  if (!(market > 0)) return null;
+  var wx = _scmFarmWeather(base, d);
+  if (wx && wx.hurt) {
+    return { baseId: base.id, inv: base.inv, shortage: true,
+      weather: wx.weather, weatherName: wx.name,
+      marketPrice: _scmFarmRound2(market),
+      lockedPrice: _scmFarmRound2(c.lockedPrice),
+      effPrice: _scmFarmRound2(market * (100 + SCMFARM_SHORTAGE_PCT) / 100) };
+  }
+  var eff = Math.max(c.lockedPrice,
+    market * (100 - SCMFARM_SAVE_CAP_PCT) / 100);
+  return { baseId: base.id, inv: base.inv, shortage: false,
+    weather: wx ? wx.weather : '', weatherName: wx ? wx.name : '',
+    marketPrice: _scmFarmRound2(market),
+    lockedPrice: _scmFarmRound2(c.lockedPrice),
+    effPrice: _scmFarmRound2(eff) };
+}
+/* 定金与续约承诺进大事聚合口径（同研发立项那道门）：近来同类
+ * 加起来满线、或董事会/退居二线要拍板时先拦下，被拦零副作用；
+ * 办不成凭据撤回，办成才销账。 */
+function _scmFarmGate(amount, opts) {
+  amount = Math.round(amount || 0);
+  if (!(amount > 0)) return null;
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try {
+      var r = governanceMajorExecuteGate('invest', amount, opts,
+        { boardCheck: true, boardConsume: true });
+      return r && r.ok === false ? r : null;
+    } catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: 'invest',
+        amountYuan: amount,
+        reason: '老板那边还没核对清楚，这笔定金先放一放，核对完再办。' };
+    }
+  }
+  if (opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel
+        && typeof GAME.sel.fdrBackstageMajorGate === 'function') {
+      fn = GAME.sel.fdrBackstageMajorGate;
+    }
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') {
+    fn = fdr2BackstageMajorGate;
+  }
+  if (!fn) return null;
+  var g = null;
+  try { g = fn('invest', amount, undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: 'invest',
+      amountYuan: amount,
+      reason: '老板那边还没核对清楚，这笔定金先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: 'invest', amountYuan: amount,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
+      reason: (g.reason || '这件大事须你亲手拍板')
+        + '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+function _scmFarmGateCommit(opts) {
+  try {
+    if (typeof governanceMajorGateCommit === 'function') {
+      governanceMajorGateCommit(opts || {});
+    }
+  } catch (e) {}
+}
+function _scmFarmGateRollback(opts) {
+  try {
+    if (typeof governanceMajorGateRollback === 'function') {
+      governanceMajorGateRollback(opts || {});
+    }
+  } catch (e) {}
+}
+function _scmFarmOpts(opts) {
+  if (opts == null) return {};
+  if (typeof opts !== 'object' || Array.isArray(opts)) return null;
+  return opts;
+}
+function scmFarmSign(baseId, opts) {
+  if (typeof baseId !== 'string' || !baseId) {
+    return { ok: false, reason: '先说清跟哪家基地签约。' };
+  }
+  opts = _scmFarmOpts(opts);
+  if (!opts) return { ok: false, reason: '这件事的交代没说清，先别办。' };
+  var base = _scmFarmBase(baseId);
+  if (!base) return { ok: false, reason: '台账里没有这家基地，签约无从下手。' };
+  var s = scmOpsState();
+  if (!s) return { ok: false, reason: '供应链的账眼下打不开，稍后再试。' };
+  var day = _scmOpsDay();
+  var old = s.farm.contracts[base.id];
+  if (old && day <= old.endDay) {
+    return { ok: false, reason: base.name + '已经签着了，锁价到'
+      + _scmOpsFmtDate(old.endDay) + '，不用重复签；想换价等临近到期再续约。' };
+  }
+  if (old) {
+    return { ok: false, reason: base.name + '上一份合同'
+      + _scmOpsFmtDate(old.endDay) + '已经到期，定金还没退回来。'
+      + '先续约让定金滚存，或等定金退回账上再签新约。' };
+  }
+  var market = _scmOpsUnitPrice(base.inv);
+  if (!(market > 0)) {
+    return { ok: false, reason: base.inv + '今天问不到市价，锁价定不下来，先别签。' };
+  }
+  var locked = _scmFarmRound2(market * (100 - base.discountPct) / 100);
+  var gate = _scmFarmGate(base.deposit, opts);
+  if (gate) return gate;
+  if (!_scmOpsSpend(base.deposit,
+      '订单农业定金 · ' + base.name + '锁' + base.inv)) {
+    _scmFarmGateRollback(opts);
+    return { ok: false, reason: '账上现金不够交这笔定金（要 '
+      + _scmOpsMoney(base.deposit) + '），先缓一缓，现金宽裕了再签。' };
+  }
+  var docNo = _scmOpsDocNo(s, 'HT', day);
+  var contract = { baseId: base.id, inv: base.inv, lockedPrice: locked,
+    deposit: base.deposit, startDay: day,
+    endDay: day + base.termDays - 1, docNo: docNo,
+    renewCount: 0, lastShortageDay: 0 };
+  s.farm.contracts[base.id] = contract;
+  _scmFarmGateCommit(opts);
+  var text = '跟' + base.name + '签了订单农业合同 ' + docNo + '：'
+    + base.inv + '锁价 ¥' + locked + '/' + base.unit + '（今天市价 ¥'
+    + _scmFarmRound2(market) + '，便宜 ' + base.discountPct + '%），'
+    + '锁到' + _scmOpsFmtDate(contract.endDay) + '；预付定金 '
+    + _scmOpsMoney(base.deposit) + ' 已从公司账上付出，到期全额退回，'
+    + '提前解约扣两成违约金。市价涨过头至多比市价省一成半，'
+    + '市价跌破锁价也照锁价付；产地遇上伤产的天气减产那天锁价失效，'
+    + '缺口按市价加一成半从外面补。';
+  _scmOpsLog(s, text);
+  _scmOpsFeed(text);
+  return { ok: true, baseId: base.id, docNo: docNo, lockedPrice: locked,
+    marketPrice: _scmFarmRound2(market), deposit: base.deposit,
+    startDay: day, endDay: contract.endDay,
+    endText: _scmOpsFmtDate(contract.endDay), text: text };
+}
+function scmFarmRenew(baseId, opts) {
+  if (typeof baseId !== 'string' || !baseId) {
+    return { ok: false, reason: '先说清续哪家基地的约。' };
+  }
+  opts = _scmFarmOpts(opts);
+  if (!opts) return { ok: false, reason: '这件事的交代没说清，先别办。' };
+  var base = _scmFarmBase(baseId);
+  if (!base) return { ok: false, reason: '台账里没有这家基地，续约无从下手。' };
+  var s = scmOpsState();
+  if (!s) return { ok: false, reason: '供应链的账眼下打不开，稍后再试。' };
+  var day = _scmOpsDay();
+  var c = s.farm.contracts[base.id];
+  if (!c) {
+    return { ok: false, reason: base.name + '还没签约，谈不上续约，先签约再说。' };
+  }
+  if (c.endDay - day > SCMFARM_RENEW_WINDOW) {
+    return { ok: false, reason: base.name + '的合同到'
+      + _scmOpsFmtDate(c.endDay) + '才到期，还早，临近到期一个月内再续不迟。' };
+  }
+  var market = _scmOpsUnitPrice(base.inv);
+  if (!(market > 0)) {
+    return { ok: false, reason: base.inv + '今天问不到市价，新锁价定不下来，先别续。' };
+  }
+  var locked = _scmFarmRound2(market * (100 - base.discountPct) / 100);
+  var gate = _scmFarmGate(c.deposit || base.deposit, opts);
+  if (gate) return gate;
+  var docNo = _scmOpsDocNo(s, 'HT', day);
+  c.lockedPrice = locked;
+  c.startDay = day; /* 续约单起算，免得续很多次后合同跨度被清洗误判 */
+  c.endDay = Math.max(c.endDay, day) + base.termDays;
+  c.renewCount = Math.min(99, (c.renewCount || 0) + 1);
+  c.docNo = docNo;
+  _scmFarmGateCommit(opts);
+  var text = base.name + '的订单农业合同续上了（续约单 ' + docNo + '）：'
+    + base.inv + '按今天市价 ¥' + _scmFarmRound2(market) + ' 重新锁 ¥'
+    + locked + '/' + base.unit + '，锁到' + _scmOpsFmtDate(c.endDay)
+    + '；原定金 ' + _scmOpsMoney(c.deposit) + ' 滚存不退不补，'
+    + '到期全额退回，提前解约照扣两成违约金。';
+  _scmOpsLog(s, text);
+  _scmOpsFeed(text);
+  return { ok: true, baseId: base.id, docNo: docNo, lockedPrice: locked,
+    marketPrice: _scmFarmRound2(market), deposit: c.deposit,
+    endDay: c.endDay, endText: _scmOpsFmtDate(c.endDay), text: text };
+}
+function scmFarmTerminate(baseId, opts) {
+  if (typeof baseId !== 'string' || !baseId) {
+    return { ok: false, reason: '先说清解哪家基地的约。' };
+  }
+  opts = _scmFarmOpts(opts);
+  if (!opts) return { ok: false, reason: '这件事的交代没说清，先别办。' };
+  var base = _scmFarmBase(baseId);
+  if (!base) return { ok: false, reason: '台账里没有这家基地，解约无从下手。' };
+  var s = scmOpsState();
+  if (!s) return { ok: false, reason: '供应链的账眼下打不开，稍后再试。' };
+  var day = _scmOpsDay();
+  var c = s.farm.contracts[base.id];
+  if (!c) {
+    return { ok: false, reason: base.name + '还没签约，没什么可解的。' };
+  }
+  var early = day <= c.endDay;
+  var penalty = early ? Math.round(c.deposit * SCMFARM_PENALTY_PCT / 100) : 0;
+  var refund = Math.max(0, c.deposit - penalty);
+  if (refund > 0 && !_scmOpsEarn(refund,
+      '订单农业解约退定金 · ' + base.name)) {
+    return { ok: false, reason: '退回的定金没能进公司账户，这约先别解，核对清楚再办。' };
+  }
+  delete s.farm.contracts[base.id];
+  var text = early
+    ? '跟' + base.name + '提前解约了：合同原本锁到'
+      + _scmOpsFmtDate(c.endDay) + '，违约金扣定金两成 '
+      + _scmOpsMoney(penalty) + '，余下定金 ' + _scmOpsMoney(refund)
+      + ' 已退回公司账上；往后' + base.inv + '照市价进货，涨跌自己担。'
+    : base.name + '的合同已经到期，定金 ' + _scmOpsMoney(refund)
+      + ' 全额退回公司账上，没有违约金；往后' + base.inv + '照市价进货。';
+  _scmOpsLog(s, text);
+  _scmOpsFeed(text);
+  return { ok: true, baseId: base.id, penalty: penalty, refund: refund,
+    early: early, text: text };
+}
+/* 到期退定金与减产提醒：锁价到期那天之后自动失效，不等退钱；
+ * 定金退不进账就挂着下次再退，不重复退。减产同一天只记一笔。 */
+function _scmFarmTick(s, day) {
+  var expired = [], shortage = [];
+  if (!s || !s.farm || !s.farm.contracts) {
+    return { expired: expired, shortage: shortage };
+  }
+  SCMFARM_BASES.forEach(function (base) {
+    var c = s.farm.contracts[base.id];
+    if (!c) return;
+    if (day > c.endDay) {
+      if (c.deposit > 0 && !_scmOpsEarn(c.deposit,
+          '订单农业到期退定金 · ' + base.name)) return;
+      delete s.farm.contracts[base.id];
+      expired.push(base.id);
+      var text = base.name + '的订单农业合同到期了（锁到'
+        + _scmOpsFmtDate(c.endDay) + '），定金 ' + _scmOpsMoney(c.deposit)
+        + ' 全额退回公司账上；想接着锁价，去供应链中心重新签约。';
+      _scmOpsLog(s, text);
+      _scmOpsFeed(text);
+      return;
+    }
+    if (day < c.startDay) return;
+    var wx = _scmFarmWeather(base, day);
+    if (wx && wx.hurt && c.lastShortageDay !== day) {
+      c.lastShortageDay = day;
+      shortage.push(base.id);
+      var market = _scmOpsUnitPrice(base.inv);
+      var stext = base.place + '今天' + wx.name + '，' + base.name
+        + '减产，' + base.inv + '的锁价 ¥' + c.lockedPrice + '/'
+        + base.unit + ' 今天失效，缺口从外面按市价加一成半补'
+        + (market > 0 ? '（市价 ¥' + _scmFarmRound2(market) + '，补货 ¥'
+          + _scmFarmRound2(market * (100 + SCMFARM_SHORTAGE_PCT) / 100)
+          + '/' + base.unit + '）' : '')
+        + '，今天这味食材的钱会贵一截；天气过去锁价照常。';
+      _scmOpsLog(s, stext);
+      _scmOpsFeed(stext);
+    }
+  });
+  return { expired: expired, shortage: shortage };
+}
+function scmFarmInfo(s, day) {
+  var rows = SCMFARM_BASES.map(function (base) {
+    var c = s.farm.contracts[base.id] || null;
+    var market = _scmOpsUnitPrice(base.inv);
+    var offerLocked = market > 0
+      ? _scmFarmRound2(market * (100 - base.discountPct) / 100) : 0;
+    var view = c ? scmFarmPriceView(base.inv, day, market) : null;
+    var wx = _scmFarmWeather(base, day);
+    var warnName = c && day <= c.endDay
+      ? _scmFarmTomorrowWarn(base, day) : '';
+    var state = !c ? '未签约'
+      : day > c.endDay ? '到期等退定金'
+      : view && view.shortage ? '基地减产'
+      : c.endDay - day <= SCMFARM_RENEW_WINDOW ? '临近到期' : '锁价中';
+    var note;
+    if (!c) {
+      note = '签约交定金 ' + _scmOpsMoney(base.deposit) + '，'
+        + base.inv + '按签约当天市价便宜 ' + base.discountPct
+        + '% 锁 ' + base.termDays + ' 天；到期定金全额退回，'
+        + '提前解约扣两成违约金。市价跌破锁价也照锁价付，'
+        + '产地遇上伤产的天气减产那天锁价失效、补货贵一成半。';
+    } else if (state === '到期等退定金') {
+      note = '合同锁到' + _scmOpsFmtDate(c.endDay) + '已经到期，锁价不再算数，'
+        + '定金 ' + _scmOpsMoney(c.deposit) + ' 等着退回账上；'
+        + '也可以续约让定金滚存、按今天市价重新锁。';
+    } else if (state === '基地减产') {
+      note = base.place + '今天' + (view.weatherName || '天气恶劣') + '，基地减产，'
+        + '锁价 ¥' + c.lockedPrice + '/' + base.unit + ' 今天失效，'
+        + '缺口按市价加一成半补（¥' + view.effPrice + '/' + base.unit
+        + '），今天这味食材的钱贵一截；天气过去锁价照常。';
+    } else if (view && view.effPrice > view.marketPrice) {
+      note = '市价已经跌到锁价下面，今天照锁价 ¥' + view.effPrice + '/'
+        + base.unit + ' 付，比市价贵——锁波动就是涨跌都锁。'
+        + '锁到' + _scmOpsFmtDate(c.endDay) + '，定金 '
+        + _scmOpsMoney(c.deposit) + ' 押在基地。';
+    } else if (view) {
+      note = '今天按 ¥' + view.effPrice + '/' + base.unit + ' 算食材钱，'
+        + '市价 ¥' + view.marketPrice + '，锁价省着；锁到'
+        + _scmOpsFmtDate(c.endDay) + '，定金 ' + _scmOpsMoney(c.deposit)
+        + ' 押在基地，到期全额退回。';
+    } else {
+      note = '合同锁到' + _scmOpsFmtDate(c.endDay) + '，定金 '
+        + _scmOpsMoney(c.deposit) + ' 押在基地。';
+    }
+    if (warnName && state !== '基地减产') {
+      note += '提醒：明天' + base.place + '预报' + warnName
+        + '，基地可能减产，锁价那天会失效、补货贵一成半，提前备点货。';
+    }
+    return {
+      id: base.id, name: base.name, place: base.place, inv: base.inv,
+      unit: base.unit, termDays: base.termDays, deposit: base.deposit,
+      discountPct: base.discountPct, state: state, note: note,
+      marketPrice: _scmFarmRound2(market), offerLockedPrice: offerLocked,
+      lockedPrice: c ? c.lockedPrice : null,
+      effPrice: view ? view.effPrice : null,
+      shortage: !!(view && view.shortage),
+      weatherName: wx ? wx.name : '',
+      weatherText: wx ? base.place + '今天' + wx.name
+        : base.place + '的天气眼下读不到，锁价照常算',
+      tomorrowWarn: warnName,
+      startDay: c ? c.startDay : null, endDay: c ? c.endDay : null,
+      endText: c ? _scmOpsFmtDate(c.endDay) : '',
+      docNo: c ? c.docNo : '', renewCount: c ? c.renewCount : 0,
+      heldDeposit: c ? c.deposit : 0,
+      penalty: c && day <= c.endDay
+        ? Math.round(c.deposit * SCMFARM_PENALTY_PCT / 100) : 0,
+      canSign: !c,
+      canRenew: !!c && c.endDay - day <= SCMFARM_RENEW_WINDOW,
+      canTerminate: !!c,
+    };
+  });
+  return { rows: rows,
+    signed: rows.filter(function (r) { return r.state !== '未签约'; }).length,
+    shortage: rows.filter(function (r) { return r.shortage; }).length,
+    depositHeld: rows.reduce(function (n, r) {
+      return n + (r.heldDeposit || 0);
+    }, 0) };
+}
 function _scmOpsEsc(t) {
   return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -1756,6 +2240,51 @@ function scmOpsHTML(info) {
         : '<span class="pill mid">' + _scmOpsEsc(info.nextCountText) + '</span>')
       + '</div>';
   }
+  var farmRows = (info.farm && info.farm.rows ? info.farm.rows : []).map(function (r) {
+    var pill = r.shortage ? ' warn'
+      : (r.state === '临近到期' || r.state === '到期等退定金') ? ' mid' : '';
+    var priceLine = r.state === '未签约'
+      ? '今天市价 ¥' + r.marketPrice + '/' + r.unit + '，今天签能锁 ¥'
+        + r.offerLockedPrice + '/' + r.unit
+      : '锁价 ¥' + r.lockedPrice + '/' + r.unit + ' · 今天市价 ¥'
+        + r.marketPrice + '/' + r.unit
+        + (r.effPrice != null ? ' · 今天按 ¥' + r.effPrice + '/' + r.unit + ' 算' : '')
+        + ' · 锁到' + r.endText;
+    var btns = '';
+    if (r.canSign) {
+      btns += '<button class="actBtn blue" data-scmfarm-sign="' + _scmOpsEsc(r.id)
+        + '">签约交定金 ' + _scmOpsMoney(r.deposit) + '</button>';
+    }
+    if (r.canRenew) {
+      btns += '<button class="actBtn blue" data-scmfarm-renew="' + _scmOpsEsc(r.id)
+        + '">续约重新锁价</button>';
+    }
+    if (r.canTerminate) {
+      btns += '<button class="actBtn red" data-scmfarm-terminate="' + _scmOpsEsc(r.id)
+        + '" data-scmfarm-penalty="' + r.penalty + '">解约'
+        + (r.penalty ? '（违约金 ' + _scmOpsMoney(r.penalty) + '）' : '（退定金）')
+        + '</button>';
+    }
+    return '<div class="kvR"><span>' + _scmOpsEsc(r.name) + '（'
+      + _scmOpsEsc(r.place) + '）· ' + _scmOpsEsc(r.inv)
+      + '<br><small style="color:var(--mut)">' + _scmOpsEsc(priceLine)
+      + ' · ' + _scmOpsEsc(r.weatherText) + '<br>' + _scmOpsEsc(r.note)
+      + '</small></span>'
+      + '<span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">'
+      + '<span class="pill' + pill + '">' + r.state + '</span>' + btns
+      + '</span></div>';
+  }).join('');
+  var farmHead = '<h4 style="margin-top:14px">订单农业合作基地'
+    + (info.farm && info.farm.signed
+      ? '（签着 ' + info.farm.signed + ' 家，定金押着 '
+        + _scmOpsMoney(info.farm.depositHeld) + '）' : '')
+    + (info.farm && info.farm.shortage
+      ? '（' + info.farm.shortage + ' 家今天减产）' : '') + '</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">'
+    + '跟产地基地签约锁核心食材：定金先交、到期退回，签约期内这味食材照锁价进每份菜的食材钱，'
+    + '市价涨跌都不跟着动（涨过头至多比市价省一成半，跌破锁价也照锁价付）。'
+    + '产地遇上伤产的天气减产那天锁价失效，缺口按市价加一成半从外面补。</div>'
+    + farmRows;
   var logRows = info.ledger.length ? info.ledger.map(function (x) {
     return '<div style="font-size:12px;color:var(--mut);font-weight:700;padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.07)">'
       + _scmOpsFmtDate(x.day) + ' · ' + _scmOpsEsc(x.text) + '</div>';
@@ -1767,6 +2296,7 @@ function scmOpsHTML(info) {
     + '<h4 style="margin-top:10px">准入证照' + (info.certWarn ? '（' + info.certWarn + ' 家要盯紧）' : '') + '</h4>' + certRows
     + '<h4 style="margin-top:14px">到货验收' + (info.pendingAccept ? '（' + info.pendingAccept + ' 批等着验）' : '') + '</h4>' + dlvRows
     + '<h4 style="margin-top:14px">中央仓盘点</h4>' + countBox
+    + farmHead
     + '<div id="scmOpsMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>'
     + '<h4 style="margin-top:14px">最近的记录</h4>' + logRows;
 }
@@ -1800,6 +2330,26 @@ function scmOpsBind(el, redraw) {
   el.querySelectorAll('[data-scmops-resolve]').forEach(function (b) {
     b.addEventListener('click', function () {
       if (msg(retry(function (o) { return scmOpsResolveStocktake(b.dataset.scmopsResolve, o); }))) redraw();
+    });
+  });
+  el.querySelectorAll('[data-scmfarm-sign]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (msg(retry(function (o) { return scmFarmSign(b.dataset.scmfarmSign, o); }))) redraw();
+    });
+  });
+  el.querySelectorAll('[data-scmfarm-renew]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (msg(retry(function (o) { return scmFarmRenew(b.dataset.scmfarmRenew, o); }))) redraw();
+    });
+  });
+  el.querySelectorAll('[data-scmfarm-terminate]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var penalty = Math.round(+b.dataset.scmfarmPenalty || 0);
+      if (penalty > 0 && typeof window !== 'undefined' && window
+          && typeof window.confirm === 'function'
+          && !window.confirm('提前解约要扣违约金 ¥' + penalty.toLocaleString('zh-CN')
+            + '（定金两成），余下定金退回账上。确认解约吗？')) return;
+      if (msg(scmFarmTerminate(b.dataset.scmfarmTerminate))) redraw();
     });
   });
 }

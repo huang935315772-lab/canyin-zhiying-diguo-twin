@@ -679,12 +679,29 @@ function _dishIngredientNote() {
   } catch (e) {}
   return null;
 }
-/* 单份食材成本（元）与成本率（稿 §3④ / §7） */
+/* 单份食材成本（元）与成本率（稿 §3④ / §7）。
+ * v3.18 A 订单农业：签了合作基地的那味食材按锁价算（减产日
+ * 按补货价），只在这一处进菜品毛利——菜单食材钱、成本率、
+ * 销量归属的配方成本差额读的都是它；供应商进货价
+ * dishInvUnitPrice 不改，同一笔便宜不算两遍。锁价那截也不
+ * 吃城里食材涨价的上浮（锁的就是波动），没签约的照旧上浮。
+ * 没签约时 scmFarmPriceView 恒返回 null，本函数与从前逐分
+ * 一致，开局零变化。 */
 function dishUnitCost(dish, day) {
   if (!dish || !dish.recipe) return 0;
-  var sum = 0;
-  dish.recipe.forEach(function (r) { sum += (r.qty || 0) * dishInvUnitPrice(r.inv, day); });
-  return _dishRound2(sum * _dishIngredientMul(day));
+  var open = 0, lockedSum = 0;
+  dish.recipe.forEach(function (r) {
+    var market = dishInvUnitPrice(r.inv, day);
+    var view = null;
+    try {
+      if (typeof scmFarmPriceView === 'function') {
+        view = scmFarmPriceView(r.inv, day, market);
+      }
+    } catch (e) { view = null; }
+    if (view && view.effPrice > 0) lockedSum += (r.qty || 0) * view.effPrice;
+    else open += (r.qty || 0) * market;
+  });
+  return _dishRound2(lockedSum + open * _dishIngredientMul(day));
 }
 function dishCostRate(dish, day) {
   if (!dish || !(dish.price > 0)) return 0;
