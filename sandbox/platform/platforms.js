@@ -39,6 +39,11 @@
  * 评分与曝光）、骑手调度档位（拼单省钱但准时率低，优先/专送每单加费
  * 从结算扣、准时率与曝光真实抬高）。新状态都挂 GAME.state.platforms
  * （negotiations / reviews / channels 字段），旧档懒补齐。
+ * v3.11 店铺运营轮动：评分曝光近况（差评/超时/出餐时长拖累一眼看清）、
+ * 出餐超标预警对着后厨忙闲给话、差评回复附安抚券抬一星、食安封签
+ * 按店按天预付少差评、活动复盘（增量单/补贴分摊/回报率，商家补贴
+ * 只算一遍）；大额活动预算与封签过大额走大事聚合门。曝光仍只从
+ * f.exposure 一处进外卖单量、总系数封顶不变，开局零变化。
  * 独家价格条款注记（四项对齐定案③）：独家合同的「自有渠道价格条款」约束对象 =
  * 自有渠道公开促销（自有满减、公开活动价）；会员折扣价 / 会员专享价属会员权益价，
  * 不算公开促销、不受独家条款锁定（见 PLAT_EXCLUSIVE_PRICE_NOTE）。一期不实现独家。
@@ -147,6 +152,13 @@ var PLAT_PARAMS = {
     priority: { id: 'priority', label: '优先派单', feePerOrder: 2, onTimeBase: 0.97, exposureFactor: 1.03, badBase: 0.02 },
     express: { id: 'express', label: '专人专送', feePerOrder: 4, onTimeBase: 0.985, exposureFactor: 1.05, badBase: 0.015 },
   },
+  /* v3.11 店铺运营：差评回复附一张安抚券（真扣现金，客人把星级抬一星，
+   * 差评本身还在、申诉照旧）；食安封签按线上店按天预付 30 天，封签
+   * 在身时差评更少，评分与曝光仍走既有那一条路，不另乘系数；
+   * 出餐留意/超标线与后厨满负荷线只报预警，不另造单量。 */
+  replyCoupon: 12,
+  foodSeal: { days: 30, costPerStoreDay: 15, badChanceFactor: 0.7 },
+  cookWatch: { warnMin: 12, overMin: 15, kitchenFullUse: 0.85 },
 };
 /* 独家价格条款常量注记（对齐定案③，一期不实现独家）：约束自有渠道公开促销，
  * 会员权益价除外。MEMBER 侧模块注释有同一口径的对应注记。 */
@@ -240,13 +252,42 @@ function platformState() {
     if (typeof c.newGuests !== 'number') c.newGuests = 0;
     if (typeof c.subsidyMerchantTotal !== 'number') c.subsidyMerchantTotal = 0;
     if (typeof c.subsidyPlatformTotal !== 'number') c.subsidyPlatformTotal = 0;
+    /* v3.11 活动复盘账：旧活动没记的补 0，坏数收回界内。 */
+    ['revenueTotal', 'netTotal', 'foodTotal', 'baselineDailyOrders'].forEach(function (k) {
+      c[k] = (typeof c[k] === 'number' && isFinite(c[k])) ? platClamp(c[k], 0, 1e12) : 0;
+    });
   });
+  platCleanShopOps(st);
   st.bids.forEach(function (b) {
     if (typeof b.days !== 'number') b.days = PLAT_PARAMS.bidDays;
     if (typeof b.orders !== 'number') b.orders = 0;
     if (typeof b.revenue !== 'number') b.revenue = 0;
   });
   return st;
+}
+/* v3.11 店铺运营状态清洗：只认两家平台的封签账，原型键与天文数
+ * 一律丢弃/收回界内；旧档没有这一块时补空账，开局零变化。 */
+function platCleanShopOps(st) {
+  var day = platDay();
+  if (!st.shopOps || typeof st.shopOps !== 'object' || Array.isArray(st.shopOps)) st.shopOps = {};
+  var ops = st.shopOps;
+  if (!ops.seals || typeof ops.seals !== 'object' || Array.isArray(ops.seals)) ops.seals = {};
+  var seals = {};
+  PLAT_IDS.forEach(function (pid) {
+    var s = ops.seals[pid];
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return;
+    seals[pid] = {
+      status: (s.status === '生效' || s.status === '已到期' || s.status === '已停') ? s.status : '已停',
+      startDay: (typeof s.startDay === 'number' && isFinite(s.startDay)) ? platClamp(Math.floor(s.startDay), 0, day + 365) : null,
+      untilDay: (typeof s.untilDay === 'number' && isFinite(s.untilDay)) ? platClamp(Math.floor(s.untilDay), 0, day + 365) : null,
+      paidTotal: (typeof s.paidTotal === 'number' && isFinite(s.paidTotal)) ? platClamp(Math.round(s.paidTotal), 0, 1e9) : 0,
+    };
+    if (seals[pid].status === '生效' && seals[pid].untilDay == null) seals[pid].status = '已停';
+  });
+  ops.seals = seals;
+  ops.replies = (typeof ops.replies === 'number' && isFinite(ops.replies)) ? platClamp(Math.floor(ops.replies), 0, 1e9) : 0;
+  ops.replyCouponPaid = (typeof ops.replyCouponPaid === 'number' && isFinite(ops.replyCouponPaid)) ? platClamp(Math.round(ops.replyCouponPaid), 0, 1e9) : 0;
+  return ops;
 }
 function platformStateSeedChannels() {
   return PLAT_IDS.map(function (id) { var p = PLAT_PROFILES[id]; return { id: id, name: p.name, state: '未入驻', segMix: p.segMix, settleDays: p.settleDays, note: p.note, contractId: null }; });
@@ -394,6 +435,49 @@ function platSpend(amount, why, bizType, id) {
 function platBumpEmit(type, payload) {
   try { if (GAME._bump) GAME._bump(); if (GAME.emit) GAME.emit('platforms', Object.assign({ type: type }, payload || {})); } catch (e) {}
 }
+/* 大事聚合门（与其它部门同一口径）：大额投入先报全公司那道门，
+ * 满额须老板亲手拍板；被拦整笔零副作用，付钱失败回滚、付成确认。 */
+function platMajorGate(opts, cost, what) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate('invest', cost, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: 'invest', amountYuan: cost,
+        reason: '老板那边还没核对清楚，' + what + '这笔钱先放一放，核对完再办。' };
+    }
+  }
+  if (opts.founderConfirmed) {
+    if (!opts.probe) { try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend('invest', cost); } catch (e) {} }
+    return null;
+  }
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn('invest', cost, opts.probe ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: 'invest', amountYuan: cost,
+      reason: '老板那边还没核对清楚，' + what + '这笔钱先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true, blockedBy: ['founder'],
+      majorKind: 'invest', amountYuan: cost, aggregated: !!g.aggregated,
+      windowSumYuan: g.windowSumYuan, totalYuan: g.totalYuan,
+      reason: (g.reason || '这件大事须你亲手拍板') + '。确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) { try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend('invest', cost); } catch (e) {} }
+  return null;
+}
+function platGateRollback(opts) { try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {} }
+function platGateCommit(opts) { try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {} }
+function platGateBlocked(gateBlock, cost) {
+  var out = {};
+  Object.keys(gateBlock).forEach(function (k) { out[k] = gateBlock[k]; });
+  out.ok = false; out.cost = cost;
+  return out;
+}
 
 /* ---- 活动：满减 / 免配送费，预算预付，期内曝光真实抬高，到期自动结束 ---- */
 function platActiveCampaign(platformId, day) {
@@ -458,11 +542,18 @@ function platSetCampaign(platformId, kind, opts) {
   if (PLAT_PARAMS.subsidyShares.indexOf(share) < 0) return platFail('满减分摊只能选商家担 100%、70%、50% 或 30%。');
   var st = platformState(), day = platDay();
   var cost = platCampaignCost(platformId, kind, share);
-  st.seq++;
-  var id = 'PCAM' + st.seq;
+  /* 立项预算过大先过大事聚合门；被拦或付不出都不落账、不占序号。 */
+  var gateBlock = platMajorGate(opts, cost, '发' + PLAT_PROFILES[platformId].name + '活动');
+  if (gateBlock) return platGateBlocked(gateBlock, cost);
+  var id = 'PCAM' + (st.seq + 1);
   if (!platSpend(cost, PLAT_PROFILES[platformId].name + '活动投放预算：' + def.label + ' ' + def.days + ' 天', 'platformCampaign', id)) {
+    platGateRollback(opts);
     return platFail('现金不足，发这期活动投放预算要 ' + platMoney(cost) + '，先等门店回款。');
   }
+  platGateCommit(opts);
+  st.seq++;
+  /* 复盘基线：立项前 7 天这家平台日均单量，活动后对照看增量。 */
+  var baseOrders = st.orders.filter(function (o) { return o.platformId === platformId && (day - o.day) < 7 && o.day < day; }).length;
   var ch = platChannel(platformId);
   if (ch) ch.campaignSharePct = share;
   var c = {
@@ -472,6 +563,7 @@ function platSetCampaign(platformId, kind, opts) {
     merchantSharePct: share, platformSharePct: 100 - share,
     subsidyPerOrder: def.subsidyPerOrder, minAmount: def.minAmount,
     orders: 0, totalOrders: 0, newGuests: 0, subsidyMerchantTotal: 0, subsidyPlatformTotal: 0,
+    revenueTotal: 0, netTotal: 0, foodTotal: 0, baselineDailyOrders: Math.round(baseOrders / 7 * 10) / 10,
     status: '进行中', endedDay: null,
   };
   st.campaigns.push(c);
@@ -672,6 +764,7 @@ function platTerminate(platformId) {
   if (ch) { ch.state = '未入驻'; ch.contractId = null; ch.dualPricePct = 0; ch.campaignSharePct = 100; ch.dispatchTier = 'standard'; }
   st.negotiations.forEach(function (n) { if (n.platformId === platformId && (n.status === '谈判中' || n.status === '待确认')) { n.status = '已结束'; n.endedDay = day; } });
   platVoidRebateDeals(platformId, day, '解约');
+  platStopFoodSeal(st, platformId);
   st.storefronts.forEach(function (f) {
     if (f.platformId !== platformId) return;
     f.status = '已下线'; f.exposure = 0; f.dualPricePct = 0; f.dualPrice = false;
@@ -975,6 +1068,200 @@ function platAppealReview(reviewId, opts) {
   }
   platBumpEmit('appeal', { review: review, success: success });
   return { ok: true, success: success, review: review, evidence: evd.score, chance: evd.chance, basis: evd.basis, fee: PLAT_PARAMS.appeal.fee };
+}
+
+/* ================= v3.11 评分曝光 / 出餐预警 / 差评回复 / 食安封签 / 活动复盘 =================
+ * 评分只读近 7 天真实样本（差评、超时、出餐时长都在样本里），曝光
+ * 仍只从 f.exposure 一处进外卖单量与渠道分流、总系数封顶不变；
+ * 回复与封签只改变差评样本本身，不另乘曝光、不碰堂食来客与口碑。 */
+function platShopOps() { return platCleanShopOps(platformState()); }
+function platFoodSealInfo(platformId) {
+  if (!PLAT_PROFILES[platformId]) return null;
+  var s = platShopOps().seals[platformId] || null;
+  var day = platDay();
+  var active = !!(s && s.status === '生效' && s.untilDay != null && day <= s.untilDay && platActiveContract(platformId));
+  return {
+    platformId: platformId, active: active,
+    status: active ? '生效' : (s ? s.status : '未启用'),
+    startDay: s ? s.startDay : null, untilDay: s ? s.untilDay : null,
+    paidTotal: s ? s.paidTotal : 0,
+    days: PLAT_PARAMS.foodSeal.days,
+    cost: Math.max(1, platOnlineCount(platformId)) * PLAT_PARAMS.foodSeal.costPerStoreDay * PLAT_PARAMS.foodSeal.days,
+  };
+}
+function platFoodSealActive(platformId) { var i = platFoodSealInfo(platformId); return !!(i && i.active); }
+function platStopFoodSeal(st, platformId) {
+  var s = st.shopOps && st.shopOps.seals ? st.shopOps.seals[platformId] : null;
+  if (s && s.status === '生效') s.status = '已停';
+}
+function platSetFoodSeal(platformId, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  if (!PLAT_PROFILES[platformId]) return platFail('这个平台贴不了封签。');
+  if (!platActiveContract(platformId)) return platFail('还没入驻' + PLAT_PROFILES[platformId].name + '，先谈入驻再贴封签。');
+  var info = platFoodSealInfo(platformId);
+  if (info.active) return platFail(PLAT_PROFILES[platformId].name + '的餐盒已经贴着食安封签，贴到' + platFmtDate(info.untilDay) + '。');
+  var cost = info.cost;
+  var gateBlock = platMajorGate(opts, cost, '给' + PLAT_PROFILES[platformId].name + '餐盒贴食安封签');
+  if (gateBlock) return platGateBlocked(gateBlock, cost);
+  if (!platSpend(cost, PLAT_PROFILES[platformId].name + '食安封签 ' + PLAT_PARAMS.foodSeal.days + ' 天', 'platformFoodSeal', platformId)) {
+    platGateRollback(opts);
+    return platFail('现金不足，贴 ' + PLAT_PARAMS.foodSeal.days + ' 天食安封签要 ' + platMoney(cost) + '，先等门店回款。');
+  }
+  platGateCommit(opts);
+  var st = platformState(), day = platDay();
+  var prev = st.shopOps.seals[platformId];
+  st.shopOps.seals[platformId] = {
+    status: '生效', startDay: day, untilDay: day + PLAT_PARAMS.foodSeal.days - 1,
+    paidTotal: (prev ? prev.paidTotal : 0) + cost,
+  };
+  platEvent(st, '食安封签', PLAT_PROFILES[platformId].name + '餐盒贴上食安封签，贴到' + platFmtDate(day + PLAT_PARAMS.foodSeal.days - 1) + '，花了 ' + platMoney(cost) + '，客人拆封前能看出餐盒没被打开过');
+  platBumpEmit('foodSeal', { platformId: platformId, cost: cost });
+  return { ok: true, cost: cost, info: platFoodSealInfo(platformId) };
+}
+/* 差评回复：店长亲自回话并附安抚券，客人把星级抬一星（最高三星），
+ * 差评条目与履约样本里的差评标记都还在，申诉通道照旧；每条只回一次。 */
+function platReplyReview(reviewId) {
+  var st = platformState(), day = platDay(), review = null;
+  for (var i = 0; i < st.reviews.length; i++) if (st.reviews[i].id === reviewId) review = st.reviews[i];
+  if (!review) return platFail('找不到这条差评。');
+  if (review.status === '已移除') return platFail('这条差评已经移除了，不用再回。');
+  if (typeof review.repliedDay === 'number') return platFail('这条差评已经回过了，' + platFmtDate(review.repliedDay) + '回的。');
+  if (!platSpend(PLAT_PARAMS.replyCoupon, '差评回复安抚券', 'platformReviewReply', review.id)) {
+    return platFail('现金不足，回这条差评附的安抚券要 ' + platMoney(PLAT_PARAMS.replyCoupon) + '。');
+  }
+  review.repliedDay = day;
+  review.replyText = '很抱歉让您久等了，我们已经把这单的问题记下来整改，附上一张安抚券，下次请您再给我们一次机会。';
+  var f = platStorefront(review.storeId, review.platformId);
+  if (f) {
+    f._hist.forEach(function (h) {
+      if (h.orderId === review.orderId && typeof h.rating === 'number') h.rating = Math.min(3, h.rating + 1);
+    });
+    f.score = platComputeScore(f, day); f.fulfill = f.score;
+    platStorefrontStats(f, day);
+    f.exposure = platExposureOf(f, day);
+  }
+  var ops = platShopOps();
+  ops.replies++; ops.replyCouponPaid += PLAT_PARAMS.replyCoupon;
+  platEvent(st, '差评回复', '回了' + (PLAT_PROFILES[review.platformId] ? PLAT_PROFILES[review.platformId].name : review.platformId) + '一条「' + review.reason + '」差评，附安抚券 ' + platMoney(PLAT_PARAMS.replyCoupon));
+  platBumpEmit('reviewReply', { review: review });
+  return { ok: true, review: review, cost: PLAT_PARAMS.replyCoupon, rating: f ? f.rating : null, exposure: f ? f.exposure : null };
+}
+/* 评分与曝光近况（只读派生，不改任何账）：每家线上店近 7 天差评、
+ * 超时、出餐时长如何拖着评分，曝光在平台上排在什么位置。 */
+function platRatingExposureView(platformId) {
+  if (!PLAT_PROFILES[platformId]) return null;
+  var st = platformState(), day = platDay();
+  var fs = st.storefronts.filter(function (f) { return f.platformId === platformId && f.status === '营业中'; });
+  var rows = fs.map(function (f) {
+    var hist = (f._hist || []).filter(function (h) { return (day - h.day) < PLAT_PARAMS.scoreWindowDays && h.day <= day; });
+    var rated = hist.filter(function (h) { return typeof h.rating === 'number'; });
+    var rating = Math.round(platClamp((PLAT_PARAMS.neutralRating * 20 +
+      rated.reduce(function (n, h) { return n + h.rating; }, 0)) / (20 + rated.length), 3.5, 5) * 100) / 100;
+    var bad = hist.filter(function (h) { return h.bad; }).length;
+    var late = hist.filter(function (h) { return !h.onTime; }).length;
+    var cookAvg = platCookAvg(f.storeId, day);
+    if (cookAvg == null) {
+      var cs = hist.filter(function (h) { return typeof h.cookMin === 'number'; });
+      if (cs.length) cookAvg = cs.reduce(function (n, h) { return n + h.cookMin; }, 0) / cs.length;
+    }
+    var drags = [];
+    if (bad) drags.push('近 7 天差评 ' + bad + ' 条');
+    if (late) drags.push('超时 ' + late + ' 单');
+    if (cookAvg != null && cookAvg > PLAT_PARAMS.cookWatch.warnMin) drags.push('出餐平均 ' + Math.round(cookAvg) + ' 分钟');
+    var store = platStoreById(f.storeId);
+    return {
+      storeId: f.storeId, storeName: store ? store.name : ('门店 ' + f.storeId),
+      rating: rating, score: f.score, exposure: f.exposure || 1,
+      position: (f.exposure || 1) >= 1.1 ? '靠前' : (f.exposure || 1) >= 0.9 ? '中段' : '靠后',
+      orders7: hist.length, bad7: bad, late7: late,
+      cookAvg: cookAvg == null ? null : Math.round(cookAvg * 10) / 10, drags: drags,
+    };
+  });
+  return {
+    platformId: platformId, signed: !!platActiveContract(platformId), rows: rows,
+    avgRating: rows.length ? Math.round(rows.reduce(function (n, r) { return n + r.rating; }, 0) / rows.length * 100) / 100 : null,
+    exposureFactor: platExposureFactor(),
+    campaignBoost: platCampaignFactor(platformId, day),
+    seal: platFoodSealInfo(platformId),
+    pendingReplies: platBadReviews(platformId).filter(function (r) { return typeof r.repliedDay !== 'number'; }).length,
+  };
+}
+/* 出餐预警：出餐时长对着后厨忙不忙看——后厨满负荷还慢是人手不够，
+ * 后厨不忙还慢是备餐排班出了问题；只报预警，单量仍走评分曝光那条路。 */
+function platCookWatch(platformId) {
+  if (!PLAT_PROFILES[platformId]) return null;
+  var st = platformState(), day = platDay();
+  var rows = st.storefronts.filter(function (f) { return f.platformId === platformId && f.status === '营业中'; }).map(function (f) {
+    var hist = (f._hist || []).filter(function (h) { return (day - h.day) < PLAT_PARAMS.scoreWindowDays && h.day <= day && typeof h.cookMin === 'number'; });
+    var cookAvg = platCookAvg(f.storeId, day);
+    if (cookAvg == null && hist.length) cookAvg = hist.reduce(function (n, h) { return n + h.cookMin; }, 0) / hist.length;
+    var kitchenUse = null;
+    try {
+      if (GAME.sel && GAME.sel.kitchenCoverage && GAME.sel.kitchenCapacityUse) {
+        var cov = GAME.sel.kitchenCoverage(f.storeId);
+        if (cov && cov.kitchenId != null) {
+          var use = GAME.sel.kitchenCapacityUse(cov.kitchenId);
+          if (typeof use === 'number' && isFinite(use)) kitchenUse = Math.round(platClamp(use, 0, 9) * 100) / 100;
+        }
+      }
+    } catch (e) { kitchenUse = null; }
+    var level = cookAvg == null ? '暂无单' : cookAvg > PLAT_PARAMS.cookWatch.overMin ? '超标'
+      : cookAvg > PLAT_PARAMS.cookWatch.warnMin ? '留意' : '正常';
+    var advice = '';
+    if (level === '超标' || level === '留意') {
+      advice = (kitchenUse != null && kitchenUse >= PLAT_PARAMS.cookWatch.kitchenFullUse)
+        ? '后厨已经满负荷，先给后厨加人或多备半成品，不然评分和曝光都会被拖下去'
+        : '后厨还没忙满却出餐慢，先查备餐和排班，别让客人干等';
+    }
+    var store = platStoreById(f.storeId);
+    return {
+      storeId: f.storeId, storeName: store ? store.name : ('门店 ' + f.storeId),
+      cookAvg: cookAvg == null ? null : Math.round(cookAvg * 10) / 10,
+      sample: hist.length, kitchenUse: kitchenUse, level: level, advice: advice,
+    };
+  });
+  var worst = rows.some(function (r) { return r.level === '超标'; }) ? '超标'
+    : rows.some(function (r) { return r.level === '留意'; }) ? '留意' : '正常';
+  return { platformId: platformId, rows: rows, worst: worst,
+    warnMin: PLAT_PARAMS.cookWatch.warnMin, overMin: PLAT_PARAMS.cookWatch.overMin };
+}
+/* 活动复盘（只读）：增量单按活动带来的曝光增幅折算，商家补贴已在
+ * 净应收里少收过一次，复盘里加回来再扣，只算一遍；投放预算是
+ * 立项时真付的钱，平台担的那份补贴不算我们的投入。 */
+function platCampaignReview(platformId, campaignId) {
+  if (!PLAT_PROFILES[platformId]) return null;
+  var st = platformState(), day = platDay(), camp = null;
+  for (var i = st.campaigns.length - 1; i >= 0; i--) {
+    var c = st.campaigns[i];
+    if (c.platformId !== platformId) continue;
+    if (campaignId && c.id !== campaignId) continue;
+    camp = c; break;
+  }
+  if (!camp) return null;
+  var elapsed = Math.max(1, Math.min(camp.days || 1, day - camp.startDay + 1));
+  var totalOrders = camp.totalOrders || 0;
+  var incrShare = camp.boost > 1 ? 1 - 1 / camp.boost : 0;
+  var incrementalOrders = Math.round(totalOrders * incrShare);
+  var incrSubsidy = Math.round((camp.subsidyMerchantTotal || 0) * incrShare);
+  var incrContribution = Math.round(((camp.netTotal || 0) + (camp.subsidyMerchantTotal || 0) - (camp.foodTotal || 0)) * incrShare);
+  var spend = (camp.cost || 0) + incrSubsidy;
+  var profit = incrContribution - spend;
+  return {
+    campaignId: camp.id, platformId: platformId, kind: camp.kind, label: camp.label,
+    status: camp.status, startDay: camp.startDay, endDay: camp.endDay, elapsedDays: elapsed,
+    budget: camp.cost || 0, merchantSharePct: camp.merchantSharePct, platformSharePct: camp.platformSharePct,
+    totalOrders: totalOrders, subsidizedOrders: camp.orders || 0, newGuests: camp.newGuests || 0,
+    baselineDailyOrders: camp.baselineDailyOrders || 0,
+    incrementalOrders: incrementalOrders,
+    revenueTotal: camp.revenueTotal || 0,
+    subsidyMerchantTotal: camp.subsidyMerchantTotal || 0,
+    subsidyPlatformTotal: camp.subsidyPlatformTotal || 0,
+    spend: spend, profit: profit,
+    roi: spend > 0 ? Math.round(profit / spend * 1000) / 1000 : null,
+    verdict: totalOrders === 0 ? '还没跑出单，先看位置和评分'
+      : profit > 0 ? '这期活动赚回来了，增量单的毛利盖过了投入'
+      : '这期活动还没赚回来，投入比增量单的毛利多',
+  };
 }
 
 /* ================= v2.47 保量返佣对赌 =================
@@ -1534,6 +1821,7 @@ function platRecordOrder(storeId, platformId, opts) {
   var onTime = (typeof opts.onTime === 'boolean') ? opts.onTime : roll < onTimeRate;
   var badRoll = ((st.seq * 37 + 11) % 1000) / 1000;
   var badChance = (dispatch ? dispatch.badBase : 0.03) + (!onTime ? 0.30 : 0) + (cookMin0 != null && cookMin0 >= 15 ? 0.04 : 0);
+  if (platFoodSealActive(platformId)) badChance *= PLAT_PARAMS.foodSeal.badChanceFactor; // 封签在身，客人更放心，差评更少
   var bad = !!opts.bad || (typeof opts.rating === 'number' && opts.rating <= 2) || badRoll < badChance;
   var rating = (typeof opts.rating === 'number') ? opts.rating
     : bad ? (onTime ? 2 : 1) : (!onTime ? 3 : (st.seq % 5 === 0 ? 5 : null));
@@ -1594,6 +1882,9 @@ function platRecordOrder(storeId, platformId, opts) {
    * orders 仍是吃到补贴的单数，totalOrders 是活动期全部单数。 */
   if (camp) {
     camp.totalOrders = (camp.totalOrders || 0) + 1;
+    camp.revenueTotal = (camp.revenueTotal || 0) + merchantReceivable;
+    camp.netTotal = (camp.netTotal || 0) + netReceivable;
+    camp.foodTotal = (camp.foodTotal || 0) + Math.round(baseAmount * PLAT_PARAMS.foodRate);
     if (isNewGuest) {
       camp.newGuests = (camp.newGuests || 0) + 1;
       /* 新客沉淀：吃过一次记住我们，复购慢慢抬（每单 +0.01，封顶 60），
@@ -1714,10 +2005,18 @@ function platformDayTick(day) {
         st.bids.forEach(function (x) { if (x.platformId === c.platformId && x.status === '进行中') { x.status = '已结束'; x.endedDay = d; } });
         st.negotiations.forEach(function (x) { if (x.platformId === c.platformId && (x.status === '谈判中' || x.status === '待确认')) { x.status = '已结束'; x.endedDay = d; } });
         platVoidRebateDeals(c.platformId, d, '合同到期');
+        platStopFoodSeal(st, c.platformId);
         platEvent(st, '合同到期', (PLAT_PROFILES[c.platformId] ? PLAT_PROFILES[c.platformId].name : c.platformId) + ' 合同到期，线上店已下线，未结款项仍按原账期结清');
       }
     });
     platExpireCampaignsBids(st, d);
+    PLAT_IDS.forEach(function (pid) {
+      var seal = st.shopOps && st.shopOps.seals ? st.shopOps.seals[pid] : null;
+      if (seal && seal.status === '生效' && seal.untilDay != null && d > seal.untilDay) {
+        seal.status = '已到期';
+        platEvent(st, '食安封签', PLAT_PROFILES[pid].name + '餐盒的食安封签贴满了，要继续贴再续一期');
+      }
+    });
     platExpireNegotiations(st, d);
     platSettleRebateDeals(d); // v2.47 保量周期结束结算 / 待付赔款再试
     platChargeOwnChannel(d); // v2.47 自家入口当日维护与推广，扣不起自动暂停
@@ -1763,6 +2062,10 @@ function platInstall() {
       GAME.sel.platRebatePreview = platRebatePreview;
       GAME.sel.platRebateProgress = platRebateProgress;
       GAME.sel.platOwnChannelInfo = platOwnChannelInfo;
+      GAME.sel.platRatingExposureView = platRatingExposureView;
+      GAME.sel.platCookWatch = platCookWatch;
+      GAME.sel.platFoodSealInfo = platFoodSealInfo;
+      GAME.sel.platCampaignReview = platCampaignReview;
     }
     if (GAME.mut) {
       if (!GAME.mut.platforms) GAME.mut.platforms = {};
@@ -1780,6 +2083,8 @@ function platInstall() {
         placeBid: function (pid, amount) { return platPlaceBid(pid, amount); },
         placeSlotBid: function (pid, slotId, amount) { return platPlaceSlotBid(pid, slotId, amount); },
         appealReview: function (reviewId, opts) { return platAppealReview(reviewId, opts); },
+        replyReview: function (reviewId) { return platReplyReview(reviewId); },
+        setFoodSeal: function (pid, opts) { return platSetFoodSeal(pid, opts); },
         setDispatchTier: function (pid, tierId) { return platSetDispatchTier(pid, tierId); },
         setFulfillMode: function (sid, pid, mode) { return platSetFulfillMode(sid, pid, mode); },
         setDualPrice: function (pid, pct) { return platSetDualPrice(pid, pct); },
@@ -1809,6 +2114,7 @@ try {
  * 文案只写平台名、费率、账期、评分、单量、到期天数这些经营事实。 */
 var platTab = 'meituan';
 var platConfirmTerminate = null; // 解约两段确认：先点一次亮出后果，再点一次才真解约
+var platConfirmMajor = null; // 大额活动/封签被大事门拦下后，再点一次才算老板拍板
 function platToast(text) { try { if (typeof toastMsg === 'function') toastMsg(text); } catch (e) {} }
 function platKpiRow(cards) {
   return '<div class="kpiRow">' + cards.map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
@@ -1833,6 +2139,9 @@ function platCenterHome(el, B, d) {
       var dinfo = platDispatchInfo(ch.id);
       var rebateProg = platRebateProgress(ch.id);
       var rebatePv = platRebatePreview(ch.id);
+      var opsView = platRatingExposureView(ch.id);
+      var cookWatch = platCookWatch(ch.id);
+      var campReview = platCampaignReview(ch.id);
       var bads = platBadReviews(ch.id).slice(-3).reverse();
       var avgRating = (function () { var fs = st.storefronts.filter(function (f) { return f.platformId === ch.id && f.status === '营业中'; }); return fs.length ? fs.reduce(function (n, f) { return n + (f.rating || 4.5); }, 0) / fs.length : 4.5; })();
       rows = '<div class="kvR"><span>合同</span><b>' + c.tier + ' 档 · 技术服务费 ' + c.commission + '%</b></div>' +
@@ -1840,6 +2149,26 @@ function platCenterHome(el, B, d) {
         '<div class="kvR"><span>结算账期</span><b>' + (ch.id === 'meituan' ? '每周结一次，T+7 到账' : 'T+3 到账') + '</b></div>' +
         '<div class="kvR"><span>近 30 天实际抽佣</span><b>' + (rate ? (rate * 100).toFixed(1) + '%' : '暂无平台单') + '</b></div>' +
         '<div class="kvR"><span>门店评分</span><b>' + avgRating.toFixed(2) + ' 分 · 近 7 天准时率 ' + (dinfo.onTimeRate == null ? '暂无单' : Math.round(dinfo.onTimeRate * 100) + '%') + '</b></div>' +
+        /* 评分与曝光近况：哪家店靠前、被什么拖着，一眼看清 */
+        opsView.rows.slice(0, 3).map(function (r) {
+          return '<div class="kvR"><span>' + r.storeName + '</span><b>评分 ' + r.rating.toFixed(2) + ' · 在' + ch.name + '排' + r.position +
+            (r.drags.length ? ' · ' + r.drags.join('、') : ' · 近 7 天没出岔子') + '</b></div>';
+        }).join('') +
+        (cookWatch.worst !== '正常'
+          ? cookWatch.rows.filter(function (r) { return r.level === '超标' || r.level === '留意'; }).slice(0, 2).map(function (r) {
+              return '<div class="kvR"><span>出餐' + r.level + ' · ' + r.storeName + '</span><b>平均 ' + r.cookAvg + ' 分钟出餐' +
+                (r.kitchenUse != null ? ' · 后厨忙到 ' + Math.round(r.kitchenUse * 100) + '%' : '') + '。' + r.advice + '</b></div>';
+            }).join('')
+          : '<div class="kvR"><span>出餐</span><b>各店出餐都在 ' + cookWatch.warnMin + ' 分钟以内，客人不用干等</b></div>') +
+        (opsView.seal.active
+          ? '<div class="kvR"><span>食安封签</span><b>餐盒都贴着封签，贴到' + platFmtDate(opsView.seal.untilDay) + '，客人拆封前能看出没被打开过</b></div>'
+          : '<button class="actBtn" data-platseal="' + ch.id + '">餐盒贴食安封签 · ' + opsView.seal.days + ' 天 · ' + platMoney(opsView.seal.cost) + ' · 差评会少一些</button>') +
+        (campReview
+          ? '<div class="kvR"><span>活动复盘 · ' + campReview.label + '</span><b>跑了 ' + campReview.totalOrders + ' 单，活动多带来的约 ' + campReview.incrementalOrders +
+            ' 单 · 投入 ' + platMoney(campReview.spend) + '（预算 ' + platMoney(campReview.budget) + '、商家补贴 ' + platMoney(campReview.subsidyMerchantTotal) +
+            '，平台补了 ' + platMoney(campReview.subsidyPlatformTotal) + '）· ' + (campReview.profit >= 0 ? '赚回 ' : '还差 ') + platMoney(Math.abs(campReview.profit)) +
+            (campReview.roi != null ? ' · 回报率 ' + Math.round(campReview.roi * 100) + '%' : '') + '。' + campReview.verdict + '</b></div>'
+          : '') +
         /* 抽成谈判桌 */
         (neg
           ? '<div class="kvR"><span>谈抽成</span><b>' + (neg.rounds.length ? '平台回价 ' + neg.counterPct + '%' : '已开谈，还没出价') + ' · 还能谈 ' + neg.roundsLeft + ' 轮</b></div>' +
@@ -1900,7 +2229,10 @@ function platCenterHome(el, B, d) {
         (bads.length
           ? bads.map(function (r) {
               var evd = platAppealEvidence(r);
-              return '<div class="kvR"><span>差评 · ' + r.reason + '</span><b>「' + r.text + '」' + (r.status === '申诉未过' ? ' · 已申诉未过' : '') + '</b></div>' +
+              return '<div class="kvR"><span>差评 · ' + r.reason + '</span><b>「' + r.text + '」' + (r.status === '申诉未过' ? ' · 已申诉未过' : '') +
+                (typeof r.repliedDay === 'number' ? ' · 已回复安抚' : '') + '</b></div>' +
+                (typeof r.repliedDay === 'number' ? '' :
+                  '<button class="actBtn" data-platreply="' + r.id + '">回复这条差评 · 附安抚券 ' + platMoney(PLAT_PARAMS.replyCoupon) + '，客人会把星级抬一星</button>') +
                 '<button class="actBtn" data-platappeal="' + r.id + '">申诉这条差评 · 附' + evd.recommendedGrounds + ' · 举证费 ' + platMoney(PLAT_PARAMS.appeal.fee) + '</button>';
             }).join('')
           : '<div class="kvR"><span>差评</span><b>近来没有待处理的差评</b></div>') +
@@ -1969,7 +2301,10 @@ function platCenterHome(el, B, d) {
   el.querySelectorAll('[data-platcamp]').forEach(function (b) {
     b.addEventListener('click', function () {
       var parts = b.dataset.platcamp.split(':');
-      var r = platSetCampaign(parts[0], parts[1]);
+      var key = 'camp:' + b.dataset.platcamp;
+      var r = platSetCampaign(parts[0], parts[1], platConfirmMajor === key ? { founderConfirmed: true } : {});
+      if (r && !r.ok && r.needFounderConfirm) { platConfirmMajor = key; platToast(r.reason + '再点一次活动按钮确认。'); platCenterHome(el, B, d); return; }
+      platConfirmMajor = null;
       platAct(r, r && r.ok ? '✔ 「' + r.campaign.label + '」已上线，' + r.campaign.days + ' 天，预算 ' + platMoney(r.cost) + ' 已付。' : null);
     });
   });
@@ -2077,6 +2412,21 @@ function platCenterHome(el, B, d) {
       var parts = b.dataset.platdispatch.split(':');
       var r = platSetDispatchTier(parts[0], parts[1]);
       platAct(r, r && r.ok ? '✔ 骑手已改「' + r.label + '」，准时率约 ' + Math.round(r.expectedOnTimeRate * 100) + '%。' : null);
+    });
+  });
+  el.querySelectorAll('[data-platreply]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = platReplyReview(b.dataset.platreply);
+      platAct(r, r && r.ok ? '✔ 已回复安抚，客人把星级抬了一星。' : null);
+    });
+  });
+  el.querySelectorAll('[data-platseal]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var pid = b.dataset.platseal, key = 'seal:' + pid;
+      var r = platSetFoodSeal(pid, platConfirmMajor === key ? { founderConfirmed: true } : {});
+      if (r && !r.ok && r.needFounderConfirm) { platConfirmMajor = key; platToast(r.reason + '再点一次封签按钮确认。'); platCenterHome(el, B, d); return; }
+      platConfirmMajor = null;
+      platAct(r, r && r.ok ? '✔ 餐盒贴上食安封签了，贴到' + platFmtDate(r.info.untilDay) + '。' : null);
     });
   });
   el.querySelectorAll('[data-platappeal]').forEach(function (b) {

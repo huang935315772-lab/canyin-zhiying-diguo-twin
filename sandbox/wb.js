@@ -159,6 +159,7 @@ function wbHome(el, B, d) {
   wb280MemberCard(el, d);
   wb280RiskCard(el, d);
   wbQaInspCard(el, d);
+  wbOpsPatrolCard(el, d);
   renderMod($('#modBody'), d, mod);
 }
 /* v2.80 入口盘点补挂：此前有数没处看的几处，摆回对应部门眼前。
@@ -1106,6 +1107,931 @@ function wbQaInspCard(el, d) {
   var draw = function () {
     box.innerHTML = qaInspHTML();
     qaInspBind(box, draw);
+  };
+  draw();
+}
+
+/* ================= 运营管理中心 · 督导巡店与整改闭环 =================
+ * 真实连锁餐饮运营督导的规矩：督导就那么几个人（读运营管理
+ * 中心「运营督导」岗位的编制与花名册真名单），一人一天跑一
+ * 家店（含到店打分、陪店长对整改单）。哪家店多久查一次，按
+ * 门店自己的营业额、顾客评分、近 30 天投诉定：评分低、投诉
+ * 多、健康分低的重点店两周一查；营业额大的店、评分中等的店
+ * 每月一查；其余店一个半月一查。巡店查服务、出品、卫生陈
+ * 列、排班考勤、现金收银五项，分数都从门店当下的真实数据
+ * 演算（评分与投诉、健康分、排班名单、来客与营业额对账），
+ * 不掷骰子：同一家店同一天查几次，五项分都一样。
+ * 低分项开整改单落到店长头上：一般问题限 7 天、严重问题限
+ * 3 天改完；开改要花钱（加班培训、补物料），改完报督导复
+ * 查，复查过线才销项，没过升级一档、期限重新起算，升到严
+ * 重还不过的交区域经理盯办。巡店总分挂店长绩效（记在总部
+ * 名册里店长本人身上，近 30 天累计封顶），不另起一本绩效
+ * 账。门店健康分只在整改逾期这一处出口扣，一张单同一期限
+ * 只扣一次、累计封顶；巡店打分本身不扣健康分。卫生陈列这
+ * 一项与质量安全中心的食安巡检分工：食安那边已经挂着问题
+ * 单的店，卫生项只打分、不另开整改单，逾期也不重复扣健康
+ * 分，免得同一件事两头记账。巡店、整改、复查的钱都真扣公
+ * 司现金，进大事聚合口径（同其它部门：满线先上会、退居二
+ * 线须老板亲手拍板，被拦整笔不动，付款失败撤凭据）。没派
+ * 过督导之前只摆名单与排期，不扣钱、不扣分、不落账；巡店
+ * 记录与整改单随存档走，写坏的读时清洗。 */
+var OPS_PATROL_FREQ = { focus: 14, monthly: 30, normal: 45 };
+var OPS_PATROL_DUE_DAYS = { '一般': 7, '严重': 3 };
+var OPS_PATROL_FEE = 800;                          /* 督导跑一家店的差旅与餐补 */
+var OPS_PATROL_RECHECK_FEE = 500;                  /* 复查一家店的花费 */
+var OPS_PATROL_FIX_COST = { '一般': 600, '严重': 1800 };
+var OPS_PATROL_PASS = 75;                          /* 单项到这个分算过关 */
+var OPS_PATROL_ESC_HEALTH = 2;                     /* 整改逾期一次扣的门店健康分 */
+var OPS_PATROL_ESC_HEALTH_CAP = 6;                 /* 一张整改单逾期扣分累计封顶 */
+var OPS_PATROL_PERF_CAP_30D = 4;                   /* 店长绩效近 30 天巡店加减封顶 */
+var OPS_PATROL_WORKDAYS = 22;                      /* 督导每月能跑店的日子 */
+var OPS_PATROL_ITEMS = ['服务', '出品', '卫生陈列', '排班考勤', '现金收银'];
+function _opsPatNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _opsPatClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _opsPatDay() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time
+        && _opsPatNum(GAME.state.time.day) != null) return Math.floor(GAME.state.time.day);
+  } catch (e) {}
+  return (typeof gDay === 'number' && isFinite(gDay)) ? Math.floor(gDay) : 214;
+}
+function _opsPatDate(day) {
+  if (typeof fmtDate === 'function') return fmtDate(day);
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _opsPatMoney(n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); }
+function _opsPatEsc(t) {
+  return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _opsPatStores() {
+  var list = [];
+  try {
+    if (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores
+        && Array.isArray(GAME.state.stores.list) && GAME.state.stores.list.length) {
+      list = GAME.state.stores.list;
+    }
+  } catch (e) {}
+  if (!list.length) {
+    try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) list = BIZ.storesX; } catch (e) {}
+  }
+  return list.filter(function (s) { return s && s.status !== '已关店'; });
+}
+function _opsPatStore(id) {
+  return _opsPatStores().find(function (s) { return String(s.id) === String(id); }) || null;
+}
+/* 督导真名单：编制与在岗读运营管理中心岗位表，在岗优先读花
+ * 名册现数，名单就是花名册里岗位为运营督导的人，一个不编。 */
+function _opsPatSupervisors() {
+  var row = ((typeof DEPT_POS !== 'undefined' && DEPT_POS.ops) || [])
+    .find(function (p) { return p[0] === '运营督导'; });
+  var quota = row ? row[1] : 0;
+  var onDuty = row ? row[2] : 0;
+  var roster = [];
+  try {
+    if (typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+      roster = EMP.filter(function (e) { return e && e.dept === 'ops' && e.slot === '运营督导'; })
+        .map(function (e) { return { id: e.id, name: String(e.name || ''), perf: _opsPatNum(e.perf) }; })
+        .filter(function (e) { return e.name; });
+    }
+  } catch (e) {}
+  try {
+    if (typeof posStaffed === 'function') {
+      var n = posStaffed('ops', '运营督导');
+      if (_opsPatNum(n) != null) onDuty = Math.max(0, Math.floor(n));
+    }
+  } catch (e) {}
+  if (roster.length) onDuty = roster.length;
+  return { quota: quota, onDuty: onDuty, roster: roster };
+}
+/* 近 30 天投诉读顾客投诉流水真账；流水还没起来时读门店自
+ * 己记的数，都没有就按还没投诉算，不编数。 */
+function _opsPatComplaints(store, today) {
+  var out = { total30: 0, unhandled: 0, dish30: 0, hygiene30: 0 };
+  var list = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME.state && GAME.state.customers
+        && Array.isArray(GAME.state.customers.complaints)) list = GAME.state.customers.complaints;
+  } catch (e) {}
+  if (list) {
+    list.forEach(function (c) {
+      if (!c || String(c.storeId) !== String(store.id)) return;
+      var d = _opsPatNum(c.day);
+      if (d == null || d > today || d <= today - 30) return;
+      out.total30++;
+      if (!c.handled) out.unhandled++;
+      var kind = String(c.kind || '');
+      if (/菜|出餐|口味|凉|咸|淡/.test(kind)) out.dish30++;
+      if (/卫生|食安/.test(kind)) out.hygiene30++;
+    });
+    return out;
+  }
+  if (_opsPatNum(store.complaints30) != null) out.total30 = Math.max(0, Math.floor(store.complaints30));
+  if (_opsPatNum(store.complaintsUnhandled) != null) {
+    out.unhandled = Math.max(0, Math.min(out.total30, Math.floor(store.complaintsUnhandled)));
+  }
+  return out;
+}
+/* 食安那边挂着没关闭的问题单：卫生项不另开单、逾期不重复
+ * 扣健康分，都以这张单为准。 */
+function _opsPatQaOpen(storeId) {
+  try {
+    if (typeof qaState === 'function') {
+      return (qaState(false).issues || []).some(function (x) {
+        return x && String(x.storeId) === String(storeId) && x.status !== '已关闭';
+      });
+    }
+  } catch (e) {}
+  return false;
+}
+/* 排期档位：评分、投诉、健康分定重点店；营业额大的店每月
+ * 查；其余一个半月查一次。依据摆在排期表里，老板看得见。 */
+function _opsPatTier(store, comp) {
+  var rating = _opsPatNum(store.rating);
+  var health = _opsPatNum(store.health);
+  var revenue = _opsPatNum(store.revenue) || 0;
+  if ((rating != null && rating < 4.2) || comp.total30 >= 5 || comp.unhandled >= 3
+      || (health != null && health < 75)) {
+    return { key: 'focus', label: '重点店 · 两周一查', freqDays: OPS_PATROL_FREQ.focus };
+  }
+  if (revenue >= 10000 || (rating != null && rating < 4.5) || comp.total30 >= 2) {
+    return { key: 'monthly', label: '每月一查', freqDays: OPS_PATROL_FREQ.monthly };
+  }
+  return { key: 'normal', label: '一个半月一查', freqDays: OPS_PATROL_FREQ.normal };
+}
+/* 五项打分：每一项都写清依据的真实数，分数随数据走。 */
+function opsPatrolScore(store, day) {
+  var today = day == null ? _opsPatDay() : Math.floor(+day);
+  var comp = _opsPatComplaints(store, today);
+  var rating = _opsPatNum(store.rating);
+  var health = _opsPatNum(store.health);
+  var hygiene = _opsPatNum(store.hygieneScore) != null ? store.hygieneScore : health;
+  var revenue = _opsPatNum(store.revenue) || 0;
+  var cust = _opsPatNum(store.todayCust);
+  var ratingScore = rating != null ? rating * 20 : (health != null ? health : 80);
+  var items = [];
+  items.push({ name: '服务',
+    score: Math.round(_opsPatClamp(ratingScore - comp.unhandled * 3 - comp.total30, 35, 98)),
+    basis: (rating != null ? '顾客评分 ' + rating.toFixed(1) : '还没顾客评分')
+      + '，近 30 天投诉 ' + comp.total30 + ' 起、没跟进完的 ' + comp.unhandled + ' 起' });
+  items.push({ name: '出品',
+    score: Math.round(_opsPatClamp((health != null ? health * 0.5 : 40)
+      + (rating != null ? rating * 10 : 40) - comp.dish30 * 2, 35, 98)),
+    basis: '门店健康 ' + (health != null ? Math.round(health) : '—') + ' 分，近 30 天出品类投诉 '
+      + comp.dish30 + ' 起' });
+  items.push({ name: '卫生陈列',
+    score: Math.round(_opsPatClamp((hygiene != null ? hygiene : 80) - comp.hygiene30 * 2, 30, 98)),
+    basis: '卫生底子 ' + (hygiene != null ? Math.round(hygiene) : '—') + ' 分，近 30 天卫生类投诉 '
+      + comp.hygiene30 + ' 起' });
+  var shift = null;
+  try { if (typeof emp3ShiftCounts === 'function') shift = emp3ShiftCounts(store.id); } catch (e) {}
+  if (shift && shift.target > 0) {
+    var gapRate = shift.gap / shift.target;
+    var imbalance = shift.total > 0 ? Math.abs(shift.early - shift.late) / shift.total : 0;
+    items.push({ name: '排班考勤',
+      score: Math.round(_opsPatClamp(96 - gapRate * 70 - imbalance * 18, 35, 98)),
+      basis: '在岗 ' + shift.total + ' 人、满员 ' + shift.target + ' 人（缺 ' + shift.gap
+        + ' 人），早班 ' + shift.early + ' 人、晚班 ' + shift.late + ' 人' });
+  } else {
+    var staff = _opsPatNum(store.staff);
+    var load = (staff && staff > 0 && cust != null) ? cust / staff : null;
+    var base = store.mgr ? 86 : 62;
+    if (load != null) base -= Math.max(0, load - 22) * 1.5;
+    items.push({ name: '排班考勤',
+      score: Math.round(_opsPatClamp(base, 35, 95)),
+      basis: (store.mgr ? '店长 ' + store.mgr + ' 在岗' : '店长还没登记')
+        + (load != null ? '，今天来客 ' + Math.round(cust) + ' 人、在岗 ' + Math.round(staff)
+          + ' 人，人均接待约 ' + Math.round(load) + ' 人' : '，排班名单还没登记') });
+  }
+  var cashierNote = '', cashierCut = 0;
+  try {
+    var crew = (typeof GAME !== 'undefined' && GAME.state && GAME.state.sim2
+      && GAME.state.sim2.emp3 && GAME.state.sim2.emp3.staff)
+      ? GAME.state.sim2.emp3.staff[store.id] : null;
+    if (Array.isArray(crew) && crew.length) {
+      var cashiers = crew.filter(function (e) { return e && e.role === 'cashier'; }).length;
+      cashierNote = '，收银岗在岗 ' + cashiers + ' 人';
+      if (!cashiers) cashierCut = 25;
+    }
+  } catch (e) {}
+  var ticket = (cust != null && cust > 0 && revenue > 0) ? revenue / cust : null;
+  var cashScore = 92 - cashierCut;
+  if (revenue > 0 && (cust == null || cust <= 0)) cashScore = 55 - cashierCut;
+  else if (ticket != null && (ticket < 25 || ticket > 160)) cashScore -= 18;
+  items.push({ name: '现金收银',
+    score: Math.round(_opsPatClamp(cashScore, 30, 98)),
+    basis: '今日营业额 ' + _opsPatMoney(revenue)
+      + (cust != null ? '、来客 ' + Math.round(cust) + ' 人' : '')
+      + (ticket != null ? '，人均消费约 ' + _opsPatMoney(ticket) : '，来客数还没记，账对不上')
+      + cashierNote });
+  var total = Math.round(items.reduce(function (n, i) { return n + i.score; }, 0) / items.length);
+  return { total: total, items: items, complaints: comp };
+}
+/* ---- 台账：只在老板动手时落键，只看排期不落账 ---- */
+function _opsPatDefault() { return { v: 1, seq: 0, records: [], fixes: [] }; }
+function _opsPatCleanItems(items) {
+  var byName = {};
+  (Array.isArray(items) ? items : []).forEach(function (it) {
+    if (it && typeof it === 'object' && OPS_PATROL_ITEMS.indexOf(it.name) >= 0) byName[it.name] = it;
+  });
+  return OPS_PATROL_ITEMS.map(function (name) {
+    var it = byName[name] || {};
+    return { name: name,
+      score: Math.round(_opsPatClamp(_opsPatNum(it.score) || 0, 0, 100)),
+      basis: typeof it.basis === 'string' ? it.basis.slice(0, 120) : '' };
+  });
+}
+function _opsPatNorm(st) {
+  var out = _opsPatDefault();
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return out;
+  out.seq = Math.max(0, Math.floor(_opsPatNum(st.seq) || 0));
+  out.records = (Array.isArray(st.records) ? st.records : [])
+    .filter(function (r) {
+      return r && typeof r === 'object' && typeof r.id === 'string' && r.id
+        && r.storeId != null && _opsPatNum(r.day) != null;
+    }).slice(0, 200).map(function (r) {
+      return { id: r.id.slice(0, 40), day: Math.max(0, Math.floor(r.day)),
+        storeId: r.storeId, storeName: String(r.storeName || '门店').slice(0, 60),
+        supervisor: String(r.supervisor || '').slice(0, 40),
+        total: Math.round(_opsPatClamp(_opsPatNum(r.total) || 0, 0, 100)),
+        items: _opsPatCleanItems(r.items),
+        mgrName: String(r.mgrName || '').slice(0, 40),
+        perfDelta: Math.round(_opsPatClamp(_opsPatNum(r.perfDelta) || 0,
+          -OPS_PATROL_PERF_CAP_30D, OPS_PATROL_PERF_CAP_30D)),
+        cost: Math.max(0, Math.round(_opsPatNum(r.cost) || 0)) };
+    });
+  out.fixes = (Array.isArray(st.fixes) ? st.fixes : [])
+    .filter(function (x) {
+      return x && typeof x === 'object' && typeof x.id === 'string' && x.id
+        && x.storeId != null && OPS_PATROL_ITEMS.indexOf(x.item) >= 0
+        && ['一般', '严重'].indexOf(x.level) >= 0
+        && ['待整改', '整改中', '待复查', '已销项'].indexOf(x.status) >= 0;
+    }).slice(0, 200).map(function (x) {
+      var openDay = Math.max(0, Math.floor(_opsPatNum(x.openDay) || 0));
+      return { id: x.id.slice(0, 40), storeId: x.storeId,
+        storeName: String(x.storeName || '门店').slice(0, 60),
+        item: x.item, level: x.level, status: x.status,
+        score: Math.round(_opsPatClamp(_opsPatNum(x.score) || 0, 0, 100)),
+        basis: typeof x.basis === 'string' ? x.basis.slice(0, 120) : '',
+        owner: String(x.owner || '店长').slice(0, 40),
+        supervisor: String(x.supervisor || '').slice(0, 40),
+        openDay: openDay,
+        dueDay: Math.max(openDay, Math.floor(_opsPatNum(x.dueDay) || openDay)),
+        fixDueDay: (_opsPatNum(x.fixDueDay) != null && x.fixDueDay >= 0)
+          ? Math.floor(x.fixDueDay) : null,
+        closedDay: (_opsPatNum(x.closedDay) != null && x.closedDay >= 0)
+          ? Math.floor(x.closedDay) : null,
+        escalated: x.escalated === true,
+        escDue: (_opsPatNum(x.escDue) != null && x.escDue >= 0) ? Math.floor(x.escDue) : null,
+        escHealth: Math.round(_opsPatClamp(_opsPatNum(x.escHealth) || 0,
+          0, OPS_PATROL_ESC_HEALTH_CAP)),
+        urgeDay: (_opsPatNum(x.urgeDay) != null && x.urgeDay >= 0)
+          ? Math.floor(x.urgeDay) : null,
+        recheckFails: Math.max(0, Math.floor(_opsPatNum(x.recheckFails) || 0)) };
+    });
+  return out;
+}
+function _opsPatHasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross
+      && GAME.state.cross.opsPatrol && typeof GAME.state.cross.opsPatrol === 'object'
+      && !Array.isArray(GAME.state.cross.opsPatrol));
+  } catch (e) { return false; }
+}
+function opsPatrolState(create) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _opsPatDefault();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') {
+    if (!create) return _opsPatDefault();
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  var cur = GAME.state.cross.opsPatrol;
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) {
+    var norm = _opsPatNorm(cur);
+    if (create) GAME.state.cross.opsPatrol = norm;
+    return norm;
+  }
+  var fresh = _opsPatDefault();
+  if (create) GAME.state.cross.opsPatrol = fresh;
+  return fresh;
+}
+/* 读档后以存档为准：传存档里的巡店台账（或 undefined 表示旧
+ * 档没有），坏数据清洗、原型键不进账；不传参只自愈现有台账。 */
+function opsPatrolRestore(saved) {
+  if (arguments.length === 0) {
+    if (_opsPatHasState()) opsPatrolState(true);
+    return opsPatrolState(false);
+  }
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _opsPatDefault();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.opsPatrol = _opsPatNorm(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.opsPatrol;
+  }
+  return opsPatrolState(false);
+}
+function _opsPatFeed(text) {
+  try { if (typeof feedAdd === 'function') feedAdd('运营管理中心', '李秀英', text, '经营'); } catch (e) {}
+}
+function _opsPatTask(name, owner, due, extra) {
+  try {
+    if (typeof seedCross === 'function') seedCross();
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) {
+      XTASK.unshift(Object.assign({ name: name, dept: '运营管理中心',
+        owner: owner, due: due, pr: 0 }, extra || {}));
+    }
+  } catch (e) {}
+}
+/* 巡店的钱真扣公司现金，进大事聚合口径（同其它部门那道门：
+ * 满线先上会、退居二线须老板亲手拍板；被拦整笔不动，付款
+ * 失败撤凭据，成功销账）。现金不够先说清，不进门。 */
+function _opsPatPay(cost, why, opts) {
+  var cash = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) {
+      cash = _opsPatNum(GAME.state.money.cash);
+    }
+  } catch (e) {}
+  if (cash == null || cash < cost) {
+    return { ok: false, reason: 'cash', cost: cost,
+      text: '账上现金不够' + why + '（要 ' + _opsPatMoney(cost) + '），先缓一缓，什么都没动。' };
+  }
+  var gate = null;
+  try {
+    if (typeof _qaInspectMajorGate === 'function') gate = _qaInspectMajorGate(opts || {}, cost, why);
+    else if (typeof governanceMajorExecuteGate === 'function') {
+      gate = governanceMajorExecuteGate('invest', cost, opts || {},
+        { boardCheck: true, boardConsume: true });
+    }
+  } catch (e) {
+    gate = { ok: false, reason: '老板那边还没核对清楚，这笔钱先放一放，核对完再办。' };
+  }
+  if (gate && gate.ok === false) {
+    if (!gate.text) gate.text = gate.reason;
+    gate.cost = cost;
+    return gate;
+  }
+  var spent = false;
+  try {
+    spent = !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money
+      && typeof GAME.mut.money.spend === 'function' && GAME.mut.money.spend(cost, why));
+  } catch (e) { spent = false; }
+  if (!spent) {
+    try { if (typeof _qaInspectGateRollback === 'function') _qaInspectGateRollback(opts || {}); } catch (e) {}
+    return { ok: false, reason: 'cash', cost: cost,
+      text: '账上现金不够' + why + '（要 ' + _opsPatMoney(cost) + '），什么都没动。' };
+  }
+  try { if (typeof _qaInspectGateCommit === 'function') _qaInspectGateCommit(opts || {}); } catch (e) {}
+  return { ok: true, cost: cost };
+}
+function _opsPatOwnerOf(store) {
+  var mgr = store && typeof store.mgr === 'string' ? store.mgr.trim() : '';
+  return mgr ? mgr + '（店长）' : '店长';
+}
+/* 整改逾期懒结算：打开这页或办下一件事时结。期限过了还没开
+ * 改、或改完拖着不报复查的，交区域经理盯办并扣门店健康分
+ * 一次（单一出口、累计封顶）；食安那边挂着问题单的店不重
+ * 复扣。同一张单同一期限只结一次，重复打开不重复扣。 */
+function opsPatrolTick(day) {
+  var out = { escalated: [] };
+  if (!_opsPatHasState()) return out;
+  var today = day == null ? _opsPatDay() : Math.floor(+day);
+  var st = opsPatrolState(true);
+  st.fixes.forEach(function (x) {
+    if (x.status === '已销项') return;
+    var overdue = (x.status === '待整改' && today > x.dueDay)
+      || (x.status === '待复查' && x.fixDueDay != null && today > x.fixDueDay + 2);
+    if (!overdue || x.escDue === x.dueDay) return;
+    var store = _opsPatStore(x.storeId);
+    var qaOpen = _opsPatQaOpen(x.storeId);
+    var cut = 0;
+    if (!qaOpen && store && _opsPatNum(store.health) != null
+        && x.escHealth < OPS_PATROL_ESC_HEALTH_CAP) {
+      var before = store.health;
+      var after = Math.max(40, before - OPS_PATROL_ESC_HEALTH);
+      cut = Math.min(before - after, OPS_PATROL_ESC_HEALTH_CAP - x.escHealth);
+      after = before - cut;
+      if (cut > 0) {
+        var done = false;
+        try {
+          if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.stores
+              && typeof GAME.mut.stores.setHealth === 'function') {
+            done = GAME.mut.stores.setHealth(store.id, after) === true;
+          }
+        } catch (e) {}
+        if (!done) store.health = after;
+        x.escHealth += cut;
+      }
+    }
+    x.escDue = x.dueDay;
+    x.escalated = true;
+    var text = x.storeName + '的「' + x.item + '」整改逾期了：限' + _opsPatDate(x.dueDay)
+      + '前改完，到今天还没' + (x.status === '待复查' ? '报复查' : '开改')
+      + '。运营管理中心已交区域经理盯办，责任人' + x.owner + '要在两天内拿出整改安排'
+      + (cut > 0 ? '；这家店的健康分扣了 ' + cut + ' 分（现 ' + Math.round(store.health) + ' 分）'
+        : qaOpen ? '；食安那边已经挂着问题单，这次不重复扣健康分' : '') + '。';
+    _opsPatFeed(text);
+    _opsPatTask(x.storeName + '「' + x.item + '」整改逾期，区域经理盯办',
+      (typeof DEPT_VP !== 'undefined' && DEPT_VP.ops) || '李秀英', today + 2,
+      { opsPatrolFixId: x.id });
+    out.escalated.push({ fixId: x.id, storeName: x.storeName, item: x.item,
+      healthCut: cut, qaOpen: qaOpen, text: text });
+  });
+  return out;
+}
+function _opsPatFixView(x, today) {
+  var overdueDays = x.status === '待整改' ? Math.max(0, today - x.dueDay)
+    : x.status === '待复查' && x.fixDueDay != null ? Math.max(0, today - x.fixDueDay - 2) : 0;
+  return { id: x.id, storeId: x.storeId, storeName: x.storeName, item: x.item,
+    level: x.level, status: x.status, score: x.score, basis: x.basis,
+    owner: x.owner, supervisor: x.supervisor,
+    openDay: x.openDay, openText: _opsPatDate(x.openDay),
+    dueDay: x.dueDay, dueText: _opsPatDate(x.dueDay),
+    fixDueDay: x.fixDueDay,
+    fixDueText: x.fixDueDay != null ? _opsPatDate(x.fixDueDay) : '',
+    overdueDays: overdueDays, escalated: x.escalated,
+    fixCost: OPS_PATROL_FIX_COST[x.level] || 0,
+    recheckCost: OPS_PATROL_RECHECK_FEE,
+    canStart: x.status === '待整改',
+    canReport: x.status === '整改中' && x.fixDueDay != null && today >= x.fixDueDay,
+    canRecheck: x.status === '待复查' };
+}
+function opsPatrolInfo() {
+  var today = _opsPatDay();
+  opsPatrolTick(today);
+  var st = opsPatrolState(false);
+  var stores = _opsPatStores();
+  var sup = _opsPatSupervisors();
+  var lastByStore = {}, usedToday = 0, usedNames = {};
+  st.records.forEach(function (r) {
+    var k = String(r.storeId);
+    if (!lastByStore[k] || r.day > lastByStore[k].day) lastByStore[k] = r;
+    if (r.day === today) { usedToday++; if (r.supervisor) usedNames[r.supervisor] = true; }
+  });
+  var openFixByStore = {};
+  st.fixes.forEach(function (x) {
+    if (x.status !== '已销项') {
+      var k = String(x.storeId);
+      openFixByStore[k] = (openFixByStore[k] || 0) + 1;
+    }
+  });
+  var monthlyNeed = 0;
+  var plan = stores.map(function (s) {
+    var comp = _opsPatComplaints(s, today);
+    var tier = _opsPatTier(s, comp);
+    monthlyNeed += 30 / tier.freqDays;
+    var last = lastByStore[String(s.id)] || null;
+    var nextDue = last ? last.day + tier.freqDays : today;
+    return { storeId: s.id, name: s.name || '门店', city: s.city || '',
+      status: s.status || '营业中', mgr: s.mgr || '',
+      tier: tier.key, tierLabel: tier.label, freqDays: tier.freqDays,
+      revenue: Math.round(_opsPatNum(s.revenue) || 0),
+      rating: _opsPatNum(s.rating),
+      health: _opsPatNum(s.health) != null ? Math.round(s.health) : null,
+      complaints30: comp.total30, unhandled: comp.unhandled,
+      lastDay: last ? last.day : null,
+      lastText: last ? _opsPatDate(last.day) + '查过（总分 ' + last.total
+        + ' 分，督导' + (last.supervisor || '—') + '）' : '还没查过',
+      lastScore: last ? last.total : null,
+      nextDueDay: nextDue, nextDueText: _opsPatDate(nextDue),
+      dueInDays: nextDue - today,
+      openFixes: openFixByStore[String(s.id)] || 0,
+      qaOpen: _opsPatQaOpen(s.id),
+      canDispatch: !(last && last.day === today) };
+  }).sort(function (a, b) {
+    return (a.dueInDays - b.dueInDays)
+      || ((b.tier === 'focus') - (a.tier === 'focus'))
+      || (b.revenue - a.revenue);
+  });
+  var fixes = st.fixes.filter(function (x) { return x.status !== '已销项'; })
+    .map(function (x) { return _opsPatFixView(x, today); })
+    .sort(function (a, b) { return b.overdueDays - a.overdueDays || a.dueDay - b.dueDay; });
+  return { ok: true, day: today, dateText: _opsPatDate(today),
+    supervisors: sup.onDuty, supervisorQuota: sup.quota, roster: sup.roster,
+    rosterText: sup.roster.length ? sup.roster.map(function (e) { return e.name; }).join('、')
+      : '名单还没登记',
+    capacityToday: sup.onDuty, usedToday: usedToday,
+    leftToday: Math.max(0, sup.onDuty - usedToday),
+    patrolFee: OPS_PATROL_FEE, recheckFee: OPS_PATROL_RECHECK_FEE,
+    monthlyCapacity: sup.onDuty * OPS_PATROL_WORKDAYS,
+    monthlyNeed: Math.round(monthlyNeed * 10) / 10,
+    plan: plan, fixes: fixes,
+    records: st.records.slice(0, 12),
+    dueCount: plan.filter(function (p) { return p.dueInDays <= 0; }).length,
+    overdueCount: fixes.filter(function (x) { return x.overdueDays > 0; }).length };
+}
+/* 派督导去一家店：先看今天还跑不跑得过来、这家今天查没查
+ * 过，再付差旅费打分。低分项开整改单（同店同项还没销项的
+ * 并到原单，期限只收紧不顺延）；卫生项撞上食安问题单只打
+ * 分不开单。总分挂店长绩效，近 30 天累计封顶。被拦（没人
+ * 手、现金不够、大事聚合满线没确认）整笔不动、不落账。 */
+function opsPatrolDispatch(storeId, opts) {
+  if (storeId && typeof storeId === 'object') { opts = storeId; storeId = null; }
+  opts = opts || {};
+  var store = _opsPatStore(storeId);
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再派督导。' };
+  if (store.status === '停业整顿') {
+    return { ok: false, reason: 'stopped',
+      text: (store.name || '这家店') + '正停业整顿，督导去了也查不了营业现场。等它恢复营业再派。' };
+  }
+  var today = _opsPatDay();
+  opsPatrolTick(today);
+  var info = opsPatrolInfo();
+  if (info.leftToday <= 0) {
+    return { ok: false, reason: 'capacity',
+      text: '运营督导在岗 ' + info.supervisors + ' 人，今天已经跑了 ' + info.usedToday
+        + ' 家，一人一天一家，今天派不出去了。明天再派，或先给运营管理中心补督导。' };
+  }
+  var row = info.plan.find(function (p) { return String(p.storeId) === String(storeId); });
+  if (row && !row.canDispatch) {
+    return { ok: false, reason: 'dup',
+      text: (store.name || '这家店') + '今天已经查过了，结果摆在下面，明天再查才有新情况。' };
+  }
+  var scored = opsPatrolScore(store, today);
+  var pay = _opsPatPay(OPS_PATROL_FEE, '派督导巡店', opts);
+  if (!pay.ok) return pay;
+  var st = opsPatrolState(true);
+  var usedNames = {};
+  st.records.forEach(function (r) { if (r.day === today && r.supervisor) usedNames[r.supervisor] = true; });
+  var sup = _opsPatSupervisors();
+  var who = sup.roster.find(function (e) { return !usedNames[e.name]; })
+    || sup.roster[0] || null;
+  var supervisor = who ? who.name : '运营督导';
+  /* 店长绩效：总分定加减，记在名册里店长本人身上，近 30 天
+   * 这家店累计封顶；店长不在名册里就只记在巡店单上。 */
+  var mgrName = typeof store.mgr === 'string' ? store.mgr.trim() : '';
+  var want = scored.total >= 90 ? 2 : scored.total >= 85 ? 1
+    : scored.total < 60 ? -3 : scored.total < 70 ? -2 : scored.total < 75 ? -1 : 0;
+  var cum30 = st.records.filter(function (r) {
+    return String(r.storeId) === String(store.id) && r.day > today - 30 && r.day <= today;
+  }).reduce(function (n, r) { return n + r.perfDelta; }, 0);
+  var perfDelta = _opsPatClamp(cum30 + want, -OPS_PATROL_PERF_CAP_30D,
+    OPS_PATROL_PERF_CAP_30D) - cum30;
+  var mgrEmp = null;
+  try {
+    if (mgrName && typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+      mgrEmp = EMP.find(function (e) { return e && e.name === mgrName; }) || null;
+    }
+  } catch (e) {}
+  if (mgrEmp && _opsPatNum(mgrEmp.perf) != null && perfDelta !== 0) {
+    var beforePerf = mgrEmp.perf;
+    mgrEmp.perf = Math.round(_opsPatClamp(beforePerf + perfDelta, 40, 99));
+    perfDelta = mgrEmp.perf - beforePerf;
+  } else if (!mgrEmp) {
+    perfDelta = 0;
+  }
+  var rec = { id: 'patrol-' + (++st.seq), day: today, storeId: store.id,
+    storeName: store.name || '门店', supervisor: supervisor,
+    total: scored.total, items: scored.items, mgrName: mgrName,
+    perfDelta: perfDelta, cost: OPS_PATROL_FEE };
+  st.records.unshift(rec);
+  if (st.records.length > 200) st.records.length = 200;
+  var qaOpen = _opsPatQaOpen(store.id);
+  var opened = [], skippedHygiene = false;
+  scored.items.forEach(function (it) {
+    if (it.score >= OPS_PATROL_PASS) return;
+    if (it.name === '卫生陈列' && qaOpen) { skippedHygiene = true; return; }
+    var level = it.score < 60 ? '严重' : '一般';
+    var due = today + OPS_PATROL_DUE_DAYS[level];
+    var open = st.fixes.find(function (x) {
+      return String(x.storeId) === String(store.id) && x.item === it.name
+        && x.status !== '已销项';
+    });
+    if (open) {
+      open.score = it.score;
+      open.basis = it.basis;
+      open.owner = _opsPatOwnerOf(store);
+      open.supervisor = supervisor;
+      if (open.status === '待整改') {
+        if (level === '严重') open.level = '严重';
+        open.dueDay = Math.min(open.dueDay, due);
+      }
+      opened.push(open);
+      return;
+    }
+    var fix = { id: 'opsfix-' + (++st.seq), storeId: store.id,
+      storeName: store.name || '门店', item: it.name, level: level,
+      status: '待整改', score: it.score, basis: it.basis,
+      owner: _opsPatOwnerOf(store), supervisor: supervisor,
+      openDay: today, dueDay: due, fixDueDay: null, closedDay: null,
+      escalated: false, escDue: null, escHealth: 0, urgeDay: null,
+      recheckFails: 0 };
+    st.fixes.unshift(fix);
+    opened.push(fix);
+    _opsPatTask((store.name || '门店') + '「' + it.name + '」整改（' + level + '）',
+      _opsPatOwnerOf(store), due, { opsPatrolFixId: fix.id });
+  });
+  var lowText = scored.items.filter(function (i) { return i.score < OPS_PATROL_PASS; })
+    .map(function (i) { return i.name + ' ' + i.score + ' 分'; }).join('、');
+  var text = '督导' + supervisor + '去了' + (store.name || '门店') + '，五项查完总分 '
+    + scored.total + ' 分（' + scored.items.map(function (i) {
+      return i.name + ' ' + i.score;
+    }).join(' · ') + '），差旅花了 ' + _opsPatMoney(OPS_PATROL_FEE) + '。'
+    + (opened.length
+      ? '低分项（' + lowText + '）已开整改单，责任人' + _opsPatOwnerOf(store)
+        + '，一般问题限 7 天、严重问题限 3 天改完，改完督导复查销项。'
+      : '五项都过关，不用整改，下次按排期再来。')
+    + (skippedHygiene ? '卫生陈列食安那边已经挂着问题单，这次只打分、不另开单，免得两头改。' : '')
+    + (perfDelta !== 0
+      ? '店长' + mgrName + '的绩效' + (perfDelta > 0 ? '加了 ' + perfDelta : '扣了 ' + (-perfDelta)) + ' 分。'
+      : mgrName && !mgrEmp ? '店长' + mgrName + '不在总部名册里，这次总分记在巡店单上。' : '');
+  _opsPatFeed(text);
+  return { ok: true, cost: OPS_PATROL_FEE, record: rec,
+    fixes: opened.map(function (x) { return _opsPatFixView(x, today); }),
+    perfDelta: perfDelta, skippedHygiene: skippedHygiene, text: text };
+}
+/* 按排期派到期店：先重点店、逾期久的，一天最多派督导在岗
+ * 的人数；哪家被拦就停在哪家，前面派成的照常算。 */
+function opsPatrolDispatchDue(opts) {
+  opts = opts || {};
+  var info = opsPatrolInfo();
+  var due = info.plan.filter(function (p) { return p.dueInDays <= 0 && p.canDispatch; });
+  if (!due.length) return { ok: false, reason: 'none', text: '眼下没有到期的店，按排期还没轮到下一轮。' };
+  if (info.leftToday <= 0) {
+    return { ok: false, reason: 'capacity',
+      text: '运营督导在岗 ' + info.supervisors + ' 人，今天已经跑满了，明天再按排期派。' };
+  }
+  var done = [], blocked = null;
+  for (var i = 0; i < due.length && done.length < info.leftToday; i++) {
+    var r = opsPatrolDispatch(due[i].storeId, opts);
+    if (!r.ok) { blocked = r; break; }
+    done.push(r);
+  }
+  if (!done.length) return blocked || { ok: false, reason: 'none' };
+  var cost = done.reduce(function (n, r) { return n + r.cost; }, 0);
+  return { ok: true, dispatched: done.length, cost: cost, results: done,
+    blocked: blocked,
+    text: '按排期派了 ' + done.length + ' 家店的督导巡店，差旅一共花了 '
+      + _opsPatMoney(cost) + '。'
+      + (blocked ? '下一家没派成：' + (blocked.text || blocked.reason || '') : '') };
+}
+function _opsPatFindFix(fixId) {
+  return opsPatrolState(false).fixes.find(function (x) { return x.id === fixId; }) || null;
+}
+/* 催整改：还没开改的当场开改（整改费真扣现金、进大事聚合
+ * 口径），改完的日子不许拖过整改期限；正在改的催责任人，
+ * 一天只催一次；到了改完的日子，催办就是报改完请复查。 */
+function opsPatrolUrge(fixId, opts) {
+  opts = opts || {};
+  var today = _opsPatDay();
+  opsPatrolTick(today);
+  var peek = _opsPatFindFix(fixId);
+  if (!peek) return { ok: false, reason: '没找到这张整改单，先刷新再催。' };
+  if (peek.status === '已销项') return { ok: false, reason: '这张整改单已经销项了，不用再催。' };
+  if (peek.status === '待整改') {
+    var cost = OPS_PATROL_FIX_COST[peek.level] || 0;
+    var pay = _opsPatPay(cost, '整改' + peek.storeName + '「' + peek.item + '」', opts);
+    if (!pay.ok) return pay;
+    var st = opsPatrolState(true);
+    var fix = st.fixes.find(function (x) { return x.id === fixId; });
+    fix.status = '整改中';
+    var span = fix.level === '严重' ? 2 : 4;
+    fix.fixDueDay = Math.min(Math.max(fix.dueDay, today + 1), today + span);
+    var text = fix.storeName + '「' + fix.item + '」开改了，责任人' + fix.owner
+      + '，整改花了 ' + _opsPatMoney(cost) + '（加班培训、补物料），'
+      + _opsPatDate(fix.fixDueDay) + '改完报督导复查，复查过线才销项。';
+    _opsPatFeed(text);
+    return { ok: true, started: true, cost: cost,
+      fix: _opsPatFixView(fix, today), text: text };
+  }
+  if (peek.status === '整改中' && peek.fixDueDay != null && today >= peek.fixDueDay) {
+    return opsPatrolReportDone(fixId);
+  }
+  if (peek.urgeDay === today) {
+    return { ok: false, reason: 'urged',
+      text: '今天已经催过' + peek.storeName + '「' + peek.item + '」了，责任人'
+        + peek.owner + '那边有数，明天再催。' };
+  }
+  var st2 = opsPatrolState(true);
+  var fix2 = st2.fixes.find(function (x) { return x.id === fixId; });
+  fix2.urgeDay = today;
+  var text2 = '催了' + fix2.storeName + '「' + fix2.item + '」的整改：责任人' + fix2.owner
+    + (fix2.status === '待复查' ? '，改已经改完，就等督导复查销项，别拖。'
+      : '，' + _opsPatDate(fix2.fixDueDay || fix2.dueDay) + '前要改完，拖过期限要交区域经理盯办并扣健康分。');
+  _opsPatFeed(text2);
+  _opsPatTask(fix2.storeName + '「' + fix2.item + '」整改催办', fix2.owner,
+    fix2.fixDueDay || fix2.dueDay, { opsPatrolFixId: fix2.id });
+  return { ok: true, started: false, cost: 0,
+    fix: _opsPatFixView(fix2, today), text: text2 };
+}
+/* 店长报改完：到了改完的日子才能报，报完等督导复查。 */
+function opsPatrolReportDone(fixId) {
+  var today = _opsPatDay();
+  opsPatrolTick(today);
+  var peek = _opsPatFindFix(fixId);
+  if (!peek) return { ok: false, reason: '没找到这张整改单，先刷新再报。' };
+  if (peek.status !== '整改中') {
+    return { ok: false, reason: 'status',
+      text: '这张整改单现在是' + peek.status + '，还没到报改完这一步。' };
+  }
+  if (peek.fixDueDay != null && today < peek.fixDueDay) {
+    return { ok: false, reason: 'early',
+      text: peek.storeName + '「' + peek.item + '」说好' + _opsPatDate(peek.fixDueDay)
+        + '改完，培训和物料还没到位，到日子再报改完。' };
+  }
+  var st = opsPatrolState(true);
+  var fix = st.fixes.find(function (x) { return x.id === fixId; });
+  fix.status = '待复查';
+  var text = fix.storeName + '「' + fix.item + '」报改完了，责任人' + fix.owner
+    + '请督导' + (fix.supervisor || '') + '复查，复查过线才销项。';
+  _opsPatFeed(text);
+  return { ok: true, cost: 0, fix: _opsPatFixView(fix, today), text: text };
+}
+/* 复查销项：督导再跑一趟（复查费真扣现金、进大事聚合口
+ * 径），按门店当下的真实数据重打这一项。过线销项；没过升
+ * 级一档、期限重新起算，升到严重还不过的交区域经理盯办。
+ * 复查本身不扣健康分，逾期才扣。 */
+function opsPatrolRecheck(fixId, opts) {
+  opts = opts || {};
+  var today = _opsPatDay();
+  opsPatrolTick(today);
+  var peek = _opsPatFindFix(fixId);
+  if (!peek) return { ok: false, reason: '没找到这张整改单，先刷新再复查。' };
+  if (peek.status !== '待复查') {
+    return { ok: false, reason: 'status',
+      text: '这张整改单现在是' + peek.status + '，还没到复查这一步，复查费一分没花。' };
+  }
+  var store = _opsPatStore(peek.storeId);
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再复查。' };
+  var scored = opsPatrolScore(store, today);
+  var item = scored.items.find(function (i) { return i.name === peek.item; });
+  var pay = _opsPatPay(OPS_PATROL_RECHECK_FEE, '督导复查' + peek.storeName, opts);
+  if (!pay.ok) return pay;
+  var st = opsPatrolState(true);
+  var fix = st.fixes.find(function (x) { return x.id === fixId; });
+  fix.score = item.score;
+  fix.basis = item.basis;
+  if (item.score >= OPS_PATROL_PASS) {
+    fix.status = '已销项';
+    fix.closedDay = today;
+    var text = fix.storeName + '「' + fix.item + '」复查过线（' + item.score
+      + ' 分），整改单销项，责任人' + fix.owner + '这一关过了。';
+    _opsPatFeed(text);
+    try {
+      if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) {
+        XTASK.forEach(function (t) { if (t && t.opsPatrolFixId === fix.id) t.pr = 100; });
+      }
+    } catch (e) {}
+    return { ok: true, passed: true, score: item.score, cost: OPS_PATROL_RECHECK_FEE,
+      fix: _opsPatFixView(fix, today), text: text };
+  }
+  var levelBefore = fix.level;
+  fix.level = '严重';
+  fix.status = '待整改';
+  fix.recheckFails++;
+  fix.dueDay = today + OPS_PATROL_DUE_DAYS['严重'];
+  fix.fixDueDay = null;
+  fix.escDue = null;
+  fix.escalated = true;
+  var text2 = fix.storeName + '「' + fix.item + '」复查没过（' + item.score + ' 分，'
+    + item.basis + '），问题从' + levelBefore + '升级为严重，责任人' + fix.owner
+    + '，限' + _opsPatDate(fix.dueDay) + '前再改一轮，区域经理一并盯办。';
+  _opsPatFeed(text2);
+  _opsPatTask(fix.storeName + '「' + fix.item + '」复查没过，升级整改',
+    (typeof DEPT_VP !== 'undefined' && DEPT_VP.ops) || '李秀英', fix.dueDay,
+    { opsPatrolFixId: fix.id });
+  return { ok: true, passed: false, score: item.score, cost: OPS_PATROL_RECHECK_FEE,
+    upgraded: levelBefore !== '严重', levelBefore: levelBefore, level: fix.level,
+    fix: _opsPatFixView(fix, today), text: text2 };
+}
+function opsPatrolHTML(info) {
+  info = info && info.ok ? info : opsPatrolInfo();
+  var planRows = info.plan.map(function (p) {
+    var pill = p.tier === 'focus' ? '<span class="pill warn">' + p.tierLabel + '</span>'
+      : p.tier === 'monthly' ? '<span class="pill mid">' + p.tierLabel + '</span>'
+      : '<span class="pill">' + p.tierLabel + '</span>';
+    var due = p.dueInDays < 0
+      ? '<b style="color:#FF9D9D">排期逾期 ' + (-p.dueInDays) + ' 天，该查了</b>'
+      : p.dueInDays === 0 ? '<b style="color:#F5C86B">今天到期</b>'
+      : '下次' + p.nextDueText + '查';
+    return '<div class="kvR"><span><b>' + _opsPatEsc(p.name) + '</b> ' + pill
+      + '<br><small style="color:var(--mut)">今日营业额 ' + _opsPatMoney(p.revenue)
+      + ' · 顾客评分 ' + (p.rating != null ? p.rating.toFixed(1) : '—')
+      + ' · 近 30 天投诉 ' + p.complaints30 + ' 起'
+      + (p.openFixes ? ' · 挂着 ' + p.openFixes + ' 张整改单' : '')
+      + (p.qaOpen ? ' · 食安问题单整改中' : '')
+      + ' · ' + _opsPatEsc(p.lastText) + ' · ' + due + '</small></span>'
+      + (p.canDispatch && info.leftToday > 0 && p.status !== '停业整顿'
+        ? '<button class="actBtn" data-opspat="dispatch:' + _opsPatEsc(p.storeId)
+          + '">派督导 ' + _opsPatMoney(info.patrolFee) + '</button>'
+        : '<span style="color:var(--mut);font-size:12px;font-weight:800">'
+          + (p.status === '停业整顿' ? '停业整顿中'
+            : p.canDispatch ? '今天督导跑满了' : '今天查过了') + '</span>')
+      + '</div>';
+  }).join('');
+  var fixRows = info.fixes.length ? info.fixes.map(function (x) {
+    var btns = '';
+    if (x.canStart) {
+      btns += '<button class="actBtn red" data-opspat="urge:' + _opsPatEsc(x.id)
+        + '">催整改 · 开改 ' + _opsPatMoney(x.fixCost) + '</button>';
+    } else if (x.canReport) {
+      btns += '<button class="actBtn" data-opspat="report:' + _opsPatEsc(x.id)
+        + '">报改完请复查</button>';
+    } else if (x.status === '整改中') {
+      btns += '<button class="actBtn blue" data-opspat="urge:' + _opsPatEsc(x.id) + '">催整改</button>';
+    }
+    if (x.canRecheck) {
+      btns += '<button class="actBtn" data-opspat="recheck:' + _opsPatEsc(x.id)
+        + '">复查销项 ' + _opsPatMoney(x.recheckCost) + '</button>';
+    }
+    return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>'
+      + _opsPatEsc(x.storeName) + ' · ' + _opsPatEsc(x.item) + ' ' + x.score + ' 分</span>'
+      + '<span class="pill' + (x.level === '严重' ? ' warn' : ' mid') + '">' + x.level + '问题</span>'
+      + '<span class="pill mid">' + x.status + '</span>'
+      + '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">' + btns + '</span></div>'
+      + '<div class="rc">' + _opsPatEsc(x.basis) + '。责任人' + _opsPatEsc(x.owner)
+      + '，督导' + _opsPatEsc(x.supervisor || '—') + _opsPatDate(x.openDay) + '开的单，限'
+      + x.dueText + '前改完'
+      + (x.status === '整改中' && x.fixDueText ? '，说好' + x.fixDueText + '改完报复查' : '')
+      + (x.status === '待复查' ? '，已报改完，就等督导复查' : '')
+      + '。'
+      + (x.overdueDays > 0
+        ? '<b style="color:#FF9D9D">已逾期 ' + x.overdueDays + ' 天'
+          + (x.escalated ? '，已交区域经理盯办' : '') + '。</b>'
+        : '')
+      + '</div></div>';
+  }).join('')
+    : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">眼下没有待整改的单子。派督导巡店，低分项会在这里限期整改、复查销项。</div>';
+  var recRows = info.records.length ? info.records.slice(0, 6).map(function (r) {
+    return '<div class="kvR"><span>' + _opsPatEsc(r.storeName) + ' · 督导'
+      + _opsPatEsc(r.supervisor) + ' · ' + _opsPatDate(r.day) + '查过</span><b>总分 '
+      + r.total + ' 分'
+      + (r.perfDelta ? ' · 店长绩效' + (r.perfDelta > 0 ? ' +' : ' ') + r.perfDelta : '')
+      + '</b></div>';
+  }).join('') : '';
+  return '<h4>督导巡店</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">'
+    + info.dateText + ' · 李秀英排的班：运营督导编制 ' + info.supervisorQuota
+    + ' 人、在岗 ' + info.supervisors + ' 人（' + _opsPatEsc(info.rosterText)
+    + '），一人一天跑一家，今天已跑 ' + info.usedToday + ' 家、还能派 '
+    + info.leftToday + ' 家；一个月能跑约 ' + info.monthlyCapacity
+    + ' 家，排期每月要跑约 ' + info.monthlyNeed + ' 家'
+    + (info.monthlyCapacity >= info.monthlyNeed ? '，排得过来。' : '，排不过来，得补督导或先紧着重点店。')
+    + '评分低、投诉多的重点店两周一查，营业额大的店每月一查，其余店一个半月一查。'
+    + '到店查服务、出品、卫生陈列、排班考勤、现金收银五项，低分项开整改单落店长，'
+    + '一般问题限 7 天、严重问题限 3 天改完，改完复查过线才销项；'
+    + '逾期交区域经理盯办并扣门店健康分，卫生项食安那边挂着单的只打分、不重复扣。</div>'
+    + (info.dueCount > 0 && info.leftToday > 0
+      ? '<div style="margin-bottom:8px"><button class="actBtn" data-opspat="dispatchDue">按排期派到期店（'
+        + info.dueCount + ' 家到期，今天最多派 ' + info.leftToday + ' 家）</button></div>'
+      : '')
+    + planRows
+    + '<h4 style="margin-top:14px">待整改清单'
+    + (info.overdueCount ? '（' + info.overdueCount + ' 张已逾期）' : '') + '</h4>'
+    + fixRows
+    + (recRows ? '<h4 style="margin-top:14px">最近巡店</h4>' + recRows : '')
+    + '<div id="opsPatrolMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>';
+}
+function opsPatrolBind(el, redraw) {
+  if (!el || typeof el.querySelectorAll !== 'function') return;
+  var msg = function (r) {
+    var m = el.querySelector('#opsPatrolMsg');
+    if (m && r) m.textContent = (r.ok ? '✔ ' : '') + (r.text || r.reason || '');
+    return !!(r && r.ok);
+  };
+  var ask = function (text) {
+    try {
+      if (typeof window !== 'undefined' && window
+          && typeof window.confirm === 'function') return !!window.confirm(text);
+    } catch (e) {}
+    return false;
+  };
+  var retry = function (fn) {
+    var r = fn(null);
+    if (r && !r.ok && r.needFounderConfirm && ask(r.reason)) {
+      r = fn({ founderConfirmed: true });
+    }
+    return r;
+  };
+  el.querySelectorAll('[data-opspat]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var parts = String(b.dataset.opspat || '').split(':');
+      var act = parts[0], id = parts.slice(1).join(':');
+      var r = null;
+      if (act === 'dispatch') r = retry(function (o) { return opsPatrolDispatch(id, o); });
+      else if (act === 'dispatchDue') r = retry(function (o) { return opsPatrolDispatchDue(o); });
+      else if (act === 'urge') r = retry(function (o) { return opsPatrolUrge(id, o); });
+      else if (act === 'report') r = opsPatrolReportDone(id);
+      else if (act === 'recheck') r = retry(function (o) { return opsPatrolRecheck(id, o); });
+      if (msg(r) && typeof redraw === 'function') redraw();
+    });
+  });
+}
+/* 运营管理中心工作台首页摆这张卡：督导真名单、排期、各店
+ * 上次总分、待整改与逾期提醒都在眼前，派督导、催整改、报
+ * 改完、复查销项都能亲手办。 */
+function wbOpsPatrolCard(el, d) {
+  if (!d || d.id !== 'ops') return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px" id="opsPatrolCard"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#opsPatrolCard');
+  var draw = function () {
+    box.innerHTML = opsPatrolHTML();
+    opsPatrolBind(box, draw);
   };
   draw();
 }

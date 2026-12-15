@@ -139,6 +139,249 @@ function mountTable(sel, config, onReady, onFail) {
   }).catch(() => { _fail(); });
 }
 
+/* ================= 总部向参考图靠（v3.11） =================
+ * 高层整层鸟瞰那张图的样子：右侧一列部门与人员、底部一
+ * 条总部数据、指挥大屏盯着各家门店。3D 楼面本身（整面
+ * 玻璃幕墙、窗外楼群、木格栅、休息沙发、员工走动）在总
+ * 部装修里；这里补的是总览页与大屏浮卡共用的只读读数：
+ * 在岗与编制、办事效率、月预算、覆盖门店、办公加成都读
+ * 当下的真账，不照抄图上数字，不写任何状态，装修的经营
+ * 口径一分不动。 */
+function _hqRefNum(v, dflt) {
+  return (typeof v === 'number' && isFinite(v)) ? v : (dflt || 0);
+}
+function _hqRefEsc(t) {
+  return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+/* 总部当下读数（只读）：总部装修的运营汇总接得上就用它，
+ * 接不上就按各中心编制与门店账现算，哪本账没有就回 0。 */
+function hqRefSummary() {
+  var base = null;
+  try {
+    if (typeof hqDecorOpsSummary === 'function') base = hqDecorOpsSummary();
+  } catch (e) { base = null; }
+  if (!base || !Array.isArray(base.depts)) {
+    var cap = 0, budgetWan = 0, effW = 0, effWt = 0;
+    var rows = DEPTS.map(function (d) {
+      var hc = Math.max(0, Math.floor(_hqRefNum(d && d.hc, 0)));
+      var eff = _hqRefNum(d && d.eff, 0);
+      try {
+        if (typeof deptEffLive === 'function') eff = _hqRefNum(deptEffLive(d), eff);
+      } catch (e2) {}
+      eff = Math.round(Math.max(0, Math.min(100, eff)));
+      cap += hc;
+      budgetWan += Math.max(0, _hqRefNum(d && d.budget, 0));
+      if (hc > 0) { effW += eff * hc; effWt += hc; }
+      return {
+        id: d.id, name: d.name, lead: d.lead || '', onDuty: hc, cap: hc,
+        eff: eff, level: eff >= 94 ? 4 : eff >= 90 ? 3 : eff >= 86 ? 2 : 1,
+        budgetWan: Math.max(0, _hqRefNum(d && d.budget, 0)),
+        usedPct: Math.round(Math.max(0, Math.min(100, _hqRefNum(d && d.used, 0)))),
+      };
+    });
+    var stores = 0, storesGz = 0, staff = cap;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.state) {
+        if (GAME.state.stores) {
+          stores = Math.max(0, Math.floor(_hqRefNum(GAME.state.stores.total, 0)));
+          storesGz = Math.max(0, Math.floor(_hqRefNum(GAME.state.stores.gz, 0)));
+        }
+        var list = GAME.state.employees && GAME.state.employees.list;
+        if (Array.isArray(list) && list.length) {
+          staff = list.filter(function (p) {
+            return p && p.status !== '离职' && p.status !== '已离职';
+          }).length;
+        }
+      }
+    } catch (e3) {}
+    base = {
+      staff: staff, staffCap: cap,
+      fillRate: cap > 0 ? staff / cap : 0,
+      effAvg: effWt > 0 ? Math.round(effW / effWt) : 0,
+      budgetMonthlyWan: Math.round(budgetWan),
+      stores: stores, storesGz: storesGz,
+      factor: 1, bonusPct: 0, area: 0, tierName: '', depts: rows,
+    };
+  }
+  /* 待审批与账上现金：指挥大屏盯的就是这两件急事。只数
+   * 已经摆上桌的单子，不为了看一眼就新开一摞。 */
+  var pending = 0, cash = null;
+  try {
+    if (typeof APPR !== 'undefined' && Array.isArray(APPR)) {
+      pending = APPR.filter(function (a) { return a && a.status === '待审批'; }).length;
+    }
+  } catch (e4) {}
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.cash === 'function') {
+      var c = GAME.sel.cash();
+      if (typeof c === 'number' && isFinite(c)) cash = c;
+    }
+  } catch (e5) {}
+  var bonus = _hqRefNum(base.bonusPct, 0);
+  return {
+    staff: Math.max(0, Math.floor(_hqRefNum(base.staff, 0))),
+    staffCap: Math.max(0, Math.floor(_hqRefNum(base.staffCap, 0))),
+    fillRate: Math.max(0, _hqRefNum(base.fillRate, 0)),
+    effAvg: Math.round(Math.max(0, Math.min(100, _hqRefNum(base.effAvg, 0)))),
+    budgetMonthlyWan: Math.max(0, Math.round(_hqRefNum(base.budgetMonthlyWan, 0))),
+    stores: Math.max(0, Math.floor(_hqRefNum(base.stores, 0))),
+    storesGz: Math.max(0, Math.floor(_hqRefNum(base.storesGz, 0))),
+    factor: _hqRefNum(base.factor, 1),
+    bonusPct: Math.round(bonus * 10) / 10,
+    area: Math.max(0, Math.round(_hqRefNum(base.area, 0))),
+    tierName: typeof base.tierName === 'string' ? base.tierName : '',
+    pending: pending, cash: cash,
+    depts: base.depts.map(function (d) {
+      return {
+        id: d.id, name: String(d.name || ''), lead: String(d.lead || ''),
+        onDuty: Math.max(0, Math.floor(_hqRefNum(d.onDuty, 0))),
+        cap: Math.max(0, Math.floor(_hqRefNum(d.cap, 0))),
+        eff: Math.round(Math.max(0, Math.min(100, _hqRefNum(d.eff, 0)))),
+        level: Math.max(1, Math.min(4, Math.floor(_hqRefNum(d.level, 1)))),
+        budgetWan: Math.max(0, _hqRefNum(d.budgetWan, 0)),
+        usedPct: Math.round(Math.max(0, Math.min(100, _hqRefNum(d.usedPct, 0)))),
+      };
+    }),
+  };
+}
+/* 右侧部门与人员一列：每个中心在岗几人、办事多利索，
+ * 预算用掉多少，一眼看完，点不点都不花钱。 */
+function hqRefPanelHTML(sum) {
+  sum = sum || hqRefSummary();
+  var cards = sum.depts.map(function (d) {
+    var effColor = d.eff >= 92 ? '#7BC98F' : d.eff >= 86 ? '#EAF2FB' : '#F5C86B';
+    var barColor = d.usedPct > 75 ? '#FF9D5C' : '#53B7F5';
+    return '<div style="background:rgba(20,48,76,.72);border:1px solid #234a6b;' +
+      'border-left:3px solid #d4ab52;border-radius:8px;padding:7px 9px">' +
+      '<div style="font-size:13px;font-weight:700;color:#fff">' + _hqRefEsc(d.name) +
+      '<span style="color:#f2c14e;margin-left:6px">Lv.' + d.level + '</span></div>' +
+      '<div style="font-size:12px;color:#9fc6dd;line-height:1.55;margin-top:2px">' +
+      _hqRefEsc(d.lead) + '<br>在岗 ' + d.onDuty + ' / ' + d.cap + ' 人 · 效率 ' +
+      '<b style="color:' + effColor + '">' + d.eff + '%</b> · 月预算 ¥' +
+      d.budgetWan + ' 万</div>' +
+      '<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.12);' +
+      'overflow:hidden;margin-top:5px"><i style="display:block;height:100%;width:' +
+      d.usedPct + '%;background:' + barColor + '"></i></div>' +
+      '<div style="font-size:11px;color:#7d9db8;margin-top:3px">预算已用 ' +
+      d.usedPct + '%</div></div>';
+  }).join('');
+  return '<div style="border:1px solid #8a6d2f;border-radius:10px;' +
+    'background:linear-gradient(180deg,#10263f,#0c1e33);padding:9px 11px">' +
+    '<h4 style="margin:0 0 8px;font-size:13.5px;color:#f2d492">总部部门与人员</h4>' +
+    '<div style="max-height:428px;overflow-y:auto;display:flex;' +
+    'flex-direction:column;gap:7px">' +
+    (cards || '<div style="color:#9fc6dd;font-size:12.5px">各中心的人还没到齐。</div>') +
+    '</div></div>';
+}
+/* 底部数据条：员工、效率、运转成本、覆盖门店、办公加成。 */
+function hqRefStripHTML(sum) {
+  sum = sum || hqRefSummary();
+  var bonus = (sum.bonusPct > 0 ? '+' : '') + sum.bonusPct.toFixed(1) + '%';
+  var bonusColor = sum.bonusPct > 0 ? '#7BC98F' : sum.bonusPct < 0 ? '#FF9D9D' : '#f2d492';
+  var cell = function (label, value, note, color) {
+    return '<span>' + label + ' <b style="color:' + (color || '#f2d492') +
+      ';font-size:16px">' + value + '</b>' +
+      (note ? '<span style="color:#7d9db8"> ' + note + '</span>' : '') + '</span>';
+  };
+  return '<div style="display:flex;align-items:center;gap:26px;flex-wrap:wrap;' +
+    'margin-top:12px;padding:10px 16px;border:1px solid #8a6d2f;border-radius:10px;' +
+    'background:linear-gradient(180deg,#0e2a47,#0a1c30);font-size:12.5px;color:#9fc6dd">' +
+    cell('总部员工总数', sum.staff + ' / ' + sum.staffCap + ' 人',
+      '满编率 ' + Math.round(sum.fillRate * 100) + '%') +
+    cell('总部运营效率', sum.effAvg + '%', sum.effAvg >= 92 ? '高效' : '') +
+    cell('日常运转成本', '¥' + sum.budgetMonthlyWan + ' 万/月', '各中心月预算合计') +
+    cell('覆盖门店', sum.stores + ' 家', '本市 ' + sum.storesGz + ' 家') +
+    cell('总部办公加成', bonus, '摆得越舒服，大家办事越顺', bonusColor) +
+    '</div>';
+}
+/* 指挥大屏浮卡：进了总部装修，左上角一张小屏盯着门店、
+ * 待审批与账上现金，点开看全、点收起让开楼面。只读数，
+ * 每几秒自己对一次账；关掉装修它跟着一起走，不留尾巴。
+ * 画面出不来时这张卡照样能看。 */
+var _hqRefOverlayTimer = null;
+function hqRefMountOverlay() {
+  try {
+    if (typeof document === 'undefined' || !document.getElementById ||
+        !document.createElement) return false;
+    var root = document.getElementById('hqDecorRoot');
+    if (!root || !root.appendChild) return false;
+    var stage = (typeof root.querySelector === 'function')
+      ? root.querySelector('#hq3Stage') : null;
+    var host = stage || root;
+    var old = (typeof host.querySelector === 'function')
+      ? host.querySelector('#hqRefScreen') : null;
+    if (old) return true;
+    var card = document.createElement('div');
+    card.id = 'hqRefScreen';
+    card.style.cssText = 'position:absolute;left:12px;top:52px;z-index:6;' +
+      'width:230px;background:rgba(8,24,42,.92);border:1px solid #8a6d2f;' +
+      'border-radius:10px;padding:9px 11px;color:#cfe6f5;' +
+      'font-family:"PingFang SC","Microsoft YaHei",sans-serif';
+    var open = true;
+    function paint() {
+      var s = hqRefSummary();
+      var cashTxt = s.cash == null ? '—'
+        : '¥' + (Math.round(s.cash / 100) / 100).toLocaleString() + ' 万';
+      card.innerHTML =
+        '<div style="display:flex;align-items:center;gap:8px">' +
+        '<b style="color:#f2d492;font-size:13.5px">指挥大屏</b>' +
+        '<span style="color:#7d9db8;font-size:11.5px">各家门店盯着调度</span>' +
+        '<button type="button" data-hqref-toggle="1" style="margin-left:auto;' +
+        'background:#14304c;color:#cfe6f5;border:1px solid #26506f;' +
+        'border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px">' +
+        (open ? '收起' : '展开') + '</button></div>' +
+        (open
+          ? '<div style="display:grid;grid-template-columns:1fr 1fr;gap:7px 10px;' +
+            'margin-top:8px;font-size:12px;color:#9fc6dd">' +
+            '<span>覆盖门店<br><b style="color:#fff;font-size:16px">' + s.stores +
+            ' 家</b></span>' +
+            '<span>总部运营效率<br><b style="color:#7BC98F;font-size:16px">' +
+            s.effAvg + '%</b></span>' +
+            '<span>待审批<br><b style="color:#F5C86B;font-size:16px">' + s.pending +
+            ' 件</b></span>' +
+            '<span>账上现金<br><b style="color:#f2d492;font-size:16px">' + cashTxt +
+            '</b></span>' +
+            '<span>总部在岗<br><b style="color:#fff;font-size:16px">' + s.staff +
+            ' 人</b></span>' +
+            '<span>办公加成<br><b style="color:#7BC98F;font-size:16px">' +
+            (s.bonusPct > 0 ? '+' : '') + s.bonusPct.toFixed(1) + '%</b></span>' +
+            '</div>'
+          : '');
+      var btn = (typeof card.querySelector === 'function')
+        ? card.querySelector('[data-hqref-toggle]') : null;
+      if (btn && btn.addEventListener) {
+        btn.addEventListener('click', function () { open = !open; paint(); });
+      }
+    }
+    paint();
+    host.appendChild(card);
+    if (_hqRefOverlayTimer != null && typeof clearInterval === 'function') {
+      clearInterval(_hqRefOverlayTimer);
+    }
+    if (typeof setInterval === 'function') {
+      _hqRefOverlayTimer = setInterval(function () {
+        /* 装修关了、卡不在页面上了，就停表，不空转。 */
+        var alive = false;
+        try {
+          alive = !!(document.getElementById('hqDecorRoot') &&
+            card.isConnected !== false && card.parentNode);
+        } catch (e) { alive = false; }
+        if (!alive) {
+          clearInterval(_hqRefOverlayTimer);
+          _hqRefOverlayTimer = null;
+          return;
+        }
+        if (typeof document !== 'undefined' && document.hidden) return;
+        paint();
+      }, 5000);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+
 function secHQ(B, tab) {
   if (typeof orgEnsure === 'function') orgEnsure();
   $('#sheetTitle').textContent = '行无疆总部'; $('#sheetSub').textContent = DEPTS.length + ' 大中心'; $('#sheetCrumb').textContent = '';
@@ -151,8 +394,12 @@ function secHQ(B, tab) {
   var _deptTblFailed = false;
   $('#sheetSub').textContent = DEPTS.length + ' 大中心';
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
-  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span><button class="actBtn" id="hqDecorBtn" style="margin-left:14px">总部3D装修</button></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
-    '<div id="deptTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开部门名单…</div></div>';
+  const hqSum = hqRefSummary();
+  const hqBonus = (hqSum.bonusPct > 0 ? '+' : '') + hqSum.bonusPct.toFixed(1) + '%';
+  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部' + (hqSum.tierName ? ' · ' + _hqRefEsc(hqSum.tierName) : '') + (hqSum.area ? ' · ' + hqSum.area + '㎡' : '') + '</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>总部运营效率 <b style="color:#fff">' + hqSum.effAvg + '%</b></span><span>办公加成 <b style="color:' + (hqSum.bonusPct < 0 ? '#FF9D9D' : '#7BC98F') + '">' + hqBonus + '</b></span><span>总部员工 <b style="color:#fff">' + hqSum.staff + ' / ' + (hqSum.staffCap || totHc) + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + (hqSum.budgetMonthlyWan || totBud) + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">覆盖门店 ' + hqSum.stores + ' 家 · 本市 ' + hqSum.storesGz + ' 家</span><button class="actBtn" id="hqDecorBtn" style="margin-left:14px">总部3D装修</button></div><div class="progWrap"><i style="width:' + Math.max(0, Math.min(100, Math.round(hqSum.fillRate * 100))) + '%"></i></div></div>' +
+    '<div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1 1 520px;min-width:0"><div id="deptTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开部门名单…</div></div></div>' +
+    '<div style="flex:0 1 300px;min-width:250px">' + hqRefPanelHTML(hqSum) + '</div></div>' +
+    hqRefStripHTML(hqSum);
   mountTable('#deptTbl', {
     listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [
@@ -169,8 +416,11 @@ function secHQ(B, tab) {
   }, null, function (el, seq) { _deptTblFailed = true; });
   const _hqDecorBtn = B.querySelector('#hqDecorBtn');
   if (_hqDecorBtn) _hqDecorBtn.addEventListener('click', () => {
-    if (typeof openHqDecor3D === 'function') openHqDecor3D();
-    else if (typeof toastMsg === 'function') toastMsg('总部装修暂时打不开，稍后再试');
+    if (typeof openHqDecor3D === 'function') {
+      openHqDecor3D();
+      /* 指挥大屏浮卡跟着楼面一起进来，关掉一起走。 */
+      hqRefMountOverlay();
+    } else if (typeof toastMsg === 'function') toastMsg('总部装修暂时打不开，稍后再试');
   });
   B.querySelector('#deptTbl').addEventListener('click', e => {
     if (!sheetTable) {

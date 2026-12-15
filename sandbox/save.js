@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.10';
+var TWIN_GAME_VERSION = 'v3.11';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1074,6 +1074,8 @@ function _saveWriteKey(storage, key, json) {
 }
 
 function twinSaveNow(storage) {
+  /* v3.11 启动屏「开始经营」待重新开始：关页自动保存不把旧档写回。 */
+  try { if (typeof startScreenNewGamePending === 'function' && startScreenNewGamePending()) return { ok: false, reason: 'new game pending' }; } catch (e) {}
   var payload = twinSaveBuildPayload();
   if (!payload) return { ok: false, reason: 'build failed' };
   var st = storage || twinSaveStorage();
@@ -1631,6 +1633,7 @@ function twinSaveRestorePayload(payload, opts) {
   _saveForceSubkey(GAME.state.cross, g && g.cross, 'ictrl');
   _saveForceSubkey(GAME.state.cross, g && g.cross, 'law');
   _saveForceSubkey(GAME.state.cross, g && g.cross, 'qa');
+  _saveForceSubkey(GAME.state.cross, g && g.cross, 'opsPatrol');
   /* v2.48 组织深化状态以存档为准强制覆盖，旧档无键清残留防串档。 */
   try { if (typeof org248Restore === 'function') org248Restore(g && g.cross ? _saveClone(g.cross.org248) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'org248'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
@@ -1706,6 +1709,14 @@ function _saveMarkCutover() {
 /* 启动：有档恢复，无档或档损坏则种子开新局并立即存一份。
  * 返回 { ok, restored, seeded, reason?, savedDay, format, gameVersion }。 */
 function twinSaveBoot(storage) {
+  /* v3.11 启动屏待重新开始：先删主档清标记，再种子开新局。 */
+  try {
+    if (typeof startScreenNewGamePending === 'function' && startScreenNewGamePending()) {
+      var _st0 = storage || twinSaveStorage();
+      if (_st0) _st0.removeItem(TWIN_SAVE_KEY);
+      if (typeof startScreenClearNewGamePending === 'function') startScreenClearNewGamePending();
+    }
+  } catch (e) {}
   var loaded = twinSaveLoad(storage);
   if (loaded.ok) {
     /* 阶段 5 迁移：待迁移旧档（cutover 为空）先把 payload 原文抄进备份键，
