@@ -526,7 +526,10 @@ function popFlowQuote(storeId, slotId) {
   var st = _pflowPeek();
   var prog = st ? st.programs[String(store.id)] : null;
   var active = !!(prog && today >= prog.startDay && today <= prog.untilDay);
-  var renewing = !!(active && today <= prog.untilDay);
+  /* 同档续开接旧到期日往后延；换档从今天起算自己那一轮，
+   * 旧档剩下的天数不白送给新档 */
+  var renewing = !!(active && prog.slot === chosen.slot);
+  var switching = !!(active && prog.slot !== chosen.slot);
   var untilDay = renewing ? prog.untilDay + _pflowParams.progDays : today + _pflowParams.progDays - 1;
   var can = true, reason = '';
   if (!_pflowOpen(store)) {
@@ -543,7 +546,8 @@ function popFlowQuote(storeId, slotId) {
     storeId: store.id, storeName: String(store.name || '未命名门店'),
     slot: chosen.slot, progName: chosen.progName, slotName: chosen.name,
     cost: chosen.cost, fit: chosen.fit, days: _pflowParams.progDays,
-    renewing: renewing, switching: !!(renewing && prog.slot !== chosen.slot),
+    renewing: renewing, switching: switching,
+    startDay: renewing ? prog.startDay : today,
     untilDay: untilDay, untilTxt: _pflowDate(untilDay),
     trafficGainPct: chosen.trafficGainPct,
     recommended: best.slot, recommendedName: best.progName,
@@ -581,12 +585,13 @@ function popFlowOpenDo(storeId, slotId, opts) {
   var prev = st.programs[String(q.storeId)];
   st.programs[String(q.storeId)] = {
     slot: q.slot,
-    startDay: (prev && q.today <= prev.untilDay) ? prev.startDay : q.today,
+    startDay: (prev && prev.slot === q.slot && q.today <= prev.untilDay) ? prev.startDay : q.today,
     untilDay: q.untilDay, cost: q.cost, fit: q.fit, expiredNotified: 0,
   };
   st.stats.launches++;
   st.stats.costTotal += q.cost;
   var text = what + '开通了：' + q.slotName + '那拨人流往店里招呼，花了 ' + _pflowMoney(q.cost) +
+    (q.switching ? '，旧档到今天为止、新档从今天起算' : '') +
     '，管到' + q.untilTxt + '。门口人流平日本来就在来客里，这档引流只多引一小截——' +
     '管期内来客平均约多 ' + q.trafficGainPct + '%（哪天那个时段挤，哪天多得明显；与街坊结伴合起来至多多 6%）。';
   _pflowLog(st, q.today, text);

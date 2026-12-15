@@ -226,7 +226,13 @@ function _oe330Clean(st) {
     var style = _oe330StyleDef(rec.style) ? rec.style : null;
     var baseStyle = _oe330StyleDef(rec.baseStyle) ? rec.baseStyle : style;
     if (!style || !baseStyle) return;
+    /* 调整记录认人：负责人换了人，前任的风格、培训与冷却
+     * 不带给新人，这位中心从新人的原样重新记 */
+    var seedNow = _oe330Seed(def);
+    var recName = rec.name ? String(rec.name).slice(0, 20) : null;
+    if (recName && seedNow && recName !== seedNow.name) return;
     out.execs[def.id] = {
+      name: recName,
       style: style, baseStyle: baseStyle,
       /* 加成上限按管理封顶减底子下限留足，办事快慢另有总封顶 */
       mgmtBonus: Math.round(_oe330Num(rec.mgmtBonus, 0, 43, 0)),
@@ -236,7 +242,8 @@ function _oe330Clean(st) {
         : Math.min(today, Math.round(_oe330Num(rec.lastStyleDay, 0, 100000, 0))),
       lastTrainDay: (rec.lastTrainDay == null || !isFinite(+rec.lastTrainDay)) ? null
         : Math.min(today, Math.round(_oe330Num(rec.lastTrainDay, 0, 100000, 0))),
-      status: rec.status === '休假' ? '休假' : '在职',
+      /* 没有谁批准过休假、也没有回岗的日子：无来历的休假收回在职，免得人被永久锁死 */
+      status: '在职',
     };
   });
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
@@ -290,7 +297,7 @@ function orgExecOf(centerId) {
     return { centerId: def.id, centerName: def.name, deptId: null, vacant: true,
       name: null, title: null, professional: null, management: null,
       experienceYears: null, integrity: null, style: null, styleLabel: null,
-      termStartDay: null, termEndDay: null, termEndTxt: null,
+      termStartDay: null, termEndDay: null, termEndTxt: null, termExpired: false,
       status: '待任命', factor: 1, adjusted: false,
       note: def.name + '的负责人还没定下来，任命之后再摆他的本事与风格。' };
   }
@@ -310,6 +317,7 @@ function orgExecOf(centerId) {
     termStartDay: seed.termStartDay, termEndDay: seed.termEndDay,
     termStartTxt: _oe330Date(seed.termStartDay), termEndTxt: _oe330Date(seed.termEndDay),
     termLeftDays: Math.max(0, seed.termEndDay - today),
+    termExpired: today > seed.termEndDay,
     status: rec ? rec.status : seed.status,
     factor: orgExecSpeedFactor(def.id),
     adjusted: !!rec,
@@ -424,10 +432,11 @@ function _oe330Commit(pre, cost, what, why, opts, apply) {
   var rec = st.execs[pre.def.id];
   if (!rec) {
     /* 第一次动手：把当时的风格记为原样，之后只算与原样的差 */
-    rec = { style: pre.exec.style, baseStyle: pre.exec.style, mgmtBonus: 0,
+    rec = { name: pre.exec.name, style: pre.exec.style, baseStyle: pre.exec.style, mgmtBonus: 0,
       styleCount: 0, trainCount: 0, lastStyleDay: null, lastTrainDay: null, status: '在职' };
     st.execs[pre.def.id] = rec;
   }
+  rec.name = pre.exec.name;
   apply(st, rec);
   st.lastActionDay = pre.today;
   st.stats.spentTotal += cost;
@@ -545,7 +554,7 @@ function orgExecCardHTML() {
   var v = orgExecView();
   var msg = _oe330Msg;
   _oe330Msg = '';
-  var btnStyle = 'min-height:40px;padding:8px 11px;margin:4px 6px 4px 0;border-radius:10px;border:1px solid var(--line,#888)';
+  var btnStyle = 'min-height:44px;padding:10px 12px;margin:4px 6px 4px 0;border-radius:10px;border:1px solid var(--line,#888)';
   var tiles = v.execs.map(function (e) {
     if (e.vacant) {
       return '<div style="border:1px dashed var(--line,rgba(128,128,128,.45));border-radius:10px;padding:9px 11px">' +
@@ -567,7 +576,10 @@ function orgExecCardHTML() {
       ' · 管理 ' + e.management + ' · 经验 ' + e.experienceYears + ' 年 · 诚信 ' + e.integrity +
       ' · 风格 <b>' + e.styleLabel + '</b> · ' + e.status + '</div>' +
       '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">' + _oe330Esc(e.styleDesc) +
-      '；任期到 ' + _oe330Esc(e.termEndTxt) + '；' + _oe330PaceTxt(e.factor) + '。</div>' +
+      (e.termExpired
+        ? '；任期已满（到 ' + _oe330Esc(e.termEndTxt) + '），续任还没定，人还在岗带队；'
+        : '；任期到 ' + _oe330Esc(e.termEndTxt) + '；') +
+      _oe330PaceTxt(e.factor) + '。</div>' +
       '<div>' + styleBtns +
       '<button class="actBtn" data-oe-train="' + e.centerId + '" style="' + btnStyle + '">送培训 · 管理 +' +
       ORG_EXEC_PARAMS.trainGain + '（' + _oe330Money(ORG_EXEC_PARAMS.trainCost) + '）</button></div></div>';
@@ -586,21 +598,33 @@ function orgExecCardHTML() {
     (logRows ? '<div style="margin-top:9px">' + logRows + '</div>' : '') +
     '</div>';
 }
+function _oe330Confirm(text) {
+  try { return typeof confirm === 'function' ? !!confirm(text) : false; } catch (e) { return false; }
+}
 function orgExecBind(box, redraw) {
   if (!box || !box.querySelectorAll) return;
   var after = function (res) {
     if (res && !res.ok && res.msg) _oe330Msg = res.msg;
     if (typeof redraw === 'function') redraw();
   };
+  /* 大事须老板亲手拍板时，确认后再办一次，不让老板被拦在卡面上 */
+  var runWithGate = function (fn) {
+    var r = fn({});
+    if (r && r.needFounderConfirm && _oe330Confirm(r.msg + '\n确认要办吗？')) {
+      r = fn({ founderConfirmed: true });
+    }
+    after(r);
+  };
   box.querySelectorAll('[data-oe-style]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var parts = String(btn.getAttribute('data-oe-style') || '').split(':');
-      after(orgExecAdjustStyle(parts[0], parts[1]));
+      runWithGate(function (opts) { return orgExecAdjustStyle(parts[0], parts[1], opts); });
     });
   });
   box.querySelectorAll('[data-oe-train]').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      after(orgExecTrain(btn.getAttribute('data-oe-train')));
+      var centerId = btn.getAttribute('data-oe-train');
+      runWithGate(function (opts) { return orgExecTrain(centerId, opts); });
     });
   });
 }

@@ -174,7 +174,7 @@ function _k331Clean(st) {
   st.v = 1;
   st.seq = Math.round(_k331Num(st.seq, 0, 1000000, 0));
   st.lastTickDay = Math.min(today, Math.round(_k331Num(st.lastTickDay, 0, 100000, today)));
-  var seen = {}, rounds = [];
+  var seen = Object.create(null), rounds = [];
   (Array.isArray(st.rounds) ? st.rounds : []).forEach(function (r) {
     if (!r || typeof r !== 'object' || Array.isArray(r) || _k331BadId(r.id) || seen[r.id]) return;
     if (_k331BadId(r.storeId)) return;
@@ -206,7 +206,20 @@ function _k331Clean(st) {
     }).length;
     if (concurrent < P.maxStores) keptRounds.push(r);
   });
-  st.rounds = keptRounds.slice(0, P.roundCap);
+  /* 台账超上限只挤已经撤下的轮次，还没开/正管着的不挤掉。 */
+  while (keptRounds.length > P.roundCap) {
+    var endedIx = -1;
+    for (var ri = 0; ri < keptRounds.length; ri++) {
+      if (keptRounds[ri].endDay <= today) { endedIx = ri; break; }
+    }
+    if (endedIx < 0) break;
+    keptRounds.splice(endedIx, 1);
+  }
+  st.rounds = keptRounds;
+  st.rounds.forEach(function (r) {
+    var m = String(r.id).match(/^k331-(\d+)$/);
+    if (m) st.seq = Math.max(st.seq, Math.round(+m[1]) || 0);
+  });
   var cooldowns = {};
   var rawC = (st.cooldowns && typeof st.cooldowns === 'object' && !Array.isArray(st.cooldowns)) ? st.cooldowns : {};
   Object.keys(rawC).slice(0, 200).forEach(function (k) {
@@ -240,6 +253,7 @@ function _k331Ensure() {
 /* 读档后以存档为准：传存档里的 kitchen331，旧档传 undefined 删掉残留。 */
 function kitchen331Restore(saved) {
   if (arguments.length === 0) return _k331Peek();
+  _k331PickId = null; _k331Msg = ''; /* 上一局选的店与话不带进这一局 */
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
   if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
     GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
@@ -387,6 +401,12 @@ function kitchen331View(storeOrId, day) {
   view.bonus = Math.round(Math.min(P.bonusCap, P.bonusBase + pressure * P.bonusSlope) * 10000) / 10000;
   view.bonusPct = Math.round(view.bonus * 1000) / 10;
   view.cost = (P.costBasePerDay + view.seats * P.costPerSeatPerDay) * P.days;
+  /* 同时至多三家只数与本轮日子重叠的轮次：未来才开的轮次
+   * 不占今天这轮的名额，与清洗时的口径一致。 */
+  view.concurrent = 0;
+  if (st) st.rounds.forEach(function (r) {
+    if (view.startDay < r.endDay && r.startDay < view.endDay) view.concurrent++;
+  });
   if (!_k331Open(store)) view.why = '这家店眼下没在营业，后厨没单可做。';
   else if (view.active) view.why = '临时帮厨已经在后厨了，备菜烹制有人搭手，这几天不用再加。';
   else if (view.pending) view.why = '已经安排好了，' + _k331Date(view.startDay) + '高峰起临时帮厨就到后厨搭手。';
@@ -395,6 +415,8 @@ function kitchen331View(storeOrId, day) {
   else if (!view.pressed)
     view.why = '后厨三道工序一共压着约 ' + kitchenQueue + ' 单、出餐约等 ' + waitMin +
       ' 分钟，还跟得上，不用花这笔钱。';
+  else if (view.concurrent >= P.maxStores)
+    view.why = '这几天已经有三家店加派着临时帮厨了，人手就这么多，先紧着最忙的那几家。';
   else view.can = true;
   return view;
 }
@@ -429,18 +451,40 @@ function kitchen331TrafficFactor(storeOrId, day) {
   } catch (e) {}
   return Math.round((1 + bonus) * 10000) / 10000;
 }
+/* 大额聚合门：与其它部门同一道门。被拦返回结果，没拦返回 null。 */
+function _k331Gate(fee, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try { gate = governanceMajorExecuteGate('invest', fee, opts, { boardCheck: true, boardConsume: true }); }
+  catch (e) {
+    return { ok: false, reason: 'gate', cost: fee, msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，钱一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: fee,
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要花 ' + _k331Money(fee) + '，没确认之前一分钱不动。',
+  };
+}
+function _k331GateRollback(opts) {
+  try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+}
+function _k331GateCommit(opts) {
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
+}
+function _k331Opts(opts) {
+  return (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+}
 /* 老板亲手加派临时帮厨：先核压单与重复，全过了才真扣钱、
  * 才落键；拒绝时一分不动。 */
-function kitchen331AddHelper(storeId) {
+function kitchen331AddHelper(storeId, opts) {
+  opts = _k331Opts(opts);
   var view = kitchen331View(storeId);
   if (!view.can) return { ok: false, reason: 'blocked', msg: view.why, view: view };
-  var st0 = _k331Peek();
-  var live = 0;
-  if (st0) st0.rounds.forEach(function (r) { if (r.endDay > view.today) live++; });
-  if (live >= KITCHEN331_PARAMS.maxStores) {
-    return { ok: false, reason: 'blocked', view: view,
-      msg: '已经有三家店加派着临时帮厨了，人手就这么多，先紧着最忙的那几家。' };
-  }
+  var blocked = _k331Gate(view.cost, opts, '给' + view.store.name + '加派临时帮厨');
+  if (blocked) { blocked.view = view; return blocked; }
   var why = '加派临时帮厨：' + view.store.name + '后厨压着约 ' + view.kitchenQueue +
     ' 单、出餐约等 ' + view.waitMin + ' 分钟，加派两名临时帮厨管四天';
   var paid = false;
@@ -450,8 +494,12 @@ function kitchen331AddHelper(storeId) {
       GAME.mut.money.spend(view.cost, why,
         { acct: 'labor', bizRef: { type: 'kitchen331', id: String(view.store.id) }, memo: why }));
   } catch (e) { paid = false; }
-  if (!paid) return { ok: false, reason: 'cash', view: view,
-    msg: '现金不够，这轮帮厨先放一放，高峰先靠后厨人手顶着。' };
+  if (!paid) {
+    _k331GateRollback(opts);
+    return { ok: false, reason: 'cash', view: view,
+      msg: '现金不够，这轮帮厨先放一放，高峰先靠后厨人手顶着。' };
+  }
+  _k331GateCommit(opts);
   var st = _k331Ensure();
   var round = { id: 'k331-' + (++st.seq), storeId: view.store.id,
     storeName: String(view.store.name || '门店'), day: view.today,
@@ -459,7 +507,14 @@ function kitchen331AddHelper(storeId) {
     bonus: view.bonus, kitchenQueue: view.kitchenQueue,
     waitMin: view.waitMin, endedLogged: false };
   st.rounds.unshift(round);
-  if (st.rounds.length > KITCHEN331_PARAMS.roundCap) st.rounds.length = KITCHEN331_PARAMS.roundCap;
+  while (st.rounds.length > KITCHEN331_PARAMS.roundCap) {
+    var endedIx = -1;
+    for (var ri = st.rounds.length - 1; ri >= 0; ri--) {
+      if (st.rounds[ri].endDay <= view.today) { endedIx = ri; break; }
+    }
+    if (endedIx < 0) break;
+    st.rounds.splice(endedIx, 1);
+  }
   st.cooldowns[String(view.store.id)] = view.endDay + KITCHEN331_PARAMS.cooldownDays;
   st.stats.arranged += 1;
   st.stats.spent += view.cost;
@@ -548,6 +603,11 @@ function kitchenCardHTML() {
       });
       h += '<div class="k331-line"><span>出餐大约等</span><b>' + v.waitMin + ' 分钟</b></div>' +
         '<div class="k331-note">' + _k331WaitWords(v) + '。</div>' +
+        /* v3.33 门店轮动一小步：按最堵那道工序给备料供需一句实话，只读现账不另算。 */
+        (v.bottleneck ? '<div class="k331-note">眼下' + _k331Esc(v.bottleneckName) +
+          '最吃紧：' + (v.bottleneck === 'prep' ? '开餐前先把主料切配齐，免得高峰现切现等。'
+            : v.bottleneck === 'pack' ? '打包台先备足餐盒袋子，外卖单别堵在最后一道。'
+            : '灶上火力就是瓶颈，加派帮厨或错峰接单才解得开。') + '</div>' : '') +
         '<div class="k331-line"><span>等不及走掉</span><b>约 ' + v.abandon + ' 单' +
         (v.abandonFromReal ? '（这两天真记下的）' : '') + ' · 风险' + _k331Esc(v.abandonRiskName) + '</b></div>' +
         '<div class="k331-line"><span>座位 / 门口排队峰值</span><b>' + v.seats + ' / ' + v.queuePeak + ' 人</b></div>' +
@@ -581,7 +641,12 @@ function kitchen331Refresh() {
   } catch (e) {}
 }
 function kitchen331Act(storeId) {
-  var r = kitchen331AddHelper(storeId);
+  var r = kitchen331AddHelper(storeId, {});
+  if (r && r.needFounderConfirm) {
+    var yes = false;
+    try { yes = typeof confirm === 'function' && !!confirm(r.msg + '\n确认要办吗？'); } catch (e) {}
+    if (yes) r = kitchen331AddHelper(storeId, { founderConfirmed: true });
+  }
   if (!r.ok) _k331Msg = r.msg;
   kitchen331Refresh();
   return r;

@@ -82,6 +82,9 @@ var _cust2Rt = {
   sliceKey: -1, signalKey: {}, signalSeq: {}, pend: {}, curDelivF: 1, curDay: -1,
   zoneSig: '', stateObj: null,
   rivalDistDay: -1, rivalDistCache: {}, /* v2.7 O7b：对手店到商圈距离按日缓存 */
+  residCache: {}, /* v3.33：来客残差系数按（店, 日）+台账指纹缓存，见 custDemandBase */
+  residShared: null, residRefSeq: 0,
+  residRefIds: (typeof WeakMap !== 'undefined') ? new WeakMap() : null,
   trialDay: -1, trialSig: null, trialSet: null, /* v2.7 O8：试吃中门店集合按日缓存 */
   menuCacheSt: null, menuCacheVer: -1, menuCacheMenu: null, /* v2.7 O9：菜单数组按 menuVer 缓存 */
 };
@@ -283,6 +286,8 @@ function cust2ResetRng() {
 }
 function cust2ResetRuntime(opts) {
   cust2ResetRng();
+  _cust2Rt.residCache = {}; /* 读档/新开局残差缓存全清，不串上一局的来客账 */
+  _cust2Rt.residShared = null;
   _cust2Rt.pend = {};
   _cust2Rt.zoneSig = '';
   _cust2Rt.stateObj = null;
@@ -299,6 +304,202 @@ function cust2ResetRuntime(opts) {
     c2.rivalCaptured = {}; c2.daySummaryDone = -1; c2._day = -1; c2.firstDemandSeq = {};
     if (typeof c2.rngState === 'number') c2.rngState = 0;
   }
+}
+
+/* ---- v3.33 来客残差：需求基数此前只乘了品牌/熟客/设计/物业/新设备/
+ * v251/出险/代行/员工满意度/天气几截，storeOpsTrafficFactor 里其余
+ * 来客截（店庆/晚档/答谢周/家属日/试吃日/排班/高峰支援/工伤/设备/
+ * 宴会占座/运营深化/食安星级/3D 装修/装修复业/交接，以及宏观/
+ * 巡店/结伴人流/打包台帮厨/等位安抚）与 abTrafficFactor（实验/
+ * 品牌推广/营销活动账等）、世界事件来客截只进了聚合店与展示数，
+ * 自家门店实际到客纹丝不动——花钱招客不咬合。修法只补残差防双计：
+ *   残差 = storeOpsTrafficFactor ÷（设计×物业×v251 已乘三截）
+ *          × abTrafficFactor × 世界事件来客截
+ * 设计/物业/v251 仍在需求基数里现算现乘，残差把它们除掉，两条
+ * 路径（需求基数 / sim expectedTraffic）同值互斥、不叠乘。开局
+ * 全中性残差恒 1、零变化。任一出口不在场按 1 算（与 sim 同守卫）。
+ * 总封顶定案 0.75–1.45：各子截原宣称封顶（宏观 0.92–1.08、结伴
+ * 人流 0.94–1.06、巡店 +2%/−1.5%、安抚 +3%、打包台帮厨合算
+ * +2%、营销品牌 1.35、世界事件 0.70–1.15 等）仍在各自出口内
+ * 先封顶，残差总钳只防几十截全叠时来客爆炸/塌陷，不改任一
+ * 单截宣称；storeOps 为 0（装修施工等真关门）时残差为 0，
+ * 不被下限钳复活。
+ * 性能：storeOps 现算约 0.37–0.9ms/次（结伴人流/宏观每次全状态
+ * 清洗），需求基数逐切片逐店调用（68 店×288 切片≈2 万次/天），
+ * 直乘一天数秒、击穿 150ms 预算。残差按（店, 日）缓存：同一天
+ * 只算一次/店。不能拿 GAME.version 作缓存键——实测满栈 tick
+ * 每切片 version 都变（288/288 切片变化，时钟/总账逐切片
+ * bump），带 version 的缓存逐切片失效、等于没缓存。同日失效
+ * 改看便宜指纹：相关台账的对象引用+序号（各 ops 安排/结算都
+ * seq++）、宏观信心/收入读数、实验/推广/世界事件引用、门店
+ * 交接/装修/3D 摆法引用——玩家同日办了招客的事指纹就变、
+ * 立刻重算；指纹未覆盖的同日变化最迟次日生效（多数来客截
+ * 本就次日生效）。条目另记 GAME.state 与门店对象引用，读档
+ * 换对象不命中旧条目。设计/物业/v251 三截不在缓存内、逐次
+ * 现乘，它们变了需求立刻跟着变。 */
+var _CUST2_RESID_CROSS_KEYS = ['popops326', 'popsocial330', 'popflow332',
+  'patrol326', 'queuecare325', 'storeorder328', 'kitchen331', 'macroops327',
+  'peakops', 'insureops', 'equipops', 'banquetops', 'groupbuyops',
+  'expiryops', 'mktledger330', 'mktfunnel332'];
+var _CUST2_RESID_SO_KEYS = ['anniv', 'banquet', 'night', 'roster',
+  'thanks', 'kin', 'taste', 'deep'];
+function _cust2ResidMix(h, n) {
+  n = (typeof n === 'number' && isFinite(n)) ? Math.round(n * 1000) : 0;
+  return Math.imul(h ^ (n | 0), 16777619);
+}
+function _cust2ResidMixStr(h, str) {
+  str = String(str == null ? '' : str);
+  for (var i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  return h;
+}
+function _cust2ResidRefId(obj) {
+  if (!obj || typeof obj !== 'object') return 0;
+  var wm = _cust2Rt.residRefIds;
+  if (!wm) return 0;
+  var id = wm.get(obj);
+  if (!id) { id = ++_cust2Rt.residRefSeq; wm.set(obj, id); }
+  return id;
+}
+function _cust2ResidMixLedger(h, obj) {
+  h = _cust2ResidMix(h, _cust2ResidRefId(obj));
+  if (obj && typeof obj === 'object') {
+    h = _cust2ResidMix(h, (typeof obj.seq === 'number') ? obj.seq : obj.settledMonths);
+    h = _cust2ResidMix(h, Array.isArray(obj.rounds) ? obj.rounds.length
+      : (Array.isArray(obj.campaigns) ? obj.campaigns.length : -1));
+  }
+  return h;
+}
+/* 全店共用指纹哈希：同一（state, 日, version）只算一次，切片内
+ * 68 店共用；version 逐切片变也只是每切片重算一次哈希（约
+ * 9µs），哈希值不变则各店残差照样命中。玩家同日动作 bump
+ * version 后哈希重算、台账序号变了哈希就变。 */
+function _cust2ResidSharedHash(day, stateRef, ver) {
+  var cached = _cust2Rt.residShared;
+  if (cached && cached.state === stateRef && cached.day === day && cached.ver === ver) {
+    return cached.hash;
+  }
+  var st = stateRef || {};
+  var h = 2166136261;
+  var so = st.storeops;
+  h = _cust2ResidMix(h, _cust2ResidRefId(so));
+  if (so && typeof so === 'object') {
+    for (var i = 0; i < _CUST2_RESID_SO_KEYS.length; i++) {
+      var sub = so[_CUST2_RESID_SO_KEYS[i]];
+      h = _cust2ResidMix(h, _cust2ResidRefId(sub));
+      h = _cust2ResidMix(h, sub ? sub.seq : null);
+    }
+  }
+  var cross = (st.cross && typeof st.cross === 'object') ? st.cross : {};
+  for (var j = 0; j < _CUST2_RESID_CROSS_KEYS.length; j++) {
+    h = _cust2ResidMixLedger(h, cross[_CUST2_RESID_CROSS_KEYS[j]]);
+  }
+  var macro = cross.macroops327;
+  var ind = (macro && typeof macro === 'object') ? macro.indicators : null;
+  h = _cust2ResidMix(h, ind ? ind.confidence : null);
+  h = _cust2ResidMix(h, ind ? ind.income : null);
+  var ab = st.abtest;
+  h = _cust2ResidMixLedger(h, ab);
+  if (ab && typeof ab === 'object') {
+    h = _cust2ResidMix(h, _cust2ResidRefId(ab.current));
+    h = _cust2ResidMix(h, _cust2ResidRefId(ab.rollout));
+    h = _cust2ResidMix(h, _cust2ResidRefId(ab.brand));
+    h = _cust2ResidMix(h, (ab.brand && ab.brand.pausedAll) ? 1 : 0);
+    var brand = ab.brand;
+    if (brand && typeof brand === 'object') {
+      var bk = ['promos', 'collabs', 'media', 'launches', 'endorsers', 'ipCollabs'];
+      for (var b = 0; b < bk.length; b++) {
+        h = _cust2ResidMix(h, Array.isArray(brand[bk[b]]) ? brand[bk[b]].length : -1);
+      }
+    }
+  }
+  var wev = st.worldEvents;
+  h = _cust2ResidMixLedger(h, wev);
+  if (wev && typeof wev === 'object' && Array.isArray(wev.active)) {
+    h = _cust2ResidMix(h, wev.active.length);
+    for (var w = 0; w < wev.active.length; w++) {
+      var e = wev.active[w];
+      if (e && typeof e === 'object') {
+        h = _cust2ResidMixStr(h, e.kind);
+        h = _cust2ResidMix(h, e.intensity);
+        h = _cust2ResidMix(h, e.trafficBase);
+        h = _cust2ResidMixStr(h, e.status);
+      }
+    }
+  }
+  h = _cust2ResidMix(h, _cust2ResidRefId(st.kitchen));
+  _cust2Rt.residShared = { state: stateRef, day: day, ver: ver, hash: h };
+  return h;
+}
+function _cust2ResidualTrafficFactor(store, day, denom) {
+  if (!(denom > 0) || !isFinite(denom)) return 1; /* 分母为 0 时需求已被那截压到 0 */
+  var stateRef = null, ver = 0;
+  try {
+    if (typeof GAME !== 'undefined' && GAME) {
+      stateRef = GAME.state || null;
+      if (typeof GAME.version === 'function') ver = GAME.version();
+    }
+  } catch (e) {}
+  var cacheKey = (store.id != null) ? String(store.id) : null;
+  var sharedHash = 0;
+  /* 门店自身那几截（交接/装修复业/3D 摆法/食安星级）逐字段直比，
+   * 不走哈希函数调用——逐切片逐店调用，函数调用开销不可忽略。 */
+  var stMgr = store.mgrHandover || null, stReno = store.reno || null;
+  var stDecor = store.decor3d || null;
+  var stDecorLen = (stDecor && Array.isArray(stDecor.items)) ? stDecor.items.length : -1;
+  var starRec = null;
+  try {
+    var kitchen = stateRef ? stateRef.kitchen : null;
+    starRec = (kitchen && kitchen.v248 && kitchen.v248.stars)
+      ? kitchen.v248.stars[store.id] : null;
+  } catch (e) { starRec = null; }
+  var stStars = starRec ? starRec.stars : null;
+  var stBaseStars = starRec ? starRec.baseStars : null;
+  if (cacheKey != null) {
+    sharedHash = _cust2ResidSharedHash(day, stateRef, ver);
+    var hit = _cust2Rt.residCache[cacheKey];
+    if (hit && hit.day === day && hit.store === store &&
+        hit.sharedHash === sharedHash &&
+        hit.stStatus === store.status && hit.stMgr === stMgr &&
+        hit.stMgrStatus === (stMgr ? stMgr.status : null) &&
+        hit.stReno === stReno &&
+        hit.stRenoStatus === (stReno ? stReno.status : null) &&
+        hit.stRenoDone === (stReno ? stReno.doneDay : null) &&
+        hit.stDecor === stDecor && hit.stDecorLen === stDecorLen &&
+        hit.stStars === stStars && hit.stBaseStars === stBaseStars) return hit.val;
+  }
+  var opsF = 1, abF = 1, wevF = 1;
+  try {
+    if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY &&
+        typeof storeOpsTrafficFactor === 'function') opsF = storeOpsTrafficFactor(store, day);
+  } catch (e) { opsF = 1; }
+  if (typeof opsF !== 'number' || !isFinite(opsF) || opsF < 0) opsF = 1;
+  var val;
+  if (opsF === 0) {
+    val = 0; /* 真关门：不乘 ab/世界事件、也不被总钳下限复活 */
+  } else {
+    try {
+      if (typeof ABTEST_READY !== 'undefined' && ABTEST_READY &&
+          typeof abTrafficFactor === 'function') abF = abTrafficFactor(store, day);
+    } catch (e) { abF = 1; }
+    if (typeof abF !== 'number' || !isFinite(abF) || abF <= 0) abF = 1;
+    try {
+      if (typeof WEV_READY !== 'undefined' && WEV_READY &&
+          typeof wevFactors === 'function') wevF = wevFactors(store).traffic;
+    } catch (e) { wevF = 1; }
+    if (typeof wevF !== 'number' || !isFinite(wevF) || wevF <= 0) wevF = 1;
+    val = _cust2Clamp(opsF / denom * abF * wevF, 0.75, 1.45);
+    val = Math.round(val * 10000) / 10000;
+  }
+  if (cacheKey != null) {
+    _cust2Rt.residCache[cacheKey] = { day: day, store: store,
+      sharedHash: sharedHash, stStatus: store.status, stMgr: stMgr,
+      stMgrStatus: stMgr ? stMgr.status : null, stReno: stReno,
+      stRenoStatus: stReno ? stReno.status : null,
+      stRenoDone: stReno ? stReno.doneDay : null,
+      stDecor: stDecor, stDecorLen: stDecorLen,
+      stStars: stStars, stBaseStars: stBaseStars, val: val };
+  }
+  return val;
 }
 
 /* ---- §2.1 需求基数：seats×4.5×trafficFactor(day, health)×menuF（不含竞争/价格/口碑） ---- */
@@ -387,7 +588,10 @@ function custDemandBase(store, day) {
   var wxF = 1;
   try { if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.wxStoreFactor === 'function') wxF = DynCity.wxStoreFactor(store, day); } catch (e) {}
   if (typeof wxF !== 'number' || !isFinite(wxF) || wxF <= 0) wxF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF * dlgF * staffF * wxF);
+  /* v3.33 残差截：storeOps 其余来客截 + ab + 世界事件，只补没乘过
+   * 的那部分（设计/物业/v251 已在上面乘过，残差里除掉防双计）。 */
+  var residF = _cust2ResidualTrafficFactor(store, day, designF * propF * v251F);
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF * dlgF * staffF * wxF * residF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */

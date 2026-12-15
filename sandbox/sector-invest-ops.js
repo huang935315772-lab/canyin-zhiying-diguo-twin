@@ -117,13 +117,25 @@ function _sinvAnchorCaps() {
   if (_sinvAnchorCap) return _sinvAnchorCap;
   var list = _sinvCompaniesAt(214);
   if (!list) return null;
-  var map = {};
-  list.forEach(function (c) { map[c.sym] = c.capYi; });
+  var map = Object.create(null);
+  list.forEach(function (c) { if (!_sinvBadId(c.sym)) map[c.sym] = c.capYi; });
   _sinvAnchorCap = map;
   return map;
 }
+/* 二十八家同业的开局参考价（分）：每家公司自己的价位，
+ * 不随某一局开局市值大小漂移——市值定的是涨跌比例，
+ * 不是把参考价本身翻倍。名单外的公司才按市值估。 */
+var _sinvRefPriceC = {
+  '603901.SH': 1600, '603902.SH': 1525, '002902.SZ': 1300, '002903.SZ': 1133,
+  '603401.SH': 1592, '002411.SZ': 1400, '603412.SZ': 1075, '002412.SZ': 1208,
+  '002401.SZ': 1442, '603421.SH': 1333, '002421.SZ': 983, '603422.SH': 1142,
+  '603501.SH': 1783, '603502.SH': 1350, '002511.SZ': 1033, '002512.SZ': 967,
+  '600301.SH': 2108, '000901.SZ': 1567, '002521.SZ': 1083, '603521.SH': 1258,
+  '002301.SZ': 3708, '300201.SZ': 2367, '002302.SZ': 2175, '300211.SZ': 1108,
+  '601101.SH': 6000, '601102.SH': 3850, '600311.SH': 2000, '601311.SH': 2650,
+};
 /* 开局参考价（分）：标的池里有的公司用标的池同名锚价，其余
- * 按开局市值定参考价，钳在 ¥5–¥60。 */
+ * 用这家公司自己的参考价，钳在 ¥5–¥60。 */
 function _sinvAnchorPriceC(sym, anchorCapYi) {
   try {
     if (typeof CAP_POOL !== 'undefined' && Array.isArray(CAP_POOL)) {
@@ -132,10 +144,12 @@ function _sinvAnchorPriceC(sym, anchorCapYi) {
       }
     }
   } catch (e) {}
+  if (Object.prototype.hasOwnProperty.call(_sinvRefPriceC, sym)) return _sinvRefPriceC[sym];
   return Math.round(_sinvNum((6 + (+anchorCapYi || 0) / 12) * 100, 500, 6000, 1000));
 }
 function _sinvPriceRow(c, anchorCaps) {
-  var anchorCap = anchorCaps ? +anchorCaps[c.sym] : 0;
+  var anchorCap = (anchorCaps && Object.prototype.hasOwnProperty.call(anchorCaps, c.sym))
+    ? +anchorCaps[c.sym] : 0;
   var anchorPriceC = _sinvAnchorPriceC(c.sym, anchorCap);
   var ratio = anchorCap > 0 ? _sinvNum(c.capYi / anchorCap, 0.05, 20, 1) : 1;
   return {
@@ -183,10 +197,14 @@ function _sinvCleanHolding(raw, today) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   var qty = Math.round(_sinvNum(raw.qty, 0, _sinvParams.qtyCap, 0));
   var realizedC = Math.round(_sinvNum(raw.realizedC, -_sinvParams.costCapC, _sinvParams.costCapC, 0));
+  var costC = qty > 0 ? Math.round(_sinvNum(raw.costC, 0, _sinvParams.costCapC, 0)) : 0;
+  /* 有股数却没花过一分成本的持仓是坏账：卖出去整笔落袋
+   * 等于白捡钱，清洗时把股数收回，只留已实现盈亏的记录。 */
+  if (qty > 0 && costC <= 0) qty = 0;
   if (qty <= 0 && !realizedC) return null;
   return {
     qty: qty,
-    costC: qty > 0 ? Math.round(_sinvNum(raw.costC, 0, _sinvParams.costCapC, 0)) : 0,
+    costC: qty > 0 ? costC : 0,
     availQty: Math.min(qty, Math.round(_sinvNum(raw.availQty, 0, _sinvParams.qtyCap, 0))),
     buyDayLast: Math.min(today, Math.round(_sinvNum(raw.buyDayLast, 0, 100000, 0))),
     lastBuyDay: Math.min(today, Math.round(_sinvNum(raw.lastBuyDay, 0, 100000, 0))),
@@ -207,7 +225,8 @@ function _sinvClean(st) {
       ? src[acct] : {};
     Object.keys(rawAcct).forEach(function (sym) {
       if (_sinvBadId(sym)) return;
-      if (known ? !known[sym] : !/^\d{6}\.(SH|SZ)$/.test(sym)) return;
+      if (known ? !Object.prototype.hasOwnProperty.call(known, sym)
+        : !/^\d{6}\.(SH|SZ)$/.test(sym)) return;
       var h = _sinvCleanHolding(rawAcct[sym], today);
       if (h) holdings[acct][sym] = h;
     });
@@ -235,6 +254,11 @@ function _sinvEnsure() {
 /* 读档后以存档为准：传存档里的 sectorinv331，旧档传 undefined 删掉残留。 */
 function sectorInvRestore(saved) {
   if (arguments.length === 0) return _sinvPeek();
+  /* 读档不串档：上一局切过的账户、开局市值备忘、卡上的话
+   * 都清掉，备忘下次按这一局的开局市值重算。 */
+  _sinvAcctOverride = null;
+  _sinvAnchorCap = null;
+  _sinvMsg = '';
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
   if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
     GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
@@ -263,10 +287,12 @@ function _sinvSec(acct) {
     if (!a || !a.sec || typeof a.sec !== 'object') return null;
     var sec = a.sec;
     if (!isFinite(+sec.availC) || !isFinite(+sec.unsettledC)) return null;
+    /* 负余额原样保留：探看时钳成零、回写时负账就被凭空
+     * 抹掉，等于白送钱。可用额按负数参与计算。 */
     return { cap: cap, sec: sec,
-      availC: Math.max(0, Math.round(+sec.availC)),
-      unsettledC: Math.max(0, Math.round(+sec.unsettledC)),
-      frozenC: isFinite(+sec.frozenC) ? Math.max(0, Math.round(+sec.frozenC)) : 0 };
+      availC: Math.round(+sec.availC),
+      unsettledC: Math.round(+sec.unsettledC),
+      frozenC: isFinite(+sec.frozenC) ? Math.round(+sec.frozenC) : 0 };
   } catch (e) { return null; }
 }
 function _sinvFees(side, amountC) {
@@ -345,8 +371,10 @@ function sectorInvBuy(sym, qty, opts) {
   if (q0.cooldown) {
     return { ok: false, reason: 'cooldown', msg: _sinvAcctName(q0.acct) + '今天已经买过' + q0.name + '了，同一家一天买一笔，明天（' + _sinvDate(today + 1) + '）再加，一分没动。' };
   }
-  if (q0.amountC > q0.capRoomC) {
-    return { ok: false, reason: 'cap', msg: '单家公司单个账户持仓成本上限 ' + _sinvMoneyC(_sinvParams.singleCapC) + '，' + q0.name + '已经占了 ' + _sinvMoneyC(q0.costC) + '，这一笔 ' + _sinvMoneyC(q0.amountC) + ' 塞不下；少买些或换一家，一分没动。' };
+  /* 持仓成本含买入费用，上限也得连费用一起查，只查金额
+   * 会让费用把成本顶过上限。 */
+  if (q0.needC > q0.capRoomC) {
+    return { ok: false, reason: 'cap', msg: '单家公司单个账户持仓成本上限 ' + _sinvMoneyC(_sinvParams.singleCapC) + '，' + q0.name + '已经占了 ' + _sinvMoneyC(q0.costC) + '，这一笔连费用 ' + _sinvMoneyC(q0.needC) + ' 塞不下；少买些或换一家，一分没动。' };
   }
   var found = _sinvSec(q0.acct);
   if (!found) {
@@ -360,7 +388,9 @@ function sectorInvBuy(sym, qty, opts) {
   }
   /* 校验全过才动钱：先扣可用，不够再扣待交收（与面板同一口径） */
   var sec = found.sec;
-  var fromAvail = Math.min(found.availC, q0.needC);
+  /* 可用是负数时不从可用里扣（更不许把负数扣没），
+   * 这笔钱全从待交收里出，负余额原样留着。 */
+  var fromAvail = Math.max(0, Math.min(found.availC, q0.needC));
   var fromUnsettled = q0.needC - fromAvail;
   sec.availC = found.availC - fromAvail;
   if (fromUnsettled > 0) {

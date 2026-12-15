@@ -148,6 +148,9 @@ function _fin3CleanBond(raw, today) {
   var dueDay = Math.round(_fin3Num(raw.dueDay, issueDay + 365, issueDay + years * 365 + 3650, issueDay + years * 365));
   var status = ['active', 'overdue', 'closed'].indexOf(raw.status) >= 0 ? raw.status : (balance > 0 ? 'active' : 'closed');
   if (balance <= 0) { balance = 0; status = 'closed'; }
+  /* 还欠着钱的债单不许写成已结清藏起来：状态收回在存/逾期，
+   * 负债与日界付息兑付都照常认这笔钱。 */
+  else if (status === 'closed') status = (raw.maturityOwed || dueDay < today) ? 'overdue' : 'active';
   return {
     id: String(raw.id).slice(0, 40), source: 'fin3',
     principal: principal, balance: balance,
@@ -171,14 +174,29 @@ function _fin3Clean(st) {
   var cd = (st.cooldownUntil && typeof st.cooldownUntil === 'object' && !Array.isArray(st.cooldownUntil))
     ? st.cooldownUntil : {};
   out.cooldownUntil = { bond: Math.round(_fin3Num(cd.bond, 0, today + _fin3Params.bondCooldownDays, 0)) };
-  var seen = {};
+  var seen = Object.create(null);
   out.bonds = (Array.isArray(st.bonds) ? st.bonds : []).slice(0, 200)
     .map(function (raw) {
       var b = _fin3CleanBond(raw, today);
       if (!b || seen[b.id]) return null;
       seen[b.id] = true;
       return b;
-    }).filter(Boolean).slice(-_fin3Params.bondCap);
+    }).filter(Boolean);
+  /* 台账超上限只挤已结清的债单；在存债单还欠着钱，一笔都
+   * 不许挤掉，宁可台账暂时超上限也不能让债凭空消失。 */
+  while (out.bonds.length > _fin3Params.bondCap) {
+    var closedIx = -1;
+    for (var bi = 0; bi < out.bonds.length; bi++) {
+      if (out.bonds[bi].status === 'closed' || !(out.bonds[bi].balance > 0)) { closedIx = bi; break; }
+    }
+    if (closedIx < 0) break;
+    out.bonds.splice(closedIx, 1);
+  }
+  /* 序号抬到已有债单编号之上，坏档序号归零也不撞号。 */
+  out.bonds.forEach(function (b) {
+    var m = String(b.id).match(/^fin3bond-(\d+)$/);
+    if (m) out.seq = Math.max(out.seq, Math.round(+m[1]) || 0);
+  });
   out.log = (Array.isArray(st.log) ? st.log : [])
     .filter(function (x) { return x && typeof x === 'object' && x.text; })
     .slice(0, _fin3Params.logCap).map(function (x) {
@@ -205,6 +223,7 @@ function _fin3Ensure() {
 /* 读档后以存档为准：传存档里的 fin331，旧档传 undefined 删掉残留。 */
 function fin3Restore(saved) {
   if (arguments.length === 0) return _fin3Peek();
+  _fin3Msg = ''; /* 上一局卡上的话不带进这一局 */
   var st = _fin3State();
   if (!st) return null;
   if (!st.cross || typeof st.cross !== 'object' || Array.isArray(st.cross)) {
@@ -288,9 +307,17 @@ function _fin3StoreAgeMonths(store, today) {
 function _fin3FixedAssets(today) {
   var st = _fin3State();
   var stores = (st && st.stores && Array.isArray(st.stores.list)) ? st.stores.list : [];
-  var total = (st && st.stores && isFinite(+st.stores.total)) ? Math.round(+st.stores.total) : stores.length;
+  /* 门店总数与单店投入都收回界内：天文数会把资产撑到几十
+   * 兆、把负债率稀释没了，发债的杠杆门就形同虚设。 */
+  var total = (st && st.stores && isFinite(+st.stores.total))
+    ? Math.round(_fin3Num(st.stores.total, 0, 100000, stores.length)) : stores.length;
+  total = Math.max(total, 0);
   var perStore = _fin3Params.perStoreYuan;
-  try { if (typeof PER_STORE === 'number' && PER_STORE > 0) perStore = PER_STORE; } catch (e) {}
+  try {
+    if (typeof PER_STORE === 'number' && PER_STORE > 0) {
+      perStore = Math.round(_fin3Num(PER_STORE, 1, 2000000, _fin3Params.perStoreYuan));
+    }
+  } catch (e) {}
   var life = _fin3Params.deprLifeMonths;
   var gross = 0, net = 0, deposit = 0, detailed = 0, assumedAge = 0;
   stores.forEach(function (s) {
@@ -300,9 +327,12 @@ function _fin3FixedAssets(today) {
     var age = _fin3StoreAgeMonths(s, today);
     if (age == null) { age = _fin3Params.aggAgeMonths; assumedAge++; }
     net += Math.round(perStore * Math.max(0, life - age) / life);
-    deposit += Math.round((+s.area > 0 ? +s.area : 200) * _fin3Params.rentPerSqm) * _fin3Params.depositMonths;
+    var area = (+s.area > 0 && isFinite(+s.area)) ? Math.min(100000, +s.area) : 200;
+    deposit += Math.round(area * _fin3Params.rentPerSqm) * _fin3Params.depositMonths;
   });
-  var agg = Math.max(0, total - detailed);
+  /* 没个体账的门店 = 总数减名册上所有店（含已关店）：关了的
+   * 店装修设备已经处置，不许再当没个体账的店估一份净值。 */
+  var agg = Math.max(0, total - stores.length);
   if (agg > 0) {
     gross += agg * perStore;
     net += agg * Math.round(perStore * Math.max(0, life - _fin3Params.aggAgeMonths) / life);
@@ -316,8 +346,9 @@ function _fin3DebtBreakdown(today) {
   var bankLoans = 0, bankLoansDueYear = 0, overdue = 0, annualInterest = 0, hasBank = !!bank;
   if (bank && Array.isArray(bank.bankLoans)) {
     bank.bankLoans.forEach(function (ln) {
-      if (!ln || (ln.status !== 'active' && ln.status !== 'overdue')) return;
+      if (!ln || ['active', 'overdue', 'closed'].indexOf(ln.status) < 0) return;
       var bal = Math.max(0, +ln.balance || 0);
+      if (!(bal > 0)) return; /* 写成已结清却还欠着钱的合同照样算负债 */
       bankLoans += bal;
       if (ln.status === 'overdue') overdue += bal;
       if (typeof ln.dueDay === 'number' && ln.dueDay <= today + 365) bankLoansDueYear += bal;
@@ -328,8 +359,9 @@ function _fin3DebtBreakdown(today) {
   var deep = (bank && bank.deep && typeof bank.deep === 'object' && !Array.isArray(bank.deep)) ? bank.deep : null;
   if (deep && Array.isArray(deep.bonds)) {
     deep.bonds.forEach(function (b) {
-      if (!b || (b.status !== 'active' && b.status !== 'overdue')) return;
+      if (!b || ['active', 'overdue', 'closed'].indexOf(b.status) < 0) return;
       var bal = Math.max(0, +b.balance || 0);
+      if (!(bal > 0)) return;
       deepBonds += bal;
       if (b.status === 'overdue') overdue += bal;
       if (typeof b.dueDay === 'number' && b.dueDay <= today + 365) deepDueYear += bal;
@@ -355,8 +387,12 @@ function _fin3DebtBreakdown(today) {
   });
   var loanTotal = (st && st.money && isFinite(+st.money.loan)) ? Math.round(+st.money.loan) : null;
   var known = Math.round(bankLoans + deepBonds + op385 + fin3Bonds);
+  /* 负债按大的那本账算：各笔合同加起来比债务总额还多时，
+   * 不许按小了的总额把债藏起来，差额在卡上明说。 */
+  var effective = loanTotal == null ? (known > 0 ? known : null) : Math.max(loanTotal, known);
   return {
-    loanTotal: loanTotal, bankLoans: Math.round(bankLoans), deepBonds: Math.round(deepBonds),
+    loanTotal: loanTotal, known: known, effective: effective,
+    bankLoans: Math.round(bankLoans), deepBonds: Math.round(deepBonds),
     op385: Math.round(op385), fin3Bonds: Math.round(fin3Bonds),
     residual: loanTotal == null ? null : loanTotal - known,
     dueWithinYear: Math.round(bankLoansDueYear + deepDueYear + fin3DueYear),
@@ -483,7 +519,7 @@ function fin3BalanceSheet() {
     { key: 'inventory', label: '存货', amount: inv.amount,
       note: inv.amount == null ? '中央仓还没建库存账，这行暂缺' : '中央仓里的货按进价算' },
     { key: 'fixedNet', label: '门店装修设备净值', amount: fixed.net,
-      note: '共 ' + fixed.total + ' 家店，装修设备原值 ' + _fin3Money(fixed.gross)
+      note: '共 ' + (fixed.detailed + fixed.agg) + ' 家店，装修设备原值 ' + _fin3Money(fixed.gross)
         + '，这些年摊掉 ' + _fin3Money(fixed.gross - fixed.net)
         + (fixed.agg ? '；其中 ' + fixed.agg + ' 家没个体账，按平均店龄估' : '') },
     { key: 'leaseDeposit', label: '租赁押金', amount: fixed.deposit, note: '按有档案门店的面积与月租估的押金' },
@@ -503,12 +539,14 @@ function fin3BalanceSheet() {
   var debtNote = '银行贷款 ' + _fin3Money(debt.bankLoans)
     + ' · 公司债券 ' + _fin3Money(debt.deepBonds + debt.fin3Bonds)
     + ' · 经营贷 ' + _fin3Money(debt.op385)
-    + (debt.residual != null && debt.residual !== 0
+    + (debt.residual != null && debt.residual > 0
       ? ' · 早年借款及其他 ' + _fin3Money(debt.residual)
-        + (debt.residual < 0 ? '（各笔合同加起来比债务总额还多，差额 ' + _fin3Money(-debt.residual) + '，账上有出入）' : '')
-      : '');
+      : debt.residual != null && debt.residual < 0
+        ? ' · 各笔合同加起来比债务总额还多 ' + _fin3Money(-debt.residual)
+          + '，账上有出入，负债先按合同合计 ' + _fin3Money(debt.known) + ' 算，不按小了的总额算'
+        : '');
   var liabRows = [
-    { key: 'debt', label: '借款与债券', amount: debt.loanTotal, note: debtNote },
+    { key: 'debt', label: '借款与债券', amount: debt.effective, note: debtNote },
     { key: 'payables', label: '应付货款', amount: payables,
       note: payables == null ? '采购单账还没建起来，这行暂缺' : '货已发来、钱还没付出去的采购单' },
   ].concat(other.rows);
@@ -598,7 +636,7 @@ function fin3CashFlow() {
   var today = _fin3Day();
   var ym = _fin3YmOf(today);
   var st = _fin3State();
-  var byAcct = {}, days = 0;
+  var byAcct = Object.create(null), days = 0; /* 科目名可能是 toString 这类词，不许被原型骗 */
   var jd = (st && st.money && st.money.journalDaily
     && typeof st.money.journalDaily === 'object' && !Array.isArray(st.money.journalDaily))
     ? st.money.journalDaily : null;
@@ -637,9 +675,12 @@ function fin3CashFlow() {
     financing: { key: 'financing', label: '筹资活动', rows: [], net: 0 },
   };
   accts.sort().forEach(function (a) {
-    var kind = _fin3AcctKind[a] || 'operating';
+    var kind = Object.prototype.hasOwnProperty.call(_fin3AcctKind, a)
+      ? _fin3AcctKind[a] : 'operating';
+    var label = Object.prototype.hasOwnProperty.call(_fin3AcctLabel, a)
+      ? _fin3AcctLabel[a] : '其他进出';
     var amount = Math.round(byAcct[a] / 100);
-    sections[kind].rows.push({ acct: a, label: _fin3AcctLabel[a] || '其他进出', amount: amount });
+    sections[kind].rows.push({ acct: a, label: label, amount: amount });
     sections[kind].net += amount;
   });
   var net = sections.operating.net + sections.investing.net + sections.financing.net;
@@ -663,6 +704,12 @@ function _fin3FreeRatio() {
   return anchor == null ? _fin3Params.factorFreeRatio
     : Math.max(_fin3Params.factorFreeRatio, anchor);
 }
+/* 打折线的人话：没落锚或落锚在五成五以内就是五成五，
+ * 落锚更高时明说那条线，不许拿五成五糊弄老板。 */
+function _fin3FreeLabel() {
+  var free = _fin3FreeRatio();
+  return free <= _fin3Params.factorFreeRatio ? '五成五' : _fin3Pct(free, 0);
+}
 function _fin3FactorOfRatio(ratio) {
   if (ratio == null || !isFinite(+ratio)) return 1;
   var r = +ratio;
@@ -685,15 +732,20 @@ function fin3Health() {
     coverage = _fin3Round((pl.net * 12 + annualInterest) / annualInterest, 2);
   }
   var _own = _fin3Peek();
-  var factor = (_own && _own.anchorRatio != null) ? _fin3FactorOfRatio(debtRatio) : 1;
+  var anchored = !!(_own && _own.anchorRatio != null);
+  var factor = anchored ? _fin3FactorOfRatio(debtRatio) : 1;
+  var freeRatio = _fin3FreeRatio();
   var verdict;
   if (debtRatio == null) verdict = '家底账还没建齐，健康度暂缺，先把三表看全再谈借钱。';
   else if (debtRatio <= 0.4) verdict = '家底厚实：欠的钱不到家底四成，借钱的余地大。';
+  else if (factor < 1 && debtRatio > 0.7) verdict = '杠杆危险：欠的钱占了家底七成以上，又越过了' + _fin3FreeLabel() + '这条线，新授信打折明显，先还债、补家底再谈扩张。';
+  else if (factor < 1) verdict = '杠杆偏高：欠的钱越过' + _fin3FreeLabel() + '，银行给新授信开始打折，再借要掂量。';
   else if (debtRatio <= _fin3Params.factorFreeRatio) verdict = '家底稳当：欠的钱在五成五以内，银行给新授信不打折。';
-  else if (debtRatio <= 0.7) verdict = '杠杆偏高：欠的钱越过五成五，银行给新授信开始打折，再借要掂量。';
-  else verdict = '杠杆危险：欠的钱占了家底七成以上，新授信打折明显，先还债、补家底再谈扩张。';
+  else if (!anchored) verdict = '欠的钱占家底 ' + _fin3Pct(debtRatio) + '，这本账刚接上、水位还没落定，银行给新授信暂不因咱们的负债率打折。';
+  else verdict = '欠的钱占家底 ' + _fin3Pct(debtRatio) + '，还没越过接账时 ' + _fin3FreeLabel() + ' 的水位，银行给新授信暂不因咱们的负债率打折；再借就逼近这条线了。';
   return {
-    debtRatio: debtRatio, currentRatio: currentRatio, interestCoverage: coverage,
+    debtRatio: debtRatio, freeRatio: freeRatio, anchored: anchored,
+    currentRatio: currentRatio, interestCoverage: coverage,
     annualInterest: annualInterest,
     currentAssets: bs.currentAssets, currentLiabilities: bs.currentLiabilities,
     assets: bs.assets, liabilities: bs.liabilities, equity: bs.equity,
@@ -747,10 +799,10 @@ function fin3PreviewBorrow(amount, opts) {
     annualInterestAdd: rate == null ? null : Math.round(amt * rate),
     msg: (kind === 'equity' ? '引股东钱 ' : '借 ') + _fin3Money(amt)
       + ' 之后，资产负债率从 ' + _fin3Pct(before) + ' 变成 ' + _fin3Pct(after)
-      + (after > _fin3Params.factorFreeRatio && before <= _fin3Params.factorFreeRatio
-        ? '，越过五成五，银行给新授信开始打折。'
-        : after <= _fin3Params.factorFreeRatio
-          ? '，还在五成五以内，新授信不打折。'
+      + (after > _fin3FreeRatio() && before <= _fin3FreeRatio()
+        ? '，越过' + _fin3FreeLabel() + '，银行给新授信开始打折。'
+        : after <= _fin3FreeRatio()
+          ? '，还在' + _fin3FreeLabel() + '以内，新授信不打折。'
           : '，新授信打折会更明显。'),
   };
 }
@@ -765,6 +817,7 @@ function _fin3BondCouponEstimate(ratio) {
 function _fin3BondBlockReason(bs, health) {
   var today = _fin3Day();
   var own = _fin3Peek();
+  if (!(bs.assets > 0)) return '家底账还没建齐，资产一分都算不出来，这时候发债没人敢接，先把三表看全。';
   if (own && own.cooldownUntil.bond > today) {
     return '刚发过一期公司债，' + _fin3Date(own.cooldownUntil.bond) + ' 之后再发，免得债摞债。';
   }
@@ -797,7 +850,7 @@ function fin3FinancingMenu() {
       cost: credit.lprY1 != null
         ? '利率在市场报价 ' + _fin3Pct(credit.lprY1, 2) + ' 上下浮动，看信用与担保，签约时定死。'
         : '利率以银行签约报价为准，看信用与担保。',
-      condition: '看经营流水、信用分与担保；负债率越过五成五，新授信开始打折。',
+      condition: '看经营流水、信用分与担保；负债率越过' + _fin3FreeLabel() + '，新授信开始打折。',
       risk: '到期要还本付息；逾期伤信用，触碰借款约定会被冻结新借款。',
       guide: '去财务中心的银行页申请，额度与报价在那边看。',
       action: null,
@@ -941,9 +994,26 @@ function fin3IssueBond(opts) {
   var block = _fin3BondBlockReason(bs, health);
   if (block) return { ok: false, reason: 'blocked', msg: block + '钱一分没动。' };
   var preview = fin3PreviewBorrow(amount);
-  if (preview.ok && preview.ratioAfter > 0.85) {
+  /* 预览算不准不是放行：家底账没建齐、负债率算不出来时
+   * 直接拒绝，不许零资产发几千万。 */
+  if (!preview.ok) {
+    return { ok: false, reason: 'state',
+      msg: '家底账还没建齐，借完之后负债率算不准，这期债先不发，钱一分没动。' };
+  }
+  if (preview.ratioAfter > 0.85) {
     return { ok: false, reason: 'leverage',
       msg: '发完这期资产负债率会到 ' + _fin3Pct(preview.ratioAfter) + '，家底撑不住这么多债，少发一点或先补家底，钱一分没动。' };
+  }
+  /* 本卡债单台账摞满且没有已结清的可挤时，先拒绝再发：
+   * 不许为了记新债把还欠着钱的旧债单挤掉。走银行通道的
+   * 债不记本卡台账，不受这一条拦。 */
+  if (typeof bankBondIssue !== 'function') {
+    var own0 = _fin3Peek();
+    if (own0 && own0.bonds.length >= _fin3Params.bondCap
+      && !own0.bonds.some(function (b) { return b.status === 'closed' || !(b.balance > 0); })) {
+      return { ok: false, reason: 'cap',
+        msg: '手头在存的公司债已经摞满 ' + _fin3Params.bondCap + ' 期，先结清一期再发新的，钱一分没动。' };
+    }
   }
   var gated = _fin3Gate(amount, opts);
   if (gated) return gated;
@@ -997,7 +1067,14 @@ function fin3IssueBond(opts) {
     nextCouponDay: today + 365, maturityOwed: 0, fee: fee, couponPaid: 0, status: 'active',
   };
   st.bonds.push(bond);
-  if (st.bonds.length > _fin3Params.bondCap) st.bonds.splice(0, st.bonds.length - _fin3Params.bondCap);
+  while (st.bonds.length > _fin3Params.bondCap) {
+    var closedIx = -1;
+    for (var bi = 0; bi < st.bonds.length; bi++) {
+      if (st.bonds[bi].status === 'closed' || !(st.bonds[bi].balance > 0)) { closedIx = bi; break; }
+    }
+    if (closedIx < 0) break;
+    st.bonds.splice(closedIx, 1);
+  }
   st.cooldownUntil.bond = today + _fin3Params.bondCooldownDays;
   var text = '发行 ' + years + ' 年期公司债 ' + _fin3Money(amount)
     + '，票面利率 ' + _fin3Pct(coupon, 2) + '，承销费 ' + _fin3Money(fee)
@@ -1028,7 +1105,11 @@ function fin3Tick(day) {
   var today = (day == null) ? _fin3Day() : Math.round(_fin3Num(day, 1, 100000, _fin3Day()));
   var paid = 0, settled = 0, guard = 0;
   var changed = false;
-  while (guard++ < 500) {
+  /* 守卫按债单笔数与跨过的年数放宽：一次快进跳几十年，
+   * 每笔债每年一件事，都得在这一趟补齐，与逐日走一致；
+   * 每处理一件事日子必往前推，不会转圈。 */
+  var guardLimit = st.bonds.length * (Math.ceil(today / 365) + 5) + 10;
+  while (guard++ < guardLimit) {
     var next = null;
     st.bonds.forEach(function (b) {
       if (b.status === 'closed' || !(b.balance > 0)) return;
@@ -1056,14 +1137,22 @@ function fin3Tick(day) {
     } else if (!b.maturityOwed) {
       var finalCoupon = Math.round(b.principal * b.couponRate);
       var totalDue = b.balance + finalCoupon;
-      if (cash >= totalDue
-        && _fin3PostCash(-finalCoupon, 'interest', '公司债最后一期利息')
-        && _fin3PostCash(-b.balance, 'loan_out', '公司债到期还本')) {
+      /* 利息与还本分开记：利息付出去之后还本没付成，已付的
+       * 利息不许再滚回余额让老板付第二遍，余额只剩本金。 */
+      var interestPaid = cash >= totalDue
+        && _fin3PostCash(-finalCoupon, 'interest', '公司债最后一期利息');
+      if (interestPaid && _fin3PostCash(-b.balance, 'loan_out', '公司债到期还本')) {
         try { GAME.state.money.loan = Math.max(0, Math.round(+GAME.state.money.loan || 0) - b.balance); } catch (e) {}
         b.couponPaid += finalCoupon; paid += totalDue;
         b.balance = 0; b.status = 'closed'; settled++;
         _fin3Log(st, b.dueDay, '公司债到期兑付：还本 ' + _fin3Money(b.principal)
           + ' 加最后一期利息 ' + _fin3Money(finalCoupon) + '，这期债结清了。');
+      } else if (interestPaid) {
+        b.couponPaid += finalCoupon; paid += finalCoupon;
+        b.maturityOwed = 1; b.status = 'overdue';
+        b.nextCouponDay = b.dueDay + 365;
+        _fin3Log(st, b.dueDay, '公司债到期最后一期利息 ' + _fin3Money(finalCoupon)
+          + ' 已付，本金 ' + _fin3Money(b.balance) + ' 没能付出去，整笔本金记逾期，之后每年加罚息，先筹钱兑付。');
       } else {
         b.balance += finalCoupon;
         try { GAME.state.money.loan = Math.round(+GAME.state.money.loan || 0) + finalCoupon; } catch (e) {}
@@ -1176,9 +1265,16 @@ function fin3CardHTML() {
     + ' · 一年要付利息约 ' + _fin3Money(h.annualInterest) + '<br>'
     + _fin3Esc(h.verdict) + '<br>' + _fin3Esc(h.currentNote) + ' ' + _fin3Esc(h.coverageNote)
     + (h.creditFactor < 1
-      ? '<br>负债率偏高，银行给新授信时额度会打到约 ' + Math.round(h.creditFactor * 100)
-        + ' 折；把负债降回五成五以内就不打折。'
-      : '<br>负债率在五成五以内，银行给新授信不因咱们的负债率打折。')
+      ? '<br>负债率已越过' + _fin3FreeLabel() + '这条线，银行给新授信时额度会打到约 '
+        + Math.round(h.creditFactor * 100) + ' 折；把负债率降回这条线以内就不打折。'
+      : h.debtRatio == null
+        ? '<br>家底账还没建齐，银行给新授信打不打折眼下算不准。'
+        : h.debtRatio <= _fin3Params.factorFreeRatio
+          ? '<br>负债率在五成五以内，银行给新授信不因咱们的负债率打折。'
+          : !h.anchored
+            ? '<br>负债率眼下 ' + _fin3Pct(h.debtRatio) + '，这本账刚接上、水位还没落定，银行给新授信暂不因咱们的负债率打折。'
+            : '<br>负债率眼下 ' + _fin3Pct(h.debtRatio) + '，还没越过接账时 ' + _fin3FreeLabel()
+              + ' 的水位，银行给新授信暂不因咱们的负债率打折。')
     + '</div>';
   var btnStyle = 'min-height:44px;padding:10px 14px;margin:4px 6px 4px 0;border-radius:10px;'
     + 'border:1px solid var(--line,#888);cursor:pointer';

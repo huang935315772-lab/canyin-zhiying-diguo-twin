@@ -232,7 +232,9 @@ function _macroClean(st) {
      * 月份的，按实际月份从平常水平逐月重算回来，不跳账。 */
     var ind = macroBaselineIndicators(), hist0 = [{ ym: st.anchorYM,
       phase: macroPhaseOf(ind), indicators: ind }];
-    for (var mi = 1; mi <= st.settledMonths; mi++) {
+    /* v3.33 重算窗封顶：只真走最后 24 个月（绝对月份相位保留，
+     * 平滑演算 24 期足够收敛），锚点远古不逐月磨上千期。 */
+    for (var mi = Math.max(1, st.settledMonths - 23); mi <= st.settledMonths; mi++) {
       ind = macroStepMonth(ind, mi, st.anchorYM);
       hist0.push({ ym: st.anchorYM + mi, phase: macroPhaseOf(ind), indicators: ind });
     }
@@ -296,14 +298,22 @@ var _macroPhaseLines = {
 /* 月频公布：补齐从锚定月到眼下月份之间到期的每一轮，逐月
  * 走与一次跳很多月结果一致；重复调不重复公布。第一次调用
  * 落锚（当月为平常水平、系数恒 1），之后每月初公布新读数，
- * 周期转段时提醒一次。 */
+ * 周期转段时提醒一次。
+ * v3.33 补跑封顶：目标日封顶 36500（与存档/时钟同界），一次
+ * 至多真补 24 个月——锚点写到远古/日子写成天文数时，超窗
+ * 部分算术跳期、已结月份对齐到窗起点再逐月走。逐月演算是
+ * 向目标靠拢的平滑过程，24 期足够收敛；跳期保留绝对月份，
+ * 确定性偏差的相位与逐月补齐一致。正常快进（≤24 月）逐位
+ * 不变。 */
 function macroOpsTick(day) {
   var out = { settled: 0, phaseChanged: false, phase: 'steady' };
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return out;
-  var today = (day == null) ? _macroDay() : Math.max(1, Math.round(_macroNum(day, 1, 1000000, _macroDay())));
+  var today = (day == null) ? Math.min(36500, Math.max(1, _macroDay()))
+    : Math.max(1, Math.round(_macroNum(day, 1, 36500, Math.min(36500, Math.max(1, _macroDay())))));
   var st = _macroEnsure(today);
   if (!st) return out;
   var target = Math.max(0, _macroYM(today) - st.anchorYM);
+  if (target - st.settledMonths > 24) st.settledMonths = target - 24;
   while (st.settledMonths < target) {
     var prevPhase = st.phase;
     st.settledMonths++;

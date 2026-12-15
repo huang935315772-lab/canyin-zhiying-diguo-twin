@@ -527,7 +527,10 @@ function popSocialQuote(storeId, groupId) {
   var st = _psocPeek();
   var pkg = st ? st.packages[String(store.id)] : null;
   var active = !!(pkg && today >= pkg.startDay && today <= pkg.untilDay);
-  var renewing = !!(active && today <= pkg.untilDay);
+  /* 同档续推接旧到期日往后延；换档从今天起算自己那一轮，
+   * 旧档剩下的天数不白送给新档 */
+  var renewing = !!(active && pkg.group === chosen.group);
+  var switching = !!(active && pkg.group !== chosen.group);
   var untilDay = renewing ? pkg.untilDay + _psocParams.pkgDays : today + _psocParams.pkgDays - 1;
   var can = true, reason = '';
   if (!_psocOpen(store)) {
@@ -544,7 +547,8 @@ function popSocialQuote(storeId, groupId) {
     storeId: store.id, storeName: String(store.name || '未命名门店'),
     group: chosen.group, pkgName: chosen.pkgName,
     cost: chosen.cost, fit: chosen.fit, days: _psocParams.pkgDays,
-    renewing: renewing, switching: !!(renewing && pkg.group !== chosen.group),
+    renewing: renewing, switching: switching,
+    startDay: renewing ? pkg.startDay : today,
     untilDay: untilDay, untilTxt: _psocDate(untilDay),
     trafficGainPct: chosen.trafficGainPct, ticketGainPct: chosen.ticketGainPct,
     recommended: best.group, recommendedName: best.pkgName,
@@ -582,12 +586,13 @@ function popSocialPushDo(storeId, groupId, opts) {
   var prev = st.packages[String(q.storeId)];
   st.packages[String(q.storeId)] = {
     group: q.group,
-    startDay: (prev && q.today <= prev.untilDay) ? prev.startDay : q.today,
+    startDay: (prev && prev.group === q.group && q.today <= prev.untilDay) ? prev.startDay : q.today,
     untilDay: q.untilDay, cost: q.cost, fit: q.fit, expiredNotified: 0,
   };
   st.stats.pushes++;
   st.stats.costTotal += q.cost;
   var text = what + '推上了：套餐牌摆到门口、大桌提前留好，花了 ' + _psocMoney(q.cost) +
+    (q.switching ? '，旧档到今天为止、新档从今天起算' : '') +
     '，管到' + q.untilTxt + '。结伴客人平日本来就在来客里，这档套餐只多引一小截——' +
     '管期内来客平均约多 ' + q.trafficGainPct + '%、每桌花费约多 ' + q.ticketGainPct +
     '%（哪天这类客人多，哪天多得明显；与街坊调整合起来至多多 6%）。';

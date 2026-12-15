@@ -140,7 +140,7 @@ function _org332StoreCounts() {
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) {}
   var stores = (st && st.stores && typeof st.stores === 'object') ? st.stores : null;
   if (!stores) return null;
-  var perCity = {}, counted = 0, source = null;
+  var perCity = Object.create(null), counted = 0, source = null; /* 城市名可能是 toString 这类词 */
   var list = Array.isArray(stores.list) ? stores.list : [];
   if (list.length) {
     source = 'list';
@@ -158,7 +158,6 @@ function _org332StoreCounts() {
       ? stores.byCity : null;
     if (gz == null && !byCity) return null;
     source = 'byCity';
-    if (gz) { perCity['广州'] = gz; counted += gz; }
     if (byCity) {
       Object.keys(byCity).slice(0, 500).forEach(function (city) {
         if (_org332BadId(city)) return;
@@ -169,6 +168,15 @@ function _org332StoreCounts() {
           counted += n;
         }
       });
+    }
+    /* 广州数与各城市数里若都有广州，是同一批店记了两处，
+     * 以多的那处为准，不许相加双计。 */
+    if (gz) {
+      var gzCounted = perCity['广州'] || 0;
+      if (gz > gzCounted) {
+        perCity['广州'] = gz;
+        counted += gz - gzCounted;
+      }
     }
     if (!counted) return null;
   }
@@ -205,7 +213,10 @@ function _org332Roster(slot) {
   try {
     if (typeof EMP === 'undefined' || !Array.isArray(EMP)) return null;
     return EMP.filter(function (e) {
-      return e && typeof e === 'object' && e.dept === 'ops' && e.slot === slot && e.name;
+      /* 离职的人不在岗：不带区、不巡店、不计工资。没记
+       * 状态的按在职算，试用期也算在岗。 */
+      return e && typeof e === 'object' && e.dept === 'ops' && e.slot === slot && e.name
+        && (!e.status || e.status === '在职' || e.status === '试用期');
     }).map(function (e) {
       return {
         name: String(e.name).slice(0, 20),
@@ -281,6 +292,47 @@ function _org332Clean(st) {
       out.regions[def.id] = clean;
     }
   });
+  /* 同一个人不许同时带两个区拿两份好处：同名任命只留一区
+   * （优先留有店的区），其余收回待任命。任命的人若已在
+   * 名册上离职，也收回，不让离职的人继续带区。 */
+  var counts0 = _org332StoreCounts();
+  var openedOf = function (def) {
+    return !!(counts0 && def.cities.some(function (c) { return counts0.perCity[c] > 0; }));
+  };
+  var leftNames = Object.create(null);
+  try {
+    if (typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+      var seenEmp = Object.create(null);
+      EMP.forEach(function (e) {
+        if (!e || typeof e !== 'object' || !e.name) return;
+        var nm = String(e.name).slice(0, 20);
+        if (!e.status || e.status === '在职' || e.status === '试用期') seenEmp[nm] = true;
+        else if (!seenEmp[nm]) leftNames[nm] = true;
+      });
+      Object.keys(seenEmp).forEach(function (nm) { delete leftNames[nm]; });
+    }
+  } catch (e) {}
+  var appointedSeen = Object.create(null);
+  ORG_REGIONS.forEach(function (def) {
+    var rec = out.regions[def.id];
+    if (!rec || !rec.appointed) return;
+    if (leftNames[rec.appointed.name]) { rec.appointed = null; return; }
+    var prevId = appointedSeen[rec.appointed.name];
+    if (!prevId) { appointedSeen[rec.appointed.name] = def.id; return; }
+    var prevDef = _org332RegionDef(prevId);
+    if (openedOf(def) && prevDef && !openedOf(prevDef)) {
+      out.regions[prevId].appointed = null;
+      appointedSeen[rec.appointed.name] = def.id;
+    } else {
+      rec.appointed = null;
+    }
+  });
+  ORG_REGIONS.forEach(function (def) {
+    var rec = out.regions[def.id];
+    if (rec && rec.extraUntilDay == null && !rec.appointed && rec.lastDispatchDay == null) {
+      delete out.regions[def.id];
+    }
+  });
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
   out.stats = {
     dispatches: Math.round(_org332Num(stats.dispatches, 0, 100000, 0)),
@@ -312,6 +364,7 @@ function _org332Ensure() {
  * undefined 删掉残留。 */
 function orgRegionRestore(saved) {
   if (arguments.length === 0) return _org332Peek();
+  _org332Msg = ''; /* 上一局卡上的话不带进这一局 */
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
   if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
     GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
@@ -393,7 +446,7 @@ function orgRegionView() {
   var supPos = _org332PosRow('运营督导');
   var mgrPoolCount = mgrRoster ? mgrRoster.length : mgrPos.onDuty;
   var supPoolCount = supRoster ? supRoster.length : supPos.onDuty;
-  var appointedNames = {};
+  var appointedNames = Object.create(null);
   if (st) {
     Object.keys(st.regions).forEach(function (id) {
       var ap = st.regions[id].appointed;
@@ -538,7 +591,7 @@ function orgRegionView() {
   });
   var unassigned = [], unassignedCount = 0;
   if (counts) {
-    var knownCity = {};
+    var knownCity = Object.create(null);
     ORG_REGIONS.forEach(function (def) {
       def.cities.forEach(function (c) { knownCity[c] = true; });
     });
@@ -623,6 +676,7 @@ function orgRegionGain() {
   var today = _org332Day();
   var counts = _org332StoreCounts();
   var gain = 0;
+  var appointedCounted = Object.create(null);
   ORG_REGIONS.forEach(function (def) {
     var rec = st.regions[def.id];
     if (!rec) return;
@@ -634,7 +688,10 @@ function orgRegionGain() {
     if (rec.extraUntilDay != null && today >= rec.extraStartDay && today <= rec.extraUntilDay) {
       gain += ORG_REGION_PARAMS.dispatchGain;
     }
-    if (rec.appointed) gain += ORG_REGION_PARAMS.appointGain;
+    if (rec.appointed && !appointedCounted[rec.appointed.name]) {
+      appointedCounted[rec.appointed.name] = true;
+      gain += ORG_REGION_PARAMS.appointGain;
+    }
   });
   return Math.round(Math.min(ORG_REGION_PARAMS.regionGainCap, gain) * 10000) / 10000;
 }
@@ -766,7 +823,7 @@ function _org332AppointCandidate() {
   var coaches = _org332Roster('店长教练');
   if (!coaches) return null;
   var st = _org332Peek();
-  var appointedNames = {};
+  var appointedNames = Object.create(null);
   if (st) {
     Object.keys(st.regions).forEach(function (id) {
       var ap = st.regions[id].appointed;

@@ -27,8 +27,11 @@
  * storeops/storeops.js 的 storeOpsTrafficFactor 里加一行
  *   try { if (typeof queueCareTrafficFactor === 'function')
  *     f *= queueCareTrafficFactor(store, d); } catch (e) {}
- * 不要再叠一层封顶（本文件已封顶 +3%）。读档后无需恢复
- * 调用（状态随 cross 全量克隆）。 */
+ * 不要再叠一层封顶（本文件已封顶 +3%）。读档后调
+ * queueCareRestore(存档里的 cross.queuecare325，旧档传
+ * undefined)——save.js 恢复清单已登记这一格（v3.33 补：
+ * 此前漏登记，同会话读旧档残留串档、读新档旧账不被覆盖，
+ * 且毒档不清洗）。 */
 var _qcareParams = {
   minPeak: 8,          /* 排队峰值至少 8 人才值得安排安抚 */
   peakSeatRate: 0.15,  /* 或达到座位的一成半，取高者为门槛 */
@@ -86,24 +89,85 @@ function _qcareJourney(storeId) {
     return (j && typeof j === 'object') ? j : null;
   } catch (e) { return null; }
 }
+/* 坏档清洗：轮次至多 80 条、增量钳回 +3% 封顶、序号/累计花费
+ * 钳成有限数、日志截断；只保留已知字段，原型键与多余键丢弃。
+ * 只清洗已有状态、不给旧档添新格。 */
+function _qcareClean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var seen = {}, rounds = [], maxSeq = 0;
+  (Array.isArray(st.rounds) ? st.rounds : []).forEach(function (r) {
+    if (!r || typeof r !== 'object' || Array.isArray(r) || _qcareBadId(r.storeId)) return;
+    var id = (r.id != null && !_qcareBadId(r.id)) ? String(r.id).slice(0, 60) : '';
+    if (id && seen[id]) return;
+    if (id) {
+      seen[id] = 1;
+      var m = /^qcare-(\d+)$/.exec(id);
+      if (m) maxSeq = Math.max(maxSeq, Math.min(1000000, +m[1] || 0));
+    }
+    var forDay = Math.round(_qcareNum(r.forDay, 0, 36501, 0));
+    rounds.push({
+      id: id, storeId: r.storeId,
+      storeName: String(r.storeName || '门店').slice(0, 60),
+      day: Math.round(_qcareNum(r.day, 0, 36500, Math.max(0, forDay - 1))),
+      forDay: forDay,
+      peak: Math.round(_qcareNum(r.peak, 0, 100000, 0)),
+      seats: Math.round(_qcareNum(r.seats, 0, 1000, 0)),
+      queueLevel: Math.max(0, Math.min(2, Math.floor(_qcareNum(r.queueLevel, 0, 2, 0)))),
+      cost: Math.round(_qcareNum(r.cost, 0, 100000, 0)),
+      bonus: Math.round(_qcareNum(r.bonus, 0, _qcareParams.bonusCap, 0) * 10000) / 10000,
+    });
+  });
+  return {
+    rounds: rounds.slice(0, 80),
+    /* 序号写坏回落 0，但不许小于已有轮次编号，下一次安排不重号 */
+    seq: Math.max(maxSeq, Math.round(_qcareNum(st.seq, 0, 1000000, 0))),
+    spentTotal: Math.round(_qcareNum(st.spentTotal, 0, 100000000, 0)),
+    log: (Array.isArray(st.log) ? st.log : [])
+      .filter(function (x) { return x && typeof x === 'object' && x.text; })
+      .slice(0, _qcareParams.logCap).map(function (x) {
+        return { day: Math.round(_qcareNum(x.day, 0, 36500, 0)),
+          text: String(x.text).slice(0, 420) };
+      }),
+  };
+}
 function _qcarePeek() {
   try {
     var cross = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.cross : null;
     var st = cross ? cross.queuecare325 : null;
-    return (st && typeof st === 'object' && Array.isArray(st.rounds)) ? st : null;
+    if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+    /* 读时清洗并写回：毒档轮次不逐切片遍历、坏序号不进下一次安排 */
+    var clean = _qcareClean(st);
+    if (clean) cross.queuecare325 = clean;
+    return clean;
   } catch (e) { return null; }
 }
 function _qcareEnsure() {
-  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = {};
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
   var st = _qcarePeek();
   if (!st) {
     st = { rounds: [], seq: 0, spentTotal: 0, log: [] };
     GAME.state.cross.queuecare325 = st;
   }
-  if (typeof st.seq !== 'number') st.seq = 0;
-  if (typeof st.spentTotal !== 'number') st.spentTotal = 0;
-  if (!Array.isArray(st.log)) st.log = [];
   return st;
+}
+/* 读档后以存档为准：传存档里的 queuecare325，旧档传 undefined
+ * 删掉残留（同会话先玩一局再读旧档不串档）。 */
+function queueCareRestore(saved) {
+  if (arguments.length === 0) return _qcarePeek();
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  _qcarePickId = null;
+  _qcareMsg = '';
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.queuecare325 = _qcareClean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.queuecare325;
+  }
+  return _qcarePeek();
 }
 /* 一家店眼下能不能安排安抚：峰值、门槛、花多少钱、明天多几成，
  * 全部现算现说，只读不落键。 */

@@ -360,11 +360,43 @@ function storeOrderTrafficFactor(storeOrId, day) {
   var bonus = Math.min(STORE_ORDER_PARAMS.bonusCap, round.bonus);
   /* 与宏观形势合算封顶：城里形势已经把客人往店里推时，打包台
    * 那截不再全额叠上去，两截合起来至多多一成，同一批客人
-   * 不重复算。形势平稳或转冷时打包台好处照常（仍至多多 2%）。 */
+   * 不重复算。形势平稳或转冷时打包台好处照常（仍至多多 2%）。
+   * v3.33 三截合算：帮厨那截只守「打包台+帮厨至多多 2%」，
+   * 宏观拉满时三截乘积会冲过一成（1.08×1.0185×1.0015≈1.1016）。
+   * 打包台先给同店同日正在办的帮厨轮次预留余量：上限再与
+   * 1.10/(宏观×(1+帮厨增量))−1 取小，帮厨实际增量不超过它
+   * 轮次里记的增量（且与打包台合算仍守 +2%），三截乘积守
+   * 一成。只读帮厨台账算余量、不调它的系数出口（它算好处时
+   * 要读打包台系数，互调会绕圈）。宏观 ≤1.078 或没帮厨时
+   * 余量不 binding、数字不变。封顶后向下取四位小数，免得
+   * 四舍五入把乘积顶过 1.10。 */
   try {
     if (typeof macroDemandFactor === 'function') {
       var macF = +macroDemandFactor();
-      if (isFinite(macF) && macF > 1) bonus = Math.min(bonus, Math.max(0, 1.10 / macF - 1));
+      if (isFinite(macF) && macF > 1) {
+        var cap = 1.10 / macF - 1;
+        if (typeof kitchen331TrafficFactor === 'function') {
+          var kSt = null;
+          try {
+            var kCross = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.cross : null;
+            kSt = kCross ? kCross.kitchen331 : null;
+          } catch (e2) { kSt = null; }
+          if (kSt && typeof kSt === 'object' && Array.isArray(kSt.rounds)) {
+            var kBonus = 0;
+            kSt.rounds.forEach(function (r) {
+              if (r && String(r.storeId) === String(store.id) &&
+                  d >= r.startDay && d < r.endDay) {
+                /* 与帮厨出口同口径：增量按它的封顶钳，多轮取最后一轮 */
+                var kCap = (typeof KITCHEN331_PARAMS !== 'undefined' && KITCHEN331_PARAMS &&
+                  typeof KITCHEN331_PARAMS.bonusCap === 'number') ? KITCHEN331_PARAMS.bonusCap : 0.015;
+                kBonus = Math.max(0, Math.min(kCap, +r.bonus || 0));
+              }
+            });
+            if (kBonus > 0) cap = Math.min(cap, 1.10 / (macF * (1 + kBonus)) - 1);
+          }
+        }
+        bonus = Math.floor((Math.min(bonus, Math.max(0, cap)) + 1e-9) * 10000) / 10000;
+      }
     }
   } catch (e) {}
   return Math.round((1 + bonus) * 10000) / 10000;

@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.32';
+var TWIN_GAME_VERSION = 'v3.33';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1727,6 +1727,9 @@ function twinSaveRestorePayload(payload, opts) {
   /* v3.24 设备维保/宴会预订台账以存档为准强制覆盖，旧档无键清残留防串档。 */
   try { if (typeof equipOpsRestore === 'function') equipOpsRestore(g && g.cross ? _saveClone(g.cross.equipops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'equipops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof banquetOpsRestore === 'function') banquetOpsRestore(g && g.cross ? _saveClone(g.cross.banquetops) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'banquetops'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.33 B 组补登记：等位安抚台账（v3.25）此前漏登记恢复清单，
+   * 同会话读旧档残留串档、读新档旧账不被覆盖、毒档不清洗。 */
+  try { if (typeof queueCareRestore === 'function') queueCareRestore(g && g.cross ? _saveClone(g.cross.queuecare325) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'queuecare325'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof popOpsRestore === 'function') popOpsRestore(g && g.cross ? _saveClone(g.cross.popops326) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'popops326'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof patrolRestore === 'function') patrolRestore(g && g.cross ? _saveClone(g.cross.patrol326) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'patrol326'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   /* v3.27 宏观形势台账以存档为准强制覆盖，旧档无键清残留防串档

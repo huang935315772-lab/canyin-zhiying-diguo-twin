@@ -101,6 +101,12 @@ function _mfRound(v, digits) {
   var p = Math.pow(10, digits == null ? 2 : digits);
   return Math.round(v * p) / p;
 }
+function _mfHas(obj, key) {
+  return !!obj && Object.prototype.hasOwnProperty.call(obj, key);
+}
+function _mfChannelName(channel) {
+  return _mfHas(_mfChannels, channel) ? _mfChannels[channel].name : String(channel || '');
+}
 function _mfBadId(id) {
   return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
 }
@@ -150,8 +156,8 @@ function _mfSegment(id) {
  * 一步留下的人都不一样；每一步都比上一步少。五类客人各自
  * 算完再相加，总数正好是五类之和，不另凑数。 */
 function _mfFunnel(type, channel, seenTotal, spend) {
-  var ch = _mfChannels[channel] || _mfChannels.offline;
-  var ty = _mfTypes[type] || { reach: 1, fit: {} };
+  var ch = _mfHas(_mfChannels, channel) ? _mfChannels[channel] : _mfChannels.offline;
+  var ty = _mfHas(_mfTypes, type) ? _mfTypes[type] : { reach: 1, fit: {} };
   var seen = Math.max(0, Math.min(_mfParams.exposureCap, seenTotal || 0));
   var weights = _mfSegments.map(function (s) { return s.share * s.reach; });
   var wSum = weights.reduce(function (a, b) { return a + b; }, 0) || 1;
@@ -201,8 +207,8 @@ function _mfFunnel(type, channel, seenTotal, spend) {
 /* 按花费算一场活动的四步：钱先换成被看见的人数，再逐级往下。 */
 function mktFunnelCalc(opts) {
   opts = _mfOpts(opts);
-  var type = _mfTypes[opts.type] ? opts.type : '促销';
-  var channel = _mfChannels[opts.channel] ? opts.channel : 'offline';
+  var type = _mfHas(_mfTypes, opts.type) ? opts.type : '促销';
+  var channel = _mfHas(_mfChannels, opts.channel) ? opts.channel : 'offline';
   var spend = Math.max(0, Math.min(5000000, +opts.spend || 0));
   var seen = spend / _mfChannels[channel].perSeen * _mfTypes[type].reach;
   return _mfFunnel(type, channel, seen, spend);
@@ -351,7 +357,7 @@ function _mfBaseline() {
     var seats = (typeof s.seats === 'number' && isFinite(s.seats) && s.seats > 0) ? Math.min(1000, s.seats) : 60;
     orders += rev > 0 ? rev / 48 : seats * 1.6;
   });
-  if (!open.length) orders = 96;
+  /* 没有营业门店就没有自然客流，四步归零，不编常态数字 */
   /* 线下常态四步的寻常留存：看见的人里约 2.3% 最后下单 */
   var seen = orders / 0.023;
   return _mfFunnel('常态', 'offline', seen, 0);
@@ -433,7 +439,7 @@ function mktFunnelView() {
   }).map(function (c) {
     return {
       id: c.id, name: c.name, type: c.type, channel: c.channel,
-      channelName: (_mfChannels[c.channel] || {}).name || c.channel,
+      channelName: _mfChannelName(c.channel),
       budget: c.budget, startDay: c.startDay, endDay: c.endDay,
       startTxt: _mfDate(c.startDay), endTxt: _mfDate(c.endDay),
       ended: today > c.endDay,
@@ -458,7 +464,9 @@ function mktFunnelView() {
     today: today, dateTxt: _mfDate(today), engaged: !!st,
     baseline: baseline,
     basisTxt: baseline
-      ? '还没办过花钱的活动，下面摆的是平日自然客流一天的常态样子，不是活动招来的客人。办起活动后，这里就换成活动真实花费招来的客人。'
+      ? (_mfStores().filter(_mfOpen).length
+        ? '还没办过花钱的活动，下面摆的是平日自然客流一天的常态样子，不是活动招来的客人。办起活动后，这里就换成活动真实花费招来的客人。'
+        : '眼下没有营业中的门店，平日自然客流暂缺，四步先归零；把店开起来，这里再摆一天的常态样子。')
       : '按活动账里的真实活动算：已结算的按真实花费 ' + _mfMoney(settledSpend)
         + '，还在办的按预算摊到今天 ' + _mfMoney(runningSpend) + '，合计 ' + _mfMoney(spendTotal) + '。',
     spendTotal: spendTotal, settledSpend: settledSpend, runningSpend: runningSpend,
@@ -645,7 +653,7 @@ function mktFunnelFocusBonus(storeOrId, day) {
     if (typeof mktLedgerWinnerOf === 'function') winner = mktLedgerWinnerOf(store, d);
   } catch (e) { winner = null; }
   if (!winner) return 0;
-  var ty = _mfTypes[winner.type] || { fit: {} };
+  var ty = _mfHas(_mfTypes, winner.type) ? _mfTypes[winner.type] : { fit: {} };
   var fit = (ty.fit[st.focus.segment] != null) ? ty.fit[st.focus.segment] : 1;
   /* 对胃口的活动吃满上限，不对胃口的也多招一点：0.55–1.0 份 */
   var score = Math.max(0.55, Math.min(1, 0.55 + (fit - 0.65) * 0.5625));
@@ -752,7 +760,7 @@ function mktFunnelCardHTML() {
   var reqRows = v.pendingRequests.map(function (r) {
     return '<div style="padding:7px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
       + '<div style="font-size:12px;font-weight:700;line-height:1.7">'
-      + _mfEsc(r.storeName) + '向' + _mfEsc((_mfChannels[r.channel] || {}).name || r.channel)
+      + _mfEsc(r.storeName) + '向' + _mfEsc(_mfChannelName(r.channel))
       + '桶申请 ' + _mfMoney(r.amount) + ' 本地活动额度'
       + (r.reason ? '（' + _mfEsc(r.reason) + '）' : '') + '，等审批。</div>'
       + '<button class="actBtn" data-mf-req-approve="' + _mfEsc(r.id) + '" style="' + _mfBtnStyle(true)

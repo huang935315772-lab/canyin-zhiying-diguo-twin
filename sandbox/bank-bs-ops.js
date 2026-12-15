@@ -372,7 +372,9 @@ function _bbsClean(st) {
   st.v = 1;
   st.anchorDay = Math.min(today, Math.round(_bbsNum(st.anchorDay, 1, 1000000, today)));
   /* 已结周数不许超前于锚定后实际走过的日子（串档/坏档收回） */
-  st.settledWeeks = Math.min(Math.round(_bbsNum(st.settledWeeks, 0, 5200, 0)),
+  /* 上限与天数上限同口径：第 1 天锚定到第 36500 天共 5214 周，
+   * 钳低了重复 tick 会把已结的周再补一遍。 */
+  st.settledWeeks = Math.min(Math.round(_bbsNum(st.settledWeeks, 0, 5215, 0)),
     Math.max(0, Math.floor((today - st.anchorDay) / _bbsParams.weekDays)));
   var banks = {};
   var src = (st.banks && typeof st.banks === 'object' && !Array.isArray(st.banks)) ? st.banks : {};
@@ -478,15 +480,21 @@ function _bbsWords(f) {
 }
 /* 周频结算：补齐从锚定日起到期的每一周，逐周走与一次跳很多
  * 天结果一致；重复调不重复结算。第一次调用落锚（各行平常
- * 水平、系数恒 1）。松紧跨过明显档位时提醒一次。 */
+ * 水平、系数恒 1）。松紧跨过明显档位时提醒一次。
+ * v3.33 补跑封顶：目标日封顶 36500（与存档/时钟同界），一次
+ * 至多真补 64 周——锚点写到远古/日子写成天文数时，超窗部分
+ * 算术跳期、已结周数对齐到窗起点再逐周走。逐周演算是向目标
+ * 靠拢的平滑过程，64 周足够收敛；跳期保留绝对周数，确定性
+ * 偏差的相位与逐周补齐一致。正常快进（≤64 周）逐位不变。 */
 function bankBsTick(day) {
   var out = { settled: 0, factor: 1, changed: false };
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return out;
-  var today = (day == null) ? _bbsDay()
-    : Math.max(1, Math.round(_bbsNum(day, 1, 1000000, _bbsDay())));
+  var today = (day == null) ? Math.min(36500, Math.max(1, _bbsDay()))
+    : Math.max(1, Math.round(_bbsNum(day, 1, 36500, Math.min(36500, Math.max(1, _bbsDay())))));
   var st = _bbsEnsure(today);
   if (!st) return out;
   var target = Math.max(0, Math.floor((today - st.anchorDay) / _bbsParams.weekDays));
+  if (target - st.settledWeeks > 64) st.settledWeeks = target - 64;
   var profs = _bbsProfiles();
   var ps = _bbsPlayerStress().stress;
   var before = _bbsFactorNow(st, today);

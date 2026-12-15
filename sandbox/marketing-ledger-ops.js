@@ -78,6 +78,9 @@ function _mklRound(v, digits) {
   var p = Math.pow(10, digits == null ? 2 : digits);
   return Math.round(v * p) / p;
 }
+function _mklHas(obj, key) {
+  return !!obj && Object.prototype.hasOwnProperty.call(obj, key);
+}
 function _mklBadId(id) {
   return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
 }
@@ -114,7 +117,7 @@ function _mklStoreById(id) {
   return found;
 }
 function _mklRankOf(claim) {
-  return _mklClaimRank[claim] || 4;
+  return _mklHas(_mklClaimRank, claim) ? _mklClaimRank[claim] : 4;
 }
 
 /* ---------- 增量归因（纯算）：扣自然消费、让利蚕食、履约、投放 ---------- */
@@ -181,7 +184,7 @@ function _mklBlank(today) {
 }
 function _mklCleanCampaign(raw, today) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || _mklBadId(raw.id)) return null;
-  if (!_mklTypes[raw.type] || !_mklChannels[raw.channel]) return null;
+  if (!_mklHas(_mklTypes, raw.type) || !_mklHas(_mklChannels, raw.channel)) return null;
   var status = _mklStatuses.indexOf(raw.status) >= 0 ? raw.status : '立项';
   var startDay = Math.round(_mklNum(raw.startDay, 1, today + _mklParams.startAheadMax + 365, today));
   var days = Math.round(_mklNum(raw.days, 1, _mklParams.daysMax, 7));
@@ -189,7 +192,7 @@ function _mklCleanCampaign(raw, today) {
     id: String(raw.id).slice(0, 40),
     name: String(raw.name || '未命名活动').slice(0, 60),
     type: raw.type, channel: raw.channel,
-    claim: String(raw.claim || _mklTypes[raw.type].claim).slice(0, 20),
+    claim: _mklTypes[raw.type].claim, /* 归属只认活动类型，立项时自报的不算 */
     storeIds: (Array.isArray(raw.storeIds) ? raw.storeIds : [])
       .filter(function (x) { return !_mklBadId(x); }).slice(0, 200)
       .map(function (x) { return String(x); }),
@@ -223,6 +226,71 @@ function _mklCleanCampaign(raw, today) {
   }
   return c;
 }
+/* 台账记满时只腾已终结的记录：取消/驳回的先腾，复盘完的其次；
+ * 还占着预算、还没办完的绝不顶掉，腾不出地方就拒绝新立项。 */
+function _mklCampaignEvictable(c) {
+  return c.status === '已取消' || c.status === '已驳回' || c.status === '复盘';
+}
+function _mklTrimCampaigns(list) {
+  while (list.length > _mklParams.campaignCap) {
+    var idx = -1, i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].status === '已取消' || list[i].status === '已驳回') { idx = i; break; }
+    }
+    if (idx < 0) for (i = 0; i < list.length; i++) {
+      if (list[i].status === '复盘') { idx = i; break; }
+    }
+    if (idx < 0) for (i = 0; i < list.length; i++) {
+      if (list[i].status === '立项') { idx = i; break; }
+    }
+    if (idx < 0) break; /* 剩下的都占着预算，宁可超记也不删未结清的 */
+    list.splice(idx, 1);
+  }
+  return list;
+}
+function _mklTrimRequests(list) {
+  while (list.length > _mklParams.requestCap) {
+    var idx = -1, i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].status === '已驳回') { idx = i; break; }
+    }
+    if (idx < 0) for (i = 0; i < list.length; i++) {
+      if (list[i].status === '待审批') { idx = i; break; }
+    }
+    if (idx < 0) break; /* 已批准的额度圈着桶里的钱，绝不顶掉 */
+    list.splice(idx, 1);
+  }
+  return list;
+}
+/* 聚合占用不许超桶：坏档把一堆活动/额度塞进小桶时，超出的
+ * 活动退回立项、超出的额度退回待审批（从最后记的先退），
+ * 直到桶里占的钱不超过桶本身；已结算花掉的钱是真花了，
+ * 不在这里抹掉，桶不够时结算会被拦下等补桶。 */
+function _mklEnforceBuckets(st) {
+  Object.keys(_mklChannels).forEach(function (k) {
+    var guard = 0;
+    while (guard++ < 1000) {
+      if (_mklAccounts(st).channels[k].free >= 0) break;
+      var demoted = false, i, c, r;
+      for (i = st.campaigns.length - 1; i >= 0; i--) {
+        c = st.campaigns[i];
+        if (c.channel === k && (c.status === '审批' || c.status === '排期' || c.status === '执行')) {
+          c.status = '立项'; c.approvedDay = 0; c.endedNotified = 0;
+          demoted = true; break;
+        }
+      }
+      if (demoted) continue;
+      for (i = st.requests.length - 1; i >= 0; i--) {
+        r = st.requests[i];
+        if (r.channel === k && r.status === '已批准') {
+          r.status = '待审批'; r.decidedDay = 0;
+          demoted = true; break;
+        }
+      }
+      if (!demoted) break;
+    }
+  });
+}
 function _mklClean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _mklDay();
@@ -243,11 +311,11 @@ function _mklClean(st) {
     });
   }
   st.buckets = buckets;
-  var seenReq = {};
+  var seenReq = Object.create(null);
   st.requests = (Array.isArray(st.requests) ? st.requests : []).slice(0, 400)
     .map(function (r) {
       if (!r || typeof r !== 'object' || Array.isArray(r) || _mklBadId(r.id) || seenReq[r.id]) return null;
-      if (!_mklChannels[r.channel] || _mklBadId(r.storeId)) return null;
+      if (!_mklHas(_mklChannels, r.channel) || _mklBadId(r.storeId)) return null;
       seenReq[r.id] = true;
       return {
         id: String(r.id).slice(0, 40), storeId: String(r.storeId),
@@ -258,15 +326,23 @@ function _mklClean(st) {
         createdDay: Math.min(today, Math.round(_mklNum(r.createdDay, 0, 100000, today))),
         decidedDay: Math.round(_mklNum(r.decidedDay, 0, 100000, 0)),
       };
-    }).filter(Boolean).slice(-_mklParams.requestCap);
-  var seenCamp = {};
+    }).filter(Boolean);
+  st.requests = _mklTrimRequests(st.requests);
+  var seenCamp = Object.create(null);
   st.campaigns = (Array.isArray(st.campaigns) ? st.campaigns : []).slice(0, 400)
     .map(function (raw) {
       var c = _mklCleanCampaign(raw, today);
       if (!c || seenCamp[c.id]) return null;
       seenCamp[c.id] = true;
       return c;
-    }).filter(Boolean).slice(-_mklParams.campaignCap);
+    }).filter(Boolean);
+  st.campaigns = _mklTrimCampaigns(st.campaigns);
+  /* 序号抬到已有编号之上：坏档 seq 归零时新活动不与旧活动撞号 */
+  st.campaigns.concat(st.requests).forEach(function (x) {
+    var m = /^mk[lr](\d+)$/.exec(String(x.id || ''));
+    if (m) st.seq = Math.max(st.seq, Math.round(+m[1]) || 0);
+  });
+  _mklEnforceBuckets(st);
   st.log = (Array.isArray(st.log) ? st.log : [])
     .filter(function (x) { return x && typeof x === 'object' && x.text; })
     .slice(0, _mklParams.logCap).map(function (x) {
@@ -317,7 +393,7 @@ function _mklAccounts(st) {
     channels[k] = { channel: k, name: _mklChannels[k],
       budget: st ? st.buckets[k] : 0, reserved: 0, spent: 0, grantHeld: 0, free: 0 };
   });
-  var grants = {};
+  var grants = Object.create(null);
   if (st) {
     st.requests.forEach(function (r) {
       if (r.status === '已批准') grants[r.id] = { request: r, amount: r.amount, used: 0, remaining: r.amount };
@@ -415,7 +491,7 @@ function mktLedgerSetPool(amount) {
 }
 function mktLedgerAllocateChannel(channel, amount) {
   var amt = Math.round(+amount || 0);
-  if (!_mklChannels[channel]) {
+  if (!_mklHas(_mklChannels, channel)) {
     return { ok: false, reason: 'channel', msg: '没有这个渠道桶，钱一分没动。' };
   }
   var st = _mklPeek();
@@ -446,7 +522,7 @@ function mktLedgerStoreRequest(opts) {
   opts = _mklOpts(opts);
   var store = _mklStoreById(opts.storeId);
   if (!store) return { ok: false, reason: 'none', msg: '没找着这家店，先看门店名单再申请。' };
-  if (!_mklChannels[opts.channel]) return { ok: false, reason: 'channel', msg: '申请得说清从哪个渠道桶出钱，一分没动。' };
+  if (!_mklHas(_mklChannels, opts.channel)) return { ok: false, reason: 'channel', msg: '申请得说清从哪个渠道桶出钱，一分没动。' };
   var amt = Math.round(+opts.amount || 0);
   if (amt < _mklParams.budgetMin || amt > _mklParams.requestMax) {
     return { ok: false, reason: 'amount', msg: '门店一次申请的额度得在 ' + _mklMoney(_mklParams.budgetMin) + ' 到 ' + _mklMoney(_mklParams.requestMax) + ' 之间，一分没动。' };
@@ -454,14 +530,23 @@ function mktLedgerStoreRequest(opts) {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
     return { ok: false, reason: 'state', msg: '眼下递不了申请，一分没动。' };
   }
+  var existingReq = _mklPeek();
+  if (existingReq && existingReq.requests.length >= _mklParams.requestCap
+      && !existingReq.requests.some(function (r) { return r.status === '已驳回'; })) {
+    return { ok: false, reason: 'full', msg: '门店额度申请账上已经记满了，前面待审批和已批准的都还没结清，先处理完再递新的，一分没动。' };
+  }
   var st = _mklEnsure();
+  if (st.requests.length >= _mklParams.requestCap) {
+    for (var ri = 0; ri < st.requests.length; ri++) {
+      if (st.requests[ri].status === '已驳回') { st.requests.splice(ri, 1); break; }
+    }
+  }
   st.seq++;
   var req = { id: 'mkr' + st.seq, storeId: String(store.id),
     storeName: String(store.name || '未命名门店'), channel: opts.channel,
     amount: amt, reason: String(opts.reason || '').slice(0, 200),
     status: '待审批', createdDay: _mklDay(), decidedDay: 0 };
   st.requests.push(req);
-  if (st.requests.length > _mklParams.requestCap) st.requests.splice(0, st.requests.length - _mklParams.requestCap);
   var text = req.storeName + '向' + _mklChannels[opts.channel] + '桶申请 ' + _mklMoney(amt) + ' 本地活动额度'
     + (req.reason ? '（' + req.reason + '）' : '') + '，等审批，批下来才占得住桶里的钱。';
   _mklLog(st, _mklDay(), text);
@@ -500,10 +585,10 @@ function mktLedgerDecideStoreRequest(id, opts) {
 function mktLedgerCreateCampaign(opts) {
   opts = _mklOpts(opts);
   var today = _mklDay();
-  if (!_mklTypes[opts.type]) {
+  if (!_mklHas(_mklTypes, opts.type)) {
     return { ok: false, reason: 'type', msg: '活动类型得是开业、促销、会员、广告、节日、联名里的一样，一分没动。' };
   }
-  if (!_mklChannels[opts.channel]) {
+  if (!_mklHas(_mklChannels, opts.channel)) {
     return { ok: false, reason: 'channel', msg: '活动得说清花哪个渠道桶的钱，一分没动。' };
   }
   var budget = Math.round(+opts.budget || 0);
@@ -544,13 +629,22 @@ function mktLedgerCreateCampaign(opts) {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
     return { ok: false, reason: 'state', msg: '眼下立不了项，一分没动。' };
   }
+  if (st && st.campaigns.length >= _mklParams.campaignCap
+      && !st.campaigns.some(_mklCampaignEvictable)) {
+    return { ok: false, reason: 'full', msg: '活动账上已经记满了，前面没办完、没复盘的活动都还没结清，先办完或取消几场再立新的，一分没动。' };
+  }
   st = _mklEnsure();
+  if (st.campaigns.length >= _mklParams.campaignCap) {
+    for (var ci = 0; ci < st.campaigns.length; ci++) {
+      if (_mklCampaignEvictable(st.campaigns[ci])) { st.campaigns.splice(ci, 1); break; }
+    }
+  }
   st.seq++;
   var c = {
     id: 'mkl' + st.seq,
     name: String(opts.name || (opts.type + '活动')).slice(0, 60),
     type: opts.type, channel: opts.channel,
-    claim: String(opts.claim || _mklTypes[opts.type].claim).slice(0, 20),
+    claim: _mklTypes[opts.type].claim, /* 归属只认活动类型，立项时自报的不算 */
     storeIds: storeIds, requestId: requestId, budget: budget,
     traffic: _mklRound(_mklNum(opts.traffic, 0, _mklParams.trafficCap, _mklTypes[opts.type].traffic), 4),
     startDay: startDay, days: days, endDay: startDay + days - 1,
@@ -559,7 +653,6 @@ function mktLedgerCreateCampaign(opts) {
     actuals: null, attribution: null,
   };
   st.campaigns.push(c);
-  if (st.campaigns.length > _mklParams.campaignCap) st.campaigns.splice(0, st.campaigns.length - _mklParams.campaignCap);
   var text = '「' + c.name + '」立项了：' + c.type + '活动，花' + _mklChannels[c.channel] + '桶的钱，预算 ' + _mklMoney(budget)
     + '，' + _mklDate(startDay) + '起办 ' + days + ' 天'
     + (storeIds.length ? '，涉及 ' + storeIds.length + ' 家店' : '，全部门店都参加')
@@ -680,6 +773,12 @@ function mktLedgerSettleCampaign(id, actuals, opts) {
       msg: '「' + c.name + '」真实花费 ' + _mklMoney(att.totalCost) + ' 超过预算 ' + _mklMoney(c.budget)
         + '，超支的账结不了；先核对花费，或把预算补批了再结，一分没动。' };
   }
+  var accNow = _mklAccounts(st);
+  var chFree = accNow.channels[c.channel].free;
+  if (chFree < 0 && (c.requestId || chFree + c.budget - att.totalCost < 0)) {
+    return { ok: false, reason: 'budget', cost: att.totalCost,
+      msg: _mklChannels[c.channel] + '桶里占住的钱已经超过桶本身，「' + c.name + '」这笔结算先停一停；把桶补足或取消几场没办的活动再结，一分没动。' };
+  }
   var what = '结算「' + c.name + '」活动花费';
   if (att.totalCost > 0) {
     var cash = _mklCash();
@@ -742,17 +841,22 @@ function mktLedgerReviewCampaign(id, opts) {
 }
 
 /* ---------- 来客增量单一出口：只认一场，差额补齐 ---------- */
+function _mklClampBonus(v) {
+  var n = +v;
+  if (!isFinite(n)) return 0;
+  return Math.max(0, Math.min(0.35, n));
+}
 function _mklExistingClaims(storeId, day) {
   var claims = [];
   try {
     if (typeof groupbuyTrafficBonus === 'function') {
-      var gb = Math.max(0, +groupbuyTrafficBonus(day) || 0);
+      var gb = _mklClampBonus(groupbuyTrafficBonus(day));
       if (gb > 0) claims.push({ source: '团购', bonus: gb });
     }
   } catch (e) {}
   try {
     if (typeof expiryOpsTrafficBonus === 'function' && !_mklBadId(storeId)) {
-      var exo = Math.max(0, +expiryOpsTrafficBonus(storeId, day) || 0);
+      var exo = _mklClampBonus(expiryOpsTrafficBonus(storeId, day));
       if (exo > 0) claims.push({ source: '临期特价', bonus: exo });
     }
   } catch (e) {}
@@ -790,7 +894,7 @@ function mktLedgerTrafficBonus(storeOrId, day) {
   var existingSum = existing.reduce(function (s, x) { return s + x.bonus; }, 0);
   var resolved = mktLedgerResolveClaims(
     [{ source: winner.claim, bonus: winner.traffic }].concat(existing));
-  return _mklRound(resolved.total - existingSum, 4);
+  return _mklRound(Math.max(-0.35, Math.min(0.12, resolved.total - existingSum)), 4);
 }
 
 /* ---------- 一屏读数（只读，不落键） ---------- */
