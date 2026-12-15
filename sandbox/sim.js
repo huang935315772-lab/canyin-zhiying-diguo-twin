@@ -1447,6 +1447,8 @@ SIM._onDayBoundary = function (day) {
   /* v2.54 区域总部/供应链金融/品牌出海三线同挂日界（各自幂等、未动手不建键）。 */
   try { if (typeof regionV254Tick === 'function') regionV254Tick(day); } catch (e) {}
   try { if (typeof scfinanceV254Tick === 'function') scfinanceV254Tick(day); } catch (e) {}
+  /* v3.19 冷链装载账同挂日界（晨间按当日车次结，幂等、零额不落键、大额被门拦下留卡上亲手确认）。 */
+  try { if (typeof dlvColdChainTick === 'function') dlvColdChainTick(day); } catch (e) {}
   try { if (typeof overseasV255Tick === 'function') overseasV255Tick(day); } catch (e) {}
   /* v2.55 资本运作/风险管理同挂日界（各自幂等、未动手不建键）。 */
   try { if (typeof capopsV255Tick === 'function') capopsV255Tick(day); } catch (e) {}

@@ -136,6 +136,19 @@
  * 保存时刻都没有则身份为空、草稿不接回并明说。没有
  * 存档层的页面（认不到身份口）才退回 v2.78 四数记号。
  * 勾选「记住我填的数」的口径与 v2.70 一字不变。
+ *
+ * 日常货款账期：门店日常进货的货款由老板定一档——现结
+ * （当天付清，享折扣）、30 天标准（开局默认）、60 天长
+ * 账期（现金晚出，但供应商关系与供货优先都要让一让）。
+ * 这本账与承兑票据分开：票据是整笔大额货款开票延期
+ * （90/180 天），日常货款逐笔挂账、到期逐笔真扣；同一
+ * 笔货款只能进一本账——已开票的、已在中央厨房挂了应
+ * 付走三单审核的，不许再记到这里来（凭货款单号拦重
+ * 复）。现结折扣只在一处算（scfPayTermsQuote），折后
+ * 的净额就是这笔食材货款真正要付的钱，单笔与近 30 天
+ * 合计都封顶，不在别处再乘一遍。改档有冷却，改了只管
+ * 往后的新货款，已挂账的到期日子不变。没定过档就是标
+ * 准档，只看卡、看总览都不落键、不动现金。
  */
 
 /* ---- 数值集中于此 ---- */
@@ -161,6 +174,18 @@ var SCF_PARAMS = {
   trustMonthlyMaxYuan: 200000,
   trustShareMaxPct: 5,         // 信托持有份额上限（%）
   trustUnitsEach: 100,         // 设立时每名员工记的份额
+  payTermCashDays: 0,          // 日常货款现结：当天付清
+  payTermStandardDays: 30,     // 日常货款标准账期（开局默认）
+  payTermLongDays: 60,         // 日常货款长账期
+  payTermCashDiscountRate: 0.02, // 现结折扣 2%，只经 scfPayTermsQuote 一处算
+  payTermDiscountCapPerYuan: 20000,  // 现结折扣单笔封顶
+  payTermDiscountCap30Yuan: 100000,  // 现结折扣近 30 天合计封顶
+  payTermCooldownDays: 30,     // 改账期冷却（首次定档不受限）
+  payTermLongRelCost: 2,       // 改到长账期时各供应商关系让一让
+  payTermLongSupplyFactor: 0.97, // 长账期供货优先打折（排在现结/标准客户后面）
+  payTermOverdueRelCost: 2,    // 日常货款逾期时该供应商关系受损
+  payTermMinYuan: 100,         // 单笔日常货款最小
+  payTermMaxYuan: 5000000,     // 单笔日常货款最大
   logCap: 60
 };
 
@@ -461,7 +486,7 @@ function _scfClearSavedAmountDraft() {
   if (!st || !s) return false;
   delete s.amountDraft;
   if (!(s.notes && s.notes.length) &&
-      !(s.guarantees && s.guarantees.length) && !s.trust &&
+      !(s.guarantees && s.guarantees.length) && !s.trust && !s.payTerms &&
       !(s.log && s.log.length) && !s.seq) {
     try { delete st.scfinance; } catch (e) { st.scfinance = undefined; }
   }
@@ -674,13 +699,17 @@ function _scfHeal(s) {
    * 抬到最大后缀，新开的票不与旧票重号。 */
   var maxSeq = 0;
   var scanSeq = function (id) {
-    var m = /^(?:note-|guarantee-|scf)(\d+)$/.exec(String(id || ''));
+    var m = /^(?:note-|guarantee-|pay-|scf)(\d+)$/.exec(String(id || ''));
     if (m) maxSeq = Math.max(maxSeq, +m[1]);
   };
   s.notes.forEach(function (n) { scanSeq(n && n.id); });
   s.guarantees.forEach(function (g) { scanSeq(g && g.id); });
+  if (s.payTerms && Array.isArray(s.payTerms.entries)) {
+    s.payTerms.entries.forEach(function (e) { scanSeq(e && e.id); });
+  }
   s.log.forEach(function (e) { scanSeq(e && e.id); });
   if (s.seq < maxSeq) s.seq = maxSeq;
+  _scfHealPayTerms(s); /* 日常货款账期残缺就清洗；没这项不落键、默认标准档 */
   _scfHealAmountDraft(s); /* v2.70 记下的草稿残缺就清掉按没勾 */
   return s;
 }
@@ -1680,6 +1709,463 @@ function _scfTrustDay(s, day) {
   return changed;
 }
 
+/* ================= 4) 日常货款账期 =================
+ * 老板定一档，往后日常进货的货款按这一档走：
+ *  现结（cash）：当天付清，享 2% 折扣（单笔封顶
+ *    ¥20,000、近 30 天合计封顶 ¥100,000）。折扣只在
+ *    scfPayTermsQuote 一处算，折后净额就是这笔食材货款
+ *    真正要付的钱，别处不许再乘一遍。
+ *  标准（standard，开局默认）：30 天后付，无折扣无代价。
+ *    没定过档就是这一档，只看不落键、零变化。
+ *  长账期（long）：60 天后付，现金晚出一个月；代价明
+ *    说——改过去时各供应商关系 -2，挂着长账期期间供货
+ *    优先打折（scfPayTermsSupplyFactor 为 0.97，排在现
+ *    结与标准账期的客户后面，紧俏货先紧着人家）。
+ * 与承兑票据严格分开：票据 90/180 天整笔延期，日常货款
+ * 逐笔挂账到期逐笔付；同一笔货款凭单号只进一本账，已
+ * 开票的、已在中央厨房挂应付走三单审核的，再记到这里
+ * 一律拒绝，免得同一笔付两遍。到期现金不够记逾期：罚
+ * 息按欠款万分之五按日计（与票据同一口径、两本账分开
+ * 算），该供应商关系 -2 并明说；现金够付罚息先付罚息，
+ * 够整笔就连罚息整笔了结，不够就欠着明说、不假装付了。
+ * 改档冷却 30 天（首次定档不受限），改了只管往后的新
+ * 货款，已挂账的到期日子不变。挂账后未付合计是大额承
+ * 诺的敞口：记一笔或改到长账期时，敞口过大额聚合门
+ * （_scfFounderGate，kind 为 contingent，沿用既有门函
+ * 数），被拦整笔拒绝、零副作用。 */
+var _SCF_PAY_TIERS = {
+  cash: { label: '现结', days: SCF_PARAMS.payTermCashDays },
+  standard: { label: '30 天标准', days: SCF_PARAMS.payTermStandardDays },
+  long: { label: '60 天长账期', days: SCF_PARAMS.payTermLongDays }
+};
+function _scfPayTierOk(tier) {
+  return tier === 'cash' || tier === 'standard' || tier === 'long';
+}
+/* 清洗一份账期账（纯函数，不动原对象）：档位不对回标准
+ * 档，坏行剔除，折扣封顶重算、净额以货款减折扣为准，
+ * 单号重复只认头一笔。单号写成 __proto__ 之类也只当普
+ * 通字符串比对（去重表无原型），不许顺着原型链写东西。 */
+function _scfPayTermsClean(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  var today = _scfDay();
+  var tier = _scfPayTierOk(raw.tier) ? raw.tier : 'standard';
+  var lastChangeDay = _scfNum(raw.lastChangeDay);
+  lastChangeDay = (lastChangeDay != null && lastChangeDay > 0)
+    ? Math.min(Math.floor(lastChangeDay), today) : 0;
+  var seen = Object.create(null);
+  var entries = [];
+  (Array.isArray(raw.entries) ? raw.entries : []).forEach(function (e) {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return;
+    var gross = _scfNum(e.grossYuan);
+    if (gross == null || gross <= 0) return;
+    gross = Math.min(Math.round(gross), SCF_PARAMS.payTermMaxYuan);
+    var discount = _scfNum(e.discountYuan);
+    discount = discount == null ? 0 : Math.round(discount);
+    discount = Math.max(0, Math.min(discount, gross,
+      SCF_PARAMS.payTermDiscountCapPerYuan));
+    var ref = typeof e.ref === 'string' ? e.ref.slice(0, 64) : '';
+    var id = typeof e.id === 'string' && e.id ? e.id.slice(0, 64) : '';
+    if ((ref && seen[ref]) || (id && seen[id])) return; /* 同一笔只认头一笔 */
+    if (ref) seen[ref] = true;
+    if (id) seen[id] = true;
+    var eTier = _scfPayTierOk(e.tier) ? e.tier : tier;
+    var bookedDay = _scfNum(e.bookedDay);
+    bookedDay = bookedDay != null && bookedDay > 0
+      ? Math.floor(bookedDay) : today;
+    var dueDay = _scfNum(e.dueDay);
+    dueDay = dueDay != null ? Math.floor(dueDay)
+      : bookedDay + _SCF_PAY_TIERS[eTier].days;
+    if (dueDay < bookedDay) dueDay = bookedDay + _SCF_PAY_TIERS[eTier].days;
+    if (dueDay > bookedDay + 90) dueDay = bookedDay + 90;
+    var paidDay = _scfNum(e.paidDay);
+    paidDay = paidDay != null && paidDay > 0 ? Math.floor(paidDay) : null;
+    var status = ['待付', '已付', '逾期'].indexOf(e.status) >= 0
+      ? e.status : (paidDay != null ? '已付' : '待付');
+    if (status === '已付' && paidDay == null) paidDay = dueDay;
+    if (status !== '已付') paidDay = null;
+    var penaltyOwed = _scfNum(e.penaltyOwed);
+    var penaltyPaid = _scfNum(e.penaltyPaid);
+    entries.push({
+      id: id || 'pay-x', ref: ref,
+      supId: e.supId != null ? String(e.supId).slice(0, 64) : '',
+      supName: typeof e.supName === 'string' && e.supName
+        ? e.supName.slice(0, 64) : '供应商',
+      grossYuan: gross, discountYuan: discount,
+      amount: gross - discount, tier: eTier,
+      bookedDay: bookedDay, dueDay: dueDay, status: status,
+      penaltyOwed: penaltyOwed != null && penaltyOwed > 0
+        ? Math.round(penaltyOwed) : 0,
+      penaltyPaid: penaltyPaid != null && penaltyPaid > 0
+        ? Math.round(penaltyPaid) : 0,
+      paidDay: paidDay,
+      relHit: e.relHit === true
+    });
+  });
+  /* 账别越攒越大：未付的一笔不丢，已付的只留最近的 */
+  if (entries.length > 300) {
+    var unpaid = entries.filter(function (e) { return e.status !== '已付'; });
+    var paid = entries.filter(function (e) { return e.status === '已付'; });
+    entries = unpaid.concat(paid.slice(-Math.max(0, 300 - unpaid.length)));
+    entries.sort(function (a, b) { return a.bookedDay - b.bookedDay; });
+  }
+  return { tier: tier, lastChangeDay: lastChangeDay, entries: entries };
+}
+/* 动手时才清洗落账；没这项就不新建（默认标准档零变化），
+ * 样子坏透的整项清掉回默认，不猜老板定的是哪一档。 */
+function _scfHealPayTerms(s) {
+  if (!s || s.payTerms == null) return null;
+  var clean = _scfPayTermsClean(s.payTerms);
+  if (!clean) { delete s.payTerms; return null; }
+  s.payTerms = clean;
+  return clean;
+}
+/* 只读眼下的账期账（清洗副本，不落键、不动原账）。 */
+function _scfPayTermsPeek() {
+  var s = _scfPeek();
+  if (!s || s.payTerms == null) return null;
+  return _scfPayTermsClean(s.payTerms);
+}
+function _scfPayTermsTier() {
+  var pt = _scfPayTermsPeek();
+  return pt ? pt.tier : 'standard';
+}
+function _scfPayTermsOutstanding(pt) {
+  if (!pt) return 0;
+  return pt.entries.reduce(function (sum, e) {
+    return sum + (e.status === '已付' ? 0 : e.amount + e.penaltyOwed);
+  }, 0);
+}
+/* 近 30 天已享的现结折扣（封顶额度就剩这么多可用）。 */
+function _scfPayTermsDiscountUsed30(pt, day) {
+  if (!pt) return 0;
+  return pt.entries.reduce(function (sum, e) {
+    return sum + (e.bookedDay > day - 30 && e.bookedDay <= day
+      ? e.discountYuan : 0);
+  }, 0);
+}
+/* 供货优先：长账期排在后面（0.97），现结与标准照常（1）。
+ * 只读现算、不落键，供到货满足那边取用。 */
+function scfPayTermsSupplyFactor() {
+  return _scfPayTermsTier() === 'long'
+    ? SCF_PARAMS.payTermLongSupplyFactor : 1;
+}
+/* 现结折扣的唯一算法：给一笔货款报价——哪一档、哪天付、
+ * 折多少、净付多少。折后净额就是这笔食材货款真正要付
+ * 的钱；食材成本那边要认折扣就认这里的 discountYuan /
+ * netYuan，不要再乘一遍。只读，不落键、不动现金。 */
+function scfPayTermsQuote(grossYuan, tierOverride) {
+  var tier = tierOverride == null ? _scfPayTermsTier() : tierOverride;
+  if (!_scfPayTierOk(tier)) {
+    return { ok: false, reason: '账期只有现结、30 天标准、60 天长账期三档，先说清定哪一档。' };
+  }
+  var parsed = _scfParseAmount(grossYuan, SCF_PARAMS.payTermMinYuan,
+    SCF_PARAMS.payTermMaxYuan, '货款金额');
+  if (!parsed.ok) return parsed;
+  var gross = parsed.amount;
+  var day = _scfDay();
+  var discount = 0;
+  if (tier === 'cash') {
+    var room = Math.max(0, SCF_PARAMS.payTermDiscountCap30Yuan -
+      _scfPayTermsDiscountUsed30(_scfPayTermsPeek(), day));
+    discount = Math.min(Math.round(gross * SCF_PARAMS.payTermCashDiscountRate),
+      SCF_PARAMS.payTermDiscountCapPerYuan, room);
+  }
+  var net = gross - discount;
+  var dueDay = day + _SCF_PAY_TIERS[tier].days;
+  return { ok: true, tier: tier, tierLabel: _SCF_PAY_TIERS[tier].label,
+    days: _SCF_PAY_TIERS[tier].days, grossYuan: gross,
+    discountYuan: discount, netYuan: net,
+    factor: gross > 0 ? net / gross : 1,
+    supplyFactor: tier === 'long' ? SCF_PARAMS.payTermLongSupplyFactor : 1,
+    dueDay: dueDay, dueText: _scfDateTxt(dueDay),
+    text: tier === 'cash'
+      ? '现结：货款 ' + _scfMoney(gross) + ' 今天付清，折扣 ' +
+        _scfMoney(discount) + '，实付 ' + _scfMoney(net) + '。'
+      : _SCF_PAY_TIERS[tier].label + '：货款 ' + _scfMoney(gross) + ' 到' +
+        _scfDateTxt(dueDay) + '付清' +
+        (tier === 'long' ? '；账期拉长，供应商那边供货会排在现结客户后面。' : '。') };
+}
+/* 食材成本认折扣的入口与报价是同一处算法（别名指同一
+ * 个函数），免得两处各算一遍、同一份折扣算两回。 */
+var scfPayTermsFoodCostQuote = scfPayTermsQuote;
+/* 眼下这一档折算到食材货款上的成数（现结 0.98、其余 1，
+ * 封顶就在这 2% 里）。只作摆给老板看的成数；真记账认
+ * scfPayTermsQuote 的净额，不要拿成数再乘一遍。 */
+function scfPayTermsFoodCostFactor() {
+  return _scfPayTermsTier() === 'cash'
+    ? 1 - SCF_PARAMS.payTermCashDiscountRate : 1;
+}
+/* 老板定档。定回眼下这一档什么都不动（没定过档时定标
+ * 准档也不落键，开局样子照旧）；改档冷却 30 天；改到长
+ * 账期时未付敞口过大额聚合门，并当场明说关系与供货优
+ * 先的代价。被拒整笔零副作用。 */
+function scfPayTermsSetTier(tier, opts) {
+  opts = opts || {};
+  if (!_scfPayTierOk(tier)) {
+    return { ok: false, reason: '账期只有现结、30 天标准、60 天长账期三档，先说清定哪一档。' };
+  }
+  var pt = _scfPayTermsPeek();
+  var current = pt ? pt.tier : 'standard';
+  var day = _scfDay();
+  if (tier === current) {
+    return { ok: true, tier: tier, previousTier: current, unchanged: true,
+      text: '日常货款眼下就是' + _SCF_PAY_TIERS[tier].label + '，不用改。' };
+  }
+  if (pt && pt.lastChangeDay > 0 &&
+      day < pt.lastChangeDay + SCF_PARAMS.payTermCooldownDays) {
+    var until = pt.lastChangeDay + SCF_PARAMS.payTermCooldownDays;
+    return { ok: false, cooldownUntilDay: until,
+      reason: '账期刚改过没多久，供应商那边排款供货都按新档排好了。' +
+        _scfDateTxt(until) + '以后再改，这次先不动。' };
+  }
+  var suppliers = tier === 'long' ? _scfSuppliers() : null;
+  var exposure = _scfPayTermsOutstanding(pt);
+  if (tier === 'long' && exposure > 0) {
+    var _fgTier = _scfFounderGate('contingent', exposure, opts,
+      '把日常货款改到 60 天长账期');
+    if (_fgTier) return _fgTier;
+  }
+  var s = _scfEnsure();
+  if (!s) {
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts);
+    return { ok: false, reason: '眼下还定不了账期。' };
+  }
+  if (!s.payTerms) s.payTerms = { tier: 'standard', lastChangeDay: 0, entries: [] };
+  s.payTerms.tier = tier;
+  s.payTerms.lastChangeDay = day;
+  var relNote = '';
+  if (tier === 'long' && suppliers) {
+    suppliers.forEach(function (sup) {
+      if (_scfNum(sup.rel) != null) {
+        sup.rel = Math.max(0, sup.rel - SCF_PARAMS.payTermLongRelCost);
+      }
+    });
+    relNote = '各供应商关系都让了 ' + SCF_PARAMS.payTermLongRelCost +
+      ' 分，往后供货排在现结与标准账期的客户后面，紧俏货先紧着人家。';
+  } else if (tier === 'long') {
+    relNote = '供应商名单眼下读不到，关系这笔没法当场记；供货排在现结客户后面这条照样算数。';
+  }
+  s.lastDay = Math.max(s.lastDay, day);
+  var text = '日常货款账期定为' + _SCF_PAY_TIERS[tier].label + '：往后的新货款' +
+    (tier === 'cash'
+      ? '当天付清，享 2% 折扣（单笔封顶 ' +
+        _scfMoney(SCF_PARAMS.payTermDiscountCapPerYuan) + '、近 30 天合计封顶 ' +
+        _scfMoney(SCF_PARAMS.payTermDiscountCap30Yuan) + '）。'
+      : tier === 'long'
+        ? '60 天后才付，现金晚出一个月。' + relNote
+        : '30 天后付清，不享折扣也不欠人情。') +
+    '已经挂账的货款到期日子不变。';
+  _scfLog(s, day, text, 0);
+  _scfBump();
+  if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts);
+  return { ok: true, tier: tier, previousTier: current,
+    cooldownUntilDay: day + SCF_PARAMS.payTermCooldownDays,
+    supplyFactor: scfPayTermsSupplyFactor(), text: text };
+}
+/* 记一笔日常货款：按眼下这一档挂账（现结当天真扣付清）。
+ * opts.ref 是这笔货款的单号——同一单号只记一笔；单号与
+ * 已开的承兑票据、中央厨房已挂的应付撞上的一律拒绝，
+ * 同一笔货款只进一本账。挂账后未付合计过大额聚合门。 */
+function scfPayTermsRecord(supplierId, grossYuan, opts) {
+  opts = opts || {};
+  var suppliers = _scfSuppliers();
+  if (!suppliers || !suppliers.length) {
+    return { ok: false, reason: '供应商名单眼下读不到，这笔货款先不记。等供应链那边的名册摆出来再记。' };
+  }
+  var sup = null;
+  for (var i = 0; i < suppliers.length; i++) {
+    if (String(suppliers[i].id) === String(supplierId) ||
+        suppliers[i].name === supplierId) { sup = suppliers[i]; break; }
+  }
+  if (!sup) return { ok: false, reason: '名册里没有这家供应商，这笔货款先不记。' };
+  var quote = scfPayTermsQuote(grossYuan);
+  if (!quote.ok) return quote;
+  var ref = typeof opts.ref === 'string' ? opts.ref.slice(0, 64) : '';
+  var pt = _scfPayTermsPeek();
+  if (ref && pt && pt.entries.some(function (e) { return e.ref === ref || e.id === ref; })) {
+    return { ok: false, reason: '这笔货款（单号 ' + ref + '）已经记在这本账上了，不重复记、也不重复付。' };
+  }
+  if (ref) {
+    var peekS = _scfPeek();
+    if (peekS && peekS.notes.some(function (n) { return n.id === ref; })) {
+      return { ok: false, reason: '这笔货款已经开了承兑票据延期付，就不再记进日常货款账了，免得同一笔付两遍。' };
+    }
+    var st = _scfState();
+    var supplyPayables = (st && st.supply && Array.isArray(st.supply.payables))
+      ? st.supply.payables : null;
+    if (supplyPayables && supplyPayables.some(function (p) {
+      return p && p.id === ref;
+    })) {
+      return { ok: false, reason: '这笔货款已经在中央厨房挂了应付、走财务三单审核，就不再记进日常货款账了，免得同一笔付两遍。' };
+    }
+  }
+  var day = _scfDay();
+  var cash = _scfCash();
+  if (cash == null) return { ok: false, reason: '账上现金读不到，这笔货款先不记。' };
+  if (quote.tier === 'cash' && cash < quote.netYuan) {
+    return { ok: false, reason: '现结要今天付清 ' + _scfMoney(quote.netYuan) +
+      '，账上现金不够，这笔先不记、一分没动。现金宽裕了再现结，或先改到标准账期。' };
+  }
+  var exposure = _scfPayTermsOutstanding(pt) +
+    (quote.tier === 'cash' ? 0 : quote.netYuan);
+  if (quote.tier !== 'cash' && exposure > 0) {
+    var _fgRec = _scfFounderGate('contingent', exposure, opts,
+      '把这笔日常货款挂账延期付');
+    if (_fgRec) return _fgRec;
+  }
+  if (quote.tier === 'cash' &&
+      !_scfSpend(quote.netYuan, '日常货款现结 · ' + sup.name)) {
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts);
+    return { ok: false, reason: '现结的钱没付出去，这笔先不记。' };
+  }
+  var s = _scfEnsure();
+  if (!s) {
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts);
+    return { ok: false, reason: '眼下还记不了这笔货款。' };
+  }
+  if (!s.payTerms) s.payTerms = { tier: quote.tier, lastChangeDay: 0, entries: [] };
+  s.seq += 1;
+  var entry = { id: 'pay-' + s.seq, ref: ref,
+    supId: sup.id != null ? String(sup.id) : String(sup.name),
+    supName: String(sup.name), grossYuan: quote.grossYuan,
+    discountYuan: quote.discountYuan, amount: quote.netYuan,
+    tier: quote.tier, bookedDay: day, dueDay: quote.dueDay,
+    status: quote.tier === 'cash' ? '已付' : '待付',
+    penaltyOwed: 0, penaltyPaid: 0,
+    paidDay: quote.tier === 'cash' ? day : null, relHit: false };
+  s.payTerms.entries.push(entry);
+  s.lastDay = Math.max(s.lastDay, day);
+  var text = quote.tier === 'cash'
+    ? sup.name + '这笔日常货款 ' + _scfMoney(quote.grossYuan) + ' 现结付清，折扣 ' +
+      _scfMoney(quote.discountYuan) + '，实付 ' + _scfMoney(quote.netYuan) + '。'
+    : sup.name + '这笔日常货款 ' + _scfMoney(quote.netYuan) + ' 挂账，' +
+      _SCF_PAY_TIERS[quote.tier].label + '，' + _scfDateTxt(quote.dueDay) + '到期付清。';
+  _scfLog(s, day, text, quote.tier === 'cash' ? -quote.netYuan : 0);
+  _scfBump();
+  if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts);
+  return { ok: true, entry: entry, tier: quote.tier,
+    grossYuan: quote.grossYuan, discountYuan: quote.discountYuan,
+    netYuan: quote.netYuan, dueDay: quote.dueDay,
+    paidNowYuan: quote.tier === 'cash' ? quote.netYuan : 0,
+    outstandingYuan: _scfPayTermsOutstanding(s.payTerms), text: text };
+}
+/* 到期逐笔真扣（日界里逐日调）：够整笔连罚息了结；到期
+ * 现金不够记逾期、关系受损明说，罚息按日计、够付罚息
+ * 先付罚息。票据那本账在别处算，这里只管日常货款。 */
+function _scfPayTermsDay(s, day) {
+  var pt = s.payTerms;
+  if (!pt || !pt.entries.length) return false;
+  var changed = false;
+  pt.entries.forEach(function (e) {
+    if (e.status === '已付' || day < e.dueDay) return;
+    if (day > e.dueDay) {
+      e.penaltyOwed += Math.max(1,
+        Math.round(e.amount * SCF_PARAMS.overdueDailyRate));
+      if (e.status !== '逾期') e.status = '逾期';
+      changed = true;
+    }
+    var total = e.amount + e.penaltyOwed;
+    var cash = _scfCash();
+    if (cash != null && cash >= total &&
+        _scfSpend(total, '日常货款到期付清 · ' + e.supName)) {
+      var wasOverdue = e.status === '逾期';
+      var pen = e.penaltyOwed;
+      e.status = '已付'; e.paidDay = day;
+      e.penaltyPaid += pen; e.penaltyOwed = 0;
+      _scfLog(s, day, e.supName + '的日常货款 ' + _scfMoney(e.amount) + ' 已付清' +
+        (wasOverdue ? '（逾期了些日子，罚息 ' + _scfMoney(pen) + ' 一并付清）'
+          : '，到期准时付清') + '。', -total);
+      if (wasOverdue) _scfFeed('日常货款逾期已了结',
+        e.supName + '的货款连罚息一共 ' + _scfMoney(total) + ' 已付清。');
+      changed = true;
+      return;
+    }
+    if (e.status !== '逾期') {
+      e.status = '逾期';
+      if (!e.relHit) {
+        e.relHit = true;
+        var suppliers = _scfSuppliers();
+        if (suppliers) suppliers.forEach(function (sup) {
+          if ((String(sup.id) === e.supId || sup.name === e.supName) &&
+              _scfNum(sup.rel) != null) {
+            sup.rel = Math.max(0, sup.rel - SCF_PARAMS.payTermOverdueRelCost);
+          }
+        });
+      }
+      _scfLog(s, day, e.supName + '的日常货款 ' + _scfMoney(e.amount) +
+        ' 到期了，可账上现金不够整笔付清，先记逾期。罚息按欠款万分之五按日计，' +
+        e.supName + '那边关系也受了损（-' + SCF_PARAMS.payTermOverdueRelCost +
+        ' 分），往后供货更排在后面。现金宽裕了马上了结。', 0);
+      _scfFeed('日常货款到期没付上', e.supName + '的 ' + _scfMoney(e.amount) +
+        ' 货款到期，现金不够，已记逾期并按日计罚息，关系也受了损。');
+      changed = true;
+      return;
+    }
+    if (e.penaltyOwed > 0 && cash != null && cash >= e.penaltyOwed &&
+        _scfSpend(e.penaltyOwed, '日常货款逾期罚息 · ' + e.supName)) {
+      var paidPen = e.penaltyOwed;
+      e.penaltyPaid += paidPen; e.penaltyOwed = 0;
+      _scfLog(s, day, e.supName + '的逾期货款先把罚息 ' + _scfMoney(paidPen) +
+        ' 付了，货款 ' + _scfMoney(e.amount) + ' 还欠着，等现金宽裕整笔了结。',
+        -paidPen);
+      changed = true;
+    }
+  });
+  return changed;
+}
+/* 只读总览数据（不落键）：眼下哪一档、未付多少、未来
+ * 14 天哪天要付多少。没定过档按标准档摆，账是空的。 */
+function scfPayTermsInfo() {
+  var pt = _scfPayTermsPeek();
+  var tier = pt ? pt.tier : 'standard';
+  var day = _scfDay();
+  var entries = pt ? pt.entries : [];
+  var next14 = [];
+  for (var i = 0; i < 14; i++) {
+    var d = day + i;
+    var due = entries.filter(function (e) {
+      return e.status !== '已付' && e.dueDay === d;
+    });
+    next14.push({ day: d, dateText: _scfDateTxt(d),
+      amountYuan: due.reduce(function (sum, e) {
+        return sum + e.amount + e.penaltyOwed;
+      }, 0),
+      count: due.length });
+  }
+  var overdue = entries.filter(function (e) { return e.status === '逾期'; });
+  var cooldownUntil = pt && pt.lastChangeDay > 0
+    ? pt.lastChangeDay + SCF_PARAMS.payTermCooldownDays : 0;
+  return {
+    tier: tier, tierLabel: _SCF_PAY_TIERS[tier].label,
+    days: _SCF_PAY_TIERS[tier].days,
+    started: !!pt,
+    discountRate: SCF_PARAMS.payTermCashDiscountRate,
+    foodCostFactor: scfPayTermsFoodCostFactor(),
+    supplyFactor: scfPayTermsSupplyFactor(),
+    outstandingYuan: _scfPayTermsOutstanding(pt),
+    overdueYuan: overdue.reduce(function (sum, e) {
+      return sum + e.amount + e.penaltyOwed;
+    }, 0),
+    overdueCount: overdue.length,
+    discountUsed30Yuan: _scfPayTermsDiscountUsed30(pt, day),
+    discountRoom30Yuan: Math.max(0,
+      SCF_PARAMS.payTermDiscountCap30Yuan -
+      _scfPayTermsDiscountUsed30(pt, day)),
+    canChange: day >= cooldownUntil,
+    cooldownUntilDay: cooldownUntil > day ? cooldownUntil : null,
+    cooldownUntilText: cooldownUntil > day ? _scfDateTxt(cooldownUntil) : '',
+    entries: entries.map(function (e) {
+      return { id: e.id, ref: e.ref, supName: e.supName,
+        grossYuan: e.grossYuan, discountYuan: e.discountYuan,
+        amountYuan: e.amount, tier: e.tier, bookedDay: e.bookedDay,
+        dueDay: e.dueDay, dueText: _scfDateTxt(e.dueDay),
+        status: e.status, penaltyOwedYuan: e.penaltyOwed,
+        penaltyPaidYuan: e.penaltyPaid, paidDay: e.paidDay };
+    }),
+    next14Days: next14
+  };
+}
+
 /* ================= 日界推进（幂等） ================= */
 function scfinanceV254Tick(day) {
   _scfSessionDraftRebind(); /* v2.79 身份记号不漂移，跟一次无害兼容 */
@@ -1692,6 +2178,7 @@ function scfinanceV254Tick(day) {
   while (s.lastTickDay < target) {
     var d = s.lastTickDay + 1;
     s.notes.forEach(function (n) { if (_scfSettleNote(s, n, d)) changed = true; });
+    if (_scfPayTermsDay(s, d)) changed = true; /* 日常货款到期逐笔付，与票据分开算 */
     s.guarantees.forEach(function (g) { if (_scfGuaranteeDay(s, g, d)) changed = true; });
     if (_scfTrustDay(s, d)) changed = true;
     s.lastTickDay = d;
@@ -1740,6 +2227,8 @@ function scfinanceOverview() {
     noteAmountPreview: scfNoteAmountPreview(_scfUiDraft.noteAmount),
     guaranteeAmountPreview: scfGuaranteeAmountPreview(_scfUiDraft.guaranteeAmount),
     trust: null,
+    /* 日常货款账期（只读现算，没定过档按标准档摆，不落键） */
+    payTerms: scfPayTermsInfo(),
     dividendSourceReadable: !!eq,
     dividendRecordsReadable: !!divRecs,
     log: []
@@ -1802,6 +2291,81 @@ function scfinanceHTML() {
     ' onchange="scfSetAmountDraftRememberUI(this.checked)">记住我填的数</label> ' +
     '<span id="scfRememberAmountDraftStatus">' +
     _scfEsc(ov.amountDraftStatusText) + '</span></p>';
+
+  /* 日常货款账期卡：分段定档 + 未来 14 天到期日子摆成一条，
+   * 哪天要出多少钱一眼看清，免得货款到期和别的支出撞在一起。 */
+  var pt = ov.payTerms;
+  h += '<h4>日常货款账期</h4>';
+  h += '<p>门店日常进货的货款按你定的这一档付：现结当天付清、享 2% 折扣（单笔封顶 ' +
+    _scfMoney(SCF_PARAMS.payTermDiscountCapPerYuan) + '、近 30 天合计封顶 ' +
+    _scfMoney(SCF_PARAMS.payTermDiscountCap30Yuan) + '）；30 天标准是开局默认，不享折扣也不欠人情；' +
+    '60 天长账期现金晚出一个月，但各供应商关系要让 ' + SCF_PARAMS.payTermLongRelCost +
+    ' 分，供货排在现结客户后面，紧俏货先紧着人家。改档后 ' + SCF_PARAMS.payTermCooldownDays +
+    ' 天内不能再改，已挂账的到期日子不变。日常货款与下面的承兑票据是两本账：' +
+    '票据是整笔大额延期，日常货款逐笔到期逐笔付，同一笔货款只进一本账。</p>';
+  h += '<div role="group" aria-label="日常货款账期" style="display:flex;gap:6px;flex-wrap:wrap">';
+  [['cash', '现结 · 当天付清享折扣'], ['standard', '30 天标准'],
+   ['long', '60 天长账期']].forEach(function (pair) {
+    var on = pt.tier === pair[0];
+    h += '<button aria-pressed="' + (on ? 'true' : 'false') + '"' +
+      (on ? ' style="font-weight:800"' : '') +
+      ' onclick="' + _scfGateOnclick(
+        "GAME.mut.scfinance.setPayTermsTier('" + pair[0] + "'",
+        '把日常货款改到这一档', null) + '">' + pair[1] +
+      (on ? '（眼下这一档）' : '') + '</button>';
+  });
+  h += '</div>';
+  if (!pt.canChange) {
+    h += '<p>账期刚改过，' + _scfEsc(pt.cooldownUntilText) + '以后才能再改。</p>';
+  }
+  h += '<p>还没付的日常货款共 ' + _scfMoney(pt.outstandingYuan) +
+    (pt.overdueCount
+      ? '，其中逾期 ' + pt.overdueCount + ' 笔共 ' + _scfMoney(pt.overdueYuan) +
+        '，罚息按欠款万分之五按日计，供应商关系已经受了损'
+      : '') +
+    (pt.tier === 'cash'
+      ? '；近 30 天现结折扣已享 ' + _scfMoney(pt.discountUsed30Yuan) +
+        '，还剩 ' + _scfMoney(pt.discountRoom30Yuan) + ' 的折扣额度'
+      : '') + '。</p>';
+  h += '<div aria-label="未来十四天日常货款到期" style="display:flex;gap:4px;flex-wrap:wrap">';
+  pt.next14Days.forEach(function (d) {
+    h += '<div style="border:1px solid var(--line,#ccc);border-radius:6px;padding:4px 6px;min-width:64px;text-align:center">' +
+      '<div style="font-size:11px">' +
+      _scfEsc(d.dateText.replace(/^\d+年/, '')) + '</div>' +
+      '<div style="font-size:12px;font-weight:800">' +
+      (d.amountYuan > 0 ? _scfMoney(d.amountYuan) : '—') + '</div>' +
+      (d.count ? '<div style="font-size:11px">' + d.count + ' 笔到期</div>' : '') +
+      '</div>';
+  });
+  h += '</div>';
+  if (!ov.suppliers || !ov.suppliers.length) {
+    h += '<p>供应商名单眼下暂无，日常货款先记不了。</p>';
+  } else {
+    h += '<p><label>这笔日常货款（元）<input id="scfPayTermsAmount" type="number" min="' +
+      SCF_PARAMS.payTermMinYuan + '" max="' + SCF_PARAMS.payTermMaxYuan +
+      '" step="1000" value="50000"></label></p>';
+    ov.suppliers.slice(0, 6).forEach(function (sup) {
+      h += '<div>' + _scfEsc(sup.name) + ' ' +
+        '<button onclick="' + _scfGateOnclick(
+          "GAME.mut.scfinance.recordDailyPayable('" + _scfJsStr(sup.id) +
+          "',document.getElementById('scfPayTermsAmount').value",
+          '把这笔日常货款挂账延期付', null) + '">记一笔日常货款</button></div>';
+    });
+    h += '<p>已经开过承兑票据的、已经在中央厨房挂账走三单审核的货款，不要再记到这里，免得同一笔付两遍。</p>';
+  }
+  var ptOpen = pt.entries.filter(function (e) { return e.status !== '已付'; });
+  if (ptOpen.length) {
+    h += '<ul>';
+    ptOpen.slice(0, 8).forEach(function (e) {
+      h += '<li>' + _scfEsc(e.supName) + ' ' + _scfMoney(e.amountYuan) + '，' +
+        _scfEsc(e.dueText) + '到期，' + _scfEsc(e.status) +
+        (e.status === '逾期' ? '，未付罚息 ' + _scfMoney(e.penaltyOwedYuan) : '') +
+        '</li>';
+    });
+    h += '</ul>';
+  } else {
+    h += '<p>眼下没有还没付的日常货款。</p>';
+  }
 
   h += '<h4>供应商票据</h4>';
   h += '<p>向供应商开承兑票据，这笔货款就延期到票面日子再付（90 天或 180 天），到期整笔从账上兑付。开票后供应商那边关系热络些，采购价照旧。供应商等不及可以自己拿票去贴现提前拿钱，那是它和银行的事，不动公司的钱。到期现金不够，票据记逾期，罚息按票面万分之五按日计。</p>';
@@ -1961,10 +2525,14 @@ try {
     if (GAME.sel && !GAME.sel.scfinanceAmountPreview) GAME.sel.scfinanceAmountPreview = scfAmountPreview;
     if (GAME.sel && !GAME.sel.scfinanceAmountDraft) GAME.sel.scfinanceAmountDraft = scfAmountDraftUI;
     if (GAME.sel && !GAME.sel.scfinanceAmountDraftRemember) GAME.sel.scfinanceAmountDraftRemember = scfAmountDraftRememberUI;
+    if (GAME.sel && !GAME.sel.scfinancePayTermsInfo) GAME.sel.scfinancePayTermsInfo = scfPayTermsInfo;
+    if (GAME.sel && !GAME.sel.scfinancePayTermsQuote) GAME.sel.scfinancePayTermsQuote = scfPayTermsQuote;
     if (GAME.mut && !GAME.mut.scfinance) {
       GAME.mut.scfinance = { issueNote: scfIssueNote, signGuarantee: scfSignGuarantee,
         setupTrust: scfSetupTrust, trustDividend: scfTrustDividend,
         trustMemberLeave: scfTrustMemberLeave, tick: scfinanceV254Tick,
+        setPayTermsTier: scfPayTermsSetTier,
+        recordDailyPayable: scfPayTermsRecord,
         amountPreview: scfAmountPreview, noteAmountPreview: scfNoteAmountPreview,
         guaranteeAmountPreview: scfGuaranteeAmountPreview,
         setAmountDraftRemember: scfSetAmountDraftRememberUI,
@@ -2042,4 +2610,22 @@ try {
  *    水位存在 trust.lastDividendSeq，随 scfinance 一起存档）。
  *    读不到分别拒绝/标暂无、不误发。
  *    与保理的应收是两笔账：票据是公司欠供应商的钱延期付，保理是
- *    公司把别人欠的钱卖给银行，互不占用、互不重复。 */
+ *    公司把别人欠的钱卖给银行，互不占用、互不重复。
+ * 6) 日常货款账期（scfPayTerms*，状态在 scfinance.payTerms，
+ *    随 scfinance 一起存、存档格式仍为 1、旧档没这项按
+ *    30 天标准档读）：日结不用另接——到期逐笔真扣、逾期
+ *    罚息与关系受损都在 scfinanceV254Tick(day) 里（票据
+ *    之后、担保之前），集成组日界照旧调这一个函数即可。
+ *    日常进货挂账处调 GAME.mut.scfinance.recordDailyPayable(
+ *    supplierId, grossYuan, { ref: 货款单号 })：现结当天真
+ *    扣净额，标准/长账期挂账到期真扣；同一单号、已开票
+ *    据的单号、中央厨房 supply.payables 里已有的单号都会
+ *    被拒绝——同一笔货款只进一本账，已走三单审核的不要
+ *    再记到这里。现结折扣只经 scfPayTermsQuote（别名
+ *    scfPayTermsFoodCostQuote，同一函数）一处算，食材成
+ *    本认它的 discountYuan/netYuan，不要再乘
+ *    scfPayTermsFoodCostFactor。长账期供货优先取
+ *    scfPayTermsSupplyFactor()（长账期 0.97、其余 1）接
+ *    到货满足那边；没接之前关系 -2 的代价照样生效。老板
+ *    定档走 GAME.mut.scfinance.setPayTermsTier('cash'|
+ *    'standard'|'long')，卡已拼在 scfinanceHTML() 里。 */

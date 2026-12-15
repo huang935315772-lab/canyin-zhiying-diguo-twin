@@ -606,7 +606,7 @@ function dlvCenterHome(el, B, d) {
   if (dlvMod >= mods.length) dlvMod = 0;
   var myAppr = [];
   try { if (typeof seedAppr === 'function') seedAppr(); myAppr = APPR.filter(function (a) { return a.dept === d.name && a.status === '待审批'; }); } catch (e) {}
-  el.innerHTML = dlvDeskHTML() + dlvStoreDispatchHTML() +
+  el.innerHTML = dlvDeskHTML() + dlvStoreDispatchHTML() + dlvColdChainHTML() +
     '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + mods.map(function (m, i) { return '<button class="actBtn' + (i === dlvMod ? '' : ' blue') + '" data-dlvmod="' + i + '">' + m.t + '</button>'; }).join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="dlvModBody"></div>' +
     '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + myAppr.length + '）</h4><div id="dAppr">' + (myAppr.length ? myAppr.map(function (a) { return '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + dlvMoney(a.amount) : '') + ' · 当前：' + ((typeof curLevel === 'function' && curLevel(a)) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><button class="actBtn" data-dap="' + a.id + '">批准</button></div>'; }).join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批 · 可到审批中心发起</div>') + '</div></div>' +
@@ -617,6 +617,8 @@ function dlvCenterHome(el, B, d) {
   if (desk) dlvDeskBind(desk, function () { dlvCenterHome(el, B, d); });
   var sdCard = el.querySelector('#dlvSdCard');
   if (sdCard) dlvStoreDispatchBind(sdCard, function () { dlvCenterHome(el, B, d); });
+  var ccCard = el.querySelector('#dlvCcCard');
+  if (ccCard) dlvColdChainBind(ccCard, function () { dlvCenterHome(el, B, d); });
   var body = el.querySelector('#dlvModBody');
   if (body) dlvModRender(body, el, B, d, mods[dlvMod]);
 }
@@ -1592,6 +1594,551 @@ function dlvStoreDispatchBind(root, rerender) {
       var r = dlvStoreDispatchExtra(sid, {});
       if (r && r.needFounderConfirm && dlvConfirm(r.msg + '\n确认要增派吗？')) {
         r = dlvStoreDispatchExtra(sid, { founderConfirmed: true });
+      }
+      done(r.msg);
+    });
+  });
+}
+
+/* ================= 中央厨房日配 · 冷链车装载与损耗（v3.19） =================
+ * 真实日配里一车装不装得下不只看份数：各店订货量、菜单上半成品
+ * 品类越丰富，周转箱与隔温箱占的地方越多；挂靠门店的卫星厨房
+ * （暗厨）当日备货也要搭这趟车。按体积算每趟装载率：超过车厢
+ * 装不下的自动分一辆车，额外运费真扣并过大事聚合门；装得太满
+ * 冷气循环不开，温控损耗上升——只经食材损耗钱一处传导（不动
+ * 门店健康，迟到口碑仍归中央厨房日结与签收那两处，防双计），
+ * 损耗率与每日金额双封顶；装载率过低的车次拼一辆能省运费，
+ * 省多少明说，拼车档才真省（省下的冲回现金，封顶）。
+ * 老板定发车档：拼车省钱（串线拼车、装得满些再分车，省运费但
+ * 损耗门槛更低）/ 准时优先（开局默认档，照现行排班，常规装载
+ * 不多扣一分、不落键）/ 满载直达（装到九成二就分车直达，额外
+ * 运费多些、温控损耗少些）。日常运费与迟到损耗仍只在中央厨房
+ * 日结扣一处，这里只结装载带来的增量：分车费 + 装载损耗 −
+ * 拼车省下的运费，净额一笔进出钱，分项明说不双计。
+ * 状态挂已持久化的配送域 coldChainLoad，懒种子：只看不落键、
+ * 默认档没动过零变化；旧档没有这一格照常打开，存档格式仍为 1。
+ * 日结钩子：dlvColdChainDailySettle(day, opts) 由日推进在当天
+ * 车次定下后调用（同一天只结一次）；配送中心卡上也可亲手结。 */
+var DLV_CC = {
+  truckM3: 12,           // 4.2 米冷藏车可用容积（立方米，扣冷机与留空）
+  portionM3: 0.003,      // 一份半成品连周转箱间隙约占 3 升
+  crateM3PerSku: 0.05,   // 每店每种半成品一格周转/隔温箱占地
+  skuRichFree: 4,        // 品类不超过 4 种不额外占地，超出逐种加
+  skuRichPer: 0.008, skuRichCap: 0.04,
+  darkPerSqm: 4.5,       // 卫星厨房每平方米当日备货份数
+  darkCapEach: 360, darkCapPerStop: 720,
+  lowLoad: 0.55,         // 装载率低于此算装得太空，拼车有得省
+  lossRateCap: 0.05,     // 装载损耗率封顶（占订货量）
+  lossMoneyCapDay: 3000, // 每日装载损耗钱封顶
+  extraBase: 260, extraPerKm: 6, extraCapEach: 1800, extraCapDay: 6000,
+  mergeSaveRate: 0.55,   // 拼掉一趟省下其运费的份额
+  mergeSaveCapEach: 900, mergeSaveCapDay: 2500,
+  recordCap: 60,
+  strategies: {
+    '拼车省钱': { capRatio: 0.98, lossLine: 0.85, lossMult: 1.3, merge: true,
+      note: '装得太空的车次串成一辆，运费省下来；车装得满、串的店多，冷气更吃紧，损耗门槛放低' },
+    '准时优先': { capRatio: 1, lossLine: 0.88, lossMult: 1, merge: false,
+      note: '照现行排班发车，装不下才分车；装得太空也不拼，省下的运费就不要了' },
+    '满载直达': { capRatio: 0.92, lossLine: 0.88, lossMult: 0.5, merge: false,
+      note: '装到九成二就分一辆车直达各店，额外运费多些，车厢不挤、温控损耗少些' },
+  },
+};
+var DLV_CC_DEFAULT = '准时优先';
+var dlvCcMsg = '';
+function _dlvCcStrategyOk(s) {
+  return s === '拼车省钱' || s === '准时优先' || s === '满载直达';
+}
+/* 坏档清洗：只在这一格已经存在时才动它，没有就不建（只看不落键）。 */
+function _dlvCcClean(cc) {
+  if (!cc || typeof cc !== 'object' || Array.isArray(cc)) return null;
+  var seen = {}, records = [];
+  (Array.isArray(cc.records) ? cc.records : []).forEach(function (r) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) return;
+    if (!isFinite(+r.day) || +r.day < 0) return;
+    var day = Math.round(_dlvSdNum(r.day, 0, 100000, -1));
+    if (seen[day]) return;
+    seen[day] = 1;
+    records.push({
+      day: day,
+      strategy: _dlvCcStrategyOk(r.strategy) ? r.strategy : DLV_CC_DEFAULT,
+      trips: Math.round(_dlvSdNum(r.trips, 0, 999, 0)),
+      vehicles: Math.round(_dlvSdNum(r.vehicles, 0, 999, 0)),
+      extraVehicles: Math.round(_dlvSdNum(r.extraVehicles, 0, 999, 0)),
+      mergedTrips: Math.round(_dlvSdNum(r.mergedTrips, 0, 999, 0)),
+      extraFee: Math.round(_dlvSdNum(r.extraFee, 0, DLV_CC.extraCapDay, 0)),
+      lossPortions: Math.round(_dlvSdNum(r.lossPortions, 0, 1000000, 0)),
+      lossMoney: Math.round(_dlvSdNum(r.lossMoney, 0, DLV_CC.lossMoneyCapDay, 0)),
+      saving: Math.round(_dlvSdNum(r.saving, 0, DLV_CC.mergeSaveCapDay, 0)),
+      net: Math.round(_dlvSdNum(r.net, -DLV_CC.mergeSaveCapDay,
+        DLV_CC.extraCapDay + DLV_CC.lossMoneyCapDay, 0)),
+    });
+  });
+  cc.strategy = _dlvCcStrategyOk(cc.strategy) ? cc.strategy : DLV_CC_DEFAULT;
+  cc.records = records.slice(-DLV_CC.recordCap);
+  cc.seq = Math.round(_dlvSdNum(cc.seq, 0, 1000000, 0));
+  return cc;
+}
+function _dlvCcPeek() {
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.delivery : null; } catch (e) {}
+  if (!st || typeof st !== 'object' || !st.coldChainLoad) return null;
+  return _dlvCcClean(st.coldChainLoad);
+}
+function _dlvCcEnsure() {
+  var st = dlvCenterState();
+  if (!st) return null;
+  if (!st.coldChainLoad || typeof st.coldChainLoad !== 'object' || Array.isArray(st.coldChainLoad)) {
+    st.coldChainLoad = { strategy: DLV_CC_DEFAULT, records: [], seq: 0 };
+  }
+  return _dlvCcClean(st.coldChainLoad);
+}
+function dlvColdChainStrategy() {
+  var cc = _dlvCcPeek();
+  return cc ? cc.strategy : DLV_CC_DEFAULT;
+}
+/* 菜单半成品品类丰富度：数在售菜配方里用到的半成品品类；
+ * 菜单读不到时数中央厨房半成品目录。只读现算，不落键。 */
+function _dlvCcSkuCount() {
+  var seen = {}, n = 0;
+  try {
+    var dst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null;
+    if (dst && Array.isArray(dst.library) && dst.library.length) {
+      var menuIds = (Array.isArray(dst.menu) && dst.menu.length) ? dst.menu : null;
+      dst.library.forEach(function (d) {
+        if (!d || !Array.isArray(d.recipe)) return;
+        if (menuIds && menuIds.indexOf(d.id) < 0) return;
+        d.recipe.forEach(function (r) {
+          if (r && r.pre && !_dlvSdBadId(r.pre) && !seen[r.pre]) { seen[r.pre] = 1; n++; }
+        });
+      });
+      if (n > 0) return Math.min(24, n);
+    }
+  } catch (e) {}
+  try {
+    var ks = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.kitchen : null;
+    if (ks && Array.isArray(ks.semis) && ks.semis.length) return Math.min(24, ks.semis.length);
+  } catch (e) {}
+  return 6; /* 半成品目录六个品类，与中央厨房目录同数 */
+}
+/* 卫星厨房当日备货：营业中的按面积备货，搭挂靠门店那趟车；
+ * 挂靠店不在今日车次里时搭同城第一站，都没有就明说没搭上。 */
+function _dlvCcDarkByStop(trips) {
+  var byStop = {}, unassigned = 0, kitchens = 0;
+  var list = [];
+  try {
+    var cross = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.cross : null;
+    if (cross && cross.satKitchen && Array.isArray(cross.satKitchen.list)) list = cross.satKitchen.list;
+  } catch (e) {}
+  if (!list.length) return { byStop: byStop, unassigned: 0, kitchens: 0 };
+  var storeCity = {};
+  try {
+    ((GAME.state.stores && GAME.state.stores.list) || []).forEach(function (s) {
+      if (s && !_dlvSdBadId(s.id)) storeCity[String(s.id)] = s.city || '';
+    });
+  } catch (e) {}
+  list.forEach(function (k) {
+    if (!k || typeof k !== 'object' || k.status !== '营业中' || _dlvSdBadId(k.id)) return;
+    var portions = Math.min(DLV_CC.darkCapEach,
+      Math.round(_dlvSdNum(k.areaSqm, 0, 200, 40) * DLV_CC.darkPerSqm));
+    if (portions <= 0) return;
+    kitchens++;
+    var key = null;
+    trips.forEach(function (t) {
+      t.stops.forEach(function (s) {
+        if (!key && k.anchorId != null && String(s.storeId) === String(k.anchorId)) key = String(s.storeId);
+      });
+    });
+    if (!key && k.city) {
+      trips.forEach(function (t) {
+        t.stops.forEach(function (s) {
+          if (!key && storeCity[String(s.storeId)] === k.city) key = String(s.storeId);
+        });
+      });
+    }
+    if (!key) { unassigned += portions; return; }
+    byStop[key] = Math.min(DLV_CC.darkCapPerStop, (byStop[key] || 0) + portions);
+  });
+  return { byStop: byStop, unassigned: unassigned, kitchens: kitchens };
+}
+/* 一站货占多少地方：订货份数 + 卫星厨房备货，按份体积折算，
+ * 品类越丰富周转箱越多、占地再加一截。 */
+function _dlvCcStopVolume(stop, skuCount, darkPortions) {
+  var demand = Math.round(_dlvSdNum(stop && stop.demand, 0, 100000, 0));
+  var dark = Math.round(_dlvSdNum(darkPortions, 0, DLV_CC.darkCapPerStop, 0));
+  var rich = 1 + Math.min(DLV_CC.skuRichCap,
+    Math.max(0, skuCount - DLV_CC.skuRichFree) * DLV_CC.skuRichPer);
+  var m3 = (demand + dark) * DLV_CC.portionM3 * rich + skuCount * DLV_CC.crateM3PerSku;
+  return { demand: demand, darkPortions: dark, m3: Math.round(m3 * 100) / 100 };
+}
+/* 按某一发车档现算今日装载账（只读，不落键不扣钱）：逐趟体积与
+ * 装载率、要分几辆车、装载损耗预估、拼车能省多少。拼车档先把
+ * 装得太空的车次两两串成一辆（串完装不下就不串），再看分车；
+ * 损耗按分车/拼车后每辆车的真实装载率算，不按分车前吓人。 */
+function _dlvCcCalc(strategy) {
+  var cfg = DLV_CC.strategies[strategy] || DLV_CC.strategies[DLV_CC_DEFAULT];
+  var view = dlvStoreDispatchView();
+  var skuCount = _dlvCcSkuCount();
+  var dark = _dlvCcDarkByStop(view.trips);
+  var capM3 = DLV_CC.truckM3 * cfg.capRatio;
+  var trips = view.trips.map(function (t) {
+    var stops = t.stops.map(function (s) {
+      var v = _dlvCcStopVolume(s, skuCount, dark.byStop[String(s.storeId)] || 0);
+      return { storeId: s.storeId, storeName: s.storeName, demand: v.demand,
+        darkPortions: v.darkPortions, m3: v.m3, distKm: s.distKm || 0 };
+    });
+    var m3 = Math.round(stops.reduce(function (n, s) { return n + s.m3; }, 0) * 100) / 100;
+    return { tripId: t.id, kitchenName: t.kitchenName, routeNo: t.routeNo,
+      stops: stops, demand: stops.reduce(function (n, s) { return n + s.demand; }, 0),
+      darkPortions: stops.reduce(function (n, s) { return n + s.darkPortions; }, 0),
+      m3: m3, load: Math.round(m3 / DLV_CC.truckM3 * 1000) / 1000,
+      routeKm: t.routeKm || 0, freight: t.freight || 0, departMin: t.departMin };
+  });
+  /* 车辆清单：拼车档先串太空的车次，其余一趟一辆起步 */
+  var vehicles = trips.map(function (t) {
+    return { m3: t.m3, demand: t.demand, routeKm: t.routeKm, freight: t.freight,
+      tripIds: [t.tripId], merged: false };
+  });
+  var mergedTrips = 0, saving = 0;
+  if (cfg.merge && vehicles.length > 1) {
+    var sorted = vehicles.slice().sort(function (a, b) { return a.m3 - b.m3; });
+    var used = {}, merged = [];
+    sorted.forEach(function (v) {
+      if (used[v.tripIds[0]]) return;
+      var partner = null;
+      if (v.m3 / DLV_CC.truckM3 < DLV_CC.lowLoad) {
+        sorted.forEach(function (w) {
+          if (partner || w === v || used[w.tripIds[0]]) return;
+          if (v.m3 + w.m3 <= capM3) partner = w;
+        });
+      }
+      if (partner) {
+        used[v.tripIds[0]] = 1; used[partner.tripIds[0]] = 1;
+        mergedTrips++;
+        saving += Math.min(DLV_CC.mergeSaveCapEach,
+          Math.round(Math.min(v.freight, partner.freight) * DLV_CC.mergeSaveRate));
+        merged.push({ m3: Math.round((v.m3 + partner.m3) * 100) / 100,
+          demand: v.demand + partner.demand,
+          routeKm: Math.max(v.routeKm, partner.routeKm),
+          freight: v.freight + partner.freight,
+          tripIds: v.tripIds.concat(partner.tripIds), merged: true });
+      } else {
+        used[v.tripIds[0]] = 1;
+        merged.push(v);
+      }
+    });
+    vehicles = merged;
+    saving = Math.min(DLV_CC.mergeSaveCapDay, saving);
+  }
+  /* 分车与损耗：每辆车装超上限就分，分完逐辆看装载率定损耗 */
+  var portionValue = _dlvSdPortionValue();
+  var extraVehicles = 0, extraFee = 0, lossPortions = 0, vehicleCount = 0, worstLoad = 0;
+  var vehicleRows = [];
+  vehicles.forEach(function (v) {
+    var need = Math.max(1, Math.ceil(v.m3 / capM3 - 1e-9));
+    var extra = need - 1;
+    extraVehicles += extra;
+    vehicleCount += need;
+    var feeEach = Math.min(DLV_CC.extraCapEach,
+      Math.round(DLV_CC.extraBase + v.routeKm * DLV_CC.extraPerKm));
+    extraFee += extra * feeEach;
+    var eachLoad = need ? (v.m3 / need) / DLV_CC.truckM3 : 0;
+    worstLoad = Math.max(worstLoad, eachLoad);
+    var lossRate = 0;
+    if (eachLoad > cfg.lossLine) {
+      lossRate = Math.min(DLV_CC.lossRateCap, (eachLoad - cfg.lossLine) * 0.25 * cfg.lossMult);
+    }
+    var lp = Math.round(v.demand * lossRate);
+    lossPortions += lp;
+    vehicleRows.push({ tripIds: v.tripIds, m3: v.m3, vehicles: need,
+      extraVehicles: extra, loadEach: Math.round(eachLoad * 1000) / 1000,
+      lossRate: Math.round(lossRate * 10000) / 10000, lossPortions: lp,
+      merged: !!v.merged });
+  });
+  extraFee = Math.min(DLV_CC.extraCapDay, extraFee);
+  var lossMoney = Math.min(DLV_CC.lossMoneyCapDay, Math.round(lossPortions * portionValue));
+  var totalM3 = Math.round(trips.reduce(function (n, t) { return n + t.m3; }, 0) * 100) / 100;
+  var lowTrips = trips.filter(function (t) { return t.load < DLV_CC.lowLoad; }).length;
+  /* 不拼车时也把「拼了能省多少」算给老板看，明说放弃了多少 */
+  var mergeOpportunity = 0;
+  if (!cfg.merge && trips.length > 1) {
+    mergeOpportunity = _dlvCcCalcMergeSaving(trips);
+  }
+  return {
+    day: view.day, dateTxt: view.dateTxt, hasKitchen: view.hasKitchen,
+    confirmed: view.confirmed, strategy: strategy, skuCount: skuCount,
+    darkKitchens: dark.kitchens, darkUnassigned: dark.unassigned,
+    darkPortions: trips.reduce(function (n, t) { return n + t.darkPortions; }, 0),
+    trips: trips, tripCount: trips.length, vehicles: vehicleRows,
+    vehicleCount: vehicleCount, extraVehicles: extraVehicles,
+    mergedTrips: mergedTrips, lowTrips: lowTrips,
+    totalM3: totalM3, truckM3: DLV_CC.truckM3,
+    avgLoad: vehicleCount ? Math.round(totalM3 / (vehicleCount * DLV_CC.truckM3) * 1000) / 1000 : 0,
+    worstLoad: Math.round(worstLoad * 1000) / 1000,
+    demand: trips.reduce(function (n, t) { return n + t.demand; }, 0),
+    extraFee: extraFee, lossPortions: lossPortions, lossMoney: lossMoney,
+    saving: saving, mergeOpportunity: mergeOpportunity,
+    net: extraFee + lossMoney - saving,
+  };
+}
+/* 只算拼车能省多少（不递归整档现算）：太空的车次两两串、串得下才算。 */
+function _dlvCcCalcMergeSaving(trips) {
+  var capM3 = DLV_CC.truckM3 * DLV_CC.strategies['拼车省钱'].capRatio;
+  var sorted = trips.slice().sort(function (a, b) { return a.m3 - b.m3; });
+  var used = {}, saving = 0;
+  sorted.forEach(function (t) {
+    if (used[t.tripId] || t.load >= DLV_CC.lowLoad) return;
+    var partner = null;
+    sorted.forEach(function (w) {
+      if (partner || w === t || used[w.tripId]) return;
+      if (t.m3 + w.m3 <= capM3) partner = w;
+    });
+    if (partner) {
+      used[t.tripId] = 1; used[partner.tripId] = 1;
+      saving += Math.min(DLV_CC.mergeSaveCapEach,
+        Math.round(Math.min(t.freight, partner.freight) * DLV_CC.mergeSaveRate));
+    }
+  });
+  return Math.min(DLV_CC.mergeSaveCapDay, saving);
+}
+/* 装载卡一屏读数（只读）：当前档账 + 三档对照 + 今日结没结。 */
+function dlvColdChainView() {
+  var strategy = dlvColdChainStrategy();
+  var cur = _dlvCcCalc(strategy);
+  var cc = _dlvCcPeek();
+  var settled = null;
+  if (cc) cc.records.forEach(function (r) { if (r.day === cur.day) settled = r; });
+  var options = Object.keys(DLV_CC.strategies).map(function (s) {
+    var c = (s === strategy) ? cur : _dlvCcCalc(s);
+    return { strategy: s, note: DLV_CC.strategies[s].note, net: c.net,
+      extraFee: c.extraFee, lossMoney: c.lossMoney, saving: c.saving,
+      extraVehicles: c.extraVehicles, mergedTrips: c.mergedTrips,
+      vehicleCount: c.vehicleCount, worstLoad: c.worstLoad, current: s === strategy };
+  });
+  cur.options = options;
+  cur.settled = settled;
+  cur.records = cc ? cc.records.slice() : [];
+  return cur;
+}
+/* 老板定发车档：定下就照这档排车结账；今日已经结过账的，
+ * 新档从明日车次起算，今天的账不重结。定回默认档且从没动过
+ * 的不落键，开局零变化。 */
+function dlvColdChainSetStrategy(strategy) {
+  if (!_dlvCcStrategyOk(strategy)) {
+    return { ok: false, reason: 'strategy', msg: '发车档只有拼车省钱、准时优先、满载直达三档，选一档再定。' };
+  }
+  var cur = dlvColdChainStrategy();
+  if (strategy === cur && !_dlvCcPeek()) {
+    return { ok: true, already: true, strategy: strategy,
+      msg: '发车档本来就是「' + strategy + '」，照旧排车。' };
+  }
+  var cc = _dlvCcEnsure();
+  if (!cc) return { ok: false, reason: 'state', msg: '配送数据还没就绪，稍后再定发车档。' };
+  if (strategy === cc.strategy) {
+    return { ok: true, already: true, strategy: strategy,
+      msg: '发车档本来就是「' + strategy + '」，照旧排车。' };
+  }
+  cc.strategy = strategy;
+  var day = _dlvSdDay();
+  var settledToday = cc.records.some(function (r) { return r.day === day; });
+  var calc = _dlvCcCalc(strategy);
+  var tail = !calc.tripCount ? '有中央厨房出货后照这档排车。'
+    : settledToday ? '今日装载账已经结过，新档从明日车次起算。'
+    : '今日照这档结装载账预计净' + (calc.net > 0 ? '多花 ' + dlvMoney(calc.net)
+      : calc.net < 0 ? '省下 ' + dlvMoney(-calc.net) : '不多花也不省') + '。';
+  return { ok: true, strategy: strategy, settledToday: settledToday,
+    msg: '✔ 发车档定为「' + strategy + '」：' + DLV_CC.strategies[strategy].note + '。' + tail };
+}
+function _dlvCcNetTxt(c) {
+  var parts = [];
+  if (c.extraVehicles) parts.push('分 ' + c.extraVehicles + ' 辆车额外运费 ' + dlvMoney(c.extraFee));
+  if (c.lossMoney) parts.push('装得太满温控损耗约 ' + c.lossPortions + ' 份、' + dlvMoney(c.lossMoney));
+  if (c.saving) parts.push('拼车省下运费 ' + dlvMoney(c.saving));
+  return parts.join('，');
+}
+/* 今日装载账结算（日结钩子 + 卡上亲手结共用这一处）：分车费与
+ * 装载损耗是新发生的钱、拼车省下的是冲回的运费，净额一笔进出；
+ * 净支出过大额聚合门，被拦或现金不够整笔不结、一分不动、也不
+ * 留记录（确认后可重结）；同一天只结一次。没车次或净额为零且
+ * 没分项时不落键，默认档常规装载零变化。 */
+function dlvColdChainDailySettle(day, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var today = _dlvSdDay();
+  if (day != null && Math.round(+day) !== today) {
+    return { ok: false, reason: 'day',
+      msg: '装载账只结今日车次，' + _dlvDateTxt(Math.round(+day) || today) + '的车次不在眼下。' };
+  }
+  var strategy = dlvColdChainStrategy();
+  var calc = _dlvCcCalc(strategy);
+  if (!calc.tripCount) {
+    return { ok: false, reason: 'notrips', calc: calc,
+      msg: calc.hasKitchen ? '今日没有要往门店送的货，没有装载账可结。'
+        : '还没有投产的中央厨房，没有晨间车次，也没有装载账。' };
+  }
+  var cc0 = _dlvCcPeek();
+  var settled = null;
+  if (cc0) cc0.records.forEach(function (r) { if (r.day === today) settled = r; });
+  if (settled) {
+    return { ok: true, already: true, record: settled, calc: calc,
+      msg: calc.dateTxt + '装载账已经结过了（「' + settled.strategy + '」档，净'
+        + (settled.net > 0 ? '多花 ' + dlvMoney(settled.net)
+          : settled.net < 0 ? '省下 ' + dlvMoney(-settled.net) : '不多花也不省') + '），不重复结。' };
+  }
+  if (!calc.extraFee && !calc.lossMoney && !calc.saving) {
+    return { ok: true, zero: true, calc: calc,
+      msg: '✔ ' + calc.dateTxt + '各趟装载都合适：不用分车、没有装载损耗'
+        + (calc.mergeOpportunity ? '；有 ' + calc.lowTrips + ' 趟装得太空，改拼车省钱档约能省 ' + dlvMoney(calc.mergeOpportunity) + '，这一档先不要这笔省下的钱' : '')
+        + '，装载账不多扣一分。' };
+  }
+  var net = calc.net;
+  if (net > 0) {
+    var cash = dlvCash();
+    if (cash != null && cash < net) {
+      return { ok: false, reason: 'cash', cost: net, cash: cash, calc: calc,
+        msg: '账上现金只有 ' + dlvMoney(cash) + '，今日装载账净要 ' + dlvMoney(net)
+          + '（' + _dlvCcNetTxt(calc) + '），先看看现金再结，一分没动。' };
+    }
+    if (typeof governanceMajorExecuteGate === 'function') {
+      var gate = null;
+      try { gate = governanceMajorExecuteGate('invest', net, opts, { boardCheck: true, boardConsume: true }); }
+      catch (e) {
+        return { ok: false, reason: 'gate', cost: net, calc: calc,
+          msg: '老板那边还没核对清楚，装载账先放一放，核对完再结，钱一分没动。' };
+      }
+      if (gate) {
+        return { ok: false, reason: 'gate', cost: net, calc: calc,
+          needFounderConfirm: !!gate.needFounderConfirm,
+          founderMustDecide: !!gate.founderMustDecide, blockedBy: gate.blockedBy || [],
+          msg: (gate.reason || '这件大事须你亲手拍板') + '。今日装载账净要 ' + dlvMoney(net)
+            + '（' + _dlvCcNetTxt(calc) + '），没确认之前一分钱不动。' };
+      }
+    }
+    var paid = false;
+    try {
+      paid = !!(GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function' &&
+        GAME.mut.money.spend(net, '冷链装载账·' + strategy + ' ' + calc.dateTxt
+          + '（' + _dlvCcNetTxt(calc) + '）'));
+    } catch (e) { paid = false; }
+    if (!paid) {
+      try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+      return { ok: false, reason: 'cash', cost: net, calc: calc,
+        msg: '现金不够结今日装载账 ' + dlvMoney(net) + '，钱一分没动。' };
+    }
+  } else if (net < 0) {
+    var earned = false;
+    try {
+      earned = !!(GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function' &&
+        GAME.mut.money.earn(-net, '冷链拼车省运费·' + strategy + ' ' + calc.dateTxt
+          + '（' + _dlvCcNetTxt(calc) + '）'));
+    } catch (e) { earned = false; }
+    if (!earned) {
+      return { ok: false, reason: 'money', calc: calc,
+        msg: '拼车省下的钱眼下入不了账，稍后再结，车次还在。' };
+    }
+  }
+  var cc = _dlvCcEnsure();
+  if (!cc) return { ok: false, reason: 'state', calc: calc, msg: '配送数据还没就绪，装载账稍后再结。' };
+  cc.seq++;
+  var record = { day: today, strategy: strategy, trips: calc.tripCount,
+    vehicles: calc.vehicleCount, extraVehicles: calc.extraVehicles,
+    mergedTrips: calc.mergedTrips, extraFee: calc.extraFee,
+    lossPortions: calc.lossPortions, lossMoney: calc.lossMoney,
+    saving: calc.saving, net: net };
+  cc.records.push(record);
+  cc.records = cc.records.slice(-DLV_CC.recordCap);
+  return { ok: true, record: record, calc: calc, net: net,
+    msg: '✔ ' + calc.dateTxt + '装载账已结（「' + strategy + '」档）：' + _dlvCcNetTxt(calc)
+      + '，净' + (net > 0 ? '多花 ' + dlvMoney(net) + ' 已扣'
+        : net < 0 ? '省下 ' + dlvMoney(-net) + ' 已冲回账上' : '不多花也不省') + '。' };
+}
+/* 日推进集成口：与 dlvColdChainDailySettle 同一处结算，不另算。 */
+function dlvColdChainTick(day, opts) { return dlvColdChainDailySettle(day, opts); }
+/* 装载率卡：逐趟容积条、损耗预估、发车档分段选择。 */
+function dlvColdChainHTML() {
+  var v = dlvColdChainView();
+  var msg = dlvCcMsg;
+  dlvCcMsg = '';
+  var seg = v.options.map(function (o) {
+    var netTxt = !v.tripCount ? '' : o.net > 0 ? ' · 净多花 ' + dlvMoney(o.net)
+      : o.net < 0 ? ' · 净省 ' + dlvMoney(-o.net) : ' · 不多花也不省';
+    return '<button class="actBtn' + (o.current ? '' : ' blue') + '" data-cc-strategy="' + o.strategy
+      + '" title="' + o.note + '">' + o.strategy + netTxt + '</button>';
+  }).join(' ');
+  if (!v.tripCount) {
+    return '<div class="miniCard glass" id="dlvCcCard" style="margin-bottom:12px"><h4>冷链车装载 · 今日日配</h4>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700">' + v.dateTxt
+      + (v.hasKitchen ? '没有要往门店送的货，冷链车先歇着。'
+        : '还没有投产的中央厨房，没有晨间日配车次。厂投产后，这里看每辆冷链车装了多少、要不要分车、装得太满损耗多少。')
+      + '发车档先定为「' + v.strategy + '」，有车次后照这档排。</div>' +
+      '<div class="toolRow" style="margin-top:8px">' + seg + '<span class="cnt dlvCcMsg">' + msg + '</span></div></div>';
+  }
+  var rows = v.trips.map(function (t, i) {
+    var veh = v.vehicles.filter(function (x) { return x.tripIds.indexOf(t.tripId) >= 0; })[0];
+    var pct = Math.round(t.load * 100);
+    var barPct = Math.min(100, pct);
+    var color = t.load > 1 ? '#FF9D9D' : t.load > 0.88 ? '#F5C86B' : t.load < DLV_CC.lowLoad ? '#8FB8E8' : '#7BC98F';
+    var note = t.load > 1 ? '一辆车装不下，自动分车'
+      : t.load > 0.88 ? '装得太满，冷气循环吃紧，损耗往上走'
+      : t.load < DLV_CC.lowLoad ? '装得太空，拼一辆能省运费'
+      : '装得正合适';
+    var stopTxt = t.stops.map(function (s) {
+      return s.storeName + ' ' + s.demand + ' 份' + (s.darkPortions ? '＋卫星厨房备货 ' + s.darkPortions + ' 份' : '');
+    }).join('、');
+    return '<div style="margin-top:8px"><b>' + t.kitchenName + ' · 第 ' + t.routeNo + ' 线</b>' +
+      '<span style="font-size:12px;color:var(--mut);font-weight:700"> ' + _dlvSdFmtMin(t.departMin) + ' 发车 · 货占 '
+      + t.m3.toFixed(1) + ' / ' + v.truckM3 + ' 立方米 · 装载率 ' + pct + '% · ' + note
+      + (veh && veh.extraVehicles ? ' · 分 ' + veh.vehicles + ' 辆车走' : '')
+      + (veh && veh.merged ? ' · 已与另一趟拼一辆' : '')
+      + (veh && veh.lossPortions ? ' · 损耗预估约 ' + veh.lossPortions + ' 份' : '') + '</span>' +
+      '<div class="bar2" style="margin-top:4px"><i style="width:' + barPct + '%;background:' + color + '"></i></div>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:2px">' + stopTxt + '</div></div>';
+  }).join('');
+  var settleBtn = v.settled
+    ? '<span style="font-size:12px;color:var(--mut);font-weight:700">今日装载账已结（「' + v.settled.strategy + '」档，净'
+      + (v.settled.net > 0 ? '多花 ' + dlvMoney(v.settled.net)
+        : v.settled.net < 0 ? '省下 ' + dlvMoney(-v.settled.net) : '不多花也不省') + '）</span>'
+    : '<button class="actBtn" data-cc-settle="1">结今日装载账'
+      + (v.net > 0 ? ' · 净多花 ' + dlvMoney(v.net) : v.net < 0 ? ' · 净省 ' + dlvMoney(-v.net) : ' · 不多花也不省')
+      + '</button>';
+  return '<div class="miniCard glass" id="dlvCcCard" style="margin-bottom:12px"><h4>冷链车装载 · 今日日配</h4>' +
+    dlvKpiRow([
+      ['今日车次', v.tripCount + ' 趟 · ' + v.vehicleCount + ' 辆车', v.dateTxt + '「' + v.strategy + '」档'
+        + (v.extraVehicles ? '，分出 ' + v.extraVehicles + ' 辆' : '')
+        + (v.mergedTrips ? '，拼掉 ' + v.mergedTrips + ' 趟' : '')],
+      ['平均装载率', Math.round(v.avgLoad * 100) + '%', '最满一辆 ' + Math.round(v.worstLoad * 100) + '%'
+        + (v.lowTrips ? '；' + v.lowTrips + ' 趟装得太空' : '')],
+      ['损耗预估', v.lossPortions ? '约 ' + v.lossPortions + ' 份 · ' + dlvMoney(v.lossMoney) : '暂无',
+        '装得太满冷气循环不开才有，封顶 ' + dlvMoney(DLV_CC.lossMoneyCapDay) + ' 一天'],
+      ['分车与拼车', (v.extraFee ? '分车多花 ' + dlvMoney(v.extraFee) : '不用分车')
+        + (v.saving ? ' · 拼车省 ' + dlvMoney(v.saving) : ''),
+        v.mergeOpportunity ? '改拼车省钱档约能省 ' + dlvMoney(v.mergeOpportunity) : '眼下没有拼车可省的运费'],
+    ]) +
+    '<div class="cpNote" style="margin:6px 0">每趟货占多少地方，按各店订货量、菜单上 ' + v.skuCount
+    + ' 种半成品的周转箱' + (v.darkPortions ? '，加上卫星厨房备货 ' + v.darkPortions + ' 份' : '')
+    + '一起算；一辆冷链车可用 ' + v.truckM3 + ' 立方米，装不下自动分车、额外运费真扣。'
+    + '日常运费随中央厨房日结，这里只结装载多出来或省下的那一截。'
+    + (v.darkUnassigned ? '另有卫星厨房备货 ' + v.darkUnassigned + ' 份没搭上今日车次，店里自己想办法。' : '')
+    + '</div>' +
+    '<div class="toolRow">' + seg + '</div>' +
+    '<div class="toolRow">' + settleBtn + '<span class="cnt dlvCcMsg">' + msg + '</span></div>' +
+    rows + '</div>';
+}
+function dlvColdChainBind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    dlvCcMsg = m || '';
+    if (typeof rerender === 'function') rerender();
+  };
+  root.querySelectorAll('[data-cc-strategy]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = dlvColdChainSetStrategy(b.dataset.ccStrategy);
+      done(r.msg);
+    });
+  });
+  root.querySelectorAll('[data-cc-settle]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = dlvColdChainDailySettle(null, {});
+      if (r && r.needFounderConfirm && dlvConfirm(r.msg + '\n确认要结吗？')) {
+        r = dlvColdChainDailySettle(null, { founderConfirmed: true });
       }
       done(r.msg);
     });

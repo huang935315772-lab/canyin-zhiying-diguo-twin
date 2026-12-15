@@ -51,6 +51,12 @@
  *    存档一瞥只读真账：主场城市、等批的申请、最近一件大事，
  *    读不到就不写那一行。进入时画面缓缓推近淡出，点按或按键
  *    可立即跳过；减少动态时直接进。
+ * 10. 质感再提一档：玻璃幕墙天光倒影与框格受光边、室内吊灯
+ *    光锥与顶棚灯带、江面雾带、标题金箔细纹、账本纸纹缝线，
+ *    四档一致受益；右下「街景」小牌可预览四档光影（只换眼前
+ *    街景，经营时刻与账目不动），减少动态时直接换。仍是程序化
+ *    插画、未到照片级，不贴任何外部实景图。新增静态层次由
+ *    颗粒与动画封顶下调抵掉，性能封顶只降不升。
  *
  * ---------- 约束 ----------
  * 纯 var / function 全局，新增全局一律 startScreen / _startScreen
@@ -354,6 +360,28 @@ function startScreenMoment(info, now) {
     line: _startScreenPhaseText[phase].line,
     clockText: hh + ':' + mm
   };
+}
+/* 时段预览：只换眼前这条街的光影看看，经营时刻与账目一分不动。
+ * 顺序固定清晨→白天→黄昏→夜里；认不出的时段一律不换。 */
+var startScreenPhaseOrder = ['dawn', 'day', 'dusk', 'night'];
+function startScreenPhasePreviewPlan(current, requested) {
+  var cur = _startScreenPalettes[current] ? current : 'night';
+  if (!_startScreenPalettes[requested]) {
+    return { phase: cur, changed: false, valid: false };
+  }
+  return { phase: requested, changed: requested !== cur, valid: true };
+}
+function startScreenPhaseDockHTML(moment) {
+  var cur = (moment && _startScreenPalettes[moment.phase]) ? moment.phase : 'night';
+  var h = '<div class="ss-phase-dock" role="group" aria-label="看看不同时段的街景">' +
+    '<span class="ss-phase-label" aria-hidden="true">街景</span>';
+  for (var i = 0; i < startScreenPhaseOrder.length; i++) {
+    var ph = startScreenPhaseOrder[i];
+    h += '<button type="button" class="ss-phase-btn" data-ss-phase="' + ph +
+      '" aria-pressed="' + (ph === cur ? 'true' : 'false') + '">' +
+      _startScreenPhaseText[ph].word + '</button>';
+  }
+  return h + '</div>';
 }
 /* 主场城市 → 天际线种子偏移：同城同景，换城换一座天际线 */
 function startScreenCitySeed(city) {
@@ -897,7 +925,35 @@ function startScreenCSS() {
     '#twin-start-screen .ss-foot{color:#a9b6d4;line-height:1.7}',
     '#twin-start-cover .ss-cover-line{text-wrap:balance}',
     '@media (hover:none){#twin-start-screen button.ss-primary:hover,#twin-start-screen button.ss-ghost:hover{transform:none}}',
+    /* 本版提质感：标题金箔细纹缓缓走光、账本纸纹与缝线边、
+       街景时段小牌（选中靠实心点+粗字+下划金线，不只靠颜色） */
+    '@keyframes ss-foil{from{background-position:0% 0,0 0}to{background-position:100% 0,0 0}}',
+    '#twin-start-screen .ss-brand{background-image:repeating-linear-gradient(115deg,rgba(255,255,255,.20) 0 2px,rgba(255,255,255,0) 2px 7px),linear-gradient(178deg,#fff8e2 4%,#f6d894 38%,#e3ac4e 68%,#a8742a 100%);background-size:220% 100%,100% 100%;animation:ss-foil 9s ease-in-out infinite alternate}',
+    '#twin-start-screen[data-phase="day"] .ss-brand,#twin-start-screen[data-phase="dawn"] .ss-brand{background-image:repeating-linear-gradient(115deg,rgba(255,246,220,.35) 0 2px,rgba(255,246,220,0) 2px 7px),linear-gradient(178deg,#8a5f14 6%,#c9963c 48%,#7c5210 100%);background-size:220% 100%,100% 100%}',
+    '#twin-start-cover .ss-cover-brand{background-image:repeating-linear-gradient(115deg,rgba(255,255,255,.18) 0 2px,rgba(255,255,255,0) 2px 7px),linear-gradient(178deg,#fff8e2 4%,#f6d894 40%,#e3ac4e 70%,#a8742a 100%);background-size:220% 100%,100% 100%;animation:ss-foil 9s ease-in-out infinite alternate}',
+    '#twin-start-screen .ss-ledger{background-image:repeating-linear-gradient(93deg,rgba(246,236,216,.035) 0 1px,rgba(246,236,216,0) 1px 5px),linear-gradient(165deg,rgba(10,34,30,.80),rgba(7,18,38,.84))}',
+    '#twin-start-screen .ss-ledger::after{content:"";position:absolute;inset:5px;border-radius:3px;pointer-events:none;border:1px dashed rgba(201,164,92,.22)}',
+    '#twin-start-screen canvas.ss-night{transition:transform .62s ease,opacity .28s ease}',
+    '#twin-start-screen canvas.ss-night.ss-phase-fading{opacity:.45}',
+    '#twin-start-screen .ss-phase-dock{position:absolute;right:30px;bottom:58px;display:flex;align-items:center;gap:6px;padding:6px;border-radius:6px;border:1px solid rgba(201,164,92,.45);background:rgba(6,16,40,.58);backdrop-filter:blur(6px);box-shadow:0 14px 36px rgba(3,8,24,.45);transition:opacity .3s ease}',
+    '#twin-start-screen .ss-phase-label{font-family:' + serif + ';font-size:13px;letter-spacing:.3em;text-indent:.3em;color:#d8b978;padding:0 4px 0 8px}',
+    '#twin-start-screen button.ss-phase-btn{cursor:pointer;min-height:44px;min-width:62px;padding:0 12px;border-radius:4px;border:1px solid transparent;background:transparent;color:#e9dfc9;font-family:inherit;font-size:14px;letter-spacing:.14em;transition:transform .18s ease,background .18s ease,border-color .18s ease}',
+    '#twin-start-screen button.ss-phase-btn::before{content:"○ ";font-size:11px;vertical-align:2px}',
+    '#twin-start-screen button.ss-phase-btn:hover{transform:translateY(-1px);background:rgba(232,184,92,.14)}',
+    '#twin-start-screen button.ss-phase-btn[aria-pressed="true"]{font-weight:700;color:#fff3d0;border-color:rgba(233,198,124,.85);background:rgba(232,184,92,.20);box-shadow:inset 0 -3px 0 #e8b85c}',
+    '#twin-start-screen button.ss-phase-btn[aria-pressed="true"]::before{content:"● "}',
+    '#twin-start-screen button.ss-phase-btn:focus-visible{outline:2px solid #ffe1a1;outline-offset:2px}',
+    '#twin-start-screen[data-phase="day"] .ss-phase-dock,#twin-start-screen[data-phase="dawn"] .ss-phase-dock{background:rgba(255,252,240,.66);border-color:rgba(138,95,20,.5)}',
+    '#twin-start-screen[data-phase="day"] .ss-phase-label,#twin-start-screen[data-phase="dawn"] .ss-phase-label{color:#8a5f14}',
+    '#twin-start-screen[data-phase="day"] button.ss-phase-btn,#twin-start-screen[data-phase="dawn"] button.ss-phase-btn{color:#24406e}',
+    '#twin-start-screen[data-phase="day"] button.ss-phase-btn[aria-pressed="true"],#twin-start-screen[data-phase="dawn"] button.ss-phase-btn[aria-pressed="true"]{color:#5c3f08;background:rgba(201,150,60,.22);border-color:rgba(138,95,20,.8);box-shadow:inset 0 -3px 0 #a8742a}',
+    '#twin-start-screen.ss-leaving .ss-phase-dock{opacity:0;pointer-events:none}',
+    '@media (max-width:900px){#twin-start-screen .ss-phase-dock{right:16px;bottom:52px}#twin-start-screen button.ss-phase-btn{min-width:54px;padding:0 8px}}',
+    '@media (hover:none){#twin-start-screen button.ss-phase-btn:hover{transform:none}}',
     '@media (prefers-reduced-motion:reduce){#twin-start-screen{transition:none}',
+    '#twin-start-screen .ss-brand,#twin-start-cover .ss-cover-brand{animation:none}',
+    '#twin-start-screen canvas.ss-night{transition:none}',
+    '#twin-start-screen button.ss-phase-btn{transition:none}',
     '#twin-start-screen button.ss-btn{transition:none}',
     '#twin-start-screen .ss-main>*{animation:none}',
     '#twin-start-screen canvas.ss-night{animation:none;transition:none}',
@@ -981,6 +1037,7 @@ function startScreenHTML(info, version, moment) {
     '</div></div></div>';
   h += '<label class="ss-skip"><input type="checkbox" data-ss="skip">以后直接进入，不再显示这一屏</label>';
   h += '</div>';
+  h += startScreenPhaseDockHTML(mo);
   h += '<div class="ss-foot"><span>回车进入 · Esc 进入</span>' +
     '<span class="ss-ver">' + startScreenEscapeHtml(ver) + '</span></div>';
   return h;
@@ -1089,6 +1146,12 @@ function _ssPendant(ctx, x, topY, drop, s, pal) {
   ctx.fillStyle = '#fff3d0';
   ctx.beginPath(); ctx.arc(x, shadeY + s * 0.40, s * 0.13, 0, 6.283); ctx.fill();
   _ssGlow(ctx, x, shadeY + s * 0.44, s * 1.7, '#ffbe6e', 0.34 * pal.lampGlow + 0.10);
+  /* 灯下光锥：暖光一层层落到桌面，室内不再一片平黄 */
+  var cone = ctx.createLinearGradient(0, shadeY, 0, shadeY + s * 2.6);
+  cone.addColorStop(0, _startScreenAlpha('#ffcf87', 0.20 * pal.lampGlow + 0.05));
+  cone.addColorStop(1, _startScreenAlpha('#ffcf87', 0));
+  _ssPoly(ctx, [[x - s * 0.30, shadeY + s * 0.36], [x + s * 0.30, shadeY + s * 0.36],
+    [x + s * 1.05, shadeY + s * 2.6], [x - s * 1.05, shadeY + s * 2.6]], cone);
 }
 function _ssLantern(ctx, x, y, r, pal, color) {
   _ssGlow(ctx, x, y, r * 3.4, color || '#ff9d5c', 0.30 * pal.lampGlow);
@@ -1310,6 +1373,16 @@ function _ssInterior(ctx, x, y, w, h, pal, seed, opts) {
   var tg = ctx.createLinearGradient(0, y, 0, y + h * 0.34);
   tg.addColorStop(0, 'rgba(62,32,14,.42)'); tg.addColorStop(1, 'rgba(62,32,14,0)');
   ctx.fillStyle = tg; ctx.fillRect(x, y, w, h * 0.34);
+  /* 顶棚暗槽灯带与两侧进深：近处亮、边角沉下去 */
+  ctx.fillStyle = _startScreenAlpha('#ffe9bb', 0.34 * pal.lampGlow + 0.10);
+  ctx.fillRect(x + 4, y + Math.max(3, h * 0.035), w - 8, Math.max(1.6, h * 0.014));
+  _ssGlow(ctx, x + w / 2, y + h * 0.05, w * 0.42, '#ffcf87', 0.10 * pal.lampGlow + 0.03);
+  var sideL = ctx.createLinearGradient(x, 0, x + w * 0.16, 0);
+  sideL.addColorStop(0, 'rgba(52,26,10,.34)'); sideL.addColorStop(1, 'rgba(52,26,10,0)');
+  ctx.fillStyle = sideL; ctx.fillRect(x, y, w * 0.16, h);
+  var sideR = ctx.createLinearGradient(x + w, 0, x + w * 0.84, 0);
+  sideR.addColorStop(0, 'rgba(52,26,10,.34)'); sideR.addColorStop(1, 'rgba(52,26,10,0)');
+  ctx.fillStyle = sideR; ctx.fillRect(x + w * 0.84, y, w * 0.16, h);
   ctx.fillStyle = 'rgba(84,44,18,.26)';
   var panels = Math.max(3, Math.floor(w / 92));
   for (var pi = 0; pi < panels; pi += 2) {
@@ -1439,6 +1512,15 @@ function _ssGlassFinish(ctx, x, y, w, h, pal) {
     [x + w * 0.56, y], [x + w * 0.30, y + h]], 'rgba(255,255,255,.10)');
   _ssPoly(ctx, [[x + w * 0.62, y + h], [x + w * 0.84, y],
     [x + w * 0.90, y], [x + w * 0.70, y + h]], 'rgba(255,255,255,.07)');
+  /* 天光倒影压在玻璃上沿、室内暖光从下沿溢出，四档都成立 */
+  var skyRef = ctx.createLinearGradient(0, y, 0, y + h * 0.40);
+  skyRef.addColorStop(0, _startScreenAlpha(pal.sky[2], 0.26));
+  skyRef.addColorStop(1, _startScreenAlpha(pal.sky[2], 0));
+  ctx.fillStyle = skyRef; ctx.fillRect(x, y, w, h * 0.40);
+  var warmSpill = ctx.createLinearGradient(0, y + h * 0.72, 0, y + h);
+  warmSpill.addColorStop(0, _startScreenAlpha('#ffbe6e', 0));
+  warmSpill.addColorStop(1, _startScreenAlpha('#ffbe6e', 0.16 * pal.lampGlow + 0.04));
+  ctx.fillStyle = warmSpill; ctx.fillRect(x, y + h * 0.72, w, h * 0.28);
   ctx.restore();
   ctx.strokeStyle = 'rgba(38,28,18,.92)'; ctx.lineWidth = 3;
   ctx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
@@ -1451,6 +1533,15 @@ function _ssGlassFinish(ctx, x, y, w, h, pal) {
     ctx.stroke();
   }
   ctx.beginPath(); ctx.moveTo(x, y + h * 0.5); ctx.lineTo(x + w, y + h * 0.5); ctx.stroke();
+  /* 框格受光边：铜框挨着玻璃的那一线亮起来 */
+  ctx.strokeStyle = 'rgba(255,240,210,.30)'; ctx.lineWidth = 1;
+  for (i = 1; i < mullions; i++) {
+    ctx.beginPath();
+    ctx.moveTo(x + (w / mullions) * i + 1.6, y + 2);
+    ctx.lineTo(x + (w / mullions) * i + 1.6, y + h - 2);
+    ctx.stroke();
+  }
+  ctx.beginPath(); ctx.moveTo(x + 2, y + 3.4); ctx.lineTo(x + w - 2, y + 3.4); ctx.stroke();
 }
 /* 招牌：墨绿牌面、黄铜双线、霓虹字光、两侧灯笼 */
 function _ssSign(ctx, shop, x, y, w, h, pal) {
@@ -1695,6 +1786,8 @@ function _startScreenPaintStatic(ctx, plan) {
   var orb = plan.moon;
   _ssGlow(ctx, orb.x, orb.y, orb.r * 5.2, '#ffe9bb', 0.30);
   _ssGlow(ctx, orb.x, orb.y, orb.r * 2.1, '#fff3d0', 0.34);
+  ctx.strokeStyle = 'rgba(255,240,205,.20)'; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.arc(orb.x, orb.y, orb.r * 1.55, 0, 6.283); ctx.stroke();
   var og = ctx.createRadialGradient(orb.x - orb.r * 0.35, orb.y - orb.r * 0.35,
     orb.r * 0.1, orb.x, orb.y, orb.r * 1.05);
   og.addColorStop(0, '#fffdf4'); og.addColorStop(0.75, pal.orbColor);
@@ -1901,6 +1994,17 @@ function _startScreenPaintStatic(ctx, plan) {
   fog.addColorStop(0, pal.haze); fog.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = fog;
   ctx.fillRect(0, plan.horizon - 4, W, H * 0.07 + 4);
+  /* 江面雾带：三条横雾错开飘，远近一下拉开（静态层，封顶三条） */
+  for (i = 0; i < 3; i++) {
+    var mistY = plan.horizon + H * (0.028 + i * 0.045);
+    var mist = ctx.createLinearGradient(0, mistY - H * 0.016, 0, mistY + H * 0.016);
+    mist.addColorStop(0, 'rgba(255,255,255,0)');
+    mist.addColorStop(0.5, pal.haze);
+    mist.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = mist;
+    ctx.fillRect(W * (0.04 + i * 0.10), mistY - H * 0.016,
+      W * (0.72 - i * 0.08), H * 0.032);
+  }
   /* 前景：左上枝叶、右上大灯笼、边缘光斑，压出纵深 */
   ctx.strokeStyle = _startScreenShade(pal.tree, -0.42);
   ctx.lineCap = 'round';
@@ -1934,7 +2038,7 @@ function _startScreenPaintStatic(ctx, plan) {
   vg.addColorStop(0, 'rgba(2,6,18,0)');
   vg.addColorStop(1, pal.orb === 'moon' ? 'rgba(2,6,18,.46)' : 'rgba(10,26,52,.30)');
   ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
-  for (i = 0; i < 1500; i++) {
+  for (i = 0; i < 850; i++) {   // 颗粒减量，抵掉新增静态层次，封顶只降不升
     ctx.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.06)';
     ctx.fillRect(rnd() * W, rnd() * H, 1.3, 1.3);
   }
@@ -1950,10 +2054,10 @@ function _startScreenPaintFrame(st, t) {
   else _startScreenPaintStatic(ctx, plan);
   var drawn = 0;
   var rows = [plan.far, plan.near];
-  for (var r = 0; r < rows.length && drawn < 110; r++) {
-    for (var i = 0; i < rows[r].length && drawn < 110; i++) {
+  for (var r = 0; r < rows.length && drawn < 96; r++) {
+    for (var i = 0; i < rows[r].length && drawn < 96; i++) {
       var wins = rows[r][i].windows;
-      for (var j = 0; j < wins.length && drawn < 110; j++) {
+      for (var j = 0; j < wins.length && drawn < 96; j++) {
         var win = wins[j];
         if (win.tw < 0.74) continue;
         var a = pal.winAlpha * (0.22 + 0.68 * Math.abs(Math.sin(t / 1500 + win.phase)));
@@ -1967,7 +2071,7 @@ function _startScreenPaintFrame(st, t) {
   ctx.globalAlpha = 1;
   /* 江面碎光缓缓漂移 */
   var rnd = startScreenRng(startScreenSeed + 11);
-  for (var k = 0; k < 52; k++) {
+  for (var k = 0; k < 44; k++) {
     var baseX = rnd() * plan.w;
     var y = plan.horizon + 6 + rnd() * (plan.h - plan.horizon - 14);
     var drift = Math.sin(t / 2600 + k * 1.7) * 16;
@@ -2034,7 +2138,7 @@ function _startScreenSetupCanvas(st) {
   } catch (e) {}
   var city = (st.info && st.info.state === 'ok') ? st.info.city : '';
   st.plan = startScreenScenePlan(startScreenSeed + startScreenCitySeed(city), vw, vh,
-    { phase: st.moment ? st.moment.phase : 'night', city: city });
+    { phase: st.previewPhase || (st.moment ? st.moment.phase : 'night'), city: city });
   canvas.width = Math.round(st.plan.w * dpr);
   canvas.height = Math.round(st.plan.h * dpr);
   if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2207,6 +2311,10 @@ function _startScreenApplySkip(st) {
   } catch (e) {}
 }
 function _startScreenTeardown(st) {
+  if (st.phaseTimer != null && typeof clearTimeout === 'function') {
+    try { clearTimeout(st.phaseTimer); } catch (e) {}
+    st.phaseTimer = null;
+  }
   if (st.leaveTimer != null && typeof clearTimeout === 'function') {
     try { clearTimeout(st.leaveTimer); } catch (e) {}
     st.leaveTimer = null;
@@ -2309,6 +2417,48 @@ function _startScreenSetConfirm(st, open) {
     if (btn && typeof btn.focus === 'function') btn.focus();
   } catch (e) {}
 }
+/* 换个时段看看街景：只重画眼前光影，经营时刻、账目、存档全不动。
+ * 先轻轻淡下去再换景；减少动态时直接换，不让人等。 */
+function _startScreenPreviewPhase(st, requested) {
+  if (!st || st.leaving || st.confirming) return { ok: false, reason: 'busy' };
+  var plan = startScreenPhasePreviewPlan(st.previewPhase || st.moment.phase, requested);
+  if (!plan.valid || !plan.changed) return { ok: true, phase: plan.phase, changed: false };
+  st.previewPhase = plan.phase;
+  try {
+    for (var i = 0; i < startScreenPhaseOrder.length; i++) {
+      var ph = startScreenPhaseOrder[i];
+      var btn = st.el.querySelector('[data-ss-phase="' + ph + '"]');
+      if (btn && typeof btn.setAttribute === 'function') {
+        btn.setAttribute('aria-pressed', ph === plan.phase ? 'true' : 'false');
+      }
+    }
+  } catch (e) {}
+  var repaint = function () {
+    st.phaseTimer = null;
+    if (_startScreenState !== st || st.leaving) return;
+    try { st.el.setAttribute('data-phase', plan.phase); } catch (e) {}
+    if (st.raf != null && typeof cancelAnimationFrame === 'function') {
+      try { cancelAnimationFrame(st.raf); } catch (e) {}
+      st.raf = null;
+    }
+    _startScreenSetupCanvas(st);
+    try {
+      if (st.canvas && st.canvas.classList) st.canvas.classList.remove('ss-phase-fading');
+    } catch (e) {}
+  };
+  if (st.phaseTimer != null && typeof clearTimeout === 'function') {
+    try { clearTimeout(st.phaseTimer); } catch (e) {}
+    st.phaseTimer = null;
+  }
+  if (st.reduced || typeof setTimeout !== 'function') { repaint(); }
+  else {
+    try {
+      if (st.canvas && st.canvas.classList) st.canvas.classList.add('ss-phase-fading');
+    } catch (e) {}
+    st.phaseTimer = setTimeout(repaint, 170);
+  }
+  return { ok: true, phase: plan.phase, changed: true };
+}
 function startScreenShow(opts) {
   opts = opts || {};
   if (_startScreenState) return { ok: true, shown: true, reason: 'already-showing', info: _startScreenState.info };
@@ -2356,6 +2506,7 @@ function startScreenShow(opts) {
     el: el, opts: opts, storage: storage, info: info, moment: moment,
     canvas: null, ctx: null, plan: null, staticCanvas: null, raf: null,
     confirming: false, leaving: false, reduced: _startScreenReducedMotion(),
+    previewPhase: moment.phase, phaseTimer: null,
     onKey: null, onResize: null, prevOverflow: ''
   };
   _startScreenState = st;
@@ -2390,6 +2541,9 @@ function startScreenShow(opts) {
   });
   bind('[data-ss="confirm-yes"]', function () { _startScreenEnterNew(st); });
   bind('[data-ss="confirm-no"]', function () { _startScreenSetConfirm(st, false); });
+  startScreenPhaseOrder.forEach(function (ph) {
+    bind('[data-ss-phase="' + ph + '"]', function () { _startScreenPreviewPhase(st, ph); });
+  });
   try {
     var skipBox = el.querySelector('[data-ss="skip"]');
     if (skipBox && typeof skipBox.addEventListener === 'function') {
