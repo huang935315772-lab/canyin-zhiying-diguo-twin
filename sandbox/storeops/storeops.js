@@ -1423,6 +1423,20 @@ function storeOpsTrafficFactor(storeOrId, day) {
       if (typeof _insF === 'number' && isFinite(_insF) && _insF > 0) f *= _insF;
     }
   } catch (e) {}
+  /* v3.24 设备故障停摆与宴会包场占座：各只乘这一次并封顶；
+   * 没管过设备/没接宴会恒 1，开局零变化。 */
+  try {
+    if (typeof equipOpsTrafficFactor === 'function') {
+      var _eqF = equipOpsTrafficFactor(store ? store.id : null, d);
+      if (typeof _eqF === 'number' && isFinite(_eqF) && _eqF > 0) f *= _eqF;
+    }
+  } catch (e) {}
+  try {
+    if (typeof banquetOpsTrafficFactor === 'function') {
+      var _bqF = banquetOpsTrafficFactor(store, d);
+      if (typeof _bqF === 'number' && isFinite(_bqF) && _bqF > 0) f *= _bqF;
+    }
+  } catch (e) {}
   /* v2.90 3D装修布局：应用过的摆法按动线/座位/舒适度进来到客里，
    * 只乘这一次并封顶（decor3d.js 未拼入或没应用过恒 1，默认摆法
    * 校准约 1.00 不扰动开局）。 */

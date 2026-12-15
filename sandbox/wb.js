@@ -167,6 +167,8 @@ function wbHome(el, B, d) {
   if (typeof groupbuyOpsMount === 'function') groupbuyOpsMount(el, d);
   if (typeof expiryOpsMount === 'function') expiryOpsMount(el, d);
   if (typeof peakOpsMount === 'function') peakOpsMount(el, d);
+  if (typeof equipOpsMount === 'function') equipOpsMount(el, d);
+  if (typeof banquetOpsMount === 'function') banquetOpsMount(el, d);
   wb280MemberCard(el, d);
   wb280RiskCard(el, d);
   wbQaInspCard(el, d);
