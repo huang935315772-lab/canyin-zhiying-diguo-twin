@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.98）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.99）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -52952,7 +52952,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.98</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.99</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -63490,6 +63490,115 @@ var CITYSTATS = {
       podiumOpacity: r3(clamp(0.55 + scale * 0.4, 0, 0.95)),
       podiumWidthScale: r3(clamp(0.7 + scale * 0.5, 0.7, 1.2)) };
   }
+  /* ================= v2.99 地图地标扩围：深沪京杭 =================
+     此前只有广州四处地标有真体量（广州塔/西塔/东塔/中信广场，画面在
+     twin-repo/landmarks.js，集成组持有，本文件不画图）。本批把地标
+     编排扩到深圳、上海、北京、杭州各两处：平安金融中心、京基100、
+     东方明珠、上海中心、中国尊、央视总部、杭州奥体中心、雷峰塔。
+     坐标为公开通行经纬度（WGS-84，与 geobase 城市中心同口径，取
+     四位小数近似落点）；广州四处坐标与高度口径照旧一字不动，晴天
+     广州画面零变化。高度为真实高度，图上高度与周边高楼同口径放大
+     1.05 倍（与 b3-landmark 图层及既有地标体量同一倍率）。
+     每处给出轮廓放样剖面（profile：[高度占比, 宽度占比] 逐段收分，
+     集成组按既有 loft 做法逐段放样）、立面窗格（与 facadePlan 同
+     口径）、脚下接触阴影与入夜亮灯（亮窗率随街区繁荣度，节日染
+     庆典色）。切到哪座城只出哪座城的地标；没收录的城市不出地标，
+     不拿广州地标冒充。预算不放宽：每城至多 4 处（广州既有数即
+     上限），地标窗格计入既有 windowInstances 硬上限之内只占两成
+     且封顶 1800，细节预算越低窗格与放样段数只降不升。纯视觉
+     编排，不改任何经营数值，五动态口径不动，离线图不接高德，
+     不贴实景图，图例照旧。 */
+  var LANDMARK_CITIES = {
+    '广州': [
+      { id: 'gz-canton-tower', name: '广州塔', lngLat: [113.3240, 23.1089], heightM: 604, footprintM: 50, form: 'hyperboloid-tower', tone: '#D6DEE6', litTone: '#F2C14E',
+        profile: [[0, 1], [0.36, 0.7], [0.64, 0.45], [0.85, 0.62], [1, 0.08]] },
+      { id: 'gz-ifc', name: '广州国际金融中心（西塔）', lngLat: [113.3256, 23.1189], heightM: 440, footprintM: 68, form: 'tri-lobe-tower', tone: '#9DBFD9', litTone: '#FFD98A',
+        profile: [[0, 1], [0.5, 0.93], [1, 0.83]] },
+      { id: 'gz-ctf', name: '广州周大福金融中心（东塔）', lngLat: [113.3307, 23.1185], heightM: 530, footprintM: 62, form: 'chamfer-tower', tone: '#ADC4D6', litTone: '#FFD98A',
+        profile: [[0, 1], [0.57, 0.89], [0.94, 0.8], [1, 0.72]] },
+      { id: 'gz-citic-plaza', name: '中信广场', lngLat: [113.3252, 23.1419], heightM: 391, footprintM: 46, form: 'stepped-tower', tone: '#AFA393', litTone: '#FFD98A',
+        profile: [[0, 1], [0.84, 1], [0.92, 0.83], [1, 0.63]] }
+    ],
+    '深圳': [
+      { id: 'sz-pingan', name: '平安金融中心', lngLat: [114.0504, 22.5364], heightM: 599, footprintM: 56, form: 'taper-spire', tone: '#8FB4D6', litTone: '#FFD98A',
+        profile: [[0, 1], [0.55, 0.82], [0.85, 0.58], [1, 0.16]] },
+      { id: 'sz-kk100', name: '京基100', lngLat: [114.1019, 22.5467], heightM: 442, footprintM: 46, form: 'slim-spire', tone: '#A9C6DE', litTone: '#FFD98A',
+        profile: [[0, 1], [0.7, 0.8], [0.92, 0.55], [1, 0.12]] }
+    ],
+    '上海': [
+      { id: 'sh-oriental-pearl', name: '东方明珠', lngLat: [121.4947, 31.2417], heightM: 468, footprintM: 50, form: 'sphere-tower', tone: '#D98CA6', litTone: '#F49AC1',
+        profile: [[0, 0.85], [0.15, 0.5], [0.24, 1], [0.38, 0.42], [0.56, 0.78], [0.72, 0.3], [1, 0.05]] },
+      { id: 'sh-shanghai-tower', name: '上海中心', lngLat: [121.5010, 31.2355], heightM: 632, footprintM: 84, form: 'twist-tower', tone: '#93B8D4', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.5, 0.86], [0.85, 0.68], [1, 0.55]] }
+    ],
+    '北京': [
+      { id: 'bj-china-zun', name: '中国尊', lngLat: [116.4603, 39.9114], heightM: 528, footprintM: 78, form: 'zun-tower', tone: '#A8BCD0', litTone: '#FFD98A',
+        profile: [[0, 1], [0.45, 0.72], [0.8, 0.8], [1, 0.92]] },
+      { id: 'bj-cctv', name: '央视总部', lngLat: [116.4581, 39.9135], heightM: 234, footprintM: 90, form: 'loop-tower', tone: '#9AA3AB', litTone: '#FFE9AD', leanDeg: 6,
+        profile: [[0, 1], [0.7, 0.92], [1, 1]] }
+    ],
+    '杭州': [
+      { id: 'hz-olympic-stadium', name: '杭州奥体中心', lngLat: [120.2242, 30.2316], heightM: 59, footprintM: 300, form: 'lotus-bowl', tone: '#C8CDD2', litTone: '#BFE3FF',
+        profile: [[0, 0.82], [0.6, 1], [1, 0.94]] },
+      { id: 'hz-leifeng-pagoda', name: '雷峰塔', lngLat: [120.1450, 30.2339], heightM: 72, footprintM: 48, form: 'pagoda', tone: '#B07A4F', litTone: '#FFC978',
+        profile: [[0, 1], [0.2, 0.88], [0.4, 0.76], [0.6, 0.64], [0.8, 0.52], [1, 0.2]] }
+    ]
+  };
+  var LANDMARK_MAX_SITES = 4;       /* 每城地标上限：广州既有 4 处即封顶，不放宽 */
+  var LANDMARK_HEIGHT_SCALE = 1.05; /* 与周边高楼及既有地标同一高度倍率 */
+  var LANDMARK_WINDOW_CAP = 1800;   /* 计入既有 windowInstances 硬上限之内 */
+  function landmarkPlan(o) {
+    o = o || {};
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var wx = wxKey(o);
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var prosperity = clamp(num(o.prosperity, 50), 0, 100);
+    var fest = !!o.festival;
+    /* 城市清洗：没给/给坏了按默认广州画面；给了没收录的城市就
+       如实返回空地标，绝不把别城地标摆过去。带「市」后缀照认。 */
+    var rawCity = typeof o.city === 'string' ? o.city.trim().replace(/市$/, '') : '';
+    var city = rawCity || '广州';
+    var table = LANDMARK_CITIES[city] || null;
+    var rows = table ? table.slice(0, LANDMARK_MAX_SITES) : [];
+    var windowCap = Math.min(LANDMARK_WINDOW_CAP,
+      Math.floor(DETAIL_CAPS.windowInstances * scale * 0.2));
+    var perSite = rows.length ? Math.floor(windowCap / rows.length) : 0;
+    var segments = clamp(Math.round(48 * scale), 16, 48);
+    var windowTotal = 0;
+    var sites = rows.map(function (s) {
+      var facade = facadePlan({ id: s.id, kind: 'landmark', height: s.heightM,
+        dark: dark, weather: wx, prosperity: prosperity, detailScale: scale });
+      var material = facadeMaterialPlan({ kind: 'landmark', height: s.heightM,
+        dark: dark, weather: wx, prosperity: prosperity, detailScale: scale });
+      var floors = Math.max(1, Math.round(s.heightM / 3.1));
+      var windowRows = Math.max(1, Math.round(floors * scale));
+      var windowInstances = Math.min(perSite,
+        Math.round(windowRows * facade.colsPer10m * s.footprintM / 10));
+      windowTotal += windowInstances;
+      return { id: s.id, name: s.name, city: city,
+        lngLat: [s.lngLat[0], s.lngLat[1]],
+        heightM: s.heightM, displayHeightM: Math.round(s.heightM * LANDMARK_HEIGHT_SCALE),
+        heightScale: LANDMARK_HEIGHT_SCALE, footprintM: s.footprintM,
+        form: s.form, leanDeg: s.leanDeg || 0,
+        profile: s.profile.map(function (p) { return [p[0], p[1]]; }),
+        loftSegments: segments,
+        tone: dark > 0.5 ? material.tone : s.tone,
+        facade: { glass: facade.glass, floors: floors, windowRows: windowRows,
+          colsPer10m: facade.colsPer10m, mullionSpacingM: facade.mullionSpacingM,
+          reflect: facade.reflect, material: material.material,
+          contrast: material.contrast, windowInstances: windowInstances },
+        contactShadow: { radiusM: Math.round(s.footprintM * 0.75),
+          opacity: r3(clamp(0.32 * (1 - dark * 0.6), 0, 0.32)), tone: '#1E2A38' },
+        night: { litRatio: facade.litRatio, litWarmShare: facade.litWarmShare,
+          litTone: fest && dark > 0.3 ? '#E8452C' : s.litTone,
+          crownGlow: r3(clamp(dark * (0.45 + prosperity / 100 * 0.45) * (fest ? 1.15 : 1), 0, 1)) } };
+    });
+    return { city: city, known: !!table, sites: sites,
+      budget: { maxSites: LANDMARK_MAX_SITES, siteCount: sites.length,
+        windowCap: windowCap, windowInstances: windowTotal,
+        windowHardCap: LANDMARK_WINDOW_CAP, loftSegments: segments },
+      note: '地标为示意体量，位置与高度按真实地标取近似' };
+  }
   /* 总编排：一处取齐四项，输入全是游戏世界已有口径（时段/天气/繁荣度/
      缩放/门店数），集成组每帧或每档变化时读一次即可，不新增请求。
      v2.95 追加 bridge/waterfront/facadeMaterial 三项，原有键值不变。 */
@@ -63531,6 +63640,10 @@ var CITYSTATS = {
         stone: facadeMaterialPlan({ kind: 'hotel', height: 54, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }),
         coating: facadeMaterialPlan({ kind: 'resi', height: 18, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }) },
       weatherVisual: wxVisualPlan({ weather: atmo.weather, dark: dark, detailScale: budget.detailScale }),
+      /* v2.99 地标扩围：按当前城市出本城地标，没给城市按广州
+         既有画面；原有键值一字不变。 */
+      landmarks: landmarkPlan({ city: o.city, dark: dark, weather: atmo.weather,
+        prosperity: prosperity, festival: festFlag, detailScale: budget.detailScale }),
       festival: fest ? fest.name : null };
   }
 
@@ -63558,7 +63671,8 @@ var CITYSTATS = {
     detailBudget: detailBudget, facadePlan: facadePlan, roofPlan: roofPlan,
     roadDetailPlan: roadDetailPlan, riverPlan: riverPlan, atmospherePlan: atmospherePlan,
     greenPlan: greenPlan, signPlan: signPlan, mapRenderPlan: mapRenderPlan,
-    bridgePlan: bridgePlan, waterfrontPlan: waterfrontPlan, facadeMaterialPlan: facadeMaterialPlan };
+    bridgePlan: bridgePlan, waterfrontPlan: waterfrontPlan, facadeMaterialPlan: facadeMaterialPlan,
+    landmarkPlan: landmarkPlan };
   root.DynCity = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   /* 日推进自订阅（与其它系统同一通道）；GAME 不在场时只留纯演算。 */
@@ -64210,7 +64324,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.98';
+var TWIN_GAME_VERSION = 'v2.99';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -105088,7 +105202,7 @@ var CAP_LISTED_INSTITUTIONS = [
   { name: '白云红利低波基金', w: 0.05 }, { name: '南粤产业升级基金', w: 0.04 },
 ];
 var CAP_LISTED_SHOCK = { // 公告对次一交易日股价的冲击（因果通道，幅度封顶 ±9%）
-  '分红': 0.015, '回购': 0.025, '质押': -0.010, '减持': -0.030, '增持': 0.025, '送转': 0.010,
+  '分红': 0.015, '回购': 0.025, '质押': -0.010, '解押': 0.005, '减持': -0.030, '增持': 0.025, '送转': 0.010,
   '业绩预增': 0.050, '业绩预减': -0.050, '重大合同': 0.030, '处罚': -0.060,
   '定期报告': 0, '上市公告': 0, '停牌': 0, '复牌': 0.005, '股东大会': 0, '其他': 0,
 };
@@ -106827,8 +106941,28 @@ function capFounderBank() {
           + '逾期未补足将冻结新提款，并按超额从个人账户强制提前还款'
           + '（不扣公司现金），个人账户不够的部分转逾期计罚息、信用等级降到 D 级',
   } : null;
+  var _unpledgeFig = _capListedUnpledgeFigures(st, L, null);
   return {
     listed: listed, code: L.code || '', totalNetWorthC: totalC,
+    pledge: { shares: _unpledgeFig.pledgedShares,
+      collateralShares: _unpledgeFig.collateralShares,
+      financingShares: _unpledgeFig.financingShares,
+      loanC: _unpledgeFig.pledgeLoanC, overdueC: _unpledgeFig.pledgeOverdueC,
+      priceC: _unpledgeFig.priceC, pledgedValueC: _unpledgeFig.pledgedValueC,
+      coverageRatio: _unpledgeFig.coverageRatio,
+      requiredShares: _unpledgeFig.requiredShares,
+      maxUnpledgeShares: _unpledgeFig.maxUnpledgeShares,
+      maxUnpledgeRawShares: _unpledgeFig.maxUnpledgeRawShares,
+      note: !listed ? '挂牌上市后才能质押股份'
+        : _unpledgeFig.pledgedShares <= 0 ? '眼下没有质押股份'
+        : '已质押 ' + _unpledgeFig.pledgedShares.toLocaleString() + ' 股'
+          + (_unpledgeFig.collateralShares > 0
+            ? '（含追加担保 ' + _unpledgeFig.collateralShares.toLocaleString() + ' 股）' : '')
+          + '，眼下最多可解押 ' + _unpledgeFig.maxUnpledgeShares.toLocaleString() + ' 股'
+          + (_unpledgeFig.pledgeLoanC > 0
+            ? '；剩余质押市值按质押率 ' + (CAP_LISTED_PARAMS.pledgeRate * 100)
+              + '% 须盖住质押融资 ' + capMoneyC(_unpledgeFig.pledgeLoanC)
+            : '；质押融资已结清') },
     equityValueC: equityMktC, bankC: nw.bankC, secCashC: nw.secCashC, secPosValueC: nw.posValueC,
     trustC: trustC, otherAssetsC: otherC, personalDebtC: personalDebtC, pledgeLoanC: L.pledge.loanC,
     pledgeRisk: _pledgeRiskNow,
@@ -107045,6 +107179,223 @@ function capFounderPledgeCollateral(pct) {
       + (ms1.excessC <= 0 ? '，超额已补足，银行解除追加担保催告'
         : '，还差 ' + capMoneyC(ms1.excessC) + '，请在'
           + _capListedDateLabel(ms1.call.dueDay) + '前还款或再追加担保') };
+}
+
+/* 股权解押（v2.99）：处置/还款后质押股份不自动解押，这里补办理入口。
+ * 解押只减少质押股数（先释放融资质押股，追加担保股最后动，免得把
+ * 抵超额的担保先抽走），不动持股、成本批次与个人/公司现金，质押
+ * 融资欠款一分不减——解押不是免债。授信占用（质押融资+提款）与
+ * 可用额仍走原单一出口按解押后的质押状态重算，不另记一本账。
+ * 覆盖口径与质押放款一致：剩余质押市值×质押率 50% 须盖住未结清
+ * 质押融资（即质押市值至少是融资的两倍，高于 160% 预警线，解押
+ * 成功不会把质押推进预警/平仓区）；盖不住拒绝，明说市值还差多少、
+ * 先还款至少多少。追加担保催告未解除时解押不得使超额扩大；催告
+ * 已解除但靠追加担保才压住超额的，抽走担保会重新超额，同样拒绝
+ * （免得刚解除就被重新催告）。停牌/窗口期与现有质押一致：停牌
+ * 等复牌，定期报告窗口期不拦质押登记、也不拦解押登记。
+ * 按 100 股整数倍办，全部解押可一次解清零股。拒绝零副作用。 */
+function _capListedUnpledgeFigures(st, L, shares) {
+  var day = capDay();
+  var listed = _capListedIsListed(st);
+  var pledged = listed ? L.pledge.shares : 0;
+  var collateral = listed ? Math.min(pledged, L.pledge.collateralShares || 0) : 0;
+  var loanC = listed ? L.pledge.loanC : 0;
+  var priceC = listed ? _capListedLastPriceC(st) : 0;
+  var founderShares = listed ? _capListedFounderShares(st) : 0;
+  var ms = listed ? _capListedCreditMarginState(st, day)
+    : { approved: false, limitC: null, usedC: 0, drawnC: 0, excessC: 0, call: null, frozen: false };
+  var overdueC = listed ? (L.creditLoans || []).reduce(function (s, x) {
+    return s + (x.dueC || 0); }, 0) + (L.pledge.overdueC || 0) : 0;
+  var riskLevel = function (sh) {
+    if (!(sh > 0 && loanC > 0 && priceC > 0)) return 'none';
+    var ratio = sh * priceC / loanC;
+    return ratio <= CAP_LISTED_PARAMS.pledgeLiquidLine ? 'liquid'
+      : ratio <= CAP_LISTED_PARAMS.pledgeWarnLine ? 'warn' : 'safe';
+  };
+  var available = function (sh, excessC) {
+    if (!ms.approved) return 0;
+    var frozen = overdueC > 0 || (excessC > 0 && !!ms.call
+      && (day > ms.call.dueDay || ms.call.shortfallC > 0));
+    if (frozen) return 0;
+    var lvl = riskLevel(sh);
+    return _capListedCreditAvailableC(ms.limitC, loanC, ms.drawnC,
+      lvl === 'liquid' ? 0 : lvl === 'warn' ? 0.5 : 1);
+  };
+  /* 可解押上限：覆盖与超额两道约束取小，再落到 100 股整数倍
+   * （上限正好是全部质押时可一次解清，不受整数倍限制） */
+  var requiredShares = (loanC > 0 && priceC > 0)
+    ? Math.ceil(loanC / (priceC * CAP_LISTED_PARAMS.pledgeRate)) : 0;
+  var maxByCoverage = loanC <= 0 ? pledged
+    : priceC > 0 ? Math.max(0, pledged - requiredShares) : 0;
+  var maxByMargin = pledged;
+  if (ms.approved && priceC > 0) {
+    var needCreditC = ms.usedC - ms.limitC - ms.excessC;
+    var minCollateral = 0;
+    if (needCreditC > 0) {
+      minCollateral = Math.ceil(needCreditC / (priceC * CAP_LISTED_PARAMS.pledgeRate));
+      while (minCollateral > 0 && Math.round((minCollateral - 1) * priceC
+          * CAP_LISTED_PARAMS.pledgeRate) >= needCreditC) minCollateral--;
+      while (Math.round(minCollateral * priceC
+          * CAP_LISTED_PARAMS.pledgeRate) < needCreditC) minCollateral++;
+    }
+    maxByMargin = (pledged - collateral) + Math.max(0, collateral - minCollateral);
+  }
+  var maxRaw = Math.min(pledged, maxByCoverage, maxByMargin);
+  var maxShares = maxRaw >= pledged ? pledged : Math.floor(maxRaw / 100) * 100;
+  var valid = typeof shares === 'number' && isFinite(shares)
+    && Math.floor(shares) === shares && shares > 0;
+  var remaining = valid ? Math.max(0, pledged - shares) : pledged;
+  var releasedCollateral = valid
+    ? Math.max(0, shares - (pledged - collateral)) : 0;
+  releasedCollateral = Math.min(collateral, releasedCollateral);
+  var collateralAfter = collateral - releasedCollateral;
+  var collateralCreditAfterC = ms.approved
+    ? Math.round(collateralAfter * priceC * CAP_LISTED_PARAMS.pledgeRate) : 0;
+  var excessAfterC = ms.approved
+    ? Math.max(0, ms.usedC - ms.limitC - collateralCreditAfterC) : 0;
+  var remainingValueC = remaining * priceC;
+  var coverageShortfallValueC = loanC > 0
+    ? Math.max(0, Math.ceil(loanC / CAP_LISTED_PARAMS.pledgeRate) - remainingValueC) : 0;
+  var repayNeededC = loanC > 0
+    ? Math.max(0, loanC - Math.floor(remainingValueC * CAP_LISTED_PARAMS.pledgeRate)) : 0;
+  var fig = {
+    listed: listed, day: day, priceC: priceC, founderShares: founderShares,
+    pledgedShares: pledged, collateralShares: collateral,
+    financingShares: pledged - collateral, pledgeLoanC: loanC,
+    pledgeOverdueC: listed ? (L.pledge.overdueC || 0) : 0,
+    pledgedValueC: pledged * priceC,
+    coverageRatio: loanC > 0 && pledged > 0 && priceC > 0
+      ? Math.round(pledged * priceC / loanC * 10000) / 10000 : null,
+    requiredShares: requiredShares,
+    maxUnpledgeRawShares: maxRaw, maxUnpledgeShares: maxShares,
+    shares: valid ? shares : 0,
+    remainingPledgedShares: remaining,
+    collateralSharesAfter: collateralAfter,
+    releasedCollateralShares: releasedCollateral,
+    remainingValueC: remainingValueC,
+    coverageRatioAfter: loanC > 0 && remaining > 0 && priceC > 0
+      ? Math.round(remainingValueC / loanC * 10000) / 10000 : null,
+    coverageShortfallValueC: coverageShortfallValueC,
+    repayNeededC: repayNeededC,
+    creditApproved: !!ms.approved, creditLimitC: ms.limitC,
+    usedC: ms.usedC, drawnC: ms.drawnC,
+    collateralCreditC: ms.approved
+      ? Math.round(collateral * priceC * CAP_LISTED_PARAMS.pledgeRate) : 0,
+    collateralCreditAfterC: collateralCreditAfterC,
+    excessC: ms.excessC, excessAfterC: excessAfterC,
+    marginCall: ms.call ? { dueDay: ms.call.dueDay,
+      dueDateLabel: _capListedDateLabel(ms.call.dueDay),
+      shortfallC: ms.call.shortfallC || 0 } : null,
+    availableC: available(pledged, ms.excessC),
+    availableAfterC: available(remaining, excessAfterC),
+    riskLevel: riskLevel(pledged), riskLevelAfter: riskLevel(remaining),
+    pledgePctAfter: founderShares > 0
+      ? Math.round(remaining / founderShares * 10000) / 100 : 0,
+    warnPriceAfterC: remaining > 0 && loanC > 0
+      ? Math.round(loanC * CAP_LISTED_PARAMS.pledgeWarnLine / remaining) : 0,
+    liquidPriceAfterC: remaining > 0 && loanC > 0
+      ? Math.round(loanC * CAP_LISTED_PARAMS.pledgeLiquidLine / remaining) : 0,
+  };
+  fig.blockers = [];
+  if (!listed) fig.blockers.push('公司还没挂牌上市，没有质押股份可解押');
+  else if (day < L.listDay) fig.blockers.push('还没到挂牌交易日（'
+    + _capListedDateLabel(L.listDay) + '），股份没有市价，解押办不了');
+  else if (_capListedIsHalted(L, day)) fig.blockers.push('股票停牌中，解押登记先等复牌');
+  else if (!valid) fig.blockers.push('先填这次打算解押多少股（100 股整数倍，全部解押可填已质押的全部股数）');
+  else if (pledged <= 0) fig.blockers.push('眼下没有质押股份，没什么可解押的');
+  else if (shares > pledged) fig.blockers.push('已质押只有 '
+    + pledged.toLocaleString() + ' 股，这次最多解押这么多');
+  else if (shares % 100 !== 0 && shares !== pledged) fig.blockers.push(
+    '解押按 100 股整数倍办（全部解押 ' + pledged.toLocaleString() + ' 股可一次解清零股）');
+  else if (loanC > 0 && !(priceC > 0)) fig.blockers.push(
+    '股价读不到，银行算不清解押后还盖不盖得住质押融资，先等行情恢复');
+  else if (repayNeededC > 0) fig.blockers.push('解押后只剩 '
+    + remaining.toLocaleString() + ' 股质押，按现价 ' + capPriceC(priceC)
+    + ' 元市值 ' + capMoneyC(remainingValueC) + '，质押率 '
+    + (CAP_LISTED_PARAMS.pledgeRate * 100) + '% 只能盖住融资 '
+    + capMoneyC(Math.floor(remainingValueC * CAP_LISTED_PARAMS.pledgeRate))
+    + '，质押市值还差 ' + capMoneyC(coverageShortfallValueC)
+    + ' 才盖得住未结清的质押融资 ' + capMoneyC(loanC)
+    + '；先还款至少 ' + capMoneyC(repayNeededC) + '，或少解押（眼下'
+    + (maxShares > 0 ? '最多解押 ' + maxShares.toLocaleString() + ' 股' : '解押不了') + '）');
+  else if (excessAfterC > ms.excessC) fig.blockers.push(ms.call
+    ? '追加担保催告还没解除（请在' + _capListedDateLabel(ms.call.dueDay)
+      + '前补足）：这次解押会把超额从 ' + capMoneyC(ms.excessC) + ' 扩大到 '
+      + capMoneyC(excessAfterC) + '，银行不答应；先还款或追加担保把超额补足，再解押（眼下'
+      + (maxShares > 0 ? '最多解押 ' + maxShares.toLocaleString() + ' 股' : '解押不了') + '）'
+    : '这次解押会让占用超过随市值浮动的额度 ' + capMoneyC(excessAfterC)
+      + '（眼下超额 ' + capMoneyC(ms.excessC) + '），银行会催告追加担保；'
+      + '先还款把占用降下来，再解押（眼下'
+      + (maxShares > 0 ? '最多解押 ' + maxShares.toLocaleString() + ' 股' : '解押不了') + '）');
+  fig.ok = fig.blockers.length === 0;
+  fig.reason = fig.ok ? '' : fig.blockers[0];
+  return fig;
+}
+/* 解押预计（界面实时预览）：填股数当场算解押后还押多少、覆盖够不够、
+ * 占用与还能用多少；只测算，质押股数与账户一分不动。 */
+function capFounderUnpledgePreview(shares) {
+  var st = capState(), L = capListedNormalize(st);
+  var fig = _capListedUnpledgeFigures(st, L, _capListedInputNum(shares));
+  if (fig.ok) fig.note = '解押 ' + fig.shares.toLocaleString() + ' 股后还押着 '
+    + fig.remainingPledgedShares.toLocaleString() + ' 股（占你的持股 '
+    + fig.pledgePctAfter + '%）'
+    + (fig.pledgeLoanC > 0
+      ? '，剩余质押市值 ' + capMoneyC(fig.remainingValueC) + '，按质押率 '
+        + (CAP_LISTED_PARAMS.pledgeRate * 100) + '% 盖得住质押融资 '
+        + capMoneyC(fig.pledgeLoanC) + '；股价跌破 ' + capPriceC(fig.warnPriceAfterC)
+        + ' 元触发预警、跌破 ' + capPriceC(fig.liquidPriceAfterC) + ' 元触及平仓线'
+      : '，质押融资已结清')
+    + (fig.creditApproved
+      ? '；授信占用 ' + capMoneyC(fig.usedC) + ' 不变（解押不减少欠款），还能用 '
+        + capMoneyC(fig.availableAfterC)
+      : '')
+    + '。持股、成本与个人账户的钱都不动，解押的股份回到你手里'
+    + '（限售期内的仍按限售规矩卖不了）。';
+  return fig;
+}
+function capFounderUnpledge(shares) {
+  var st = capState(), L = capListedNormalize(st);
+  var fig = _capListedUnpledgeFigures(st, L, _capListedInputNum(shares));
+  if (!fig.ok) return fig; // 拒绝零副作用：上面只读数，没动任何账
+  var day = fig.day;
+  L.pledge.shares = fig.remainingPledgedShares;
+  L.pledge.collateralShares = fig.collateralSharesAfter;
+  if (L.pledge.shares <= 0) L.pledge.day = 0;
+  var riskAfter = _capListedPledgeRisk(st);
+  L.pledgeWarnLevel = riskAfter.level === 'liquid' ? 2
+    : riskAfter.level === 'warn' ? 1 : 0;
+  L.pledge.hist.push({ day: day, shares: fig.shares, loanC: 0,
+    priceC: fig.priceC, unpledge: true,
+    collateralReleasedShares: fig.releasedCollateralShares });
+  if (L.pledge.hist.length > 60) L.pledge.hist.splice(0, L.pledge.hist.length - 60);
+  try { _capLedger(st, 'founderBank', '股权解押', 0,
+    '解除质押 ' + fig.shares.toLocaleString() + ' 股，还押着 '
+    + fig.remainingPledgedShares.toLocaleString() + ' 股；解押不减少质押融资欠款'
+    + (fig.pledgeLoanC > 0 ? '（还欠 ' + capMoneyC(fig.pledgeLoanC) + '）' : '（融资已结清）')
+    + '，持股与个人账户的钱都没动', L.code); } catch (e) {}
+  capListedDisclose('解押', '行无疆控股股东股份解除质押公告',
+    '创始人本次解除质押 ' + fig.shares.toLocaleString() + ' 股，累计质押占其持股 '
+    + fig.pledgePctAfter + '%、占公司总股本 '
+    + (L.sharesTotal > 0 ? Math.round(fig.remainingPledgedShares / L.sharesTotal * 10000) / 100 : 0)
+    + '%'
+    + (fig.pledgeLoanC > 0 ? '；质押融资余额 ' + capMoneyC(fig.pledgeLoanC)
+      + '，剩余质押股份按质押率仍盖得住这笔融资。' : '；质押融资已结清。'));
+  capEmit('unpledge');
+  fig.reason = '解押办好了：' + fig.shares.toLocaleString() + ' 股已解除质押，还押着 '
+    + fig.remainingPledgedShares.toLocaleString() + ' 股；持股和个人账户的钱都没动'
+    + (fig.pledgeLoanC > 0
+      ? '，质押融资 ' + capMoneyC(fig.pledgeLoanC) + ' 还欠着，剩余质押市值 '
+        + capMoneyC(fig.remainingValueC) + ' 按质押率 '
+        + (CAP_LISTED_PARAMS.pledgeRate * 100) + '% 盖得住'
+      : '，质押融资已结清')
+    + (fig.creditApproved
+      ? '；授信占用 ' + capMoneyC(fig.usedC) + '、还能用 ' + capMoneyC(fig.availableAfterC)
+      : '')
+    + (fig.remainingPledgedShares <= 0
+      ? '，股份全部解押（限售期内的仍按限售规矩）' : '');
+  fig.note = fig.reason;
+  fig.founderBankC = st.accounts.founder.bankC;
+  return fig;
 }
 
 /* v2.92 减持预披露 / 授信申请接真单：只落计划与批复，不卖股、不提款
@@ -107850,6 +108201,12 @@ function capListedInstall() {
     if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderPledgeCollateral) {
       GAME.mut.capital.founderPledgeCollateral = capFounderPledgeCollateral;
     }
+    if (GAME.sel && !GAME.sel.capFounderUnpledgePreview) {
+      GAME.sel.capFounderUnpledgePreview = capFounderUnpledgePreview;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderUnpledge) {
+      GAME.mut.capital.founderUnpledge = capFounderUnpledge;
+    }
     if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.listedBonusPropose) {
       GAME.mut.capital.listedBonusPropose = capListedBonusPropose;
     }
@@ -107874,7 +108231,8 @@ try { capListedInstall(); } catch (e) {}
  *   capListedStatus / capIpoGoListed / capListedQuote / capListedBars /
  *   capListedMA / capListedMACD / capListedTopHolders / capListedDisclosures /
  *   capListedBlockTrades / capListedFundFlow / capListedCalendar /
- *   capFounderBank / capFounderPledge。金额均为分（C 后缀），占比均为百分点。
+ *   capFounderBank / capFounderPledge / capFounderUnpledgePreview /
+ *   capFounderUnpledge。金额均为分（C 后缀），占比均为百分点。
  * 减持预披露/成交与授信申请/提款/还款都有办理入口：按钮先 confirm 把
  *   规则与税费说清，再守卫试调对应入口，入口不存在时明说通道还没开通，
  *   绝不假装办成。
@@ -109107,6 +109465,35 @@ function _lstFamilyOfficeRows(fo) {
   });
   return out;
 }
+/* 解押预览：填股数当场算解押后还押多少、覆盖够不够、占用与还能用多少 */
+function _lstUnpledgePreviewHtml(p) {
+  if (!p)
+    return '填打算解押的股数，这里当场算解押后还押多少、占用与还能用多少。';
+  if (!p.ok)
+    return '<span style="color:#FF9D9D">' + _lstEsc(p.reason || '这一笔解押办不了') + '</span>' +
+      (_lstNum(p.pledgedShares) > 0
+        ? '<br>已质押 ' + _lstShares(p.pledgedShares) + '，眼下最多可解押 ' +
+          _lstShares(p.maxUnpledgeShares) + '。'
+        : '');
+  return '<b style="color:#F5C86B">解押预览</b><br>' +
+    '解押 ' + _lstShares(p.shares) + ' 后还押着 <b>' +
+    _lstShares(p.remainingPledgedShares) + '</b>（占你的持股 ' +
+    _lstPct(p.pledgePctAfter) + '）' +
+    (_lstNum(p.releasedCollateralShares) > 0
+      ? '，其中追加担保的股份解押 ' + _lstShares(p.releasedCollateralShares) : '') + '<br>' +
+    (_lstNum(p.pledgeLoanC) > 0
+      ? '剩余质押市值 ' + _lstMoneyC(p.remainingValueC) + '，按质押率 50% 盖得住质押融资 ' +
+        _lstMoneyC(p.pledgeLoanC) + '；股价跌破 ' + _lstPriceC(p.warnPriceAfterC) +
+        ' 元触发预警、跌破 ' + _lstPriceC(p.liquidPriceAfterC) + ' 元触及平仓线<br>'
+      : '质押融资已结清<br>') +
+    (p.creditApproved
+      ? '授信占用 ' + _lstMoneyC(p.usedC) + ' 不变（解押不减少欠款），还能用 <b>' +
+        _lstMoneyC(p.availableAfterC) + '</b>' +
+        (_lstNum(p.excessAfterC) > 0
+          ? '，占用仍超过额度 ' + _lstMoneyC(p.excessAfterC) : '') + '<br>'
+      : '') +
+    '持股、成本与个人账户的钱都不动；限售期内的股份解押后仍卖不了。';
+}
 function _lstCreditHtml(bank) {
   var credit = bank.credit || {};
   var limit = _lstNum(credit.limitC), used = _lstNum(credit.usedC);
@@ -109118,6 +109505,13 @@ function _lstCreditHtml(bank) {
     : _pr.level === 'safe'
       ? '<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:rgba(90,200,140,.14);color:#8FE3B0;border:1px solid rgba(90,200,140,.4)">质押安全</span>'
       : '';
+  var _pl = bank.pledge || {};
+  var _pledged = _pl.shares != null ? _lstNum(_pl.shares)
+    : _lstNum(bank.holding && bank.holding.pledgedShares);
+  var _collateral = _pl.collateralShares != null ? _lstNum(_pl.collateralShares)
+    : _lstNum(credit.collateralShares);
+  var _pledgeLoan = _pl.loanC != null ? _lstNum(_pl.loanC) : _lstNum(bank.pledgeLoanC);
+  var _maxUnpledge = _lstNum(_pl.maxUnpledgeShares);
   var h = '<div class="miniCard glass" style="flex:1 1 320px;min-width:290px">' +
     '<h4>授信与家族办公室</h4>' +
     (_prBadge ? '<div style="margin:2px 0 8px">' + _prBadge + '</div>' : '');
@@ -109198,6 +109592,31 @@ function _lstCreditHtml(bank) {
           : '')
         + '</div>'
       : '') +
+    '<h4 style="margin-top:14px">股权解押</h4>' +
+    (_pledged > 0
+      ? _lstKv('已质押', _lstShares(_pledged) +
+          (_collateral > 0 ? '（含追加担保 ' + _lstShares(_collateral) + '）' : '')) +
+        _lstKv('质押融资还欠', _pledgeLoan > 0 ? _lstMoneyC(_pledgeLoan) : '已结清') +
+        (_maxUnpledge != null
+          ? _lstKv('眼下最多可解押', _lstShares(_maxUnpledge)) : '') +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
+        '<label style="font-size:12.5px;font-weight:700">解押 ' +
+        '<input id="lstUnpledgeShares" type="number" min="0" step="100" placeholder="股数" ' +
+        'style="width:110px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+        'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 股</label>' +
+        '<button class="actBtn" id="lstUnpledgeBtn" style="min-height:44px">办理解押</button>' +
+        '<button class="actBtn blue" id="lstUnpledgeAllBtn" style="min-height:44px">全部解押</button></div>' +
+        '<div id="lstUnpledgePreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+        'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+        '填打算解押的股数，这里当场算解押后还押多少、占用与还能用多少。</div>' +
+        '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">' +
+        '解押只是把股份拿回来，不减少质押融资欠款，个人账户也不进钱；' +
+        '剩余质押市值按质押率 50% 须盖住未结清的质押融资，盖不住要先还款。' +
+        '追加担保催告还没解除时，解押不能把超额扩大；先释放融资质押的股份，' +
+        '追加担保的股份最后动。按 100 股整数倍办，全部解押可一次解清零股；' +
+        '股票停牌时解押登记等复牌。</div>'
+      : '<div style="font-size:12px;color:var(--mut);line-height:1.8">' +
+        '眼下没有质押股份，没什么可解押的。</div>') +
     '<div id="lstCreditMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
 }
@@ -109456,6 +109875,86 @@ function capRenderFounderBank(body, st, el, B, d) {
       var reason = (r && r.reason) || '追加担保没办成，稍后再试';
       if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
       _lstToast(reason);
+    });
+  }
+  var unpledgeInp = _lstQ(body, '#lstUnpledgeShares');
+  var unpledgeBox = _lstQ(body, '#lstUnpledgePreview');
+  var updateUnpledgePreview = function () {
+    if (!unpledgeBox) return;
+    var shares = unpledgeInp ? parseFloat(unpledgeInp.value) : NaN;
+    if (!isFinite(shares)) {
+      var pledged0 = bank.pledge && bank.pledge.shares != null
+        ? _lstNum(bank.pledge.shares) : null;
+      var max0 = bank.pledge ? _lstNum(bank.pledge.maxUnpledgeShares) : null;
+      unpledgeBox.innerHTML = '填打算解押的股数，这里当场算解押后还押多少、占用与还能用多少。' +
+        (pledged0 > 0 && max0 != null
+          ? '<br>已质押 ' + _lstShares(pledged0) + '，眼下最多可解押 ' +
+            _lstShares(max0) + '。' : '');
+      return;
+    }
+    var p = null;
+    if (typeof capFounderUnpledgePreview === 'function') {
+      try { p = capFounderUnpledgePreview(shares); }
+      catch (e) { p = null; }
+    }
+    unpledgeBox.innerHTML = _lstUnpledgePreviewHtml(p);
+  };
+  if (unpledgeInp && unpledgeInp.addEventListener) {
+    unpledgeInp.addEventListener('input', updateUnpledgePreview);
+    unpledgeInp.addEventListener('change', updateUnpledgePreview);
+  }
+  updateUnpledgePreview();
+  var doUnpledge = function (shares) {
+    var msg = _lstQ(body, '#lstCreditMsg');
+    if (!isFinite(shares) || shares <= 0) {
+      if (msg) { msg.textContent = '先填这次打算解押多少股，或点全部解押。'; msg.style.color = '#FF9D9D'; }
+      return;
+    }
+    var pv = null;
+    if (typeof capFounderUnpledgePreview === 'function') {
+      try { pv = capFounderUnpledgePreview(shares); } catch (e) { pv = null; }
+    }
+    if (pv && !pv.ok) {
+      if (msg) { msg.textContent = pv.reason; msg.style.color = '#FF9D9D'; }
+      _lstToast(pv.reason);
+      updateUnpledgePreview();
+      return;
+    }
+    if (!_lstConfirm('解押 ' + _lstShares(shares) + '？\n'
+      + (pv ? '解押后还押着 ' + _lstShares(pv.remainingPledgedShares)
+        + '，质押融资还欠 ' + (_lstNum(pv.pledgeLoanC) > 0
+          ? _lstMoneyC(pv.pledgeLoanC) : '已结清')
+        + '（解押不减少欠款、个人账户不进钱）'
+        + (pv.creditApproved ? '；授信占用 ' + _lstMoneyC(pv.usedC)
+          + '、还能用 ' + _lstMoneyC(pv.availableAfterC) : '') + '。\n' : '')
+      + '持股不变，限售期内的股份解押后仍卖不了；公告一出，市场都看得见。')) return;
+    var r = null;
+    if (typeof capFounderUnpledge === 'function') {
+      try { r = capFounderUnpledge(shares); } catch (e) { r = null; }
+    }
+    if (r && r.ok) {
+      _lstToast(r.reason || '解押办好了');
+      capRenderFounderBank(body, st, el, B, d);
+      return;
+    }
+    var reason = (r && r.reason) || '解押的通道还没开通，稍后再试';
+    if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
+    _lstToast(reason);
+    updateUnpledgePreview();
+  };
+  var unpledgeBtn = _lstQ(body, '#lstUnpledgeBtn');
+  if (unpledgeBtn && unpledgeBtn.addEventListener) {
+    unpledgeBtn.addEventListener('click', function () {
+      doUnpledge(unpledgeInp ? parseFloat(unpledgeInp.value) : NaN);
+    });
+  }
+  var unpledgeAllBtn = _lstQ(body, '#lstUnpledgeAllBtn');
+  if (unpledgeAllBtn && unpledgeAllBtn.addEventListener) {
+    unpledgeAllBtn.addEventListener('click', function () {
+      var pledged = bank.pledge && bank.pledge.shares != null
+        ? _lstNum(bank.pledge.shares)
+        : _lstNum(bank.holding && bank.holding.pledgedShares);
+      doUnpledge(pledged);
     });
   }
   return true;
@@ -146846,6 +147345,9 @@ STOREOPS_READY = true;
 //   Decor3DModels.build(THREE, catItem)   -> THREE.Group（原点在占地中心，地面 y=0，+z 为正面，1 格 = 1 米）
 //   Decor3DModels.buildRoom(THREE, opts)  -> THREE.Group（原点在地面中心，x 向右，z 向前，入口在 +z 边；
 //                                             opts.wallStyle/floorStyle 选墙面地面风格，不给是开局样子）
+// 时段氛围（v2.99）：发光材质挂 userData.d3Glow（neon/bulb/halo/pool/streak）
+// 与原亮度 d3GlowBase，玻璃挂原色 d3GlassBase，装修界面按清晨/午市/黄昏/
+// 夜宵调已有材质亮度与玻璃色调；午市倍率全 1，样子与从前一模一样。
 // 画风：写实拟真、高饱和明快、柔和光影、现代感；木地板 / 墨绿卡座 / 原木桌 / 玻璃幕墙 / 吊灯绿植。
 // 全部程序化几何 + MeshStandardMaterial，离线无外部素材/字体：木纹、大理石、皮革、
 // 织物、墙面与地板纹理都由离屏 canvas 现画并缓存画布（上限 8 张），每件模型从缓存
@@ -146914,7 +147416,7 @@ var Decor3DModels = (function () {
       cache[key] = m;
       return m;
     }
-    return {
+    var P = {
       mat: mat,
       texMat: texMat,
       woodTop: function (w, d) { return texMat('wood', 0xe2b47c, w, d); },
@@ -146959,6 +147461,19 @@ var Decor3DModels = (function () {
       redLamp:   mat(0xff6a55, 0.4, 0, { emissive: 0xe83a22, emissiveIntensity: 1.4 }),
       amberLamp: mat(0xffc36b, 0.4, 0, { emissive: 0xf59a23, emissiveIntensity: 1.3 })
     };
+    // 时段氛围记号：原亮度/原色记下，界面按时段倍率调、切回午市还原
+    function tagGlow(m, kind, base) {
+      if (m) { m.userData.d3Glow = kind; m.userData.d3GlowBase = base; }
+    }
+    tagGlow(P.bulb, 'bulb', 2.6);
+    tagGlow(P.screen, 'bulb', 0.85);
+    tagGlow(P.redLamp, 'bulb', 1.4);
+    tagGlow(P.amberLamp, 'bulb', 1.3);
+    tagGlow(P.neonPink, 'neon', 2.2);
+    tagGlow(P.neonTeal, 'neon', 2.0);
+    if (P.glass) P.glass.userData.d3GlassBase = 0xa8d8ec;
+    if (P.glassWarm) P.glassWarm.userData.d3GlassBase = 0xd4ecdf;
+    return P;
   }
 
   // ---------- 基础几何助手 ----------
@@ -147541,10 +148056,13 @@ var Decor3DModels = (function () {
     // 灯下暖光晕（面向视角的柔光片，不挡视线、不投影）
     var gTex = glowTexture(THREE);
     if (gTex && THREE.Sprite && THREE.SpriteMaterial) {
-      var spr = new THREE.Sprite(new THREE.SpriteMaterial({
+      var sprMat = new THREE.SpriteMaterial({
         map: gTex, transparent: true, opacity: 0.5, depthWrite: false,
         blending: THREE.AdditiveBlending
-      }));
+      });
+      sprMat.userData.d3Glow = 'halo';
+      sprMat.userData.d3GlowBase = 0.5;
+      var spr = new THREE.Sprite(sprMat);
       spr.position.set(x, shadeY - 0.06, z);
       spr.scale.set(0.95, 0.95, 1);
       g.add(spr);
@@ -148117,11 +148635,13 @@ var Decor3DModels = (function () {
       pendantLamp(g, THREE, P, 0.3, -0.16, 2.3, 3.45, P.black);
       CY(g, THREE, P.black, 0.14, 0.16, 0.045, 0, 3.45, 0, 18);                   // 吸顶盘
       // 灯下地面一圈暖光池，桌面跟着亮起来
-      var pool = new THREE.Mesh(new THREE.CircleGeometry(0.85, 28),
-        new THREE.MeshBasicMaterial({
-          color: 0xffc98a, transparent: true, opacity: 0.13,
-          depthWrite: false, blending: THREE.AdditiveBlending
-        }));
+      var poolMat = new THREE.MeshBasicMaterial({
+        color: 0xffc98a, transparent: true, opacity: 0.13,
+        depthWrite: false, blending: THREE.AdditiveBlending
+      });
+      poolMat.userData.d3Glow = 'pool';
+      poolMat.userData.d3GlowBase = 0.13;
+      var pool = new THREE.Mesh(new THREE.CircleGeometry(0.85, 28), poolMat);
       pool.rotation.x = -Math.PI / 2;
       pool.position.set(0, 0.02, 0);
       g.add(pool);
@@ -148186,6 +148706,8 @@ var Decor3DModels = (function () {
           map: tex, transparent: true, roughness: 0.5,
           emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.9, depthWrite: false
         });
+        neonMat.userData.d3Glow = 'neon';
+        neonMat.userData.d3GlowBase = 0.9;
         var plane = PLANE(g, THREE, neonMat, 1.15, 0.43, 0.28, 1.72, -0.055);
         plane.receiveShadow = false;
       } else {
@@ -148751,11 +149273,13 @@ var Decor3DModels = (function () {
     B(g, THREE, P.green, 2.1, 0.045, 0.55, 0, 0.025, fz - 0.45);
     // 玻璃幕墙上的斜射高光：街面天光在玻璃上滑过去的样子
     [[-4.6, 0.1], [-2.4, 0.07], [2.6, 0.09], [4.8, 0.06]].forEach(function (st) {
-      var streak = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 3.1),
-        new THREE.MeshBasicMaterial({
-          color: 0xeaf7ff, transparent: true, opacity: st[1],
-          depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
-        }));
+      var streakMat = new THREE.MeshBasicMaterial({
+        color: 0xeaf7ff, transparent: true, opacity: st[1],
+        depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+      });
+      streakMat.userData.d3Glow = 'streak';
+      streakMat.userData.d3GlowBase = st[1];
+      var streak = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 3.1), streakMat);
       streak.position.set(st[0], 1.5, fz + 0.035);
       streak.rotation.z = 0.42;
       g.add(streak);
@@ -148846,6 +149370,10 @@ if (typeof window !== 'undefined') window['Decor3DModels'] = Decor3DModels;
  * 字段）：套用模板时摆法与墙面地面一起换到预览里，点「应用
  * 装修」时家具与风格造价合并按差额真扣；没记风格的旧模板按
  * 开局样子套用，不另收风格的钱。
+ * 时段氛围（v2.99）：清晨/午市/黄昏/夜宵四档只换店堂光影与
+ * 店里人气样子，方便老板看这家店一天里不同时候的样子；不进
+ * 经营数值、不扣钱、不进存档（只记在装修界面当次打开期间，
+ * 关掉再进来回到午市），旧档零变化，默认午市与从前一模一样。
  * 界面文案只写店里世界的事（摆什么、花多少钱、客人走得顺不顺），
  * 不写实现口径。就绪旗 DECOR3D_READY：函数声明会提升、var 初始化不会，
  * 守卫只认它。
@@ -149014,6 +149542,104 @@ var DECOR3D_ART = {
   pendantIntensity: 7,               // 每盏摆进店里的吊灯补的暖光（最多 3 盏）
   idleFps: 20,                       // 人物轻微动作帧率（慢了自动降/停）
 };
+/* 时段氛围四档（v2.99，纯光影）：午市逐项等于现状（DECOR3D_ART
+ * 与场景原有灯光原值），默认进来零变化；其余三档只调已有灯光
+ * 的颜色/强弱/位置、招牌与吊灯的亮度、玻璃外景色调和舞台暗角，
+ * 不新增重型对象。sitRatio/queue/door 只改店里坐客与排队的人数
+ * 样子，不进任何经营数值。 */
+var DECOR3D_DEFAULT_MOOD = 'lunch';
+var DECOR3D_MOODS = [
+  { id: 'morning', name: '清晨',
+    desc: '晨光斜斜照进店里，吊灯还没全开，店里清清爽爽，坐客还不多。',
+    exposure: 0.98, envIntensity: 0.30,
+    hemiSky: 0xeaf4ff, hemiGround: 0x35506b, hemiIntensity: 0.30,
+    sunColor: 0xffd9a8, sunIntensity: 1.7, sunPos: [14, 7, 4],
+    fillColor: 0xcfe8ff, fillIntensity: 0.35,
+    warmColor: 0xffd2a0, warmIntensity: 8,
+    pendantColor: 0xffcf96, pendantIntensity: 5.5,
+    bg: 0x274a66, stageTop: 0x2c5a7d, stageBottom: 0x10283e,
+    vignette: 0.30, neonBoost: 0.7, bulbBoost: 0.8, glowBoost: 0.75,
+    glassTint: 0xcfeaf5, glassMix: 0.35,
+    sitRatio: 0.5, queue: 0, door: 1 },
+  { id: 'lunch', name: '午市',
+    desc: '正午的亮堂劲儿，堂食坐得满满当当，收银台前排着队。',
+    exposure: 1.02, envIntensity: 0.38,
+    hemiSky: 0xfff2dd, hemiGround: 0x2a4a66, hemiIntensity: 0.38,
+    sunColor: 0xffe3b8, sunIntensity: 2.5, sunPos: [10, 16, 7],
+    fillColor: 0xbfe3ff, fillIntensity: 0.5,
+    warmColor: 0xffc98a, warmIntensity: 10,
+    pendantColor: 0xffbe78, pendantIntensity: 7,
+    bg: 0x0d2240, stageTop: 0x123152, stageBottom: 0x081426,
+    vignette: 0.42, neonBoost: 1, bulbBoost: 1, glowBoost: 1,
+    glassTint: 0xa8d8ec, glassMix: 0,
+    sitRatio: 1, queue: 1, door: 1 },
+  { id: 'dusk', name: '黄昏',
+    desc: '夕阳把玻璃幕墙染成金红色，吊灯暖起来，招牌开始亮了。',
+    exposure: 1.0, envIntensity: 0.26,
+    hemiSky: 0xffd9b0, hemiGround: 0x2c3a55, hemiIntensity: 0.26,
+    sunColor: 0xff9a4d, sunIntensity: 1.5, sunPos: [-13, 5.5, 6],
+    fillColor: 0x8fb6dd, fillIntensity: 0.25,
+    warmColor: 0xffbe78, warmIntensity: 13,
+    pendantColor: 0xffb066, pendantIntensity: 9.5,
+    bg: 0x2a2f52, stageTop: 0x3a3358, stageBottom: 0x141126,
+    vignette: 0.50, neonBoost: 1.6, bulbBoost: 1.35, glowBoost: 1.35,
+    glassTint: 0xffb37a, glassMix: 0.45,
+    sitRatio: 0.9, queue: 1, door: 1 },
+  { id: 'night', name: '夜宵',
+    desc: '夜里街面暗下来，店里灯火通明，霓虹招牌老远就看得见，夜宵客坐得满。',
+    exposure: 0.96, envIntensity: 0.16,
+    hemiSky: 0x9db8dd, hemiGround: 0x14263c, hemiIntensity: 0.16,
+    sunColor: 0x9fc4e8, sunIntensity: 0.45, sunPos: [-7, 14, -4],
+    fillColor: 0x6f93bb, fillIntensity: 0.18,
+    warmColor: 0xffb066, warmIntensity: 15,
+    pendantColor: 0xffa95e, pendantIntensity: 12,
+    bg: 0x060f22, stageTop: 0x0d1d38, stageBottom: 0x040a18,
+    vignette: 0.62, neonBoost: 2.4, bulbBoost: 1.7, glowBoost: 1.8,
+    glassTint: 0x2c4a6e, glassMix: 0.55,
+    sitRatio: 1.2, queue: 2, door: 1 },
+];
+var _d3MoodById = Object.create(null);
+DECOR3D_MOODS.forEach(function (m) { _d3MoodById[m.id] = m; });
+/* 认一档时段氛围：给档位名就用那一档，给对象就认它的 id 并
+ * 清洗同名字段（坏数回该档原值、超界钳住、认不出的字段丢掉），
+ * 其余一律回午市。永远返回新对象，改它不污染参数表。 */
+function decor3dMoodOf(input) {
+  var raw = (input && typeof input === 'object' && !Array.isArray(input)) ? input : null;
+  var id = raw ? raw.id : input;
+  var base = (typeof id === 'string' && _d3MoodById[id])
+    ? _d3MoodById[id] : _d3MoodById[DECOR3D_DEFAULT_MOOD];
+  var out = { id: base.id, name: base.name, desc: base.desc };
+  var numRanges = {
+    exposure: [0.5, 1.6], envIntensity: [0, 1.2], hemiIntensity: [0, 1.5],
+    sunIntensity: [0, 5], fillIntensity: [0, 2],
+    warmIntensity: [0, 30], pendantIntensity: [0, 30],
+    vignette: [0, 0.85], neonBoost: [0, 4], bulbBoost: [0, 3],
+    glowBoost: [0, 3], glassMix: [0, 1], sitRatio: [0, 1.6],
+  };
+  Object.keys(numRanges).forEach(function (k) {
+    var v = raw ? raw[k] : undefined;
+    out[k] = (typeof v === 'number' && isFinite(v))
+      ? _d3Clamp(v, numRanges[k][0], numRanges[k][1]) : base[k];
+  });
+  ['hemiSky', 'hemiGround', 'sunColor', 'fillColor', 'warmColor',
+   'pendantColor', 'bg', 'stageTop', 'stageBottom', 'glassTint'].forEach(function (k) {
+    var v = raw ? raw[k] : undefined;
+    out[k] = (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 0xffffff &&
+      Math.floor(v) === v) ? v : base[k];
+  });
+  var pos = (raw && Array.isArray(raw.sunPos) && raw.sunPos.length === 3 &&
+    raw.sunPos.every(function (v) { return typeof v === 'number' && isFinite(v); }))
+    ? raw.sunPos : base.sunPos;
+  out.sunPos = [
+    _d3Clamp(pos[0], -30, 30), _d3Clamp(pos[1], 1, 30), _d3Clamp(pos[2], -30, 30),
+  ];
+  out.queue = (raw && typeof raw.queue === 'number' && isFinite(raw.queue))
+    ? Math.round(_d3Clamp(raw.queue, 0, 3)) : base.queue;
+  out.door = (raw && typeof raw.door === 'number' && isFinite(raw.door))
+    ? Math.round(_d3Clamp(raw.door, 0, 1)) : base.door;
+  return out;
+}
+
 /* 家具缩略图缓存：同一件家具只画一次，进出装修直接用现成的。 */
 var _d3ThumbCache = Object.create(null);
 
@@ -149639,7 +150265,10 @@ var _d3StaffSpots = {
 };
 var _d3StaffOrder = ['cashier', 'stove', 'bar', 'prep', 'pickup', 'display', 'sink', 'oven'];
 
-function decor3dPeoplePlan(items) {
+/* mood 只改坐客/排队的人数样子（v2.99 时段氛围），不给或给
+ * 午市与从前一模一样；人数上限照旧封顶，不进经营数值。 */
+function decor3dPeoplePlan(items, mood) {
+  var moodP = decor3dMoodOf(mood);
   var list = Array.isArray(items) ? items.slice(0, 400) : [];
   var occ = Object.create(null);
   var valid = [];
@@ -149732,27 +150361,41 @@ function decor3dPeoplePlan(items) {
   });
   seatCands.sort(function (a, b) { return a.score - b.score; });
   var sitWant = Math.min(DECOR3D_ART.customerMax - 3,
-    Math.max(0, Math.round(totalSeats * 0.24)));
+    Math.max(0, Math.round(totalSeats * 0.24 * moodP.sitRatio)));
   var customers = 0;
   for (var si2 = 0; si2 < seatCands.length && customers < sitWant; si2++) {
     people.push(seatCands[si2].person);
     customers += 1;
   }
-  /* 站着的客人：收银台前排队一位（看手机）、门口进来一位 */
+  /* 站着的客人：收银台前排队（午市一位、夜宵两位、清晨还没人排）、
+   * 门口进来一位 */
   var cashier = null;
   valid.forEach(function (it) { if (it.id === 'cashier' && !cashier) cashier = it; });
-  if (cashier && customers < DECOR3D_ART.customerMax) {
-    var qw = toWorld(cashier, -0.55, 1.18, Math.PI);
-    if (cellFree(qw.x, qw.z)) {
+  if (cashier) {
+    for (var qi = 0; qi < moodP.queue && customers < DECOR3D_ART.customerMax; qi++) {
+      var qw = toWorld(cashier, -0.55, 1.18 + qi * 0.78, Math.PI);
+      /* 收银台贴着店门时队尾会排到店外，第二位起改在门边等位，
+       * 人还是在店里；第一位照旧（午市样子不变）。 */
+      if (!cellFree(qw.x, qw.z) && qi > 0) {
+        var waitSpots = [[-0.7, 4.45], [1.7, 4.45], [-1.9, 4.45]];
+        for (var wi = 0; wi < waitSpots.length; wi++) {
+          if (cellFree(waitSpots[wi][0], waitSpots[wi][1])) {
+            qw = { x: waitSpots[wi][0], z: waitSpots[wi][1], rotY: Math.PI };
+            break;
+          }
+        }
+      }
+      if (!cellFree(qw.x, qw.z)) continue;
       people.push({
         role: 'customer', duty: 'floor', pose: 'stand',
         x: qw.x, z: qw.z, rotY: qw.rotY,
-        variant: _d3HashNum('queue:' + cashier.uid) % 30, hold: 'phone',
+        variant: _d3HashNum('queue:' + cashier.uid + (qi ? ':' + qi : '')) % 30,
+        hold: qi ? null : 'phone',
       });
       customers += 1;
     }
   }
-  if (valid.length && customers < DECOR3D_ART.customerMax && cellFree(0.5, 4.45)) {
+  if (moodP.door && valid.length && customers < DECOR3D_ART.customerMax && cellFree(0.5, 4.45)) {
     people.push({
       role: 'customer', duty: 'floor', pose: 'stand',
       x: 0.5, z: 4.45, rotY: Math.PI,
@@ -149816,6 +150459,7 @@ function openDecor3D(store) {
     placingId: null, placingRot: 0, ghostCell: null, ghostOk: false,
     selectedUid: null,
     snap: true, heat: false, roam: false,
+    mood: DECOR3D_DEFAULT_MOOD,   // 时段氛围只记当次打开，不进存档
     undoStack: [], redoStack: [],
     closed: false,
   };
@@ -149833,6 +150477,9 @@ function openDecor3D(store) {
     '.d3-tools{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}' +
     '.d3-btn{background:#14304c;color:#cfe6f5;border:1px solid #26506f;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px}' +
     '.d3-btn:hover{background:#1a3f61}.d3-btn.on{background:#0e6d8c;border-color:#35c4e8;color:#fff}' +
+    '.d3-moods{display:flex;align-items:center;gap:6px;flex-wrap:wrap}' +
+    '.d3-moodlabel{color:#9fc6dd;font-size:13px}' +
+    '.d3-moodbtn.on{background:linear-gradient(180deg,#f6c453,#e09a1f);border-color:#f6c453;color:#3a2703;font-weight:700}' +
     '.d3-btn:disabled{opacity:.4;cursor:default}' +
     '.d3-main{flex:1;display:flex;min-height:0}' +
     '.d3-stage{flex:1;position:relative;min-width:0;background:radial-gradient(120% 100% at 50% 0%,#123152 0%,#081426 70%)}' +
@@ -149890,6 +150537,7 @@ function openDecor3D(store) {
       '<span class="d3-store">' + _d3Esc(store.name || '门店') +
         ((typeof store.area === 'number' && isFinite(store.area) && store.area > 0)
           ? '（' + Math.round(store.area) + '㎡）' : '') + '</span>' +
+      '<div class="d3-moods" id="d3Moods"><span class="d3-moodlabel">看看店里这时候的样子</span></div>' +
       '<div class="d3-tools">' +
         '<button class="d3-btn" data-act="iso">等轴视角</button>' +
         '<button class="d3-btn" data-act="top">俯视动线</button>' +
@@ -149901,7 +150549,7 @@ function openDecor3D(store) {
     '</div>' +
     '<div class="d3-main">' +
       '<div class="d3-stage" id="d3Stage">' +
-        '<div class="d3-vignette"></div>' +
+        '<div class="d3-vignette" id="d3Vignette"></div>' +
         '<div class="d3-loading" id="d3Loading">正在把店堂搬进来…</div>' +
         '<div class="d3-hint" id="d3Hint"></div>' +
         '<div class="d3-selbar" id="d3Selbar"></div>' +
@@ -149965,6 +150613,29 @@ function openDecor3D(store) {
     }).join('');
     Array.prototype.forEach.call(root.querySelectorAll('.d3-tab'), function (b) {
       b.onclick = function () { S.cat = b.getAttribute('data-cat'); renderTabs(); renderCards(); };
+    });
+  }
+  /* 时段氛围切换钮：点哪档店堂立刻换成那时候的光影与人气，
+   * 选中那档亮起来；摆法、造价与店里经营都不动。 */
+  function renderMoods() {
+    var wrap = $('d3Moods');
+    if (!wrap) return;
+    var label = '<span class="d3-moodlabel">看看店里这时候的样子</span>';
+    wrap.innerHTML = label + DECOR3D_MOODS.map(function (m) {
+      var on = S.mood === m.id;
+      return '<button class="d3-btn d3-moodbtn' + (on ? ' on' : '') +
+        '" data-mood="' + m.id + '" aria-pressed="' + (on ? 'true' : 'false') +
+        '">' + _d3Esc(m.name) + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(wrap.querySelectorAll('[data-mood]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-mood');
+        if (S.mood === id) return;
+        S.mood = decor3dMoodOf(id).id;
+        renderMoods();
+        if (sceneApi && sceneApi.setMood) sceneApi.setMood(S.mood);
+        toast(decor3dMoodOf(S.mood).desc + '只是看看这时候的样子，摆法和价钱都不动。');
+      };
     });
   }
   function renderCards() {
@@ -150265,7 +150936,7 @@ function openDecor3D(store) {
   }
   root._d3Close = closeDecor;
 
-  renderTabs(); renderCards(); renderTemplates(); refreshStats();
+  renderMoods(); renderTabs(); renderCards(); renderTemplates(); refreshStats();
 
   /* ---- 店堂画面：按需画，拖动/漫游时才动 ---- */
   var stage = $('d3Stage');
@@ -150291,6 +150962,7 @@ function openDecor3D(store) {
         if (sceneApi) sceneApi.refreshSelection();
       },
       selbarEl: $('d3Selbar'),
+      vignetteEl: $('d3Vignette'),
     });
     var loading = $('d3Loading');
     if (loading) loading.style.display = 'none';
@@ -150310,6 +150982,9 @@ function openDecor3D(store) {
  * 家具样子优先用建模组备好的，缺了就用带颜色的盒体兜底，
  * 保证摆店这件事永远能办。 */
 function _d3BuildScene(THREE, stage, S, hooks) {
+  hooks = hooks || {};
+  /* 当前时段氛围（坏值回午市）；切换只调已有灯光与材质亮度。 */
+  var mood = decor3dMoodOf(S && S.mood);
   var renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
@@ -150320,15 +150995,15 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   }
   if (THREE.ACESFilmicToneMapping != null) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = DECOR3D_ART.exposure;
+    renderer.toneMappingExposure = mood.exposure;
   }
   stage.appendChild(renderer.domElement);
   renderer.domElement.style.position = 'absolute';
   renderer.domElement.style.inset = '0';
 
   var scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0d2240);
-  scene.fog = new THREE.Fog(0x0d2240, 40, 85);
+  scene.background = new THREE.Color(mood.bg);
+  scene.fog = new THREE.Fog(mood.bg, 40, 85);
   var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120);
 
   /* 环境反射：一间小小的暖光屋子拍成反射图，玻璃、地面、金属
@@ -150358,7 +151033,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
         if (n.material) n.material.dispose();
       });
       scene.environment = envTex;
-      if ('environmentIntensity' in scene) scene.environmentIntensity = DECOR3D_ART.envIntensity;
+      if ('environmentIntensity' in scene) scene.environmentIntensity = mood.envIntensity;
     }
   } catch (e) { envTex = null; }
 
@@ -150372,9 +151047,10 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     camera.lookAt(cam.tx, 0, cam.tz);
   }
 
-  scene.add(new THREE.HemisphereLight(0xfff2dd, 0x2a4a66, DECOR3D_ART.hemiIntensity));
-  var sun = new THREE.DirectionalLight(0xffe3b8, DECOR3D_ART.sunIntensity);
-  sun.position.set(10, 16, 7);
+  var hemi = new THREE.HemisphereLight(mood.hemiSky, mood.hemiGround, mood.hemiIntensity);
+  scene.add(hemi);
+  var sun = new THREE.DirectionalLight(mood.sunColor, mood.sunIntensity);
+  sun.position.set(mood.sunPos[0], mood.sunPos[1], mood.sunPos[2]);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.left = -13; sun.shadow.camera.right = 13;
@@ -150384,14 +151060,16 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   sun.shadow.normalBias = 0.025;
   if ('radius' in sun.shadow) sun.shadow.radius = 5;
   scene.add(sun);
-  var fill = new THREE.DirectionalLight(0xbfe3ff, 0.5);
+  var fill = new THREE.DirectionalLight(mood.fillColor, mood.fillIntensity);
   fill.position.set(-8, 10, -6);
   scene.add(fill);
   /* 堂食两团暖光（吊灯排的位置），桌面和人脸都暖起来 */
+  var warmLights = [];
   [[-3.6, 1.4], [3.6, -1.2]].forEach(function (p) {
-    var warm = new THREE.PointLight(0xffc98a, DECOR3D_ART.warmIntensity, 10, 2);
+    var warm = new THREE.PointLight(mood.warmColor, mood.warmIntensity, 10, 2);
     warm.position.set(p[0], 2.55, p[1]);
     scene.add(warm);
+    warmLights.push(warm);
   });
   /* 摆进店里的吊灯各自补一团暖光，最多三盏，跟着摆法走 */
   var pendantLights = new THREE.Group();
@@ -150402,7 +151080,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     S.items.forEach(function (item) {
       if (item.id !== 'pendant' || n >= 3) return;
       var ctr = cellCenter(item);
-      var pl = new THREE.PointLight(0xffbe78, DECOR3D_ART.pendantIntensity, 6, 2);
+      var pl = new THREE.PointLight(mood.pendantColor, mood.pendantIntensity, 6, 2);
       pl.position.set(ctr.x, 2.3, ctr.z);
       pendantLights.add(pl);
       n += 1;
@@ -150461,6 +151139,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     g.add(right);
     /* 店门一侧：玻璃矮墙，中间留门洞 */
     var glass = new THREE.MeshStandardMaterial({ color: 0x9fd4e8, transparent: true, opacity: 0.35, roughness: 0.2 });
+    glass.userData.d3GlassBase = 0x9fd4e8;
     [-4.5, 4.5].forEach(function (cx) {
       var pane = new THREE.Mesh(new THREE.BoxGeometry(5, 1.5, 0.12), glass);
       pane.position.set(cx, 0.75, DECOR3D_ROWS / 2 + 0.06);
@@ -150534,7 +151213,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     peopleAnim = [];
     var M = (typeof Decor3DModels !== 'undefined') ? Decor3DModels : null;
     if (!M || typeof M.buildPerson !== 'function') return;
-    decor3dPeoplePlan(S.items).forEach(function (p) {
+    decor3dPeoplePlan(S.items, mood.id).forEach(function (p) {
       var person = null;
       try { person = M.buildPerson(THREE, p); } catch (e) { person = null; }
       if (!person || !person.isObject3D) return;
@@ -150571,6 +151250,82 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     }
   }
 
+  /* 时段氛围落到材质上：建模组给招牌/灯泡/光晕/光池/玻璃高光
+   * 挂了记号（d3Glow + 原亮度、d3GlassBase 原色），这里按当前
+   * 时段倍率调已有材质，不新建对象；同一材质只调一次。午市
+   * 倍率全 1、玻璃不混色，样子与从前一模一样。 */
+  function applyMoodMaterials() {
+    var seen = [];
+    [room, furniture].forEach(function (rootObj) {
+      if (!rootObj || !rootObj.traverse) return;
+      rootObj.traverse(function (n) {
+        if (!n.material) return;
+        (Array.isArray(n.material) ? n.material : [n.material]).forEach(function (m) {
+          if (!m || seen.indexOf(m) >= 0) return;
+          seen.push(m);
+          var ud = m.userData || {};
+          if (ud.d3Glow && typeof ud.d3GlowBase === 'number') {
+            var boost = ud.d3Glow === 'neon' ? mood.neonBoost
+              : ud.d3Glow === 'bulb' ? mood.bulbBoost : mood.glowBoost;
+            if (typeof m.emissiveIntensity === 'number') {
+              m.emissiveIntensity = ud.d3GlowBase * boost;
+            } else if (typeof m.opacity === 'number') {
+              m.opacity = Math.min(0.95, ud.d3GlowBase * boost);
+            }
+          }
+          if (typeof ud.d3GlassBase === 'number' && m.color && m.color.setHex) {
+            m.color.setHex(ud.d3GlassBase);
+            if (mood.glassMix > 0 && m.color.lerp) {
+              m.color.lerp(new THREE.Color(mood.glassTint), mood.glassMix);
+            }
+          }
+        });
+      });
+    });
+  }
+  function _d3CssColor(hex) {
+    var s = Math.round(_d3Clamp(hex, 0, 0xffffff)).toString(16);
+    while (s.length < 6) s = '0' + s;
+    return '#' + s;
+  }
+  /* 换一档时段氛围：只调已有灯光/材质/舞台暗角，人物按这档
+   * 的坐客排队样子重新上人；摆法、造价、经营数值一概不动。
+   * 无画布时界面层只记档位，这里不会被调用，也不抛错。 */
+  function applyMood(next, skipPeople) {
+    mood = decor3dMoodOf(next);
+    if (S) S.mood = mood.id;
+    if (renderer.toneMappingExposure != null) renderer.toneMappingExposure = mood.exposure;
+    if (scene.background && scene.background.setHex) scene.background.setHex(mood.bg);
+    if (scene.fog && scene.fog.color && scene.fog.color.setHex) scene.fog.color.setHex(mood.bg);
+    if ('environmentIntensity' in scene) scene.environmentIntensity = mood.envIntensity;
+    hemi.color.setHex(mood.hemiSky);
+    hemi.groundColor.setHex(mood.hemiGround);
+    hemi.intensity = mood.hemiIntensity;
+    sun.color.setHex(mood.sunColor);
+    sun.intensity = mood.sunIntensity;
+    sun.position.set(mood.sunPos[0], mood.sunPos[1], mood.sunPos[2]);
+    fill.color.setHex(mood.fillColor);
+    fill.intensity = mood.fillIntensity;
+    warmLights.forEach(function (w) {
+      w.color.setHex(mood.warmColor);
+      w.intensity = mood.warmIntensity;
+    });
+    refreshPendantLights();
+    applyMoodMaterials();
+    if (stage && stage.style) {
+      stage.style.background = 'radial-gradient(120% 100% at 50% 0%,' +
+        _d3CssColor(mood.stageTop) + ' 0%,' + _d3CssColor(mood.stageBottom) + ' 70%)';
+    }
+    if (hooks.vignetteEl && hooks.vignetteEl.style) {
+      hooks.vignetteEl.style.background =
+        'radial-gradient(115% 90% at 50% 42%,rgba(0,0,0,0) 58%,rgba(4,14,28,' +
+        mood.vignette + ') 100%)';
+    }
+    if (!skipPeople) buildPeople();
+    requestRender();
+    return mood;
+  }
+
   var _d3Heights = { seats: 0.85, kitchen: 1.05, counter: 1.05, green: 0.9, light: 1.6 };
   function fallbackPiece(c) {
     var g = new THREE.Group();
@@ -150579,8 +151334,10 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       var cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.7),
         new THREE.MeshStandardMaterial({ color: 0x333333 }));
       cord.position.y = 2.65;
-      var shade = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.32, 20),
-        new THREE.MeshStandardMaterial({ color: 0xf2c14e, emissive: 0x664d00 }));
+      var shadeMat = new THREE.MeshStandardMaterial({ color: 0xf2c14e, emissive: 0x664d00 });
+      shadeMat.userData.d3Glow = 'bulb';
+      shadeMat.userData.d3GlowBase = 1;
+      var shade = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.32, 20), shadeMat);
       shade.position.y = 2.2;
       g.add(cord); g.add(shade);
       return g;
@@ -150663,6 +151420,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     });
     buildPeople();
     refreshPendantLights();
+    applyMoodMaterials();
     refreshSelection();
     if (heatGroup.visible) buildHeat();
     requestRender();
@@ -151045,6 +151803,9 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   applyCam();
   resize();
   rebuild();
+  /* 打开前就选好的时段（画面还没搬进来时点的）在这里落上；
+   * 午市与现状逐项一致，等于没动。 */
+  applyMood(mood.id, true);
   if (!reduceMotion) idleTimer = setTimeout(idleTick, 1000 / idleFps);
 
   return {
@@ -151057,8 +151818,12 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       room = tryBuildRoom() || fallbackRoom();
       scene.add(room);
       if (oldRoom) { scene.remove(oldRoom); disposeObj(oldRoom); }
+      applyMoodMaterials();
       requestRender();
     },
+    /* 换时段氛围：只换光影与店里人气样子，见 applyMood。 */
+    setMood: function (id) { return applyMood(id); },
+    moodOf: function () { return decor3dMoodOf(mood.id); },
     makeThumbs: makeThumbs,
     refreshSelection: refreshSelection,
     updateGhost: updateGhost,

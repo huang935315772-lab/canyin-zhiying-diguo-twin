@@ -4,6 +4,9 @@
 //   Decor3DModels.build(THREE, catItem)   -> THREE.Group（原点在占地中心，地面 y=0，+z 为正面，1 格 = 1 米）
 //   Decor3DModels.buildRoom(THREE, opts)  -> THREE.Group（原点在地面中心，x 向右，z 向前，入口在 +z 边；
 //                                             opts.wallStyle/floorStyle 选墙面地面风格，不给是开局样子）
+// 时段氛围（v2.99）：发光材质挂 userData.d3Glow（neon/bulb/halo/pool/streak）
+// 与原亮度 d3GlowBase，玻璃挂原色 d3GlassBase，装修界面按清晨/午市/黄昏/
+// 夜宵调已有材质亮度与玻璃色调；午市倍率全 1，样子与从前一模一样。
 // 画风：写实拟真、高饱和明快、柔和光影、现代感；木地板 / 墨绿卡座 / 原木桌 / 玻璃幕墙 / 吊灯绿植。
 // 全部程序化几何 + MeshStandardMaterial，离线无外部素材/字体：木纹、大理石、皮革、
 // 织物、墙面与地板纹理都由离屏 canvas 现画并缓存画布（上限 8 张），每件模型从缓存
@@ -72,7 +75,7 @@ var Decor3DModels = (function () {
       cache[key] = m;
       return m;
     }
-    return {
+    var P = {
       mat: mat,
       texMat: texMat,
       woodTop: function (w, d) { return texMat('wood', 0xe2b47c, w, d); },
@@ -117,6 +120,19 @@ var Decor3DModels = (function () {
       redLamp:   mat(0xff6a55, 0.4, 0, { emissive: 0xe83a22, emissiveIntensity: 1.4 }),
       amberLamp: mat(0xffc36b, 0.4, 0, { emissive: 0xf59a23, emissiveIntensity: 1.3 })
     };
+    // 时段氛围记号：原亮度/原色记下，界面按时段倍率调、切回午市还原
+    function tagGlow(m, kind, base) {
+      if (m) { m.userData.d3Glow = kind; m.userData.d3GlowBase = base; }
+    }
+    tagGlow(P.bulb, 'bulb', 2.6);
+    tagGlow(P.screen, 'bulb', 0.85);
+    tagGlow(P.redLamp, 'bulb', 1.4);
+    tagGlow(P.amberLamp, 'bulb', 1.3);
+    tagGlow(P.neonPink, 'neon', 2.2);
+    tagGlow(P.neonTeal, 'neon', 2.0);
+    if (P.glass) P.glass.userData.d3GlassBase = 0xa8d8ec;
+    if (P.glassWarm) P.glassWarm.userData.d3GlassBase = 0xd4ecdf;
+    return P;
   }
 
   // ---------- 基础几何助手 ----------
@@ -699,10 +715,13 @@ var Decor3DModels = (function () {
     // 灯下暖光晕（面向视角的柔光片，不挡视线、不投影）
     var gTex = glowTexture(THREE);
     if (gTex && THREE.Sprite && THREE.SpriteMaterial) {
-      var spr = new THREE.Sprite(new THREE.SpriteMaterial({
+      var sprMat = new THREE.SpriteMaterial({
         map: gTex, transparent: true, opacity: 0.5, depthWrite: false,
         blending: THREE.AdditiveBlending
-      }));
+      });
+      sprMat.userData.d3Glow = 'halo';
+      sprMat.userData.d3GlowBase = 0.5;
+      var spr = new THREE.Sprite(sprMat);
       spr.position.set(x, shadeY - 0.06, z);
       spr.scale.set(0.95, 0.95, 1);
       g.add(spr);
@@ -1275,11 +1294,13 @@ var Decor3DModels = (function () {
       pendantLamp(g, THREE, P, 0.3, -0.16, 2.3, 3.45, P.black);
       CY(g, THREE, P.black, 0.14, 0.16, 0.045, 0, 3.45, 0, 18);                   // 吸顶盘
       // 灯下地面一圈暖光池，桌面跟着亮起来
-      var pool = new THREE.Mesh(new THREE.CircleGeometry(0.85, 28),
-        new THREE.MeshBasicMaterial({
-          color: 0xffc98a, transparent: true, opacity: 0.13,
-          depthWrite: false, blending: THREE.AdditiveBlending
-        }));
+      var poolMat = new THREE.MeshBasicMaterial({
+        color: 0xffc98a, transparent: true, opacity: 0.13,
+        depthWrite: false, blending: THREE.AdditiveBlending
+      });
+      poolMat.userData.d3Glow = 'pool';
+      poolMat.userData.d3GlowBase = 0.13;
+      var pool = new THREE.Mesh(new THREE.CircleGeometry(0.85, 28), poolMat);
       pool.rotation.x = -Math.PI / 2;
       pool.position.set(0, 0.02, 0);
       g.add(pool);
@@ -1344,6 +1365,8 @@ var Decor3DModels = (function () {
           map: tex, transparent: true, roughness: 0.5,
           emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.9, depthWrite: false
         });
+        neonMat.userData.d3Glow = 'neon';
+        neonMat.userData.d3GlowBase = 0.9;
         var plane = PLANE(g, THREE, neonMat, 1.15, 0.43, 0.28, 1.72, -0.055);
         plane.receiveShadow = false;
       } else {
@@ -1909,11 +1932,13 @@ var Decor3DModels = (function () {
     B(g, THREE, P.green, 2.1, 0.045, 0.55, 0, 0.025, fz - 0.45);
     // 玻璃幕墙上的斜射高光：街面天光在玻璃上滑过去的样子
     [[-4.6, 0.1], [-2.4, 0.07], [2.6, 0.09], [4.8, 0.06]].forEach(function (st) {
-      var streak = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 3.1),
-        new THREE.MeshBasicMaterial({
-          color: 0xeaf7ff, transparent: true, opacity: st[1],
-          depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
-        }));
+      var streakMat = new THREE.MeshBasicMaterial({
+        color: 0xeaf7ff, transparent: true, opacity: st[1],
+        depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+      });
+      streakMat.userData.d3Glow = 'streak';
+      streakMat.userData.d3GlowBase = st[1];
+      var streak = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 3.1), streakMat);
       streak.position.set(st[0], 1.5, fz + 0.035);
       streak.rotation.z = 0.42;
       g.add(streak);

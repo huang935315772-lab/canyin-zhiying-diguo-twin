@@ -302,6 +302,54 @@ function citicTower() {
   return grp;
 }
 
+
+// v2.99 地标扩围：深圳/上海/北京/杭州地标按 DynCity.landmarkPlan 编排
+// （轮廓剖面/真实高度/占地/色调）通用放样建模；广州沿用上面五处精细模型。
+let curCity = '广州市', curSiteNames = SITES.map(x => x.name);
+function genericLandmark(s) {
+  const grp = new THREE.Group();
+  const tone = new THREE.Color(s.tone || '#A8BCD0').getHex();
+  const r = Math.max(6, (s.footprintM || 50) / 2);
+  const cross = th => [r * Math.cos(th), r * Math.sin(th)];
+  const sections = (s.profile || [[0, 1], [1, 0.6]]).map(p => ({ y: Math.max(0, p[0]) * s.heightM, s: Math.max(0.03, p[1]) }));
+  const body = new THREE.Mesh(loft(cross, sections, Math.min(64, s.loftSegments || 40)), facadeMat(tone, 0.16, 0.36));
+  grp.add(body);
+  // 冠部光带：入夜亮灯（glowMat 随暗度连续点亮）
+  const topW = sections[sections.length - 1].s;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(r * topW * 1.02, r * topW * 1.02, Math.max(2, s.heightM * 0.012), 40, 1, true),
+    glowMat(tone, new THREE.Color((s.night && s.night.litTone) || '#FFD98A').getHex(), 0.04, 1.5));
+  band.position.y = s.heightM * 0.985;
+  grp.add(band);
+  if (s.heightM >= 200) grp.add(beacon(0, s.heightM + 2, 0, 1.6));
+  if (s.leanDeg) grp.rotation.z = s.leanDeg * Math.PI / 180;
+  return grp;
+}
+function sitesForCity(city) {
+  const c = typeof city === 'string' ? city : '';
+  if (!c || c === '广州市' || c === '广州') return SITES;
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && DynCity.landmarkPlan) {
+      const plan = DynCity.landmarkPlan({ city: c });
+      if (plan && plan.known && plan.sites.length) {
+        return plan.sites.map(s => ({
+          name: s.name, lngLat: s.lngLat,
+          shadowR: [Math.max(24, s.contactShadow.radiusM), Math.max(18, s.contactShadow.radiusM * 0.8)],
+          build: () => genericLandmark(s)
+        }));
+      }
+    }
+  } catch (e) {}
+  return []; // 未收录城市不摆别城地标
+}
+function disposeScene() {
+  if (!scene) return;
+  scene.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material && o.material !== _facadeTex) { try { o.material.dispose(); } catch (e) {} }
+  });
+  mats.length = 0; glowMats.length = 0; beaconMats.length = 0;
+}
+
 let renderer = null, scene = null, camera = null, curMap = null, darkSmooth = 0, siteInners = [];
 let hemiLight = null, sunLight = null;
 const SUN_DAY = new THREE.Color(0xFFF1D8), SUN_NIGHT = new THREE.Color(0x7E96C4);
@@ -315,9 +363,11 @@ function buildScene(map) {
   scene.add(sunLight);
   camera = new THREE.Camera();
   siteInners = [];
-  for (const site of SITES) {
+  const sites = sitesForCity(curCity);
+  curSiteNames = sites.map(x => x.name);
+  for (const site of sites) {
     const inner = site.build();
-    const shadowR = site.name.includes('体育') ? [150, 118] : site.name.includes('广州塔') ? [58, 44] : [72, 54];
+    const shadowR = site.shadowR || (site.name.includes('体育') ? [150, 118] : site.name.includes('广州塔') ? [58, 44] : [72, 54]);
     inner.add(contactShadow(shadowR[0], shadowR[1], 0.2));
     const obj = new THREE.Group();
     obj.add(inner);
@@ -392,11 +442,22 @@ const layer = {
 
 window.__LM = () => ({ scene, mats });
 window.LANDMARKS = {
-  _debug() { const out = { scene: !!scene, children: scene ? scene.children.length : 0, renderer: !!renderer, sites: SITES.map(s => s.name), dark: +darkSmooth.toFixed(3), glow: glowMats.length, beacons: beaconMats.length }; if (scene) { out.boxes = scene.children.filter(c => c.type !== 'HemisphereLight' && c.type !== 'DirectionalLight').map(c => { const b = new THREE.Box3().setFromObject(c); return { min: [b.min.x.toFixed(4), b.min.y.toFixed(4), b.min.z.toFixed(6)], max: [b.max.x.toFixed(4), b.max.y.toFixed(4), b.max.z.toFixed(6)] }; }); const mc = maplibregl.MercatorCoordinate.fromLngLat([113.3256, 23.1189], 0); out.ifcMerc = [mc.x.toFixed(4), mc.y.toFixed(4), mc.z.toFixed(6), mc.meterInMercatorCoordinateUnits().toExponential(2)]; } return out; },
-  attach(map) {
-    if (curMap === map) return;
+  _debug() { const out = { scene: !!scene, children: scene ? scene.children.length : 0, renderer: !!renderer, sites: curSiteNames.slice(), city: curCity, dark: +darkSmooth.toFixed(3), glow: glowMats.length, beacons: beaconMats.length }; if (scene) { out.boxes = scene.children.filter(c => c.type !== 'HemisphereLight' && c.type !== 'DirectionalLight').map(c => { const b = new THREE.Box3().setFromObject(c); return { min: [b.min.x.toFixed(4), b.min.y.toFixed(4), b.min.z.toFixed(6)], max: [b.max.x.toFixed(4), b.max.y.toFixed(4), b.max.z.toFixed(6)] }; }); const mc = maplibregl.MercatorCoordinate.fromLngLat([113.3256, 23.1189], 0); out.ifcMerc = [mc.x.toFixed(4), mc.y.toFixed(4), mc.z.toFixed(6), mc.meterInMercatorCoordinateUnits().toExponential(2)]; } return out; },
+  attach(map, city) {
+    if (city) curCity = city;
+    if (curMap === map && map.getLayer && map.getLayer('landmarks3d')) { this.setCity(curCity); return; }
     curMap = map;
     try { if (!map.getLayer('landmarks3d')) map.addLayer(layer); } catch (e) {}
+  },
+  setCity(city) {
+    if (!city || city === curCity && scene) return;
+    curCity = city;
+    if (!curMap || !scene) return;
+    const env = scene.environment, envI = scene.environmentIntensity;
+    disposeScene();
+    buildScene(curMap);
+    if (env) { scene.environment = env; scene.environmentIntensity = envI; }
+    try { curMap.triggerRepaint(); } catch (e) {}
   },
   setVisible(v) {
     if (curMap) { try { curMap.setLayoutProperty('landmarks3d', 'visibility', v ? 'visible' : 'none'); } catch (e) {} }

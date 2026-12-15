@@ -15,6 +15,10 @@
  * 字段）：套用模板时摆法与墙面地面一起换到预览里，点「应用
  * 装修」时家具与风格造价合并按差额真扣；没记风格的旧模板按
  * 开局样子套用，不另收风格的钱。
+ * 时段氛围（v2.99）：清晨/午市/黄昏/夜宵四档只换店堂光影与
+ * 店里人气样子，方便老板看这家店一天里不同时候的样子；不进
+ * 经营数值、不扣钱、不进存档（只记在装修界面当次打开期间，
+ * 关掉再进来回到午市），旧档零变化，默认午市与从前一模一样。
  * 界面文案只写店里世界的事（摆什么、花多少钱、客人走得顺不顺），
  * 不写实现口径。就绪旗 DECOR3D_READY：函数声明会提升、var 初始化不会，
  * 守卫只认它。
@@ -183,6 +187,104 @@ var DECOR3D_ART = {
   pendantIntensity: 7,               // 每盏摆进店里的吊灯补的暖光（最多 3 盏）
   idleFps: 20,                       // 人物轻微动作帧率（慢了自动降/停）
 };
+/* 时段氛围四档（v2.99，纯光影）：午市逐项等于现状（DECOR3D_ART
+ * 与场景原有灯光原值），默认进来零变化；其余三档只调已有灯光
+ * 的颜色/强弱/位置、招牌与吊灯的亮度、玻璃外景色调和舞台暗角，
+ * 不新增重型对象。sitRatio/queue/door 只改店里坐客与排队的人数
+ * 样子，不进任何经营数值。 */
+var DECOR3D_DEFAULT_MOOD = 'lunch';
+var DECOR3D_MOODS = [
+  { id: 'morning', name: '清晨',
+    desc: '晨光斜斜照进店里，吊灯还没全开，店里清清爽爽，坐客还不多。',
+    exposure: 0.98, envIntensity: 0.30,
+    hemiSky: 0xeaf4ff, hemiGround: 0x35506b, hemiIntensity: 0.30,
+    sunColor: 0xffd9a8, sunIntensity: 1.7, sunPos: [14, 7, 4],
+    fillColor: 0xcfe8ff, fillIntensity: 0.35,
+    warmColor: 0xffd2a0, warmIntensity: 8,
+    pendantColor: 0xffcf96, pendantIntensity: 5.5,
+    bg: 0x274a66, stageTop: 0x2c5a7d, stageBottom: 0x10283e,
+    vignette: 0.30, neonBoost: 0.7, bulbBoost: 0.8, glowBoost: 0.75,
+    glassTint: 0xcfeaf5, glassMix: 0.35,
+    sitRatio: 0.5, queue: 0, door: 1 },
+  { id: 'lunch', name: '午市',
+    desc: '正午的亮堂劲儿，堂食坐得满满当当，收银台前排着队。',
+    exposure: 1.02, envIntensity: 0.38,
+    hemiSky: 0xfff2dd, hemiGround: 0x2a4a66, hemiIntensity: 0.38,
+    sunColor: 0xffe3b8, sunIntensity: 2.5, sunPos: [10, 16, 7],
+    fillColor: 0xbfe3ff, fillIntensity: 0.5,
+    warmColor: 0xffc98a, warmIntensity: 10,
+    pendantColor: 0xffbe78, pendantIntensity: 7,
+    bg: 0x0d2240, stageTop: 0x123152, stageBottom: 0x081426,
+    vignette: 0.42, neonBoost: 1, bulbBoost: 1, glowBoost: 1,
+    glassTint: 0xa8d8ec, glassMix: 0,
+    sitRatio: 1, queue: 1, door: 1 },
+  { id: 'dusk', name: '黄昏',
+    desc: '夕阳把玻璃幕墙染成金红色，吊灯暖起来，招牌开始亮了。',
+    exposure: 1.0, envIntensity: 0.26,
+    hemiSky: 0xffd9b0, hemiGround: 0x2c3a55, hemiIntensity: 0.26,
+    sunColor: 0xff9a4d, sunIntensity: 1.5, sunPos: [-13, 5.5, 6],
+    fillColor: 0x8fb6dd, fillIntensity: 0.25,
+    warmColor: 0xffbe78, warmIntensity: 13,
+    pendantColor: 0xffb066, pendantIntensity: 9.5,
+    bg: 0x2a2f52, stageTop: 0x3a3358, stageBottom: 0x141126,
+    vignette: 0.50, neonBoost: 1.6, bulbBoost: 1.35, glowBoost: 1.35,
+    glassTint: 0xffb37a, glassMix: 0.45,
+    sitRatio: 0.9, queue: 1, door: 1 },
+  { id: 'night', name: '夜宵',
+    desc: '夜里街面暗下来，店里灯火通明，霓虹招牌老远就看得见，夜宵客坐得满。',
+    exposure: 0.96, envIntensity: 0.16,
+    hemiSky: 0x9db8dd, hemiGround: 0x14263c, hemiIntensity: 0.16,
+    sunColor: 0x9fc4e8, sunIntensity: 0.45, sunPos: [-7, 14, -4],
+    fillColor: 0x6f93bb, fillIntensity: 0.18,
+    warmColor: 0xffb066, warmIntensity: 15,
+    pendantColor: 0xffa95e, pendantIntensity: 12,
+    bg: 0x060f22, stageTop: 0x0d1d38, stageBottom: 0x040a18,
+    vignette: 0.62, neonBoost: 2.4, bulbBoost: 1.7, glowBoost: 1.8,
+    glassTint: 0x2c4a6e, glassMix: 0.55,
+    sitRatio: 1.2, queue: 2, door: 1 },
+];
+var _d3MoodById = Object.create(null);
+DECOR3D_MOODS.forEach(function (m) { _d3MoodById[m.id] = m; });
+/* 认一档时段氛围：给档位名就用那一档，给对象就认它的 id 并
+ * 清洗同名字段（坏数回该档原值、超界钳住、认不出的字段丢掉），
+ * 其余一律回午市。永远返回新对象，改它不污染参数表。 */
+function decor3dMoodOf(input) {
+  var raw = (input && typeof input === 'object' && !Array.isArray(input)) ? input : null;
+  var id = raw ? raw.id : input;
+  var base = (typeof id === 'string' && _d3MoodById[id])
+    ? _d3MoodById[id] : _d3MoodById[DECOR3D_DEFAULT_MOOD];
+  var out = { id: base.id, name: base.name, desc: base.desc };
+  var numRanges = {
+    exposure: [0.5, 1.6], envIntensity: [0, 1.2], hemiIntensity: [0, 1.5],
+    sunIntensity: [0, 5], fillIntensity: [0, 2],
+    warmIntensity: [0, 30], pendantIntensity: [0, 30],
+    vignette: [0, 0.85], neonBoost: [0, 4], bulbBoost: [0, 3],
+    glowBoost: [0, 3], glassMix: [0, 1], sitRatio: [0, 1.6],
+  };
+  Object.keys(numRanges).forEach(function (k) {
+    var v = raw ? raw[k] : undefined;
+    out[k] = (typeof v === 'number' && isFinite(v))
+      ? _d3Clamp(v, numRanges[k][0], numRanges[k][1]) : base[k];
+  });
+  ['hemiSky', 'hemiGround', 'sunColor', 'fillColor', 'warmColor',
+   'pendantColor', 'bg', 'stageTop', 'stageBottom', 'glassTint'].forEach(function (k) {
+    var v = raw ? raw[k] : undefined;
+    out[k] = (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 0xffffff &&
+      Math.floor(v) === v) ? v : base[k];
+  });
+  var pos = (raw && Array.isArray(raw.sunPos) && raw.sunPos.length === 3 &&
+    raw.sunPos.every(function (v) { return typeof v === 'number' && isFinite(v); }))
+    ? raw.sunPos : base.sunPos;
+  out.sunPos = [
+    _d3Clamp(pos[0], -30, 30), _d3Clamp(pos[1], 1, 30), _d3Clamp(pos[2], -30, 30),
+  ];
+  out.queue = (raw && typeof raw.queue === 'number' && isFinite(raw.queue))
+    ? Math.round(_d3Clamp(raw.queue, 0, 3)) : base.queue;
+  out.door = (raw && typeof raw.door === 'number' && isFinite(raw.door))
+    ? Math.round(_d3Clamp(raw.door, 0, 1)) : base.door;
+  return out;
+}
+
 /* 家具缩略图缓存：同一件家具只画一次，进出装修直接用现成的。 */
 var _d3ThumbCache = Object.create(null);
 
@@ -808,7 +910,10 @@ var _d3StaffSpots = {
 };
 var _d3StaffOrder = ['cashier', 'stove', 'bar', 'prep', 'pickup', 'display', 'sink', 'oven'];
 
-function decor3dPeoplePlan(items) {
+/* mood 只改坐客/排队的人数样子（v2.99 时段氛围），不给或给
+ * 午市与从前一模一样；人数上限照旧封顶，不进经营数值。 */
+function decor3dPeoplePlan(items, mood) {
+  var moodP = decor3dMoodOf(mood);
   var list = Array.isArray(items) ? items.slice(0, 400) : [];
   var occ = Object.create(null);
   var valid = [];
@@ -901,27 +1006,41 @@ function decor3dPeoplePlan(items) {
   });
   seatCands.sort(function (a, b) { return a.score - b.score; });
   var sitWant = Math.min(DECOR3D_ART.customerMax - 3,
-    Math.max(0, Math.round(totalSeats * 0.24)));
+    Math.max(0, Math.round(totalSeats * 0.24 * moodP.sitRatio)));
   var customers = 0;
   for (var si2 = 0; si2 < seatCands.length && customers < sitWant; si2++) {
     people.push(seatCands[si2].person);
     customers += 1;
   }
-  /* 站着的客人：收银台前排队一位（看手机）、门口进来一位 */
+  /* 站着的客人：收银台前排队（午市一位、夜宵两位、清晨还没人排）、
+   * 门口进来一位 */
   var cashier = null;
   valid.forEach(function (it) { if (it.id === 'cashier' && !cashier) cashier = it; });
-  if (cashier && customers < DECOR3D_ART.customerMax) {
-    var qw = toWorld(cashier, -0.55, 1.18, Math.PI);
-    if (cellFree(qw.x, qw.z)) {
+  if (cashier) {
+    for (var qi = 0; qi < moodP.queue && customers < DECOR3D_ART.customerMax; qi++) {
+      var qw = toWorld(cashier, -0.55, 1.18 + qi * 0.78, Math.PI);
+      /* 收银台贴着店门时队尾会排到店外，第二位起改在门边等位，
+       * 人还是在店里；第一位照旧（午市样子不变）。 */
+      if (!cellFree(qw.x, qw.z) && qi > 0) {
+        var waitSpots = [[-0.7, 4.45], [1.7, 4.45], [-1.9, 4.45]];
+        for (var wi = 0; wi < waitSpots.length; wi++) {
+          if (cellFree(waitSpots[wi][0], waitSpots[wi][1])) {
+            qw = { x: waitSpots[wi][0], z: waitSpots[wi][1], rotY: Math.PI };
+            break;
+          }
+        }
+      }
+      if (!cellFree(qw.x, qw.z)) continue;
       people.push({
         role: 'customer', duty: 'floor', pose: 'stand',
         x: qw.x, z: qw.z, rotY: qw.rotY,
-        variant: _d3HashNum('queue:' + cashier.uid) % 30, hold: 'phone',
+        variant: _d3HashNum('queue:' + cashier.uid + (qi ? ':' + qi : '')) % 30,
+        hold: qi ? null : 'phone',
       });
       customers += 1;
     }
   }
-  if (valid.length && customers < DECOR3D_ART.customerMax && cellFree(0.5, 4.45)) {
+  if (moodP.door && valid.length && customers < DECOR3D_ART.customerMax && cellFree(0.5, 4.45)) {
     people.push({
       role: 'customer', duty: 'floor', pose: 'stand',
       x: 0.5, z: 4.45, rotY: Math.PI,
@@ -985,6 +1104,7 @@ function openDecor3D(store) {
     placingId: null, placingRot: 0, ghostCell: null, ghostOk: false,
     selectedUid: null,
     snap: true, heat: false, roam: false,
+    mood: DECOR3D_DEFAULT_MOOD,   // 时段氛围只记当次打开，不进存档
     undoStack: [], redoStack: [],
     closed: false,
   };
@@ -1002,6 +1122,9 @@ function openDecor3D(store) {
     '.d3-tools{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}' +
     '.d3-btn{background:#14304c;color:#cfe6f5;border:1px solid #26506f;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px}' +
     '.d3-btn:hover{background:#1a3f61}.d3-btn.on{background:#0e6d8c;border-color:#35c4e8;color:#fff}' +
+    '.d3-moods{display:flex;align-items:center;gap:6px;flex-wrap:wrap}' +
+    '.d3-moodlabel{color:#9fc6dd;font-size:13px}' +
+    '.d3-moodbtn.on{background:linear-gradient(180deg,#f6c453,#e09a1f);border-color:#f6c453;color:#3a2703;font-weight:700}' +
     '.d3-btn:disabled{opacity:.4;cursor:default}' +
     '.d3-main{flex:1;display:flex;min-height:0}' +
     '.d3-stage{flex:1;position:relative;min-width:0;background:radial-gradient(120% 100% at 50% 0%,#123152 0%,#081426 70%)}' +
@@ -1059,6 +1182,7 @@ function openDecor3D(store) {
       '<span class="d3-store">' + _d3Esc(store.name || '门店') +
         ((typeof store.area === 'number' && isFinite(store.area) && store.area > 0)
           ? '（' + Math.round(store.area) + '㎡）' : '') + '</span>' +
+      '<div class="d3-moods" id="d3Moods"><span class="d3-moodlabel">看看店里这时候的样子</span></div>' +
       '<div class="d3-tools">' +
         '<button class="d3-btn" data-act="iso">等轴视角</button>' +
         '<button class="d3-btn" data-act="top">俯视动线</button>' +
@@ -1070,7 +1194,7 @@ function openDecor3D(store) {
     '</div>' +
     '<div class="d3-main">' +
       '<div class="d3-stage" id="d3Stage">' +
-        '<div class="d3-vignette"></div>' +
+        '<div class="d3-vignette" id="d3Vignette"></div>' +
         '<div class="d3-loading" id="d3Loading">正在把店堂搬进来…</div>' +
         '<div class="d3-hint" id="d3Hint"></div>' +
         '<div class="d3-selbar" id="d3Selbar"></div>' +
@@ -1134,6 +1258,29 @@ function openDecor3D(store) {
     }).join('');
     Array.prototype.forEach.call(root.querySelectorAll('.d3-tab'), function (b) {
       b.onclick = function () { S.cat = b.getAttribute('data-cat'); renderTabs(); renderCards(); };
+    });
+  }
+  /* 时段氛围切换钮：点哪档店堂立刻换成那时候的光影与人气，
+   * 选中那档亮起来；摆法、造价与店里经营都不动。 */
+  function renderMoods() {
+    var wrap = $('d3Moods');
+    if (!wrap) return;
+    var label = '<span class="d3-moodlabel">看看店里这时候的样子</span>';
+    wrap.innerHTML = label + DECOR3D_MOODS.map(function (m) {
+      var on = S.mood === m.id;
+      return '<button class="d3-btn d3-moodbtn' + (on ? ' on' : '') +
+        '" data-mood="' + m.id + '" aria-pressed="' + (on ? 'true' : 'false') +
+        '">' + _d3Esc(m.name) + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(wrap.querySelectorAll('[data-mood]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-mood');
+        if (S.mood === id) return;
+        S.mood = decor3dMoodOf(id).id;
+        renderMoods();
+        if (sceneApi && sceneApi.setMood) sceneApi.setMood(S.mood);
+        toast(decor3dMoodOf(S.mood).desc + '只是看看这时候的样子，摆法和价钱都不动。');
+      };
     });
   }
   function renderCards() {
@@ -1434,7 +1581,7 @@ function openDecor3D(store) {
   }
   root._d3Close = closeDecor;
 
-  renderTabs(); renderCards(); renderTemplates(); refreshStats();
+  renderMoods(); renderTabs(); renderCards(); renderTemplates(); refreshStats();
 
   /* ---- 店堂画面：按需画，拖动/漫游时才动 ---- */
   var stage = $('d3Stage');
@@ -1460,6 +1607,7 @@ function openDecor3D(store) {
         if (sceneApi) sceneApi.refreshSelection();
       },
       selbarEl: $('d3Selbar'),
+      vignetteEl: $('d3Vignette'),
     });
     var loading = $('d3Loading');
     if (loading) loading.style.display = 'none';
@@ -1479,6 +1627,9 @@ function openDecor3D(store) {
  * 家具样子优先用建模组备好的，缺了就用带颜色的盒体兜底，
  * 保证摆店这件事永远能办。 */
 function _d3BuildScene(THREE, stage, S, hooks) {
+  hooks = hooks || {};
+  /* 当前时段氛围（坏值回午市）；切换只调已有灯光与材质亮度。 */
+  var mood = decor3dMoodOf(S && S.mood);
   var renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
@@ -1489,15 +1640,15 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   }
   if (THREE.ACESFilmicToneMapping != null) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = DECOR3D_ART.exposure;
+    renderer.toneMappingExposure = mood.exposure;
   }
   stage.appendChild(renderer.domElement);
   renderer.domElement.style.position = 'absolute';
   renderer.domElement.style.inset = '0';
 
   var scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0d2240);
-  scene.fog = new THREE.Fog(0x0d2240, 40, 85);
+  scene.background = new THREE.Color(mood.bg);
+  scene.fog = new THREE.Fog(mood.bg, 40, 85);
   var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120);
 
   /* 环境反射：一间小小的暖光屋子拍成反射图，玻璃、地面、金属
@@ -1527,7 +1678,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
         if (n.material) n.material.dispose();
       });
       scene.environment = envTex;
-      if ('environmentIntensity' in scene) scene.environmentIntensity = DECOR3D_ART.envIntensity;
+      if ('environmentIntensity' in scene) scene.environmentIntensity = mood.envIntensity;
     }
   } catch (e) { envTex = null; }
 
@@ -1541,9 +1692,10 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     camera.lookAt(cam.tx, 0, cam.tz);
   }
 
-  scene.add(new THREE.HemisphereLight(0xfff2dd, 0x2a4a66, DECOR3D_ART.hemiIntensity));
-  var sun = new THREE.DirectionalLight(0xffe3b8, DECOR3D_ART.sunIntensity);
-  sun.position.set(10, 16, 7);
+  var hemi = new THREE.HemisphereLight(mood.hemiSky, mood.hemiGround, mood.hemiIntensity);
+  scene.add(hemi);
+  var sun = new THREE.DirectionalLight(mood.sunColor, mood.sunIntensity);
+  sun.position.set(mood.sunPos[0], mood.sunPos[1], mood.sunPos[2]);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.left = -13; sun.shadow.camera.right = 13;
@@ -1553,14 +1705,16 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   sun.shadow.normalBias = 0.025;
   if ('radius' in sun.shadow) sun.shadow.radius = 5;
   scene.add(sun);
-  var fill = new THREE.DirectionalLight(0xbfe3ff, 0.5);
+  var fill = new THREE.DirectionalLight(mood.fillColor, mood.fillIntensity);
   fill.position.set(-8, 10, -6);
   scene.add(fill);
   /* 堂食两团暖光（吊灯排的位置），桌面和人脸都暖起来 */
+  var warmLights = [];
   [[-3.6, 1.4], [3.6, -1.2]].forEach(function (p) {
-    var warm = new THREE.PointLight(0xffc98a, DECOR3D_ART.warmIntensity, 10, 2);
+    var warm = new THREE.PointLight(mood.warmColor, mood.warmIntensity, 10, 2);
     warm.position.set(p[0], 2.55, p[1]);
     scene.add(warm);
+    warmLights.push(warm);
   });
   /* 摆进店里的吊灯各自补一团暖光，最多三盏，跟着摆法走 */
   var pendantLights = new THREE.Group();
@@ -1571,7 +1725,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     S.items.forEach(function (item) {
       if (item.id !== 'pendant' || n >= 3) return;
       var ctr = cellCenter(item);
-      var pl = new THREE.PointLight(0xffbe78, DECOR3D_ART.pendantIntensity, 6, 2);
+      var pl = new THREE.PointLight(mood.pendantColor, mood.pendantIntensity, 6, 2);
       pl.position.set(ctr.x, 2.3, ctr.z);
       pendantLights.add(pl);
       n += 1;
@@ -1630,6 +1784,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     g.add(right);
     /* 店门一侧：玻璃矮墙，中间留门洞 */
     var glass = new THREE.MeshStandardMaterial({ color: 0x9fd4e8, transparent: true, opacity: 0.35, roughness: 0.2 });
+    glass.userData.d3GlassBase = 0x9fd4e8;
     [-4.5, 4.5].forEach(function (cx) {
       var pane = new THREE.Mesh(new THREE.BoxGeometry(5, 1.5, 0.12), glass);
       pane.position.set(cx, 0.75, DECOR3D_ROWS / 2 + 0.06);
@@ -1703,7 +1858,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     peopleAnim = [];
     var M = (typeof Decor3DModels !== 'undefined') ? Decor3DModels : null;
     if (!M || typeof M.buildPerson !== 'function') return;
-    decor3dPeoplePlan(S.items).forEach(function (p) {
+    decor3dPeoplePlan(S.items, mood.id).forEach(function (p) {
       var person = null;
       try { person = M.buildPerson(THREE, p); } catch (e) { person = null; }
       if (!person || !person.isObject3D) return;
@@ -1740,6 +1895,82 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     }
   }
 
+  /* 时段氛围落到材质上：建模组给招牌/灯泡/光晕/光池/玻璃高光
+   * 挂了记号（d3Glow + 原亮度、d3GlassBase 原色），这里按当前
+   * 时段倍率调已有材质，不新建对象；同一材质只调一次。午市
+   * 倍率全 1、玻璃不混色，样子与从前一模一样。 */
+  function applyMoodMaterials() {
+    var seen = [];
+    [room, furniture].forEach(function (rootObj) {
+      if (!rootObj || !rootObj.traverse) return;
+      rootObj.traverse(function (n) {
+        if (!n.material) return;
+        (Array.isArray(n.material) ? n.material : [n.material]).forEach(function (m) {
+          if (!m || seen.indexOf(m) >= 0) return;
+          seen.push(m);
+          var ud = m.userData || {};
+          if (ud.d3Glow && typeof ud.d3GlowBase === 'number') {
+            var boost = ud.d3Glow === 'neon' ? mood.neonBoost
+              : ud.d3Glow === 'bulb' ? mood.bulbBoost : mood.glowBoost;
+            if (typeof m.emissiveIntensity === 'number') {
+              m.emissiveIntensity = ud.d3GlowBase * boost;
+            } else if (typeof m.opacity === 'number') {
+              m.opacity = Math.min(0.95, ud.d3GlowBase * boost);
+            }
+          }
+          if (typeof ud.d3GlassBase === 'number' && m.color && m.color.setHex) {
+            m.color.setHex(ud.d3GlassBase);
+            if (mood.glassMix > 0 && m.color.lerp) {
+              m.color.lerp(new THREE.Color(mood.glassTint), mood.glassMix);
+            }
+          }
+        });
+      });
+    });
+  }
+  function _d3CssColor(hex) {
+    var s = Math.round(_d3Clamp(hex, 0, 0xffffff)).toString(16);
+    while (s.length < 6) s = '0' + s;
+    return '#' + s;
+  }
+  /* 换一档时段氛围：只调已有灯光/材质/舞台暗角，人物按这档
+   * 的坐客排队样子重新上人；摆法、造价、经营数值一概不动。
+   * 无画布时界面层只记档位，这里不会被调用，也不抛错。 */
+  function applyMood(next, skipPeople) {
+    mood = decor3dMoodOf(next);
+    if (S) S.mood = mood.id;
+    if (renderer.toneMappingExposure != null) renderer.toneMappingExposure = mood.exposure;
+    if (scene.background && scene.background.setHex) scene.background.setHex(mood.bg);
+    if (scene.fog && scene.fog.color && scene.fog.color.setHex) scene.fog.color.setHex(mood.bg);
+    if ('environmentIntensity' in scene) scene.environmentIntensity = mood.envIntensity;
+    hemi.color.setHex(mood.hemiSky);
+    hemi.groundColor.setHex(mood.hemiGround);
+    hemi.intensity = mood.hemiIntensity;
+    sun.color.setHex(mood.sunColor);
+    sun.intensity = mood.sunIntensity;
+    sun.position.set(mood.sunPos[0], mood.sunPos[1], mood.sunPos[2]);
+    fill.color.setHex(mood.fillColor);
+    fill.intensity = mood.fillIntensity;
+    warmLights.forEach(function (w) {
+      w.color.setHex(mood.warmColor);
+      w.intensity = mood.warmIntensity;
+    });
+    refreshPendantLights();
+    applyMoodMaterials();
+    if (stage && stage.style) {
+      stage.style.background = 'radial-gradient(120% 100% at 50% 0%,' +
+        _d3CssColor(mood.stageTop) + ' 0%,' + _d3CssColor(mood.stageBottom) + ' 70%)';
+    }
+    if (hooks.vignetteEl && hooks.vignetteEl.style) {
+      hooks.vignetteEl.style.background =
+        'radial-gradient(115% 90% at 50% 42%,rgba(0,0,0,0) 58%,rgba(4,14,28,' +
+        mood.vignette + ') 100%)';
+    }
+    if (!skipPeople) buildPeople();
+    requestRender();
+    return mood;
+  }
+
   var _d3Heights = { seats: 0.85, kitchen: 1.05, counter: 1.05, green: 0.9, light: 1.6 };
   function fallbackPiece(c) {
     var g = new THREE.Group();
@@ -1748,8 +1979,10 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       var cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.7),
         new THREE.MeshStandardMaterial({ color: 0x333333 }));
       cord.position.y = 2.65;
-      var shade = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.32, 20),
-        new THREE.MeshStandardMaterial({ color: 0xf2c14e, emissive: 0x664d00 }));
+      var shadeMat = new THREE.MeshStandardMaterial({ color: 0xf2c14e, emissive: 0x664d00 });
+      shadeMat.userData.d3Glow = 'bulb';
+      shadeMat.userData.d3GlowBase = 1;
+      var shade = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.32, 20), shadeMat);
       shade.position.y = 2.2;
       g.add(cord); g.add(shade);
       return g;
@@ -1832,6 +2065,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     });
     buildPeople();
     refreshPendantLights();
+    applyMoodMaterials();
     refreshSelection();
     if (heatGroup.visible) buildHeat();
     requestRender();
@@ -2214,6 +2448,9 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   applyCam();
   resize();
   rebuild();
+  /* 打开前就选好的时段（画面还没搬进来时点的）在这里落上；
+   * 午市与现状逐项一致，等于没动。 */
+  applyMood(mood.id, true);
   if (!reduceMotion) idleTimer = setTimeout(idleTick, 1000 / idleFps);
 
   return {
@@ -2226,8 +2463,12 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       room = tryBuildRoom() || fallbackRoom();
       scene.add(room);
       if (oldRoom) { scene.remove(oldRoom); disposeObj(oldRoom); }
+      applyMoodMaterials();
       requestRender();
     },
+    /* 换时段氛围：只换光影与店里人气样子，见 applyMood。 */
+    setMood: function (id) { return applyMood(id); },
+    moodOf: function () { return decor3dMoodOf(mood.id); },
     makeThumbs: makeThumbs,
     refreshSelection: refreshSelection,
     updateGhost: updateGhost,

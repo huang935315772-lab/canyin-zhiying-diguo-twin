@@ -11,7 +11,8 @@
  *   capListedStatus / capIpoGoListed / capListedQuote / capListedBars /
  *   capListedMA / capListedMACD / capListedTopHolders / capListedDisclosures /
  *   capListedBlockTrades / capListedFundFlow / capListedCalendar /
- *   capFounderBank / capFounderPledge。金额均为分（C 后缀），占比均为百分点。
+ *   capFounderBank / capFounderPledge / capFounderUnpledgePreview /
+ *   capFounderUnpledge。金额均为分（C 后缀），占比均为百分点。
  * 减持预披露/成交与授信申请/提款/还款都有办理入口：按钮先 confirm 把
  *   规则与税费说清，再守卫试调对应入口，入口不存在时明说通道还没开通，
  *   绝不假装办成。
@@ -1244,6 +1245,35 @@ function _lstFamilyOfficeRows(fo) {
   });
   return out;
 }
+/* 解押预览：填股数当场算解押后还押多少、覆盖够不够、占用与还能用多少 */
+function _lstUnpledgePreviewHtml(p) {
+  if (!p)
+    return '填打算解押的股数，这里当场算解押后还押多少、占用与还能用多少。';
+  if (!p.ok)
+    return '<span style="color:#FF9D9D">' + _lstEsc(p.reason || '这一笔解押办不了') + '</span>' +
+      (_lstNum(p.pledgedShares) > 0
+        ? '<br>已质押 ' + _lstShares(p.pledgedShares) + '，眼下最多可解押 ' +
+          _lstShares(p.maxUnpledgeShares) + '。'
+        : '');
+  return '<b style="color:#F5C86B">解押预览</b><br>' +
+    '解押 ' + _lstShares(p.shares) + ' 后还押着 <b>' +
+    _lstShares(p.remainingPledgedShares) + '</b>（占你的持股 ' +
+    _lstPct(p.pledgePctAfter) + '）' +
+    (_lstNum(p.releasedCollateralShares) > 0
+      ? '，其中追加担保的股份解押 ' + _lstShares(p.releasedCollateralShares) : '') + '<br>' +
+    (_lstNum(p.pledgeLoanC) > 0
+      ? '剩余质押市值 ' + _lstMoneyC(p.remainingValueC) + '，按质押率 50% 盖得住质押融资 ' +
+        _lstMoneyC(p.pledgeLoanC) + '；股价跌破 ' + _lstPriceC(p.warnPriceAfterC) +
+        ' 元触发预警、跌破 ' + _lstPriceC(p.liquidPriceAfterC) + ' 元触及平仓线<br>'
+      : '质押融资已结清<br>') +
+    (p.creditApproved
+      ? '授信占用 ' + _lstMoneyC(p.usedC) + ' 不变（解押不减少欠款），还能用 <b>' +
+        _lstMoneyC(p.availableAfterC) + '</b>' +
+        (_lstNum(p.excessAfterC) > 0
+          ? '，占用仍超过额度 ' + _lstMoneyC(p.excessAfterC) : '') + '<br>'
+      : '') +
+    '持股、成本与个人账户的钱都不动；限售期内的股份解押后仍卖不了。';
+}
 function _lstCreditHtml(bank) {
   var credit = bank.credit || {};
   var limit = _lstNum(credit.limitC), used = _lstNum(credit.usedC);
@@ -1255,6 +1285,13 @@ function _lstCreditHtml(bank) {
     : _pr.level === 'safe'
       ? '<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:rgba(90,200,140,.14);color:#8FE3B0;border:1px solid rgba(90,200,140,.4)">质押安全</span>'
       : '';
+  var _pl = bank.pledge || {};
+  var _pledged = _pl.shares != null ? _lstNum(_pl.shares)
+    : _lstNum(bank.holding && bank.holding.pledgedShares);
+  var _collateral = _pl.collateralShares != null ? _lstNum(_pl.collateralShares)
+    : _lstNum(credit.collateralShares);
+  var _pledgeLoan = _pl.loanC != null ? _lstNum(_pl.loanC) : _lstNum(bank.pledgeLoanC);
+  var _maxUnpledge = _lstNum(_pl.maxUnpledgeShares);
   var h = '<div class="miniCard glass" style="flex:1 1 320px;min-width:290px">' +
     '<h4>授信与家族办公室</h4>' +
     (_prBadge ? '<div style="margin:2px 0 8px">' + _prBadge + '</div>' : '');
@@ -1335,6 +1372,31 @@ function _lstCreditHtml(bank) {
           : '')
         + '</div>'
       : '') +
+    '<h4 style="margin-top:14px">股权解押</h4>' +
+    (_pledged > 0
+      ? _lstKv('已质押', _lstShares(_pledged) +
+          (_collateral > 0 ? '（含追加担保 ' + _lstShares(_collateral) + '）' : '')) +
+        _lstKv('质押融资还欠', _pledgeLoan > 0 ? _lstMoneyC(_pledgeLoan) : '已结清') +
+        (_maxUnpledge != null
+          ? _lstKv('眼下最多可解押', _lstShares(_maxUnpledge)) : '') +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
+        '<label style="font-size:12.5px;font-weight:700">解押 ' +
+        '<input id="lstUnpledgeShares" type="number" min="0" step="100" placeholder="股数" ' +
+        'style="width:110px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+        'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 股</label>' +
+        '<button class="actBtn" id="lstUnpledgeBtn" style="min-height:44px">办理解押</button>' +
+        '<button class="actBtn blue" id="lstUnpledgeAllBtn" style="min-height:44px">全部解押</button></div>' +
+        '<div id="lstUnpledgePreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+        'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+        '填打算解押的股数，这里当场算解押后还押多少、占用与还能用多少。</div>' +
+        '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">' +
+        '解押只是把股份拿回来，不减少质押融资欠款，个人账户也不进钱；' +
+        '剩余质押市值按质押率 50% 须盖住未结清的质押融资，盖不住要先还款。' +
+        '追加担保催告还没解除时，解押不能把超额扩大；先释放融资质押的股份，' +
+        '追加担保的股份最后动。按 100 股整数倍办，全部解押可一次解清零股；' +
+        '股票停牌时解押登记等复牌。</div>'
+      : '<div style="font-size:12px;color:var(--mut);line-height:1.8">' +
+        '眼下没有质押股份，没什么可解押的。</div>') +
     '<div id="lstCreditMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
 }
@@ -1593,6 +1655,86 @@ function capRenderFounderBank(body, st, el, B, d) {
       var reason = (r && r.reason) || '追加担保没办成，稍后再试';
       if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
       _lstToast(reason);
+    });
+  }
+  var unpledgeInp = _lstQ(body, '#lstUnpledgeShares');
+  var unpledgeBox = _lstQ(body, '#lstUnpledgePreview');
+  var updateUnpledgePreview = function () {
+    if (!unpledgeBox) return;
+    var shares = unpledgeInp ? parseFloat(unpledgeInp.value) : NaN;
+    if (!isFinite(shares)) {
+      var pledged0 = bank.pledge && bank.pledge.shares != null
+        ? _lstNum(bank.pledge.shares) : null;
+      var max0 = bank.pledge ? _lstNum(bank.pledge.maxUnpledgeShares) : null;
+      unpledgeBox.innerHTML = '填打算解押的股数，这里当场算解押后还押多少、占用与还能用多少。' +
+        (pledged0 > 0 && max0 != null
+          ? '<br>已质押 ' + _lstShares(pledged0) + '，眼下最多可解押 ' +
+            _lstShares(max0) + '。' : '');
+      return;
+    }
+    var p = null;
+    if (typeof capFounderUnpledgePreview === 'function') {
+      try { p = capFounderUnpledgePreview(shares); }
+      catch (e) { p = null; }
+    }
+    unpledgeBox.innerHTML = _lstUnpledgePreviewHtml(p);
+  };
+  if (unpledgeInp && unpledgeInp.addEventListener) {
+    unpledgeInp.addEventListener('input', updateUnpledgePreview);
+    unpledgeInp.addEventListener('change', updateUnpledgePreview);
+  }
+  updateUnpledgePreview();
+  var doUnpledge = function (shares) {
+    var msg = _lstQ(body, '#lstCreditMsg');
+    if (!isFinite(shares) || shares <= 0) {
+      if (msg) { msg.textContent = '先填这次打算解押多少股，或点全部解押。'; msg.style.color = '#FF9D9D'; }
+      return;
+    }
+    var pv = null;
+    if (typeof capFounderUnpledgePreview === 'function') {
+      try { pv = capFounderUnpledgePreview(shares); } catch (e) { pv = null; }
+    }
+    if (pv && !pv.ok) {
+      if (msg) { msg.textContent = pv.reason; msg.style.color = '#FF9D9D'; }
+      _lstToast(pv.reason);
+      updateUnpledgePreview();
+      return;
+    }
+    if (!_lstConfirm('解押 ' + _lstShares(shares) + '？\n'
+      + (pv ? '解押后还押着 ' + _lstShares(pv.remainingPledgedShares)
+        + '，质押融资还欠 ' + (_lstNum(pv.pledgeLoanC) > 0
+          ? _lstMoneyC(pv.pledgeLoanC) : '已结清')
+        + '（解押不减少欠款、个人账户不进钱）'
+        + (pv.creditApproved ? '；授信占用 ' + _lstMoneyC(pv.usedC)
+          + '、还能用 ' + _lstMoneyC(pv.availableAfterC) : '') + '。\n' : '')
+      + '持股不变，限售期内的股份解押后仍卖不了；公告一出，市场都看得见。')) return;
+    var r = null;
+    if (typeof capFounderUnpledge === 'function') {
+      try { r = capFounderUnpledge(shares); } catch (e) { r = null; }
+    }
+    if (r && r.ok) {
+      _lstToast(r.reason || '解押办好了');
+      capRenderFounderBank(body, st, el, B, d);
+      return;
+    }
+    var reason = (r && r.reason) || '解押的通道还没开通，稍后再试';
+    if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
+    _lstToast(reason);
+    updateUnpledgePreview();
+  };
+  var unpledgeBtn = _lstQ(body, '#lstUnpledgeBtn');
+  if (unpledgeBtn && unpledgeBtn.addEventListener) {
+    unpledgeBtn.addEventListener('click', function () {
+      doUnpledge(unpledgeInp ? parseFloat(unpledgeInp.value) : NaN);
+    });
+  }
+  var unpledgeAllBtn = _lstQ(body, '#lstUnpledgeAllBtn');
+  if (unpledgeAllBtn && unpledgeAllBtn.addEventListener) {
+    unpledgeAllBtn.addEventListener('click', function () {
+      var pledged = bank.pledge && bank.pledge.shares != null
+        ? _lstNum(bank.pledge.shares)
+        : _lstNum(bank.holding && bank.holding.pledgedShares);
+      doUnpledge(pledged);
     });
   }
   return true;

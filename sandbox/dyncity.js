@@ -1676,6 +1676,115 @@
       podiumOpacity: r3(clamp(0.55 + scale * 0.4, 0, 0.95)),
       podiumWidthScale: r3(clamp(0.7 + scale * 0.5, 0.7, 1.2)) };
   }
+  /* ================= v2.99 地图地标扩围：深沪京杭 =================
+     此前只有广州四处地标有真体量（广州塔/西塔/东塔/中信广场，画面在
+     twin-repo/landmarks.js，集成组持有，本文件不画图）。本批把地标
+     编排扩到深圳、上海、北京、杭州各两处：平安金融中心、京基100、
+     东方明珠、上海中心、中国尊、央视总部、杭州奥体中心、雷峰塔。
+     坐标为公开通行经纬度（WGS-84，与 geobase 城市中心同口径，取
+     四位小数近似落点）；广州四处坐标与高度口径照旧一字不动，晴天
+     广州画面零变化。高度为真实高度，图上高度与周边高楼同口径放大
+     1.05 倍（与 b3-landmark 图层及既有地标体量同一倍率）。
+     每处给出轮廓放样剖面（profile：[高度占比, 宽度占比] 逐段收分，
+     集成组按既有 loft 做法逐段放样）、立面窗格（与 facadePlan 同
+     口径）、脚下接触阴影与入夜亮灯（亮窗率随街区繁荣度，节日染
+     庆典色）。切到哪座城只出哪座城的地标；没收录的城市不出地标，
+     不拿广州地标冒充。预算不放宽：每城至多 4 处（广州既有数即
+     上限），地标窗格计入既有 windowInstances 硬上限之内只占两成
+     且封顶 1800，细节预算越低窗格与放样段数只降不升。纯视觉
+     编排，不改任何经营数值，五动态口径不动，离线图不接高德，
+     不贴实景图，图例照旧。 */
+  var LANDMARK_CITIES = {
+    '广州': [
+      { id: 'gz-canton-tower', name: '广州塔', lngLat: [113.3240, 23.1089], heightM: 604, footprintM: 50, form: 'hyperboloid-tower', tone: '#D6DEE6', litTone: '#F2C14E',
+        profile: [[0, 1], [0.36, 0.7], [0.64, 0.45], [0.85, 0.62], [1, 0.08]] },
+      { id: 'gz-ifc', name: '广州国际金融中心（西塔）', lngLat: [113.3256, 23.1189], heightM: 440, footprintM: 68, form: 'tri-lobe-tower', tone: '#9DBFD9', litTone: '#FFD98A',
+        profile: [[0, 1], [0.5, 0.93], [1, 0.83]] },
+      { id: 'gz-ctf', name: '广州周大福金融中心（东塔）', lngLat: [113.3307, 23.1185], heightM: 530, footprintM: 62, form: 'chamfer-tower', tone: '#ADC4D6', litTone: '#FFD98A',
+        profile: [[0, 1], [0.57, 0.89], [0.94, 0.8], [1, 0.72]] },
+      { id: 'gz-citic-plaza', name: '中信广场', lngLat: [113.3252, 23.1419], heightM: 391, footprintM: 46, form: 'stepped-tower', tone: '#AFA393', litTone: '#FFD98A',
+        profile: [[0, 1], [0.84, 1], [0.92, 0.83], [1, 0.63]] }
+    ],
+    '深圳': [
+      { id: 'sz-pingan', name: '平安金融中心', lngLat: [114.0504, 22.5364], heightM: 599, footprintM: 56, form: 'taper-spire', tone: '#8FB4D6', litTone: '#FFD98A',
+        profile: [[0, 1], [0.55, 0.82], [0.85, 0.58], [1, 0.16]] },
+      { id: 'sz-kk100', name: '京基100', lngLat: [114.1019, 22.5467], heightM: 442, footprintM: 46, form: 'slim-spire', tone: '#A9C6DE', litTone: '#FFD98A',
+        profile: [[0, 1], [0.7, 0.8], [0.92, 0.55], [1, 0.12]] }
+    ],
+    '上海': [
+      { id: 'sh-oriental-pearl', name: '东方明珠', lngLat: [121.4947, 31.2417], heightM: 468, footprintM: 50, form: 'sphere-tower', tone: '#D98CA6', litTone: '#F49AC1',
+        profile: [[0, 0.85], [0.15, 0.5], [0.24, 1], [0.38, 0.42], [0.56, 0.78], [0.72, 0.3], [1, 0.05]] },
+      { id: 'sh-shanghai-tower', name: '上海中心', lngLat: [121.5010, 31.2355], heightM: 632, footprintM: 84, form: 'twist-tower', tone: '#93B8D4', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.5, 0.86], [0.85, 0.68], [1, 0.55]] }
+    ],
+    '北京': [
+      { id: 'bj-china-zun', name: '中国尊', lngLat: [116.4603, 39.9114], heightM: 528, footprintM: 78, form: 'zun-tower', tone: '#A8BCD0', litTone: '#FFD98A',
+        profile: [[0, 1], [0.45, 0.72], [0.8, 0.8], [1, 0.92]] },
+      { id: 'bj-cctv', name: '央视总部', lngLat: [116.4581, 39.9135], heightM: 234, footprintM: 90, form: 'loop-tower', tone: '#9AA3AB', litTone: '#FFE9AD', leanDeg: 6,
+        profile: [[0, 1], [0.7, 0.92], [1, 1]] }
+    ],
+    '杭州': [
+      { id: 'hz-olympic-stadium', name: '杭州奥体中心', lngLat: [120.2242, 30.2316], heightM: 59, footprintM: 300, form: 'lotus-bowl', tone: '#C8CDD2', litTone: '#BFE3FF',
+        profile: [[0, 0.82], [0.6, 1], [1, 0.94]] },
+      { id: 'hz-leifeng-pagoda', name: '雷峰塔', lngLat: [120.1450, 30.2339], heightM: 72, footprintM: 48, form: 'pagoda', tone: '#B07A4F', litTone: '#FFC978',
+        profile: [[0, 1], [0.2, 0.88], [0.4, 0.76], [0.6, 0.64], [0.8, 0.52], [1, 0.2]] }
+    ]
+  };
+  var LANDMARK_MAX_SITES = 4;       /* 每城地标上限：广州既有 4 处即封顶，不放宽 */
+  var LANDMARK_HEIGHT_SCALE = 1.05; /* 与周边高楼及既有地标同一高度倍率 */
+  var LANDMARK_WINDOW_CAP = 1800;   /* 计入既有 windowInstances 硬上限之内 */
+  function landmarkPlan(o) {
+    o = o || {};
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var wx = wxKey(o);
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var prosperity = clamp(num(o.prosperity, 50), 0, 100);
+    var fest = !!o.festival;
+    /* 城市清洗：没给/给坏了按默认广州画面；给了没收录的城市就
+       如实返回空地标，绝不把别城地标摆过去。带「市」后缀照认。 */
+    var rawCity = typeof o.city === 'string' ? o.city.trim().replace(/市$/, '') : '';
+    var city = rawCity || '广州';
+    var table = LANDMARK_CITIES[city] || null;
+    var rows = table ? table.slice(0, LANDMARK_MAX_SITES) : [];
+    var windowCap = Math.min(LANDMARK_WINDOW_CAP,
+      Math.floor(DETAIL_CAPS.windowInstances * scale * 0.2));
+    var perSite = rows.length ? Math.floor(windowCap / rows.length) : 0;
+    var segments = clamp(Math.round(48 * scale), 16, 48);
+    var windowTotal = 0;
+    var sites = rows.map(function (s) {
+      var facade = facadePlan({ id: s.id, kind: 'landmark', height: s.heightM,
+        dark: dark, weather: wx, prosperity: prosperity, detailScale: scale });
+      var material = facadeMaterialPlan({ kind: 'landmark', height: s.heightM,
+        dark: dark, weather: wx, prosperity: prosperity, detailScale: scale });
+      var floors = Math.max(1, Math.round(s.heightM / 3.1));
+      var windowRows = Math.max(1, Math.round(floors * scale));
+      var windowInstances = Math.min(perSite,
+        Math.round(windowRows * facade.colsPer10m * s.footprintM / 10));
+      windowTotal += windowInstances;
+      return { id: s.id, name: s.name, city: city,
+        lngLat: [s.lngLat[0], s.lngLat[1]],
+        heightM: s.heightM, displayHeightM: Math.round(s.heightM * LANDMARK_HEIGHT_SCALE),
+        heightScale: LANDMARK_HEIGHT_SCALE, footprintM: s.footprintM,
+        form: s.form, leanDeg: s.leanDeg || 0,
+        profile: s.profile.map(function (p) { return [p[0], p[1]]; }),
+        loftSegments: segments,
+        tone: dark > 0.5 ? material.tone : s.tone,
+        facade: { glass: facade.glass, floors: floors, windowRows: windowRows,
+          colsPer10m: facade.colsPer10m, mullionSpacingM: facade.mullionSpacingM,
+          reflect: facade.reflect, material: material.material,
+          contrast: material.contrast, windowInstances: windowInstances },
+        contactShadow: { radiusM: Math.round(s.footprintM * 0.75),
+          opacity: r3(clamp(0.32 * (1 - dark * 0.6), 0, 0.32)), tone: '#1E2A38' },
+        night: { litRatio: facade.litRatio, litWarmShare: facade.litWarmShare,
+          litTone: fest && dark > 0.3 ? '#E8452C' : s.litTone,
+          crownGlow: r3(clamp(dark * (0.45 + prosperity / 100 * 0.45) * (fest ? 1.15 : 1), 0, 1)) } };
+    });
+    return { city: city, known: !!table, sites: sites,
+      budget: { maxSites: LANDMARK_MAX_SITES, siteCount: sites.length,
+        windowCap: windowCap, windowInstances: windowTotal,
+        windowHardCap: LANDMARK_WINDOW_CAP, loftSegments: segments },
+      note: '地标为示意体量，位置与高度按真实地标取近似' };
+  }
   /* 总编排：一处取齐四项，输入全是游戏世界已有口径（时段/天气/繁荣度/
      缩放/门店数），集成组每帧或每档变化时读一次即可，不新增请求。
      v2.95 追加 bridge/waterfront/facadeMaterial 三项，原有键值不变。 */
@@ -1717,6 +1826,10 @@
         stone: facadeMaterialPlan({ kind: 'hotel', height: 54, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }),
         coating: facadeMaterialPlan({ kind: 'resi', height: 18, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }) },
       weatherVisual: wxVisualPlan({ weather: atmo.weather, dark: dark, detailScale: budget.detailScale }),
+      /* v2.99 地标扩围：按当前城市出本城地标，没给城市按广州
+         既有画面；原有键值一字不变。 */
+      landmarks: landmarkPlan({ city: o.city, dark: dark, weather: atmo.weather,
+        prosperity: prosperity, festival: festFlag, detailScale: budget.detailScale }),
       festival: fest ? fest.name : null };
   }
 
@@ -1744,7 +1857,8 @@
     detailBudget: detailBudget, facadePlan: facadePlan, roofPlan: roofPlan,
     roadDetailPlan: roadDetailPlan, riverPlan: riverPlan, atmospherePlan: atmospherePlan,
     greenPlan: greenPlan, signPlan: signPlan, mapRenderPlan: mapRenderPlan,
-    bridgePlan: bridgePlan, waterfrontPlan: waterfrontPlan, facadeMaterialPlan: facadeMaterialPlan };
+    bridgePlan: bridgePlan, waterfrontPlan: waterfrontPlan, facadeMaterialPlan: facadeMaterialPlan,
+    landmarkPlan: landmarkPlan };
   root.DynCity = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   /* 日推进自订阅（与其它系统同一通道）；GAME 不在场时只留纯演算。 */

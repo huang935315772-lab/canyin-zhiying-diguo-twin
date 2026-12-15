@@ -1370,7 +1370,7 @@
     return null;
   }
   let stationMarkers = [], stationsDone = false;
-  let lmAttached = false;
+  let lmAttached = false, lmCity = '';
   function applyStationVis() { stationMarkers.forEach(m => { m.getElement().style.display = (layers.routes && curTier === 'city') ? '' : 'none'; }); }
   function collectStations() {
     if (!map || stationsDone) return;
@@ -2418,7 +2418,7 @@
     if (!c || !CITIES[c.city]) return false;
     if (MAP_BASE && window.pmtiles && window.maplibregl && !window.__pmReg) { try { const pr = new pmtiles.Protocol(); maplibregl.addProtocol('pmtiles', pr.tile); window.__pmReg = true; } catch (e) {} }
     cfg = c; applyGeoCenters(); cityCfg = CITIES[c.city];
-    lmAttached = false; riders = []; roadGraph = null;
+    lmAttached = false; lmCity = ''; riders = []; roadGraph = null;
     lastCycleH = -9; // 新地图按当前画面时刻重新调色（切城后不残留白天底色）
     natMarkers = []; savedVis = null; lastNatVis = null;
     // 切城重置本城暂存：广州的地铁站/地铁车/公交车不能带到下座城市（旧站标记数组不清空会挡住外地瓦片站点回退）
@@ -2740,7 +2740,7 @@
     if (map && !segments.length && frame % 110 === 0) collectRoads();
     if (map && segments.length && !poiList.length && frame % 200 === 0) { collectPOIs(); collectLights(); }
     if (map && segments.length && !stationsDone && frame % 200 === 0) collectStations();
-    if (map && !lmAttached && cfg.city === '广州市' && window.LANDMARKS) { window.LANDMARKS.attach(map); lmAttached = true; }
+    if (map && window.LANDMARKS) { if (!lmAttached) { window.LANDMARKS.attach(map, cfg.city); lmAttached = true; lmCity = cfg.city; } else if (lmCity !== cfg.city) { window.LANDMARKS.setCity(cfg.city); lmCity = cfg.city; } }
     const spdF = wx.k === 'rain' ? 0.6 : wx.k === 'storm' ? 0.5 : wx.k === 'snow' ? 0.55 : wx.k === 'fog' ? 0.7 : 1;
     if (map && vehStep && layers.traffic && curTier === 'city' && map.getZoom() >= 11.8 && map.getLayer('traffic-flow')) {
       flowDashIdx = (flowDashIdx + (rushNow() ? 2 : 1)) % FLOW_DASH.length; // 高峰光带流速翻倍
