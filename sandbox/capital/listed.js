@@ -61,6 +61,12 @@ var CAP_LISTED_PARAMS = {
   bonusMaxPer10: 10,         // 每10股转增+送股合计上限（10转10封顶，董事会方案口径）
   bonusLeadTradingDays: 10,  // 预案披露后经股东大会审议，约10个交易日后到除权日
   bonusHistCap: 40,
+  buybackPriceCapMult: 1.5,   // 回购价格上限不高于董事会决议前30个交易日均价的150%
+  buybackAvgDays: 30,         // 决议前交易均价取前30个交易日（成交总额/成交总量）
+  buybackDailyVolPct: 25,     // 集中竞价每日回购量不超过当日成交量的25%
+  buybackMaxTermMonths: 12,   // 回购期限自董事会审议通过起不超过12个月
+  buybackHistCap: 40,
+  buybackExecCap: 400,        // 单个方案逐笔回购记录上限（12个月交易日量级）
 };
 /* 发行时机构配售名册（虚构机构名，确定性分配；权重为占新股比例，余下为公众股东） */
 var CAP_LISTED_INSTITUTIONS = [
@@ -637,6 +643,7 @@ function capListedNormalize(st) {
         && !(today > 0 && x.exDay > today);
     }).slice(-CAP_LISTED_PARAMS.bonusHistCap);
   }
+  _capListedBuybackClean(st, L, today); // 回购方案/历史清洗；未上市删键恒不触发
   _capListedCostSync(st, L); // 已上市：成本批次懒补齐/清洗/对账；未上市零变化
   return L;
 }
@@ -1335,6 +1342,11 @@ function capListedTick() { // 日推进入口：补齐到今天的日线、到�
   var st = capState(), L = capListedNormalize(st);
   if (!_capListedIsListed(st)) return null;
   var day = capDay();
+  /* 回购期限届满先结案公告再生成到期后行情，冲击进次一交易日；
+   * 停牌/定期报告窗口期不披露，结案公告顺延到窗口结束（期间不可再实施） */
+  if (L.buybackPlan && day > L.buybackPlan.expireDay
+      && !_capListedIsHalted(L, day) && !_capListedSensitivePeriod())
+    _capListedBuybackExpire(st, L);
   /* 送转实施公告提前发：预案后约7个交易日、除权日前披露登记日与除权日 */
   if (L.bonusPlan && !L.bonusPlan.implAnnounced && day < L.bonusPlan.exDay
       && day >= capAddTradingDays(L.bonusPlan.day, 7)) {
@@ -1684,6 +1696,10 @@ function capListedCalendar() {
       '每10股转增 ' + x.convPer10 + ' 股、送红股 ' + x.bonusPer10 + ' 股，总股本增至 '
       + x.sharesAfter.toLocaleString() + ' 股');
   });
+  if (L.buybackPlan) push(L.buybackPlan.expireDay, '回购', '股份回购期限届满',
+    '回购金额 ' + capMoneyC(L.buybackPlan.amountLowC) + '–' + capMoneyC(L.buybackPlan.amountHighC)
+    + '，已回购注销 ' + (L.buybackPlan.cumShares || 0).toLocaleString() + ' 股、'
+    + capMoneyC(L.buybackPlan.cumGrossC || 0) + '，回购股份用于注销');
   if (L.halt) push(L.halt.untilDay, '停牌', '停牌预计结束', L.halt.reason);
   return out.filter(function (x) { return x.day >= day - 30; })
     .sort(function (a, b) { return a.day - b.day; }).slice(0, 24);
@@ -3245,6 +3261,22 @@ function _capListedBonusImplement(st, L, exDay) {
     L.reducePlan.shares = scale(L.reducePlan.shares);
     L.reducePlan.soldShares = scale(L.reducePlan.soldShares || 0);
   }
+  /* 回购方案同比例调整：价格上限/均价除权下调，股数上限与已回购
+   * 股数同比例增加，金额区间与已花金额不变（成交总额不因送转改变） */
+  if (L.buybackPlan) {
+    var bb = L.buybackPlan;
+    bb.priceCapC = adjPx(bb.priceCapC); bb.avg30C = adjPx(bb.avg30C);
+    bb.sharesCap = Math.max(100, Math.round(scale(bb.sharesCap) / 100) * 100);
+    (bb.execs || []).forEach(function (x) {
+      x.shares = scale(x.shares); x.priceC = adjPx(x.priceC);
+    });
+    bb.cumShares = scale(bb.cumShares || 0);
+  }
+  (L.buybackHist || []).forEach(function (x) {
+    x.priceCapC = adjPx(x.priceCapC); x.avgPriceC = adjPx(x.avgPriceC || 0);
+    x.sharesCap = Math.max(100, Math.round(scale(x.sharesCap) / 100) * 100);
+    x.cumShares = scale(x.cumShares || 0); x.avg30C = adjPx(x.avg30C || 0);
+  });
   (L.institutions || []).forEach(function (x) { x.shares0 = scale(x.shares0); });
   /* 成本批次摊薄：每批股数同比例增、总成本不变，取整差落最大一批，
    * 合计恒等于除权后的创始人持股 */
@@ -3312,6 +3344,735 @@ function _capListedBonusImplement(st, L, exDay) {
       + capPriceC(c.avgCostAfterC) + ' 元/股' };
 }
 
+/* ================= 股份回购注销（v3.02） =================
+ * 按真实 A 股回购规则：董事会审议通过后披露回购方案（金额区间、
+ * 股数上限、价格上限、期限、用途），价格上限不高于董事会决议前
+ * 30 个交易日交易均价（成交总额/成交总量）的 150%，期限自审议
+ * 通过起不超过 12 个月，回购股份用于注销并减少注册资本。
+ * 实施走集中竞价：每日回购量不超过当日成交量 25%，成交价不超
+ * 价格上限与当日涨停价，按 100 股整数倍下单；停牌与定期报告
+ * 披露前窗口期不得披露方案、不得实施。回购款真扣公司现金
+ * （含佣金/过户费，现金按整元划出），现金不足整笔拒绝。
+ * 注销逐笔分批办：回购股先入库存股随即注销，总股本与流通股
+ * 同步真减，注册资本按面值减，超出面值的回购成本先冲资本公积
+ * （发行溢价账）、不足部分由未分配利润承担（净资产倒算自动
+ * 对上，不双计）。创始人股数与成本批次不动，占比被动上升。
+ * 每股收益/每股净资产/股价基本面锚都读注销后的总股本这一处，
+ * 不另加一笔「回购溢价」；实施进展公告对次一交易日的冲击只
+ * 是市场情绪，封顶计入公告冲击，与基本面锚分开不双计。
+ * 现金出口过大事门：方案披露按金额上限过股权变动大事门
+ * （董事会表决/退居二线拍板/同类聚合），逐笔实施再过创始人
+ * 聚合门；被拦或现金划出失败整笔零副作用、过门账回滚。 */
+function _capListedBuybackAvg30C(L, beforeDay) {
+  var bars = (L.bars || []).filter(function (b) { return b.d < beforeDay; })
+    .slice(-CAP_LISTED_PARAMS.buybackAvgDays);
+  var amtC = 0, vol = 0;
+  bars.forEach(function (b) {
+    vol += b.v || 0;
+    amtC += (b.amtC > 0 ? b.amtC : (b.v || 0) * (b.c || 0));
+  });
+  return { bars: bars.length, vol: vol, amtC: amtC,
+    avgC: (bars.length >= CAP_LISTED_PARAMS.buybackAvgDays && vol > 0)
+      ? Math.round(amtC / vol) : 0 };
+}
+function _capListedBuybackMaxPriceCapC(avg30C) {
+  return avg30C > 0 ? Math.floor(avg30C * CAP_LISTED_PARAMS.buybackPriceCapMult) : 0;
+}
+function _capListedBuybackFeesC(grossC) { // 买入只付佣金与过户费，印花税由卖方承担
+  var rules = (typeof CAP_PARAMS !== 'undefined' && CAP_PARAMS.rulesA) || {};
+  var commissionC = Math.max(_capListedInt(rules.commissionMinC, 500),
+    Math.round(grossC * _capListedNum(rules.commissionRate, 0.00025)));
+  var transferC = Math.round(grossC * _capListedNum(rules.transferRate, 0.00001));
+  return { commissionC: commissionC, transferC: transferC, feeC: commissionC + transferC };
+}
+function _capListedBuybackCleanExecs(plan, today) {
+  var execs = (Array.isArray(plan.execs) ? plan.execs : [])
+    .filter(function (x) { return x && typeof x === 'object' && !Array.isArray(x); })
+    .map(function (x) {
+      var day = _capListedStrictInt(x.day);
+      var shares = _capListedStrictInt(x.shares);
+      var priceC = _capListedStrictInt(x.priceC);
+      if (!(day >= plan.day && day <= plan.expireDay && !(today > 0 && day > today)
+          && shares > 0 && shares <= plan.sharesCap /* 送转后已回购股数同比例增，不必再是100整数倍 */
+          && priceC > 0 && priceC <= plan.priceCapC)) return null;
+      var grossCalcC = priceC * shares;
+      var grossStoredC = _capListedStrictInt(x.grossC);
+      /* 送转后股数/价格同比例调整，成交总额以原账为准（小幅取整差内认原账） */
+      var grossC = (grossStoredC > 0
+        && Math.abs(grossStoredC - grossCalcC) <= Math.max(100, grossCalcC * 0.01))
+        ? grossStoredC : grossCalcC;
+      var feeC = Math.min(grossC, Math.max(0, _capListedStrictInt(x.feeC) || 0));
+      var totalC = Math.ceil((grossC + feeC) / 100) * 100;
+      return { day: day, shares: shares, priceC: priceC, grossC: grossC,
+        feeC: feeC, totalC: totalC, roundingC: totalC - grossC - feeC };
+    }).filter(function (x) { return !!x; })
+    .sort(function (a, b) { return a.day - b.day; })
+    .slice(-CAP_LISTED_PARAMS.buybackExecCap);
+  plan.execs = execs;
+  plan.cumShares = execs.reduce(function (s, x) { return s + x.shares; }, 0);
+  plan.cumGrossC = execs.reduce(function (s, x) { return s + x.grossC; }, 0);
+  plan.cumTotalC = execs.reduce(function (s, x) { return s + x.totalC; }, 0);
+}
+function _capListedBuybackClean(st, L, today) {
+  if (!_capListedIsListed(st)) { // 未上市恒不触发、开局零变化
+    delete L.buybackPlan; delete L.buybackHist;
+    return;
+  }
+  var amtCap = 1000000000000000;
+  var cleanPlan = function (raw, isHist) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    var day = _capListedStrictInt(raw.day);
+    var amountLowC = _capListedStrictInt(raw.amountLowC);
+    var amountHighC = _capListedStrictInt(raw.amountHighC);
+    var priceCapC = _capListedStrictInt(raw.priceCapC);
+    var sharesCap = _capListedStrictInt(raw.sharesCap);
+    var termMonths = _capListedStrictInt(raw.termMonths);
+    var expireDay = _capListedStrictInt(raw.expireDay);
+    if (!(day >= L.listDay && !(today > 0 && day > today)
+        && amountLowC > 0 && amountLowC <= amtCap
+        && amountHighC >= amountLowC && amountHighC <= amtCap
+        && priceCapC > 0 && priceCapC <= 10000000
+        && sharesCap > 0 && sharesCap % 100 === 0)) return null;
+    if (!(termMonths >= 1 && termMonths <= CAP_LISTED_PARAMS.buybackMaxTermMonths)) {
+      termMonths = (expireDay > day) ? Math.ceil((expireDay - day) / 30) : 0;
+      if (!(termMonths >= 1 && termMonths <= CAP_LISTED_PARAMS.buybackMaxTermMonths))
+        return null;
+    }
+    expireDay = day + termMonths * 30; // 期限以审议日起算，坏日期按期限修复
+    /* 价格上限拿决议前30个交易日均价复核：坏数据把上限写高了钳回来 */
+    var avg = _capListedBuybackAvg30C(L, day);
+    var avg30C = avg.avgC > 0 ? avg.avgC
+      : Math.max(0, _capListedStrictInt(raw.avg30C) || 0);
+    if (!(avg30C > 0)) return null; // 均价核不出来，方案不认
+    priceCapC = Math.min(priceCapC, _capListedBuybackMaxPriceCapC(avg30C));
+    if (!(priceCapC > 0)) return null;
+    var plan = { day: day, expireDay: expireDay, termMonths: termMonths,
+      amountLowC: amountLowC, amountHighC: amountHighC,
+      priceCapC: priceCapC, avg30C: avg30C, sharesCap: sharesCap,
+      purpose: '注销', execs: raw.execs };
+    if (isHist) {
+      var endDay = _capListedStrictInt(raw.endDay);
+      if (!(endDay >= day && !(today > 0 && endDay > today))) return null;
+      plan.endDay = endDay;
+      plan.status = ['实施完毕', '期限届满', '期限届满未达下限'].indexOf(raw.status) >= 0
+        ? raw.status : '实施完毕';
+      plan.cumShares = Math.max(0, _capListedStrictInt(raw.cumShares) || 0);
+      plan.cumGrossC = Math.min(amtCap, Math.max(0, _capListedStrictInt(raw.cumGrossC) || 0));
+      plan.cumTotalC = Math.min(amtCap, Math.max(plan.cumGrossC,
+        _capListedStrictInt(raw.cumTotalC) || 0));
+      plan.avgPriceC = plan.cumShares > 0
+        ? Math.round(plan.cumGrossC / plan.cumShares) : 0;
+      delete plan.execs;
+      return plan;
+    }
+    _capListedBuybackCleanExecs(plan, today);
+    return plan;
+  };
+  L.buybackPlan = cleanPlan(L.buybackPlan, false);
+  L.buybackHist = (Array.isArray(L.buybackHist) ? L.buybackHist : [])
+    .map(function (x) { return cleanPlan(x, true); })
+    .filter(function (x) { return !!x; })
+    .slice(-CAP_LISTED_PARAMS.buybackHistCap);
+}
+function _capListedBuybackPlanView(plan) {
+  if (!plan) return null;
+  var cumGrossC = plan.cumGrossC || 0, cumShares = plan.cumShares || 0;
+  return { day: plan.day, dateLabel: _capListedDateLabel(plan.day),
+    expireDay: plan.expireDay, expireDateLabel: _capListedDateLabel(plan.expireDay),
+    termMonths: plan.termMonths, amountLowC: plan.amountLowC,
+    amountHighC: plan.amountHighC, priceCapC: plan.priceCapC,
+    avg30C: plan.avg30C, sharesCap: plan.sharesCap, purpose: '注销',
+    cumShares: cumShares, cumGrossC: cumGrossC, cumTotalC: plan.cumTotalC || 0,
+    avgPriceC: cumShares > 0 ? Math.round(cumGrossC / cumShares) : 0,
+    remainAmountC: Math.max(0, plan.amountHighC - cumGrossC),
+    remainShares: Math.max(0, plan.sharesCap - cumShares),
+    progressPct: plan.amountHighC > 0
+      ? Math.round(cumGrossC / plan.amountHighC * 10000) / 100 : 0,
+    lowProgressPct: plan.amountLowC > 0
+      ? Math.round(cumGrossC / plan.amountLowC * 10000) / 100 : 0,
+    reachedLow: cumGrossC >= plan.amountLowC,
+    execs: (plan.execs || []).slice().reverse().map(function (x) {
+      return { day: x.day, dateLabel: _capListedDateLabel(x.day),
+        shares: x.shares, priceC: x.priceC, grossC: x.grossC,
+        feeC: x.feeC, totalC: x.totalC };
+    }) };
+}
+function _capListedBuybackHistView(hist) {
+  return (hist || []).slice().reverse().map(function (x) {
+    var v = _capListedBuybackPlanView(x);
+    v.endDay = x.endDay; v.endDateLabel = _capListedDateLabel(x.endDay);
+    v.status = x.status; v.avgPriceC = x.avgPriceC || v.avgPriceC;
+    return v;
+  });
+}
+function _capListedBuybackTodayCapShares(L, day) {
+  var bar = null;
+  (L.bars || []).forEach(function (b) { if (b.d === day) bar = b; });
+  if (!bar) return { bar: null, capShares: 0, boughtToday: 0, remainShares: 0 };
+  var capShares = Math.floor(bar.v * CAP_LISTED_PARAMS.buybackDailyVolPct / 100 / 100) * 100;
+  var boughtToday = 0;
+  if (L.buybackPlan) (L.buybackPlan.execs || []).forEach(function (x) {
+    if (x.day === day) boughtToday += x.shares;
+  });
+  return { bar: bar, capShares: capShares, boughtToday: boughtToday,
+    remainShares: Math.max(0, capShares - boughtToday) };
+}
+function _capListedBuybackBlockReason(st, L, mode) {
+  if (!_capListedIsListed(st)) return '公司还没挂牌上市，股份回购要等上市之后';
+  var day = capDay();
+  if (day < L.listDay) return '还没到挂牌交易日（' + _capListedDateLabel(L.listDay) + '），回购先等挂牌';
+  if (_capListedIsHalted(L, day)) return '股票停牌中，回购方案与实施都等复牌再办';
+  var sens = _capListedSensitivePeriod();
+  if (sens) return '正处' + sens.label + '披露前窗口期，窗口期内不能披露回购方案、也不能实施回购';
+  if (mode === 'propose') {
+    if (L.buybackPlan) return '上一套回购方案已在' + _capListedDateLabel(L.buybackPlan.day)
+      + '披露，期限到' + _capListedDateLabel(L.buybackPlan.expireDay)
+      + '；这一套没走完，不能再发新方案';
+    var avg = _capListedBuybackAvg30C(L, day);
+    if (!(avg.avgC > 0)) return '挂牌后交易日还不够30个，董事会决议前30个交易日均价算不出来，价格上限没法核定，先等交易满30个交易日';
+  }
+  if (mode === 'execute') {
+    if (!L.buybackPlan) return '还没有生效的回购方案：先经董事会审议并披露方案，才能在市场上回购';
+    if (day > L.buybackPlan.expireDay) return '回购期限已在'
+      + _capListedDateLabel(L.buybackPlan.expireDay) + '届满，不能再实施';
+    if (!capIsTradingDay(day)) return '今天休市，回购要等下一个交易日';
+  }
+  return '';
+}
+function _capListedBuybackAfterFigures(st, L, cancelShares, costC) {
+  var totalBefore = L.sharesTotal, floatBefore = L.sharesFloat;
+  var totalAfter = Math.max(1, totalBefore - cancelShares);
+  var founderShares = _capListedFounderShares(st);
+  var fin = _capListedFin();
+  var netAssetsC = _capListedNetAssetsC();
+  var epsBeforeC = Math.round(fin.net12C / totalBefore * 100) / 100;
+  var epsAfterC = Math.round(fin.net12C / totalAfter * 100) / 100;
+  var bvpsBeforeC = netAssetsC != null
+    ? Math.round(netAssetsC / totalBefore * 100) / 100 : null;
+  var bvpsAfterC = netAssetsC != null
+    ? Math.round((netAssetsC - costC) / totalAfter * 100) / 100 : null;
+  var anchorBeforeC = _capListedAnchorC(st);
+  var anchorAfterC = fin.net12C > 0
+    ? Math.max(1, Math.round(fin.net12C * CAP_LISTED_PARAMS.anchorPE / totalAfter))
+    : anchorBeforeC;
+  return { sharesTotalBefore: totalBefore, sharesTotalAfter: totalAfter,
+    floatBefore: floatBefore, floatAfter: Math.max(0, floatBefore - cancelShares),
+    cancelShares: cancelShares,
+    cancelPct: Math.round(cancelShares / totalBefore * 10000) / 100,
+    founderShares: founderShares,
+    founderPctBefore: Math.round(_capListedNum(st.equityStruct.founderPct, 0) * 100) / 100,
+    founderPctAfter: Math.round(founderShares / totalAfter * 10000) / 100,
+    epsBeforeC: epsBeforeC, epsAfterC: epsAfterC,
+    bvpsBeforeC: bvpsBeforeC, bvpsAfterC: bvpsAfterC,
+    netAssetsC: netAssetsC, anchorBeforeC: anchorBeforeC, anchorAfterC: anchorAfterC,
+    net12C: fin.net12C };
+}
+function _capListedBuybackCalc(st, L, input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    return { valid: false, reason: '先填回购金额区间、价格上限与期限' };
+  var day = capDay();
+  var avg = _capListedBuybackAvg30C(L, day);
+  var maxPriceCapC = _capListedBuybackMaxPriceCapC(avg.avgC);
+  var amountHighC = _capListedInputNum(input.amountHighC);
+  var amountLowC = input.amountLowC == null
+    ? (isFinite(amountHighC) ? Math.ceil(amountHighC / 2) : NaN)
+    : _capListedInputNum(input.amountLowC);
+  var priceCapC = input.priceCapC == null ? maxPriceCapC
+    : _capListedInputNum(input.priceCapC);
+  var termMonths = input.termMonths == null
+    ? CAP_LISTED_PARAMS.buybackMaxTermMonths : _capListedInputNum(input.termMonths);
+  var sharesCap = input.sharesCap == null ? null : _capListedInputNum(input.sharesCap);
+  if (!isFinite(amountHighC) || !isFinite(amountLowC)
+      || Math.floor(amountHighC) !== amountHighC
+      || Math.floor(amountLowC) !== amountLowC
+      || !(amountLowC > 0) || !(amountHighC >= amountLowC))
+    return { valid: false, reason: '回购金额区间要填正数，金额下限不能高于上限' };
+  if (!isFinite(priceCapC) || Math.floor(priceCapC) !== priceCapC || !(priceCapC > 0))
+    return { valid: false, reason: '回购价格上限要填正数（每股多少元）' };
+  if (maxPriceCapC > 0 && priceCapC > maxPriceCapC)
+    return { valid: false, reason: '价格上限不能高于董事会决议前30个交易日均价 '
+      + capPriceC(avg.avgC) + ' 元的150%，即每股不超过 ' + capPriceC(maxPriceCapC) + ' 元' };
+  if (!isFinite(termMonths) || Math.floor(termMonths) !== termMonths
+      || termMonths < 1 || termMonths > CAP_LISTED_PARAMS.buybackMaxTermMonths)
+    return { valid: false, reason: '回购期限要在 1–12 个月之间，自董事会审议通过起算' };
+  if (sharesCap == null)
+    sharesCap = Math.floor(amountHighC / priceCapC / 100) * 100;
+  if (!isFinite(sharesCap) || Math.floor(sharesCap) !== sharesCap
+      || !(sharesCap > 0) || sharesCap % 100 !== 0)
+    return { valid: false, reason: '回购股数上限要填 100 股整数倍的正数' };
+  var priceC = _capListedLastPriceC(st);
+  var cashC = (typeof capCompanyCashYuan === 'function' ? capCompanyCashYuan() : 0) * 100;
+  var blockers = [], warnings = [];
+  if (amountLowC < 100 * priceCapC)
+    blockers.push('金额下限连按价格上限买 100 股都不够，区间填大一点');
+  if (sharesCap > L.sharesFloat)
+    blockers.push('股数上限超过全部流通股 ' + L.sharesFloat.toLocaleString()
+      + ' 股，市场上没有这么多能买的股份');
+  if (amountHighC >= (sharesCap + 100) * priceCapC) // 不足100股的取整余数不算花不完
+    blockers.push('按价格上限与股数上限最多花 ' + capMoneyC(sharesCap * priceCapC)
+      + '，金额上限填得比这还高，花不完，要么调高股数上限要么调低金额上限');
+  if (amountLowC > cashC)
+    blockers.push('公司现金只有 ' + capMoneyC(cashC) + '，连回购金额下限 '
+      + capMoneyC(amountLowC) + ' 都付不起；回购款要用公司自有资金，不能拿创始人个人钱垫');
+  else if (amountHighC > cashC)
+    warnings.push('金额上限超过公司现有现金 ' + capMoneyC(cashC)
+      + '，实施中现金不够的那一笔会被拦下，要等经营回款补上');
+  var pctSum = _capListedNum(st.equityStruct.publicPct, 0);
+  CAP_LISTED_EQUITY_KEYS.forEach(function (kv) {
+    pctSum += Math.max(0, _capListedNum(st.equityStruct[kv[0]], 0));
+  });
+  if (pctSum > 100.01)
+    blockers.push('股权登记对不上（各方持股合计超过 100%），先把股权账核清再回购');
+  if (priceC > 0 && priceCapC < priceC)
+    warnings.push('价格上限 ' + capPriceC(priceCapC) + ' 元低于现价 ' + capPriceC(priceC)
+      + ' 元，股价不跌到上限以下就买不到');
+  var estShares = priceC > 0
+    ? Math.min(sharesCap, Math.floor(amountHighC / priceC / 100) * 100) : 0;
+  var estAtCapShares = Math.min(sharesCap,
+    Math.floor(amountHighC / priceCapC / 100) * 100);
+  var estGrossC = estShares * priceC;
+  var estFees = _capListedBuybackFeesC(estGrossC);
+  var estTotalC = Math.ceil((estGrossC + estFees.feeC) / 100) * 100;
+  var after = _capListedBuybackAfterFigures(st, L, estShares, estTotalC);
+  return { valid: true, feasible: blockers.length === 0, blockers: blockers,
+    warnings: warnings, amountLowC: amountLowC, amountHighC: amountHighC,
+    priceCapC: priceCapC, maxPriceCapC: maxPriceCapC, avg30C: avg.avgC,
+    avg30Bars: avg.bars, termMonths: termMonths,
+    expireDay: day + termMonths * 30,
+    expireDateLabel: _capListedDateLabel(day + termMonths * 30),
+    sharesCap: sharesCap,
+    sharesCapPct: Math.round(sharesCap / L.sharesTotal * 10000) / 100,
+    priceC: priceC, cashC: cashC, estShares: estShares,
+    estAtCapShares: estAtCapShares, estGrossC: estGrossC,
+    estFeeC: estFees.feeC, estTotalC: estTotalC, after: after };
+}
+function _capListedBuybackNote(c) {
+  var a = c.after;
+  return '金额区间 ' + capMoneyC(c.amountLowC) + '–' + capMoneyC(c.amountHighC)
+    + '，股数上限 ' + c.sharesCap.toLocaleString() + ' 股（占总股本 '
+    + c.sharesCapPct + '%），价格上限 ' + capPriceC(c.priceCapC)
+    + ' 元/股（决议前30个交易日均价 ' + capPriceC(c.avg30C) + ' 元，150% 为 '
+    + capPriceC(c.maxPriceCapC) + ' 元），期限 ' + c.termMonths + ' 个月到'
+    + c.expireDateLabel + '，回购股份全部注销。按现价 '
+    + capPriceC(c.priceC) + ' 元与金额上限估算，预计注销约 '
+    + c.estShares.toLocaleString() + ' 股（占总股本 ' + a.cancelPct
+    + '%），总股本 ' + a.sharesTotalBefore.toLocaleString() + ' 股→'
+    + a.sharesTotalAfter.toLocaleString() + ' 股，流通股 '
+    + a.floatBefore.toLocaleString() + ' 股→' + a.floatAfter.toLocaleString()
+    + ' 股；你的持股 ' + a.founderShares.toLocaleString() + ' 股不变，占比 '
+    + a.founderPctBefore + '%→' + a.founderPctAfter + '%（被动上升）；每股收益 '
+    + capPriceC(a.epsBeforeC) + ' 元→' + capPriceC(a.epsAfterC) + ' 元'
+    + (a.net12C > 0 ? '（股本减少摊厚）' : a.net12C < 0 ? '（近12月亏损，每股亏损随股本减少扩大）' : '')
+    + (a.bvpsBeforeC != null
+      ? '，每股净资产 ' + capPriceC(a.bvpsBeforeC) + ' 元→' + capPriceC(a.bvpsAfterC)
+        + ' 元（回购款真出公司账，买价高于每股净资产时这项反而摊薄）'
+      : '，每股净资产的账暂缺')
+    + '。实际注销股数以成交价为准，成交价越低注销越多';
+}
+function capListedBuybackInfo() {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { listed: false, plan: null, hist: [],
+      reason: '公司还没挂牌上市，股份回购要等上市之后',
+      note: '上市之后公司才能拿自有资金在市场上回购股份并注销' };
+  capListedTick(); L = capListedNormalize(st);
+  var day = capDay();
+  var avg = _capListedBuybackAvg30C(L, day);
+  var block = _capListedBuybackBlockReason(st, L, 'propose');
+  var execBlock = _capListedBuybackBlockReason(st, L, 'execute');
+  var todayCap = _capListedBuybackTodayCapShares(L, day);
+  var priceC = _capListedLastPriceC(st);
+  var cashC = (typeof capCompanyCashYuan === 'function' ? capCompanyCashYuan() : 0) * 100;
+  var suggestHighC = Math.floor(Math.min(cashC * 0.1, L.sharesFloat * priceC * 0.05)
+    / 1000000) * 1000000; // 按万元取整的建议上限（现金一成与流通市值5%孰低）
+  return { listed: true, code: L.code, sharesTotal: L.sharesTotal,
+    sharesFloat: L.sharesFloat, priceC: priceC, cashC: cashC,
+    founderShares: _capListedFounderShares(st),
+    founderPct: Math.round(_capListedNum(st.equityStruct.founderPct, 0) * 100) / 100,
+    avg30C: avg.avgC, avg30Bars: avg.bars,
+    maxPriceCapC: _capListedBuybackMaxPriceCapC(avg.avgC),
+    plan: _capListedBuybackPlanView(L.buybackPlan),
+    hist: _capListedBuybackHistView(L.buybackHist),
+    canPropose: !block, blockReason: block,
+    canExecute: !execBlock, execBlockReason: execBlock,
+    todayVolume: todayCap.bar ? todayCap.bar.v : 0,
+    todayCapShares: todayCap.capShares,
+    todayBoughtShares: todayCap.boughtToday,
+    todayRemainShares: todayCap.remainShares,
+    suggest: { amountLowC: Math.ceil(suggestHighC / 2),
+      amountHighC: suggestHighC,
+      priceCapC: _capListedBuybackMaxPriceCapC(avg.avgC), termMonths: 12 },
+    note: '回购要用公司自有资金，买回来的股份注销、总股本真减；'
+      + '价格上限不高于董事会决议前30个交易日均价的150%，期限不超过12个月，'
+      + '集中竞价每日回购不超过当日成交量25%，停牌与定期报告披露前窗口期不披露、不实施。'
+      + '你的股数与成本不动，占比随股本减少被动上升' };
+}
+function capListedBuybackPreview(input) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，股份回购要等上市之后' };
+  capListedTick(); L = capListedNormalize(st);
+  var c = _capListedBuybackCalc(st, L, input);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  c.ok = true;
+  c.blockReason = _capListedBuybackBlockReason(st, L, 'propose');
+  /* 大事门只探不记账：预览就把办不了的原因说清 */
+  c.gateReason = '';
+  if (typeof _capMajorGate === 'function') {
+    var gate = _capMajorGate('equity', Math.ceil(c.amountHighC / 100), { probe: true });
+    if (gate) c.gateReason = gate.reason;
+  }
+  c.note = _capListedBuybackNote(c)
+    + (c.warnings.length ? '；注意：' + c.warnings.join('；') : '')
+    + (c.blockers.length ? '；办不了：' + c.blockers.join('；') : '')
+    + (c.blockReason ? '；眼下也不能披露：' + c.blockReason : '')
+    + (c.gateReason ? '；大事那边还没过：' + c.gateReason : '');
+  return c;
+}
+function capListedBuybackPropose(input, opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，这套方案先不披露' };
+  opts = opts || {};
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，股份回购要等上市之后' };
+  capListedTick(); L = capListedNormalize(st);
+  var block = _capListedBuybackBlockReason(st, L, 'propose');
+  if (block) return { ok: false, reason: block };
+  var c = _capListedBuybackCalc(st, L, input);
+  if (!c.valid) return { ok: false, reason: c.reason };
+  if (!c.feasible) return { ok: false, reason: c.blockers.join('；') };
+  var gateYuan = Math.ceil(c.amountHighC / 100);
+  if (typeof _capMajorGate === 'function') {
+    var gate = _capMajorGate('equity', gateYuan, opts);
+    if (gate) return gate; // 被拦零副作用：方案不落、公告不发
+  }
+  var day = capDay();
+  L.buybackPlan = { day: day, expireDay: c.expireDay, termMonths: c.termMonths,
+    amountLowC: c.amountLowC, amountHighC: c.amountHighC,
+    priceCapC: c.priceCapC, avg30C: c.avg30C, sharesCap: c.sharesCap,
+    purpose: '注销', execs: [], cumShares: 0, cumGrossC: 0, cumTotalC: 0 };
+  if (typeof _capConsumeMajor === 'function') _capConsumeMajor('equity', gateYuan);
+  capListedDisclose('回购', '行无疆回购公司股份方案公告',
+    '董事会审议通过回购公司股份方案：回购金额 ' + capMoneyC(c.amountLowC)
+    + '–' + capMoneyC(c.amountHighC) + '，回购股数上限 '
+    + c.sharesCap.toLocaleString() + ' 股（占总股本 ' + c.sharesCapPct
+    + '%），回购价格上限 ' + capPriceC(c.priceCapC)
+    + ' 元/股（不高于董事会决议前30个交易日交易均价 ' + capPriceC(c.avg30C)
+    + ' 元的150%），回购期限自董事会审议通过起 ' + c.termMonths + ' 个月，至'
+    + c.expireDateLabel + '。回购方式为集中竞价交易，每日回购量不超过当日成交量25%，'
+    + '资金来源为公司自有资金，回购股份将依法注销并减少注册资本。'
+    + '停牌与定期报告披露前窗口期不实施回购。按现价与金额上限估算预计注销约 '
+    + c.estShares.toLocaleString() + ' 股，每股收益由 '
+    + capPriceC(c.after.epsBeforeC) + ' 元变为 ' + capPriceC(c.after.epsAfterC)
+    + ' 元，创始人持股股数不变、占比由 ' + c.after.founderPctBefore + '% 被动升至约 '
+    + c.after.founderPctAfter + '%。');
+  capEmit('buyback-plan');
+  return { ok: true, plan: _capListedBuybackPlanView(L.buybackPlan), preview: c,
+    reason: '回购方案已披露：' + _capListedBuybackNote(c)
+      + '。方案一披露，市场先按注销摊厚每股收益定价；实施时逐笔在市场上买、逐笔注销' };
+}
+function _capListedBuybackExecCalc(st, L, shares) {
+  var plan = L.buybackPlan, day = capDay();
+  var todayCap = _capListedBuybackTodayCapShares(L, day);
+  var bar = todayCap.bar;
+  var blockers = [];
+  if (!bar) blockers.push('今天还没有成交行情，回购等行情出来再办');
+  var avgPriceC = bar && bar.v > 0 ? Math.round(bar.amtC / bar.v) : 0;
+  var priceC = bar ? Math.min(avgPriceC || bar.c, plan.priceCapC, bar.limitUpC) : 0;
+  if (bar && plan.priceCapC < bar.l)
+    blockers.push('今日股价最低 ' + capPriceC(bar.l) + ' 元，全天都在价格上限 '
+      + capPriceC(plan.priceCapC) + ' 元之上，一股也买不到，等股价跌到上限以下');
+  if (shares > todayCap.remainShares)
+    blockers.push('集中竞价每日回购不超过当日成交量25%：今日成交量 '
+      + (bar ? bar.v.toLocaleString() : 0) + ' 股，今日最多回购 '
+      + todayCap.capShares.toLocaleString() + ' 股，已回购 '
+      + todayCap.boughtToday.toLocaleString() + ' 股，还能买 '
+      + todayCap.remainShares.toLocaleString() + ' 股');
+  var remainShares = plan.sharesCap - (plan.cumShares || 0);
+  if (shares > remainShares)
+    blockers.push('方案股数上限还剩 ' + Math.max(0, remainShares).toLocaleString()
+      + ' 股，这次最多买这么多');
+  if (shares > L.sharesFloat - 100)
+    blockers.push('流通股只剩 ' + L.sharesFloat.toLocaleString()
+      + ' 股，不能把流通股买空，至少留 100 股在市场上交易');
+  var grossC = priceC * shares;
+  var remainAmountC = plan.amountHighC - (plan.cumGrossC || 0);
+  if (grossC > remainAmountC)
+    blockers.push('方案金额上限还剩 ' + capMoneyC(Math.max(0, remainAmountC))
+      + '（不含交易费用），这次成交额 ' + capMoneyC(grossC) + ' 超了');
+  var fees = _capListedBuybackFeesC(grossC);
+  var totalC = Math.ceil((grossC + fees.feeC) / 100) * 100;
+  var cashC = (typeof capCompanyCashYuan === 'function' ? capCompanyCashYuan() : 0) * 100;
+  if (totalC > cashC)
+    blockers.push('公司现金只有 ' + capMoneyC(cashC) + '，这次回购含费用要 '
+      + capMoneyC(totalC) + '，付不起；少买一点或等经营回款');
+  var after = _capListedBuybackAfterFigures(st, L, shares, totalC);
+  return { valid: true, feasible: blockers.length === 0, blockers: blockers,
+    shares: shares, priceC: priceC, avgPriceC: avgPriceC,
+    limitUpC: bar ? bar.limitUpC : 0, dayLowC: bar ? bar.l : 0,
+    todayVolume: bar ? bar.v : 0, todayCapShares: todayCap.capShares,
+    todayBoughtShares: todayCap.boughtToday,
+    todayRemainShares: todayCap.remainShares,
+    grossC: grossC, commissionC: fees.commissionC, transferC: fees.transferC,
+    feeC: fees.feeC, totalC: totalC, spendYuan: totalC / 100, cashC: cashC,
+    remainAmountC: remainAmountC, remainShares: remainShares, after: after };
+}
+function capListedBuybackExecPreview(shares) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，股份回购要等上市之后' };
+  capListedTick(); L = capListedNormalize(st);
+  shares = Math.floor(_capListedInputNum(shares));
+  if (!(shares > 0) || shares % 100 !== 0)
+    return { ok: false, reason: '先填这次打算回购多少股，按 100 股整数倍下单' };
+  var block = _capListedBuybackBlockReason(st, L, 'execute');
+  if (block) return { ok: false, reason: block };
+  var c = _capListedBuybackExecCalc(st, L, shares);
+  c.ok = true;
+  c.gateReason = '';
+  if (typeof _capFounderGate === 'function') {
+    var gate = _capFounderGate('equity', c.spendYuan, { probe: true });
+    if (gate) c.gateReason = gate.reason;
+  }
+  var a = c.after;
+  c.note = '预计按今日成交均价 ' + capPriceC(c.priceC) + ' 元/股回购 '
+    + shares.toLocaleString() + ' 股（不超价格上限 '
+    + capPriceC(L.buybackPlan.priceCapC) + ' 元与今日涨停价 '
+    + capPriceC(c.limitUpC) + ' 元），成交额 ' + capMoneyC(c.grossC)
+    + '，佣金 ' + capMoneyC(c.commissionC) + '、过户费 '
+    + capMoneyC(c.transferC) + '，公司现金共划出 ' + capMoneyC(c.totalC)
+    + '；今日成交量 ' + c.todayVolume.toLocaleString() + ' 股，25% 上限 '
+    + c.todayCapShares.toLocaleString() + ' 股，今日已回购 '
+    + c.todayBoughtShares.toLocaleString() + ' 股。注销后总股本 '
+    + a.sharesTotalBefore.toLocaleString() + ' 股→'
+    + a.sharesTotalAfter.toLocaleString() + ' 股，你的占比 '
+    + a.founderPctBefore + '%→' + a.founderPctAfter + '%，每股收益 '
+    + capPriceC(a.epsBeforeC) + ' 元→' + capPriceC(a.epsAfterC) + ' 元'
+    + (c.blockers.length ? '；办不了：' + c.blockers.join('；') : '')
+    + (c.gateReason ? '；大事那边还没过：' + c.gateReason : '');
+  return c;
+}
+function _capListedBuybackFinalize(st, L, status, endDay, shock) {
+  var plan = L.buybackPlan;
+  if (!plan) return null;
+  var rec = { day: plan.day, expireDay: plan.expireDay,
+    termMonths: plan.termMonths, amountLowC: plan.amountLowC,
+    amountHighC: plan.amountHighC, priceCapC: plan.priceCapC,
+    avg30C: plan.avg30C, sharesCap: plan.sharesCap, purpose: '注销',
+    endDay: endDay, status: status, cumShares: plan.cumShares || 0,
+    cumGrossC: plan.cumGrossC || 0, cumTotalC: plan.cumTotalC || 0,
+    avgPriceC: plan.cumShares > 0
+      ? Math.round(plan.cumGrossC / plan.cumShares) : 0 };
+  if (!Array.isArray(L.buybackHist)) L.buybackHist = [];
+  L.buybackHist.push(rec);
+  if (L.buybackHist.length > CAP_LISTED_PARAMS.buybackHistCap)
+    L.buybackHist.splice(0, L.buybackHist.length - CAP_LISTED_PARAMS.buybackHistCap);
+  L.buybackPlan = null;
+  var founderPct = Math.round(_capListedNum(st.equityStruct.founderPct, 0) * 100) / 100;
+  capListedDisclose('回购',
+    status === '实施完毕' ? '行无疆回购股份实施完毕暨股份注销公告'
+      : '行无疆回购股份期限届满暨股份注销公告',
+    '回购方案' + (status === '实施完毕' ? '实施完毕' : '期限届满')
+    + '：累计回购 ' + rec.cumShares.toLocaleString() + ' 股，成交额 '
+    + capMoneyC(rec.cumGrossC) + '（不含交易费用），含费用共划出公司现金 '
+    + capMoneyC(rec.cumTotalC) + '，回购均价 ' + capPriceC(rec.avgPriceC)
+    + ' 元/股；回购股份已全部注销，总股本现为 '
+    + L.sharesTotal.toLocaleString() + ' 股，流通股 '
+    + L.sharesFloat.toLocaleString() + ' 股，注册资本相应减少。'
+    + (rec.cumGrossC >= rec.amountLowC
+      ? '累计回购金额达到方案下限 ' + capMoneyC(rec.amountLowC) + '。'
+      : '累计回购金额未达到方案下限 ' + capMoneyC(rec.amountLowC)
+        + '，差 ' + capMoneyC(rec.amountLowC - rec.cumGrossC) + '。')
+    + '创始人持股股数不变，占比现为 ' + founderPct + '%。',
+    { shock: shock, day: Math.min(endDay, capDay()) });
+  capEmit('buyback-finish');
+  return rec;
+}
+function _capListedBuybackExpire(st, L) {
+  var plan = L.buybackPlan;
+  if (!plan) return null;
+  var reached = (plan.cumGrossC || 0) >= plan.amountLowC;
+  return _capListedBuybackFinalize(st, L,
+    reached ? '期限届满' : '期限届满未达下限', plan.expireDay,
+    reached ? 0.005 : -0.02);
+}
+function capListedBuybackFinish(opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，回购先不结案' };
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，没有回购方案可结案' };
+  capListedTick(); L = capListedNormalize(st);
+  if (!L.buybackPlan) return { ok: false, reason: '眼下没有实施中的回购方案' };
+  /* 结案是披露不是实施：休市可公告，停牌/窗口期仍不披露 */
+  if (_capListedIsHalted(L, capDay()))
+    return { ok: false, reason: '股票停牌中，回购结案公告等复牌再发' };
+  var sens = _capListedSensitivePeriod();
+  if (sens) return { ok: false, reason: '正处' + sens.label
+    + '披露前窗口期，回购结案公告等定期报告披露后再发' };
+  var plan = L.buybackPlan;
+  if ((plan.cumGrossC || 0) < plan.amountLowC)
+    return { ok: false, reason: '累计回购 ' + capMoneyC(plan.cumGrossC || 0)
+      + ' 还没到方案下限 ' + capMoneyC(plan.amountLowC) + '，差 '
+      + capMoneyC(plan.amountLowC - (plan.cumGrossC || 0))
+      + '；方案披露了不能随意提前终止，继续实施或到期结案公告' };
+  var rec = _capListedBuybackFinalize(st, L, '实施完毕', capDay(), 0.01);
+  return { ok: true, hist: _capListedBuybackHistView([rec])[0],
+    reason: '回购实施完毕并结案：累计注销 ' + rec.cumShares.toLocaleString()
+      + ' 股，成交额 ' + capMoneyC(rec.cumGrossC) + '，总股本现为 '
+      + L.sharesTotal.toLocaleString() + ' 股' };
+}
+function capListedBuybackExecute(shares, opts) {
+  var st = capState(), L = capListedNormalize(st);
+  if (opts != null && (typeof opts !== 'object' || Array.isArray(opts)))
+    return { ok: false, reason: '确认方式不对，这笔回购先不办' };
+  opts = opts || {};
+  if (!_capListedIsListed(st))
+    return { ok: false, reason: '公司还没挂牌上市，股份不能在市场上回购' };
+  capListedTick(); L = capListedNormalize(st);
+  var block = _capListedBuybackBlockReason(st, L, 'execute');
+  if (block) return { ok: false, reason: block };
+  shares = Math.floor(_capListedInputNum(shares));
+  if (!(shares > 0)) return { ok: false, reason: '先填这次打算回购多少股' };
+  if (shares % 100 !== 0)
+    return { ok: false, reason: '集中竞价回购按 100 股整数倍下单' };
+  var c = _capListedBuybackExecCalc(st, L, shares);
+  if (!c.feasible) return { ok: false, reason: c.blockers.join('；') };
+  /* 公众股够不够卖：回购只能买流通在外的公众股份 */
+  var eq = st.equityStruct, totalBefore = L.sharesTotal, floatBefore = L.sharesFloat;
+  var holderShares = {}, othersShares = 0;
+  CAP_LISTED_EQUITY_KEYS.forEach(function (kv) {
+    holderShares[kv[0]] = Math.round(totalBefore
+      * _capClamp(_capListedNum(eq[kv[0]], 0), 0, 100) / 100);
+    othersShares += holderShares[kv[0]];
+  });
+  var publicSharesBefore = totalBefore - othersShares;
+  if (shares > publicSharesBefore)
+    return { ok: false, reason: '公众股东手里只有约 '
+      + Math.max(0, publicSharesBefore).toLocaleString()
+      + ' 股能卖，这次买不了这么多' };
+  /* 大事聚合门：逐笔现金出口与分红/注资同一道创始人聚合核对 */
+  if (typeof _capFounderGate === 'function') {
+    var gate = _capFounderGate('equity', c.spendYuan, opts);
+    if (gate) return gate;
+  }
+  var spent = false;
+  try {
+    spent = (typeof _capCompanySpendYuan === 'function')
+      ? _capCompanySpendYuan(c.spendYuan, '股份回购注销')
+      : !!(GAME.mut.money.spend(c.spendYuan, '股份回购注销'));
+  } catch (e) { spent = false; }
+  if (!spent) {
+    if (typeof governanceMajorGateRollback === 'function')
+      governanceMajorGateRollback(opts);
+    return { ok: false, reason: '公司现金划出失败，这笔回购整笔停下，股本与方案一分不动' };
+  }
+  if (typeof governanceMajorGateCommit === 'function')
+    governanceMajorGateCommit(opts);
+  var day = capDay(), plan = L.buybackPlan, a = c.after;
+  var totalAfter = totalBefore - shares, floatAfter = floatBefore - shares;
+  /* 注销落账：总股本/流通股真减，注册资本按面值减，超出面值的
+   * 成本冲资本公积、不足由未分配利润承担；各股东股数不变，
+   * 占比按新股本重算（公众股扣掉卖出的这部分），成本批次不动 */
+  L.sharesTotal = totalAfter;
+  L.sharesFloat = floatAfter;
+  L.newShares = Math.max(0, Math.min(totalAfter, L.newShares - shares));
+  L.sharesOld = totalAfter - L.newShares;
+  eq.regCapitalC = Math.max(0, _capListedInt(eq.regCapitalC, 0)
+    - shares * CAP_LISTED_PARAMS.faceValueC);
+  var excessC = c.totalC - shares * CAP_LISTED_PARAMS.faceValueC;
+  var reserveBeforeC = L.capitalReserveC || 0;
+  L.capitalReserveC = Math.max(0, reserveBeforeC - excessC);
+  var pctSumAfter = 0;
+  CAP_LISTED_EQUITY_KEYS.forEach(function (kv) {
+    eq[kv[0]] = Math.round(holderShares[kv[0]] / totalAfter * 10000000000) / 100000000;
+    pctSumAfter += eq[kv[0]];
+  });
+  eq.publicPct = Math.round((100 - pctSumAfter) * 100000000) / 100000000;
+  if (floatBefore > 0) (L.institutions || []).forEach(function (inst) {
+    inst.shares0 = Math.round(inst.shares0 * floatAfter / floatBefore);
+  });
+  plan.execs.push({ day: day, shares: shares, priceC: c.priceC,
+    grossC: c.grossC, feeC: c.feeC, totalC: c.totalC,
+    roundingC: c.totalC - c.grossC - c.feeC });
+  plan.cumShares = (plan.cumShares || 0) + shares;
+  plan.cumGrossC = (plan.cumGrossC || 0) + c.grossC;
+  plan.cumTotalC = (plan.cumTotalC || 0) + c.totalC;
+  var cumShares = plan.cumShares, cumGrossC = plan.cumGrossC;
+  var planView = _capListedBuybackPlanView(plan);
+  if (!Array.isArray(eq.history)) eq.history = [];
+  eq.history.push({ day: day, kind: '股份回购注销',
+    note: '集中竞价回购 ' + shares.toLocaleString() + ' 股×' + capPriceC(c.priceC)
+      + ' 元并注销，总股本 ' + totalBefore.toLocaleString() + ' 股→'
+      + totalAfter.toLocaleString() + ' 股，创始人股数不变、占比 '
+      + a.founderPctBefore + '%→' + a.founderPctAfter + '%' });
+  if (eq.history.length > 200) eq.history.splice(0, eq.history.length - 200);
+  try { _capLedger(st, 'company', '股份回购注销', -c.totalC,
+    '集中竞价回购 ' + shares.toLocaleString() + ' 股×' + capPriceC(c.priceC)
+    + ' 元，成交额 ' + capMoneyC(c.grossC) + '，佣金 ' + capMoneyC(c.commissionC)
+    + '、过户费 ' + capMoneyC(c.transferC) + '，回购股份注销、总股本减至 '
+    + totalAfter.toLocaleString() + ' 股', L.code); } catch (e) {}
+  var shock = _capClamp(0.01 + (c.todayVolume > 0 ? shares / c.todayVolume : 0) * 0.04,
+    0.01, 0.02);
+  capListedDisclose('回购', '行无疆回购股份进展暨股份注销公告',
+    '公司以集中竞价方式回购 ' + shares.toLocaleString() + ' 股，成交均价 '
+    + capPriceC(c.priceC) + ' 元/股（不超价格上限 ' + capPriceC(plan.priceCapC)
+    + ' 元与今日涨停价 ' + capPriceC(c.limitUpC) + ' 元），成交额 '
+    + capMoneyC(c.grossC) + '，含佣金与过户费共划出公司现金 '
+    + capMoneyC(c.totalC) + '。今日回购量占当日成交量 '
+    + (c.todayVolume > 0 ? Math.round(shares / c.todayVolume * 10000) / 100 : 0)
+    + '%，未超过25%。回购股份已注销：总股本由 ' + totalBefore.toLocaleString()
+    + ' 股减至 ' + totalAfter.toLocaleString() + ' 股，流通股减至 '
+    + floatAfter.toLocaleString() + ' 股，注册资本相应减少。累计回购注销 '
+    + cumShares.toLocaleString() + ' 股、' + capMoneyC(cumGrossC)
+    + '，占方案金额上限 ' + planView.progressPct + '%。每股收益由 '
+    + capPriceC(a.epsBeforeC) + ' 元变为 ' + capPriceC(a.epsAfterC) + ' 元'
+    + (a.bvpsBeforeC != null ? '，每股净资产由 ' + capPriceC(a.bvpsBeforeC)
+      + ' 元变为 ' + capPriceC(a.bvpsAfterC) + ' 元' : '')
+    + '；创始人持股股数不变，占比由 ' + a.founderPctBefore + '% 被动升至 '
+    + a.founderPctAfter + '%。',
+    { shock: shock });
+  var planDone = cumGrossC >= plan.amountHighC || cumShares >= plan.sharesCap;
+  var finished = null;
+  if (planDone) finished = _capListedBuybackFinalize(st, L, '实施完毕', day, 0);
+  capEmit('buyback-execute');
+  var controlNote = a.founderPctBefore < 50 && a.founderPctAfter >= 50
+    ? '；占比回到 50% 以上，绝对控股地位恢复'
+    : a.founderPctBefore < 30 && a.founderPctAfter >= 30
+      ? '；占比回到 30% 以上，控制权明显稳固' : '';
+  return { ok: true, shares: shares, priceC: c.priceC, grossC: c.grossC,
+    commissionC: c.commissionC, transferC: c.transferC, feeC: c.feeC,
+    totalC: c.totalC, cashYuan: (typeof capCompanyCashYuan === 'function')
+      ? capCompanyCashYuan() : null,
+    sharesTotalBefore: totalBefore, sharesTotalAfter: totalAfter,
+    floatBefore: floatBefore, floatAfter: floatAfter,
+    founderShares: a.founderShares,
+    founderPctBefore: a.founderPctBefore, founderPctAfter: a.founderPctAfter,
+    epsBeforeC: a.epsBeforeC, epsAfterC: a.epsAfterC,
+    bvpsBeforeC: a.bvpsBeforeC, bvpsAfterC: a.bvpsAfterC,
+    anchorBeforeC: a.anchorBeforeC, anchorAfterC: _capListedAnchorC(st),
+    capitalReserveBeforeC: reserveBeforeC,
+    capitalReserveAfterC: L.capitalReserveC,
+    cumShares: cumShares, cumGrossC: cumGrossC,
+    progressPct: planView.progressPct, planDone: planDone,
+    plan: planDone ? null : _capListedBuybackPlanView(L.buybackPlan),
+    reason: '回购并注销了 ' + shares.toLocaleString() + ' 股×'
+      + capPriceC(c.priceC) + ' 元，公司现金划出 ' + capMoneyC(c.totalC)
+      + '（含佣金 ' + capMoneyC(c.commissionC) + '、过户费 '
+      + capMoneyC(c.transferC) + '）；总股本减至 ' + totalAfter.toLocaleString()
+      + ' 股，流通股减至 ' + floatAfter.toLocaleString() + ' 股，你的股数不变、占比 '
+      + a.founderPctBefore + '%→' + a.founderPctAfter + '%' + controlNote
+      + '，每股收益 ' + capPriceC(a.epsBeforeC) + ' 元→'
+      + capPriceC(a.epsAfterC) + ' 元'
+      + (a.bvpsBeforeC != null ? '，每股净资产 ' + capPriceC(a.bvpsBeforeC)
+        + ' 元→' + capPriceC(a.bvpsAfterC) + ' 元' : '')
+      + '。累计已注销 ' + cumShares.toLocaleString() + ' 股、'
+      + capMoneyC(cumGrossC) + '（方案上限的 ' + planView.progressPct + '%）'
+      + (planDone ? '，方案实施完毕并已公告结案' : '')
+      + '。进展公告一出，股价先有支撑' };
+}
+
 /* ================= 注册入口（集成组拼接后自动生效，守卫式） ================= */
 function capListedInstall() {
   try {
@@ -3369,6 +4130,16 @@ function capListedInstall() {
     }
     if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.listedBonusPropose) {
       GAME.mut.capital.listedBonusPropose = capListedBonusPropose;
+    }
+    if (GAME.sel && !GAME.sel.capListedBuybackInfo) {
+      GAME.sel.capListedBuybackInfo = capListedBuybackInfo;
+      GAME.sel.capListedBuybackPreview = capListedBuybackPreview;
+      GAME.sel.capListedBuybackExecPreview = capListedBuybackExecPreview;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.listedBuybackPropose) {
+      GAME.mut.capital.listedBuybackPropose = capListedBuybackPropose;
+      GAME.mut.capital.listedBuybackExecute = capListedBuybackExecute;
+      GAME.mut.capital.listedBuybackFinish = capListedBuybackFinish;
     }
     if (typeof GAME.on === 'function' && !GAME._capListedHook) {
       GAME._capListedHook = true;

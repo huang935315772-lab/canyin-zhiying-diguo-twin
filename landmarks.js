@@ -352,6 +352,22 @@ function disposeScene() {
 }
 
 let renderer = null, scene = null, camera = null, curMap = null, darkSmooth = 0, siteInners = [];
+let labelMarkers = [];
+function refreshLabels() {
+  for (const m of labelMarkers) { try { m.remove(); } catch (e) {} }
+  labelMarkers = [];
+  if (!curMap || typeof DynCity === 'undefined' || !DynCity.landmarkPlan) return;
+  try {
+    const plan = DynCity.landmarkPlan({ city: curCity });
+    if (!plan || !plan.labels || !plan.labels.visible) return;
+    for (const it of plan.labels.items) {
+      const el = document.createElement('div');
+      el.textContent = it.text;
+      el.style.cssText = 'background:rgba(10,24,40,.82);color:#f3d98b;border:1px solid rgba(243,217,139,.55);border-radius:6px;padding:2px 8px;font-size:12px;white-space:nowrap;pointer-events:none;transform:translateY(-14px)';
+      labelMarkers.push(new maplibregl.Marker({ element: el }).setLngLat(it.lngLat).addTo(curMap));
+    }
+  } catch (e) {}
+}
 let hemiLight = null, sunLight = null;
 const SUN_DAY = new THREE.Color(0xFFF1D8), SUN_NIGHT = new THREE.Color(0x7E96C4);
 
@@ -457,9 +473,11 @@ window.LANDMARKS = {
     const env = scene.environment, envI = scene.environmentIntensity;
     disposeScene();
     buildScene(curMap);
+    refreshLabels();
     if (env) { scene.environment = env; scene.environmentIntensity = envI; }
     try { curMap.triggerRepaint(); } catch (e) {}
   },
+  refreshLabels() { refreshLabels(); },
   setVisible(v) {
     if (curMap) { try { curMap.setLayoutProperty('landmarks3d', 'visibility', v ? 'visible' : 'none'); } catch (e) {} }
   }

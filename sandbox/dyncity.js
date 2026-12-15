@@ -1336,6 +1336,7 @@
           (done ? def.name + '已安排' : def.name + ' ¥' + cost.toLocaleString()) + '</button> ' + def.note + '。</p>';
       }).join('');
     }
+    html += landmarkLabelHTML(o);
     var lastWx = (dynState() || { wxLog: [] }).wxLog.filter(function (x) { return isObj(x); })[0];
     if (lastWx) {
       var chargedTxt = Math.max(0, Math.round(num(lastWx.charged, 0))).toLocaleString();
@@ -1356,7 +1357,12 @@
       var lightBtn = t && t.closest ? t.closest('[data-dyn-light]') : null;
       var festBtn = t && t.closest ? t.closest('[data-dyn-fest]') : null;
       var trajBtn = t && t.closest ? t.closest('[data-dyn-traj]') : null;
-      if (lightBtn && !lightBtn.disabled) {
+      var lmLabelBtn = t && t.closest ? t.closest('[data-dyn-lm-label]') : null;
+      if (lmLabelBtn && !lmLabelBtn.disabled) {
+        landmarkLabelSet(lmLabelBtn.getAttribute('data-dyn-lm-label'));
+        try { if (typeof window !== 'undefined' && window.LANDMARKS && window.LANDMARKS.refreshLabels) window.LANDMARKS.refreshLabels(); } catch (e) {}
+        if (typeof opts.rerender === 'function') opts.rerender();
+      } else if (lightBtn && !lightBtn.disabled) {
         var lr = lightSetMode(lightBtn.getAttribute('data-dyn-light'));
         if (typeof opts.onRespond === 'function') opts.onRespond(lr);
         if (typeof opts.rerender === 'function') opts.rerender();
@@ -1728,7 +1734,12 @@
      新世纪环球中心、黄鹤楼/武汉长江大桥桥头堡、大雁塔/西安
      钟楼、紫峰大厦/南京长江大桥桥头堡），口径与预算上限一字
      不放宽；冠部光带与航空障碍灯改为显式字段随编排给出，
-     白天强度为 0，既有城市晴天画面零变化。 */
+     白天强度为 0，既有城市晴天画面零变化。
+     v3.02 再扩围重庆、天津、苏州、长沙各两处（来福士广场/
+     长江索道塔、天津之眼/津塔、东方之门/虎丘塔、长沙IFS
+     国金中心/橘子洲头毛泽东青年艺术雕塑），口径与预算上限
+     照旧；同批加地标名牌开关（默认关，晴天广州画面零变化，
+     打开才在地标旁挂名牌，名牌只读派生、不落存档）。 */
   var LANDMARK_CITIES = {
     '广州': [
       { id: 'gz-canton-tower', name: '广州塔', lngLat: [113.3240, 23.1089], heightM: 604, footprintM: 50, form: 'hyperboloid-tower', tone: '#D6DEE6', litTone: '#F2C14E',
@@ -1797,6 +1808,46 @@
         profile: [[0, 1], [0.5, 0.82], [0.75, 0.62], [0.85, 0.45], [1, 0.05]] },
       { id: 'nj-yangtze-bridgehead', name: '南京长江大桥桥头堡', lngLat: [118.7397, 32.1153], heightM: 70.4, footprintM: 44, form: 'bridgehead-towers', tone: '#C4B393', litTone: '#FFE9AD',
         profile: [[0, 1], [0.6, 0.88], [0.85, 0.76], [0.93, 0.82], [1, 0.3]] }
+    ],
+    /* v3.02 再扩围四城（坐标/高度为公开通行数值，WGS-84 四位小数，
+       2026-12-15 联网核对维基百科等公开条目）：
+       重庆来福士广场最高塔 354.5 米（T3N/T4N，250 米高处横向
+       空中连廊约在七成高处，剖面在该处鼓出）；长江索道塔取北站
+       落点，塔身高度公开资料查不到、明说暂缺不编造——heightM
+       暂按两岸高差 47 米取示意体量，heightKnown 为假，名牌上
+       只写暂缺与高差，不把 47 米说成塔高。
+       天津之眼总高 120 米、轮体直径 110 米（footprintM 取轮径，
+       剖面按圆轮收放）；津塔（天津环球金融中心）336.9 米。
+       苏州东方之门 301.8 米（双塔顶部合拢成门，剖面顶部回宽）；
+       虎丘塔（云岩寺塔）47.7 米、塔身倾斜约 3.5 度（leanDeg），
+       古塔不装航空障碍灯。苏州尚不在城市中心表里，地标编排先
+       收录，切到苏州即出本城两处。
+       长沙IFS国金中心主楼 452.1 米；橘子洲头毛泽东青年艺术
+       雕塑高 32 米、长 83 米宽 41 米（footprintM 取宽边 41、
+       aspect 长宽比约 2.02，示意体量，不做人像细节）。 */
+    '重庆': [
+      { id: 'cq-raffles-city', name: '来福士广场', lngLat: [106.5838, 29.5682], heightM: 354.5, footprintM: 96, aspect: 1.8, form: 'sail-towers-skybridge', tone: '#A9C2D4', litTone: '#FFD98A',
+        profile: [[0, 1], [0.55, 0.88], [0.7, 0.96], [0.76, 0.9], [0.92, 0.72], [1, 0.35]] },
+      { id: 'cq-yangtze-cableway-tower', name: '长江索道塔', lngLat: [106.5792, 29.5606], heightM: 47, heightKnown: false, heightNote: '高度暂缺，两岸高差约47米', footprintM: 36, form: 'cableway-station-tower', tone: '#C9BBA0', litTone: '#FFC978',
+        profile: [[0, 1], [0.6, 0.82], [0.85, 0.95], [1, 0.55]] }
+    ],
+    '天津': [
+      { id: 'tj-tianjin-eye', name: '天津之眼', lngLat: [117.1805, 39.1534], heightM: 120, footprintM: 110, form: 'ferris-wheel', tone: '#D8DEE4', litTone: '#BFE3FF',
+        profile: [[0, 0.35], [0.25, 0.82], [0.5, 1], [0.75, 0.82], [0.92, 0.5], [1, 0.18]] },
+      { id: 'tj-jin-tower', name: '津塔', lngLat: [117.1964, 39.1289], heightM: 336.9, footprintM: 58, form: 'folded-glass-tower', tone: '#8FB4D6', litTone: '#FFD98A',
+        profile: [[0, 1], [0.5, 0.85], [0.85, 0.62], [1, 0.3]] }
+    ],
+    '苏州': [
+      { id: 'sz-gate-to-the-east', name: '东方之门', lngLat: [120.6747, 31.3189], heightM: 301.8, footprintM: 100, aspect: 1.4, form: 'arch-gate-tower', tone: '#9FB6C9', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.6, 0.92], [0.82, 0.8], [0.93, 0.88], [1, 0.7]] },
+      { id: 'sz-huqiu-pagoda', name: '虎丘塔', lngLat: [120.5764, 31.3381], heightM: 47.7, footprintM: 16, leanDeg: 3.5, form: 'leaning-pagoda', tone: '#A98A6E', litTone: '#FFC978',
+        profile: [[0, 1], [0.18, 0.9], [0.36, 0.8], [0.54, 0.7], [0.72, 0.6], [0.88, 0.5], [1, 0.15]] }
+    ],
+    '长沙': [
+      { id: 'cs-ifs-tower', name: '长沙IFS国金中心', lngLat: [112.9734, 28.1954], heightM: 452.1, footprintM: 64, form: 'taper-tower', tone: '#A8BCD0', litTone: '#FFD98A',
+        profile: [[0, 1], [0.55, 0.85], [0.88, 0.66], [1, 0.45]] },
+      { id: 'cs-orange-isle-statue', name: '橘子洲头毛泽东青年艺术雕塑', lngLat: [112.9547, 28.1710], heightM: 32, footprintM: 41, aspect: 2.02, form: 'bust-monument', tone: '#B07A5A', litTone: '#FFC978',
+        profile: [[0, 1], [0.35, 0.85], [0.65, 0.95], [0.88, 0.8], [1, 0.55]] }
     ]
   };
   var LANDMARK_MAX_SITES = 4;       /* 每城地标上限：广州既有 4 处即封顶，不放宽 */
@@ -1839,7 +1890,9 @@
       var aviation = s.heightM >= 100;
       return { id: s.id, name: s.name, city: city,
         lngLat: [s.lngLat[0], s.lngLat[1]],
-        heightM: s.heightM, displayHeightM: Math.round(s.heightM * LANDMARK_HEIGHT_SCALE),
+        heightM: s.heightM, heightKnown: s.heightKnown !== false,
+        heightNote: s.heightNote || null,
+        displayHeightM: Math.round(s.heightM * LANDMARK_HEIGHT_SCALE),
         heightScale: LANDMARK_HEIGHT_SCALE, footprintM: s.footprintM,
         aspect: s.aspect || 1,
         form: s.form, leanDeg: s.leanDeg || 0,
@@ -1861,10 +1914,52 @@
             opacity: aviation ? r3(dark) : 0, blinkMs: 1600 } } };
     });
     return { city: city, known: !!table, sites: sites,
+      labels: landmarkLabelsOf(sites),
       budget: { maxSites: LANDMARK_MAX_SITES, siteCount: sites.length,
         windowCap: windowCap, windowInstances: windowTotal,
         windowHardCap: LANDMARK_WINDOW_CAP, loftSegments: segments },
       note: '地标为示意体量，位置与高度按真实地标取近似' };
+  }
+  /* v3.02 地标名牌开关（地图侧交互一项）：现有地标画面没有点选
+     接线，故做名牌开关——默认关（晴天广州画面零变化），打开后
+     每处地标旁挂一块小名牌，写地标名与高度。开关只记在当次
+     打开游戏期间，不落存档；名牌内容只读派生自地标编排，
+     高度查不到的地标如实写暂缺。集成组按 labels.visible 与
+     labels.items 在地图上挂名牌，面板按钮走 dynBindPanel。 */
+  var landmarkLabelsOn = false;
+  function landmarkLabelMode() { return landmarkLabelsOn ? 'on' : 'off'; }
+  function landmarkLabelSet(mode) {
+    landmarkLabelsOn = mode === 'on' || mode === true;
+    return landmarkLabelMode();
+  }
+  function landmarkHeightText(s) {
+    if (s.heightKnown === false) return s.heightNote || '高度暂缺';
+    return '高' + s.heightM + '米';
+  }
+  function landmarkLabelsOf(sites) {
+    return { visible: landmarkLabelsOn,
+      items: sites.map(function (s) {
+        return { id: s.id, name: s.name, heightText: landmarkHeightText(s),
+          text: s.name + ' · ' + landmarkHeightText(s),
+          lngLat: [s.lngLat[0], s.lngLat[1]], anchorHeightM: s.displayHeightM };
+      }) };
+  }
+  function landmarkLabelPlan(o) {
+    var plan = landmarkPlan(o);
+    return { city: plan.city, known: plan.known,
+      visible: plan.labels.visible, items: plan.labels.items,
+      note: plan.note };
+  }
+  function landmarkLabelHTML(o) {
+    var plan = landmarkLabelPlan(o);
+    var html = '<div class="dyn-sec"><h4>城里的地标</h4>';
+    if (!plan.known || !plan.items.length) {
+      return html + '<p>' + esc(plan.city) + '的地标还没收录，地图上先不摆别城的地标。</p></div>';
+    }
+    html += '<p>' + plan.items.map(function (it) { return esc(it.text); }).join('；') + '。</p>';
+    html += '<p><button data-dyn-lm-label="' + (plan.visible ? 'off' : 'on') + '">' +
+      (plan.visible ? '收起地标名牌' : '在地图上挂地标名牌') + '</button></p>';
+    return html + '</div>';
   }
   /* 总编排：一处取齐四项，输入全是游戏世界已有口径（时段/天气/繁荣度/
      缩放/门店数），集成组每帧或每档变化时读一次即可，不新增请求。
@@ -1939,7 +2034,9 @@
     roadDetailPlan: roadDetailPlan, riverPlan: riverPlan, atmospherePlan: atmospherePlan,
     greenPlan: greenPlan, signPlan: signPlan, mapRenderPlan: mapRenderPlan,
     bridgePlan: bridgePlan, waterfrontPlan: waterfrontPlan, facadeMaterialPlan: facadeMaterialPlan,
-    landmarkPlan: landmarkPlan };
+    landmarkPlan: landmarkPlan,
+    landmarkLabelPlan: landmarkLabelPlan, landmarkLabelHTML: landmarkLabelHTML,
+    landmarkLabelSet: landmarkLabelSet, landmarkLabelMode: landmarkLabelMode };
   root.DynCity = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   /* 日推进自订阅（与其它系统同一通道）；GAME 不在场时只留纯演算。 */

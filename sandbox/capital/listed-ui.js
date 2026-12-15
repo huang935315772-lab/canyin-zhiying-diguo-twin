@@ -894,6 +894,280 @@ function _lstBindBonus(body, st, el, B, d) {
     });
   }
 }
+/* 股份回购注销：方案填写与实时预览、实施进度与逐笔回购。
+ * 预览只改画面不落账；披露/实施/结案先确认把规则与后果说清，
+ * 退居二线大事须亲手拍板时再确认一次带确认重办。 */
+function _lstBuybackInfo() {
+  try { if (typeof capListedBuybackInfo === 'function') return capListedBuybackInfo() || null; } catch (e) {}
+  return null;
+}
+function _lstBuybackPreviewHtml(p) {
+  if (!p || !p.ok)
+    return _lstEsc((p && p.reason) || '填回购金额区间、价格上限与期限，这里当场算预计注销股数与每股收益变化。');
+  var a = p.after || {};
+  return '<b style="color:#F5C86B">方案预览</b><br>' +
+    '金额区间 ' + _lstMoneyC(p.amountLowC) + '–' + _lstMoneyC(p.amountHighC) +
+    ' · 股数上限 ' + _lstShares(p.sharesCap) + '（占总股本 ' + _lstPct(p.sharesCapPct) + '）<br>' +
+    '价格上限 <b>' + _lstPriceC(p.priceCapC) + ' 元/股</b>（决议前30个交易日均价 ' +
+    _lstPriceC(p.avg30C) + ' 元，150% 为 ' + _lstPriceC(p.maxPriceCapC) + ' 元）· 期限 ' +
+    p.termMonths + ' 个月到' + _lstEsc(p.expireDateLabel) + '<br>' +
+    '按现价与金额上限预计注销约 <b>' + _lstShares(p.estShares) + '</b>（占总股本 ' +
+    _lstPct(a.cancelPct) + '），总股本 ' + _lstShares(a.sharesTotalBefore) + ' → ' +
+    _lstShares(a.sharesTotalAfter) + '，流通股 ' + _lstShares(a.floatBefore) + ' → ' +
+    _lstShares(a.floatAfter) + '<br>' +
+    '你的持股 ' + _lstShares(a.founderShares) + ' 不变，占比 ' + _lstPct(a.founderPctBefore) +
+    ' → <b>' + _lstPct(a.founderPctAfter) + '</b>（被动上升）<br>' +
+    '每股收益 ' + _lstPriceC(a.epsBeforeC) + ' 元 → <b>' + _lstPriceC(a.epsAfterC) + ' 元</b>' +
+    (_lstNum(a.bvpsBeforeC) != null
+      ? ' · 每股净资产 ' + _lstPriceC(a.bvpsBeforeC) + ' 元 → ' + _lstPriceC(a.bvpsAfterC) + ' 元'
+      : ' · 每股净资产暂缺') + '<br>' +
+    '实际注销股数以成交价为准，成交价越低注销越多' +
+    (p.warnings && p.warnings.length
+      ? '<br><span style="color:#F5C86B">注意：' + _lstEsc(p.warnings.join('；')) + '</span>' : '') +
+    (p.blockers && p.blockers.length
+      ? '<br><span style="color:#FF9D9D">办不了：' + _lstEsc(p.blockers.join('；')) + '</span>' : '') +
+    (p.blockReason
+      ? '<br><span style="color:#FF9D9D">眼下也不能披露：' + _lstEsc(p.blockReason) + '</span>' : '') +
+    (p.gateReason
+      ? '<br><span style="color:#FF9D9D">大事那边还没过：' + _lstEsc(p.gateReason) + '</span>' : '');
+}
+function _lstBuybackExecPreviewHtml(p) {
+  if (!p || !p.ok)
+    return _lstEsc((p && p.reason) || '填这次回购多少股，这里当场算成交额、费用与注销后的股本。');
+  var a = p.after || {};
+  return '<b style="color:#F5C86B">这次回购预览</b><br>' +
+    '预计 ' + _lstShares(p.shares) + ' × ' + _lstPriceC(p.priceC) + ' 元 = ' +
+    _lstMoneyC(p.grossC) + '，佣金 ' + _lstMoneyC(p.commissionC) + '、过户费 ' +
+    _lstMoneyC(p.transferC) + '，公司现金共划出 <b>' + _lstMoneyC(p.totalC) + '</b><br>' +
+    '今日成交量 ' + _lstShares(p.todayVolume) + '，25% 上限 ' + _lstShares(p.todayCapShares) +
+    '，今日已回购 ' + _lstShares(p.todayBoughtShares) + '，还能买 ' +
+    _lstShares(p.todayRemainShares) + '<br>' +
+    '注销后总股本 ' + _lstShares(a.sharesTotalBefore) + ' → ' + _lstShares(a.sharesTotalAfter) +
+    '，你的占比 ' + _lstPct(a.founderPctBefore) + ' → ' + _lstPct(a.founderPctAfter) +
+    '，每股收益 ' + _lstPriceC(a.epsBeforeC) + ' 元 → ' + _lstPriceC(a.epsAfterC) + ' 元' +
+    (p.blockers && p.blockers.length
+      ? '<br><span style="color:#FF9D9D">办不了：' + _lstEsc(p.blockers.join('；')) + '</span>' : '') +
+    (p.gateReason
+      ? '<br><span style="color:#FF9D9D">大事那边还没过：' + _lstEsc(p.gateReason) + '</span>' : '');
+}
+function _lstBuybackHtml(info) {
+  var h = '<div class="miniCard glass" style="margin-top:10px"><h4>股份回购注销</h4>';
+  if (!info || !info.listed)
+    return h + _lstEmpty('上市之后公司才能拿自有资金在市场上回购股份并注销。') + '</div>';
+  h += _lstKv('总股本 / 流通股', _lstShares(info.sharesTotal) + ' / ' + _lstShares(info.sharesFloat)) +
+    _lstKv('公司现金', _lstMoneyC(info.cashC)) +
+    _lstKv('你的持股', _lstShares(info.founderShares) + '（' + _lstPct(info.founderPct) + '，回购注销后股数不变、占比被动上升）') +
+    _lstKv('决议前30个交易日均价', _lstNum(info.avg30C) > 0
+      ? _lstPriceC(info.avg30C) + ' 元（价格上限最高 ' + _lstPriceC(info.maxPriceCapC) + ' 元）'
+      : '交易日还不够30个，均价暂算不出来');
+  var inpStyle = 'style="width:96px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"';
+  if (info.plan) {
+    var plan = info.plan;
+    var pct = Math.max(0, Math.min(100, _lstNum(plan.progressPct) || 0));
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:6px">' +
+      '已披露的方案：金额 ' + _lstMoneyC(plan.amountLowC) + '–' + _lstMoneyC(plan.amountHighC) +
+      '，股数上限 ' + _lstShares(plan.sharesCap) + '，价格上限 ' + _lstPriceC(plan.priceCapC) +
+      ' 元/股，期限到' + _lstEsc(plan.expireDateLabel) + '，回购股份全部注销。</div>' +
+      '<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;' +
+      'font-size:12px;color:var(--mut)"><span>实施进度（按金额上限）</span><span>' +
+      _lstPct(plan.progressPct) + '</span></div>' +
+      '<div style="height:10px;border-radius:99px;background:rgba(255,255,255,.10);margin-top:4px">' +
+      '<div style="height:10px;border-radius:99px;background:#e8c15a;width:' + pct + '%"></div></div></div>' +
+      _lstKv('累计回购注销', _lstShares(plan.cumShares) + ' · ' + _lstMoneyC(plan.cumGrossC) +
+        '（下限的 ' + _lstPct(plan.lowProgressPct) + '，均价 ' + _lstPriceC(plan.avgPriceC) + ' 元）') +
+      _lstKv('还剩', '金额 ' + _lstMoneyC(plan.remainAmountC) + ' · 股数 ' + _lstShares(plan.remainShares)) +
+      _lstKv('今日可回购', info.canExecute
+        ? '今日成交量 ' + _lstShares(info.todayVolume) + '，25% 上限 ' + _lstShares(info.todayCapShares) +
+          '，已回购 ' + _lstShares(info.todayBoughtShares) + '，还能买 ' + _lstShares(info.todayRemainShares)
+        : _lstEsc(info.execBlockReason || '眼下不能实施'));
+    if (plan.execs && plan.execs.length) {
+      h += '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">最近回购：' +
+        plan.execs.slice(0, 3).map(function (x) {
+          return _lstEsc(x.dateLabel) + ' ' + _lstShares(x.shares) + ' × ' + _lstPriceC(x.priceC) + ' 元';
+        }).join('；') + '</div>';
+    }
+    h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+      '<label style="font-size:12.5px;font-weight:700">这次回购 ' +
+      '<input id="lstBuybackShares" type="number" min="100" step="100" value="10000" ' + inpStyle +
+      '> 股</label>' +
+      '<button class="actBtn" id="lstBuybackExecBtn" style="min-height:44px">今日回购并注销</button>' +
+      (plan.reachedLow
+        ? '<button class="actBtn blue" id="lstBuybackFinishBtn" style="min-height:44px">实施完毕结案</button>'
+        : '') +
+      '</div>' +
+      '<div id="lstBuybackExecPreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+      'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+      '填这次回购多少股，这里当场算成交额、费用与注销后的股本。</div>';
+  } else {
+    var sg = info.suggest || {};
+    var lowWan = Math.max(0, Math.round((_lstNum(sg.amountLowC) || 0) / 1000000));
+    var highWan = Math.max(0, Math.round((_lstNum(sg.amountHighC) || 0) / 1000000));
+    var capYuan = _lstNum(sg.priceCapC) > 0 ? (_lstNum(sg.priceCapC) / 100).toFixed(2) : '';
+    h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+      '<label style="font-size:12.5px;font-weight:700">金额下限 ' +
+      '<input id="lstBuybackLowWan" type="number" min="0" step="100" value="' + lowWan + '" ' + inpStyle +
+      '> 万元</label>' +
+      '<label style="font-size:12.5px;font-weight:700">上限 ' +
+      '<input id="lstBuybackHighWan" type="number" min="0" step="100" value="' + highWan + '" ' + inpStyle +
+      '> 万元</label>' +
+      '<label style="font-size:12.5px;font-weight:700">价格上限 ' +
+      '<input id="lstBuybackPriceCap" type="number" min="0" step="0.01" value="' + capYuan + '" ' + inpStyle +
+      '> 元/股</label>' +
+      '<label style="font-size:12.5px;font-weight:700">期限 ' +
+      '<input id="lstBuybackTerm" type="number" min="1" max="12" step="1" value="12" ' + inpStyle +
+      '> 个月</label>' +
+      '<label style="font-size:12.5px;font-weight:700">股数上限 ' +
+      '<input id="lstBuybackSharesCapWan" type="number" min="0" step="1" value="" placeholder="按金额测算" ' + inpStyle +
+      '> 万股</label>' +
+      '<button class="actBtn" id="lstBuybackBtn" style="min-height:44px">披露回购方案</button></div>' +
+      '<div id="lstBuybackPreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+      'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+      '填回购金额区间、价格上限与期限，这里当场算预计注销股数与每股收益变化。</div>';
+  }
+  if (info.hist && info.hist.length) {
+    var last = info.hist[0];
+    h += _lstKv('最近一次回购', _lstEsc(last.endDateLabel) + ' · ' + _lstEsc(last.status) +
+      '，累计注销 ' + _lstShares(last.cumShares) + ' · ' + _lstMoneyC(last.cumGrossC));
+  }
+  h += '<div style="font-size:11.5px;color:var(--mut);line-height:1.7;margin-top:8px">' +
+    '回购要用公司自有资金，买回来的股份注销、总股本与流通股真减，注册资本相应减少；' +
+    '价格上限不高于董事会决议前30个交易日均价的150%，期限不超过12个月，' +
+    '集中竞价每日回购不超过当日成交量25%，成交价不超价格上限与当日涨停价，' +
+    '停牌与定期报告披露前窗口期不披露、不实施。你的股数与成本不动，占比被动上升；' +
+    '每股收益随股本减少摊厚，每股净资产要看买价与净资产谁高，买贵了反而摊薄。</div>' +
+    '<div id="lstBuybackMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function _lstBindBuyback(body, st, el, B, d) {
+  var msg = _lstQ(body, '#lstBuybackMsg');
+  var showMsg = function (text, ok) {
+    if (msg) { msg.textContent = text; msg.style.color = ok ? '#7BC98F' : '#FF9D9D'; }
+    _lstToast(text);
+  };
+  var readPlanInput = function () {
+    var lowWan = parseFloat((_lstQ(body, '#lstBuybackLowWan') || {}).value);
+    var highWan = parseFloat((_lstQ(body, '#lstBuybackHighWan') || {}).value);
+    var capYuan = parseFloat((_lstQ(body, '#lstBuybackPriceCap') || {}).value);
+    var term = parseFloat((_lstQ(body, '#lstBuybackTerm') || {}).value);
+    var capWan = parseFloat((_lstQ(body, '#lstBuybackSharesCapWan') || {}).value);
+    var input = {
+      amountLowC: isFinite(lowWan) ? Math.round(lowWan * 1000000) : NaN,
+      amountHighC: isFinite(highWan) ? Math.round(highWan * 1000000) : NaN,
+      termMonths: isFinite(term) ? term : NaN
+    };
+    if (isFinite(capYuan) && capYuan > 0) input.priceCapC = Math.round(capYuan * 100);
+    if (isFinite(capWan) && capWan > 0) input.sharesCap = Math.round(capWan * 10000);
+    return input;
+  };
+  var planBox = _lstQ(body, '#lstBuybackPreview');
+  var updatePlan = function () {
+    if (!planBox) return;
+    var p = null;
+    if (typeof capListedBuybackPreview === 'function') {
+      try { p = capListedBuybackPreview(readPlanInput()); } catch (e) { p = null; }
+    }
+    planBox.innerHTML = _lstBuybackPreviewHtml(p);
+  };
+  ['#lstBuybackLowWan', '#lstBuybackHighWan', '#lstBuybackPriceCap',
+   '#lstBuybackTerm', '#lstBuybackSharesCapWan'].forEach(function (sel) {
+    var inp = _lstQ(body, sel);
+    if (inp && inp.addEventListener) {
+      inp.addEventListener('input', updatePlan);
+      inp.addEventListener('change', updatePlan);
+    }
+  });
+  updatePlan();
+  var planBtn = _lstQ(body, '#lstBuybackBtn');
+  if (planBtn && planBtn.addEventListener) {
+    planBtn.addEventListener('click', function () {
+      var input = readPlanInput();
+      if (!_lstConfirm('确认经董事会审议并披露回购方案？\n金额 ' +
+        _lstMoneyC(input.amountLowC) + '–' + _lstMoneyC(input.amountHighC) +
+        '，回购股份全部注销。方案一披露，市场都看着，披露了不能随意改。')) return;
+      var run = function (opts) {
+        try {
+          if (typeof capListedBuybackPropose === 'function')
+            return capListedBuybackPropose(input, opts);
+        } catch (e) {}
+        return null;
+      };
+      var r = run(null);
+      if (r && !r.ok && r.needFounderConfirm
+          && _lstConfirm((r.reason || '这件大事得等老板亲自拍板。') +
+            '\n\n你确认亲手拍板办这件事吗？'))
+        r = run({ founderConfirmed: true });
+      if (!r || !r.ok) {
+        showMsg((r && r.reason) || '回购的通道还没开通，稍后再试', false);
+        updatePlan();
+        return;
+      }
+      _lstToast(r.reason || '回购方案已披露');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+  var sharesInp = _lstQ(body, '#lstBuybackShares');
+  var execBox = _lstQ(body, '#lstBuybackExecPreview');
+  var updateExec = function () {
+    if (!execBox) return;
+    var shares = sharesInp ? parseFloat(sharesInp.value) : 0;
+    var p = null;
+    if (typeof capListedBuybackExecPreview === 'function') {
+      try { p = capListedBuybackExecPreview(isFinite(shares) ? shares : 0); }
+      catch (e) { p = null; }
+    }
+    execBox.innerHTML = _lstBuybackExecPreviewHtml(p);
+  };
+  if (sharesInp && sharesInp.addEventListener) {
+    sharesInp.addEventListener('input', updateExec);
+    sharesInp.addEventListener('change', updateExec);
+  }
+  updateExec();
+  var execBtn = _lstQ(body, '#lstBuybackExecBtn');
+  if (execBtn && execBtn.addEventListener) {
+    execBtn.addEventListener('click', function () {
+      var shares = sharesInp ? parseFloat(sharesInp.value) : 0;
+      if (!_lstConfirm('确认今日在市场上回购 ' +
+        _lstShares(isFinite(shares) ? shares : 0) +
+        ' 并注销？\n回购款从公司现金划出，总股本与流通股同步减少，这一步回不了头。')) return;
+      var run = function (opts) {
+        try {
+          if (typeof capListedBuybackExecute === 'function')
+            return capListedBuybackExecute(isFinite(shares) ? shares : 0, opts);
+        } catch (e) {}
+        return null;
+      };
+      var r = run(null);
+      if (r && !r.ok && r.needFounderConfirm
+          && _lstConfirm((r.reason || '这件大事得等老板亲自拍板。') +
+            '\n\n你确认亲手拍板办这件事吗？'))
+        r = run({ founderConfirmed: true });
+      if (!r || !r.ok) {
+        showMsg((r && r.reason) || '回购的通道还没开通，稍后再试', false);
+        updateExec();
+        return;
+      }
+      _lstToast(r.reason || '回购并注销完成');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+  var finishBtn = _lstQ(body, '#lstBuybackFinishBtn');
+  if (finishBtn && finishBtn.addEventListener) {
+    finishBtn.addEventListener('click', function () {
+      if (!_lstConfirm('确认回购实施完毕并公告结案？\n结案后这一套方案就走完了，之后可以再披露新方案。')) return;
+      var r = null;
+      try {
+        if (typeof capListedBuybackFinish === 'function') r = capListedBuybackFinish();
+      } catch (e) { r = null; }
+      if (!r || !r.ok) {
+        showMsg((r && r.reason) || '回购的通道还没开通，稍后再试', false);
+        return;
+      }
+      _lstToast(r.reason || '回购实施完毕');
+      capRenderListedMarket(body, st, el, B, d);
+    });
+  }
+}
 function capRenderListedMarket(body, st, el, B, d) {
   if (!body) return false;
   var status = _lstStatus();
@@ -929,10 +1203,12 @@ function capRenderListedMarket(body, st, el, B, d) {
     '<div style="flex:1 1 320px;min-width:290px">' +
     _lstValuationHtml(q) + _lstHoldersHtml() + '</div></div>';
   h += _lstBonusHtml(_lstBonusInfo());
+  h += _lstBuybackHtml(_lstBuybackInfo());
   h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
     _lstDisclosuresHtml() + _lstFlowHtml() + _lstCalendarHtml() + '</div>';
   body.innerHTML = h;
   _lstBindBonus(body, st, el, B, d);
+  _lstBindBuyback(body, st, el, B, d);
   _lstQA(body, '[data-lstperiod]').forEach(function (btn) {
     if (!btn.addEventListener) return;
     btn.addEventListener('click', function () {

@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.01';
+var TWIN_GAME_VERSION = 'v3.02';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -242,6 +242,7 @@ function _saveStripUnknownKeys(obj) {
 var _SAVE_DECOR_TPL_CAP = 12;
 var _SAVE_DECOR_WALL_STYLES = ['warmPlaster', 'greenPanel', 'woodSlat', 'brandBrick'];
 var _SAVE_DECOR_FLOOR_STYLES = ['oakFloor', 'greyStone', 'checkerTile', 'darkWood'];
+var _SAVE_DECOR_SIGN_STYLES = ['brandGlow', 'woodCarved', 'neonTube', 'metal3d'];
 function _saveCleanDecorTemplates(v) {
   if (!Array.isArray(v)) return null;
   var out = [];
@@ -262,6 +263,7 @@ function _saveCleanDecorTemplates(v) {
     if (wall !== _SAVE_DECOR_WALL_STYLES[0] || floor !== _SAVE_DECOR_FLOOR_STYLES[0]) {
       clean.style = { wall: wall, floor: floor };
     }
+    if (_SAVE_DECOR_SIGN_STYLES.indexOf(t.sign) > 0) clean.sign = t.sign;
     out.push(clean);
   }
   return out;

@@ -3,13 +3,18 @@
 // 普通 script，非 module。契约：
 //   Decor3DModels.build(THREE, catItem)   -> THREE.Group（原点在占地中心，地面 y=0，+z 为正面，1 格 = 1 米）
 //   Decor3DModels.buildRoom(THREE, opts)  -> THREE.Group（原点在地面中心，x 向右，z 向前，入口在 +z 边；
-//                                             opts.wallStyle/floorStyle 选墙面地面风格，不给是开局样子）
+//                                             opts.wallStyle/floorStyle 选墙面地面风格，不给是开局样子；
+//                                             opts.signStyle 选门头招牌、opts.storeName 写店名）
 // 时段氛围（v2.99）：发光材质挂 userData.d3Glow（neon/bulb/halo/pool/streak）
 // 与原亮度 d3GlowBase，玻璃挂原色 d3GlassBase，装修界面按清晨/午市/黄昏/
 // 夜宵调已有材质亮度与玻璃色调；午市倍率全 1，样子与从前一模一样。
 // 家具库扩充（v3.00）：包间隔断、儿童游乐角、自助调料台、等位长椅、
 // 明档玻璃柜、绿植墙六件新模型，沿用同一调色板与发光/玻璃记号，
 // 占地与家具库 w/d 对齐，缩略图与摆放预览照常走通用路子。
+// 门头招牌定制（v3.02）：品牌发光字（开局样子）/原木雕刻字/
+// 霓虹灯管字/金属立体字四种，店名现写在招牌上（离线程序画字，
+// 不贴外部素材）；字面挂发光记号，亮度随招牌档次与时段氛围走，
+// 夜宵最亮。无 canvas 时只留板面与边框灯管，房间照样建得出。
 // 画风：写实拟真、高饱和明快、柔和光影、现代感；木地板 / 墨绿卡座 / 原木桌 / 玻璃幕墙 / 吊灯绿植。
 // 全部程序化几何 + MeshStandardMaterial，离线无外部素材/字体：木纹、大理石、皮革、
 // 织物、墙面与地板纹理都由离屏 canvas 现画并缓存画布（上限 8 张），每件模型从缓存
@@ -290,6 +295,41 @@ var Decor3DModels = (function () {
     return { wall: copy(ROOM_WALL_STYLES[wId], wId), floor: copy(ROOM_FLOOR_STYLES[fId], fId) };
   }
 
+  // ---------- 门头招牌配方（v3.02，纯数据，可单测） ----------
+  // 每种招牌的板面、字色、边框与原亮度：霓虹最亮、品牌发光字
+  // 次之、金属立体字靠反光、原木雕刻字只借小灯的暖光。原亮度
+  // 再乘时段氛围的招牌倍率（清晨 0.7/午市 1/黄昏 1.6/夜宵 2.4），
+  // 夜宵最亮。认不出的招牌回开局的品牌发光字。
+  var ROOM_SIGN_STYLES = {
+    brandGlow:  { kind: 'glow',   board: 0x174f36, ink: '#f6efe3', accent: '#c9a24b',
+                  glowBase: 0.55, frame: 'brass' },
+    woodCarved: { kind: 'carved', board: 0xc79a63, ink: '#4e3016', accent: '#8f5c33',
+                  glowBase: 0.12, frame: 'woodDark', lamps: true },
+    neonTube:   { kind: 'neon',   board: 0x221a38, ink: '#ff9ec7', accent: '#2fd8c4',
+                  glowBase: 1.1, frame: 'black', tubes: true },
+    metal3d:    { kind: 'metal',  board: 0xe6dfd0, ink: '#a87f34', accent: '#c9a24b',
+                  glowBase: 0.25, frame: 'brass', depthPlate: true }
+  };
+  /* 招牌上写的店名清洗：只认一小段真名字，空了回品牌名，
+   * 超长截断，控制字符不进画布。 */
+  function cleanStoreName(name) {
+    var s = (typeof name === 'string') ? name.replace(/[\u0000-\u001f\u007f]/g, '').trim() : '';
+    if (!s) return '行无疆';
+    return s.slice(0, 20);
+  }
+  function signStylePlan(signStyle, storeName) {
+    var id = (typeof signStyle === 'string' &&
+      Object.prototype.hasOwnProperty.call(ROOM_SIGN_STYLES, signStyle))
+      ? signStyle : 'brandGlow';
+    var src = ROOM_SIGN_STYLES[id];
+    var out = { id: id, storeName: cleanStoreName(storeName) };
+    for (var k in src) out[k] = src[k];
+    /* 板宽随店名长短走：短名不空荡，长名不挤字。 */
+    out.boardWidth = Math.min(7.2, Math.max(3.4, out.storeName.length * 0.38 + 0.9));
+    out.boardHeight = 0.5;
+    return out;
+  }
+
   // 画布缓存：每类只画一次，缩略图与正场景共用画布、各建各的贴图；
   // 贴图随模型释放，画布在场景关闭时由 clearTextureCache 一并放掉。
   var _texCanvasCache = Object.create(null);
@@ -302,7 +342,7 @@ var Decor3DModels = (function () {
     });
     return { canvases: kinds.length, maxCanvases: TEX_CACHE_MAX, kinds: kinds, bytes: bytes };
   }
-  var _auxCanvasCache = Object.create(null);   // 招牌/菜单/光晕小图，上限 6 张
+  var _auxCanvasCache = Object.create(null);   // 招牌/菜单/光晕小图，上限 12 张
   function auxCanvas(key, w, h, paint) {
     if (_auxCanvasCache[key]) return _auxCanvasCache[key];
     var c = makeCanvas(w, h);
@@ -310,7 +350,7 @@ var Decor3DModels = (function () {
     var ctx = c.getContext('2d');
     if (!ctx) return null;
     paint(ctx);
-    if (Object.keys(_auxCanvasCache).length < 6) _auxCanvasCache[key] = c;
+    if (Object.keys(_auxCanvasCache).length < 12) _auxCanvasCache[key] = c;
     return c;
   }
   function clearTextureCache() {
@@ -593,6 +633,79 @@ var Decor3DModels = (function () {
       ctx.font = '500 44px "PingFang SC","Microsoft YaHei",sans-serif';
       ctx.fillText(sub, 512, 308);
     }
+  }
+  /* 门头招牌字面：店名现写，四种样子四种写法——发光字带暖光
+   * 晕、雕刻字凹下去、霓虹字粉青双色光、金属字金色渐变带
+   * 厚度影。底是透的，板面颜色由招牌板本身出。 */
+  function paintStoreSign(ctx, plan, W, H) {
+    var name = plan.storeName;
+    ctx.clearRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    var size = Math.floor(H * 0.58);
+    function setFont(px) {
+      ctx.font = '700 ' + px + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+    }
+    setFont(size);
+    var tw = (ctx.measureText && ctx.measureText(name) || {}).width || 0;
+    if (tw > W * 0.92 && tw > 0) {
+      size = Math.max(28, Math.floor(size * W * 0.92 / tw));
+      setFont(size);
+      tw = (ctx.measureText && ctx.measureText(name) || {}).width || 0;
+    }
+    var cy = H * 0.5;
+    if (plan.kind === 'carved') {
+      ctx.fillStyle = 'rgba(255,240,210,0.55)';      // 刻口下沿受光
+      ctx.fillText(name, W / 2, cy + Math.max(2, size * 0.035));
+      ctx.fillStyle = plan.ink;
+      ctx.fillText(name, W / 2, cy);
+    } else if (plan.kind === 'neon') {
+      ctx.shadowColor = '#ff4f9a';
+      ctx.shadowBlur = size * 0.32;
+      ctx.fillStyle = plan.ink;
+      ctx.fillText(name, W / 2, cy);
+      ctx.fillText(name, W / 2, cy);
+      ctx.shadowColor = plan.accent;
+      ctx.shadowBlur = size * 0.16;
+      ctx.fillStyle = '#fff0f7';
+      ctx.fillText(name, W / 2, cy);
+      ctx.shadowBlur = 0;
+    } else if (plan.kind === 'metal') {
+      var steps = Math.max(3, Math.round(size * 0.055));
+      ctx.fillStyle = '#6e5320';                     // 立体字的侧面厚度
+      for (var i = steps; i >= 1; i--) ctx.fillText(name, W / 2 + i, cy + i);
+      var grad = ctx.createLinearGradient
+        ? ctx.createLinearGradient(0, cy - size * 0.55, 0, cy + size * 0.55) : null;
+      if (grad && grad.addColorStop) {
+        grad.addColorStop(0, '#f2d98c');
+        grad.addColorStop(0.45, '#c9a24b');
+        grad.addColorStop(0.72, '#8a6d2f');
+        grad.addColorStop(1, '#e8cf8f');
+        ctx.fillStyle = grad;
+      } else {
+        ctx.fillStyle = plan.ink;
+      }
+      ctx.fillText(name, W / 2, cy);
+    } else {
+      ctx.shadowColor = 'rgba(255,205,120,0.95)';
+      ctx.shadowBlur = size * 0.26;
+      ctx.fillStyle = plan.ink;
+      ctx.fillText(name, W / 2, cy);
+      ctx.fillText(name, W / 2, cy);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = plan.accent;                   // 字下金线
+      var lineW = Math.min(W * 0.9, Math.max(120, tw * 0.72));
+      ctx.fillRect((W - lineW) / 2, cy + size * 0.52, lineW, Math.max(3, H * 0.022));
+    }
+  }
+  function storeSignTexture(THREE, plan) {
+    var H = 224;
+    var W = Math.max(768, Math.min(2048,
+      Math.round(H * (plan.boardWidth - 0.14) / (plan.boardHeight - 0.06))));
+    var c = auxCanvas('storeSign|' + plan.id + '|' + plan.storeName, W, H,
+      function (ctx) { paintStoreSign(ctx, plan, W, H); });
+    if (!c) return null;
+    return toTexture(THREE, c);
   }
   function menuTexture(THREE) {
     var c = auxCanvas('menu', 512, 384, paintMenu);
@@ -2142,10 +2255,14 @@ var Decor3DModels = (function () {
     g.name = 'decor3d_room';
     var P = palette(THREE);
     var i, x, z;
-    /* 墙面地面风格：不给就是开局样子，建出来的房间与从前一模一样。 */
+    /* 墙面地面风格：不给就是开局样子，建出来的房间与从前一模一样。
+     * 门头招牌同理：不给是开局的品牌发光字，店名不给写品牌名。 */
     var plan = roomStylePlan(opts.wallStyle, opts.floorStyle);
     g.userData.wallStyle = plan.wall.id;
     g.userData.floorStyle = plan.floor.id;
+    var signPlan = signStylePlan(opts.signStyle, opts.storeName);
+    g.userData.signStyle = signPlan.id;
+    g.userData.storeName = signPlan.storeName;
     function wallMat(w, h) { return P.wallStyleTex(plan.wall, w, h); }
     function wainscotMat(w, h) {
       if (plan.wall.wainscot === 'green') return P.leather(0x174a33, w, h);
@@ -2280,11 +2397,66 @@ var Decor3DModels = (function () {
     // 玻璃幕墙面（+z 入口）：通高玻璃 + 黑框 + 中央双开门
     var fz = D / 2;
     B(g, THREE, wallMat(W, 0.5), W + 0.4, 0.5, 0.22, 0, H - 0.25, fz + 0.08);    // 门头墙
-    B(g, THREE, P.greenDeep, 3.4, 0.42, 0.06, 0, H - 0.25, fz + 0.21);           // 门头招牌板
-    var hTex = signTexture(THREE, '行无疆', null, '#174f36', '#f6efe3', '#c9a24b', false);
+    /* 门头招牌（v3.02）：板面/边框照选中的样子，店名写在字面
+     * 上；字面挂发光记号，原亮度随招牌档次、再乘时段倍率，
+     * 夜宵最亮。板宽随店名长短走，长名不挤字。 */
+    var signW = signPlan.boardWidth, signH = signPlan.boardHeight;
+    var signY = H - 0.25, signZ = fz + 0.21;
+    if (signPlan.depthPlate) {                                                    // 金属字的立体底板
+      B(g, THREE, P.mat(0x8a6d2f, 0.32, 0.85, { envMapIntensity: 1.0 }),
+        signW + 0.1, signH + 0.08, 0.05, 0, signY, signZ - 0.035);
+    }
+    var signBoardMat = signPlan.kind === 'carved'
+      ? P.texMat('wood', 0xd9a86c, signW, signH)
+      : P.mat(signPlan.board, signPlan.kind === 'metal' ? 0.28 : 0.55,
+          signPlan.kind === 'metal' ? 0.55 : 0.05, { envMapIntensity: 0.8 });
+    B(g, THREE, signBoardMat, signW, signH, signPlan.kind === 'metal' ? 0.11 : 0.07,
+      0, signY, signZ);
+    var frameMat = signPlan.frame === 'brass' ? P.brass
+      : signPlan.frame === 'woodDark' ? P.woodDark : P.black;
+    B(g, THREE, frameMat, signW + 0.06, 0.045, 0.09, 0, signY + signH / 2 + 0.02, signZ);
+    B(g, THREE, frameMat, signW + 0.06, 0.045, 0.09, 0, signY - signH / 2 - 0.02, signZ);
+    B(g, THREE, frameMat, 0.045, signH + 0.08, 0.09, -signW / 2 - 0.02, signY, signZ);
+    B(g, THREE, frameMat, 0.045, signH + 0.08, 0.09, signW / 2 + 0.02, signY, signZ);
+    if (signPlan.tubes) {                                                         // 霓虹灯管边框
+      var tubeZ = signZ + 0.07;
+      CY(g, THREE, P.neonPink, 0.016, 0.016, signW - 0.18, 0, signY + signH / 2 - 0.07, tubeZ, 8, 0, 0, Math.PI / 2).castShadow = false;
+      CY(g, THREE, P.neonPink, 0.016, 0.016, signW - 0.18, 0, signY - signH / 2 + 0.07, tubeZ, 8, 0, 0, Math.PI / 2).castShadow = false;
+      CY(g, THREE, P.neonTeal, 0.014, 0.014, signH - 0.14, -signW / 2 + 0.09, signY, tubeZ, 8).castShadow = false;
+      CY(g, THREE, P.neonTeal, 0.014, 0.014, signH - 0.14, signW / 2 - 0.09, signY, tubeZ, 8).castShadow = false;
+    }
+    if (signPlan.lamps) {                                                         // 雕刻字上方两盏暖黄小灯
+      [-signW / 4, signW / 4].forEach(function (lx) {
+        CY(g, THREE, P.brass, 0.014, 0.014, 0.3, lx, signY + signH / 2 + 0.1, signZ + 0.12, 8, Math.PI / 2.4);
+        CY(g, THREE, P.brass, 0.035, 0.075, 0.09, lx, signY + signH / 2 + 0.16, signZ + 0.24, 14);
+        SP(g, THREE, P.bulb, 0.032, lx, signY + signH / 2 + 0.12, signZ + 0.24).castShadow = false;
+      });
+    }
+    var hTex = storeSignTexture(THREE, signPlan);
     if (hTex) {
-      PLANE(g, THREE, new THREE.MeshStandardMaterial({ map: hTex, roughness: 0.6 }),
-        2.4, 0.4, 0, H - 0.25, fz + 0.245);
+      var signFaceMat = new THREE.MeshStandardMaterial({
+        map: hTex, transparent: true, depthWrite: false,
+        emissive: 0xffffff, emissiveMap: hTex,
+        emissiveIntensity: signPlan.glowBase,
+        roughness: signPlan.kind === 'metal' ? 0.3 : 0.55,
+        metalness: signPlan.kind === 'metal' ? 0.6 : 0,
+        envMapIntensity: 0.8
+      });
+      signFaceMat.userData.d3Glow = 'neon';
+      signFaceMat.userData.d3GlowBase = signPlan.glowBase;
+      signFaceMat.userData.d3SignStyle = signPlan.id;
+      var signFace = PLANE(g, THREE, signFaceMat,
+        signW - 0.14, signH - 0.06, 0, signY,
+        signZ + (signPlan.kind === 'metal' ? 0.062 : 0.042));
+      signFace.renderOrder = 2;
+      signFace.name = 'decor3d_store_sign';
+    } else {
+      /* 没法写字时留一条招牌色的亮带，样子还认得出是哪一种。 */
+      var stripMat = P.mat(signPlan.board, 0.4, 0.1,
+        { emissive: signPlan.board, emissiveIntensity: signPlan.glowBase });
+      stripMat.userData.d3Glow = 'neon';
+      stripMat.userData.d3GlowBase = signPlan.glowBase;
+      B(g, THREE, stripMat, signW - 0.5, 0.09, 0.02, 0, signY, signZ + 0.05).castShadow = false;
     }
     var doorHalf = 1.0;                                                            // 门洞半宽
     var paneW = (W / 2 - doorHalf) / 3;
@@ -2393,7 +2565,7 @@ var Decor3DModels = (function () {
     materialRecipe: materialRecipe, materialKinds: TEX_KINDS.slice(),
     textureRepeat: textureRepeat, textureCacheKey: textureCacheKey,
     textureCacheInfo: textureCacheInfo, clearTextureCache: clearTextureCache,
-    roomStylePlan: roomStylePlan,
+    roomStylePlan: roomStylePlan, signStylePlan: signStylePlan,
     personDetailPlan: personDetailPlan
   };
 })();
