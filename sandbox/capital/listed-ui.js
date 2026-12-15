@@ -1424,6 +1424,20 @@ function _lstCreditHtml(bank) {
         (_lstNum(_pl.coverageHeadroomC) != null
           ? _lstKv('覆盖余量', _lstMoneyC(_pl.coverageHeadroomC) +
             '（质押市值按质押率 50% 能盖住的数，减去还欠的融资）') : '') +
+        (_lstNum(_pl.coverageRatio) != null && _pledgeLoan > 0
+          ? (function () {
+              var _cr = _lstNum(_pl.coverageRatio);
+              var _w = Math.max(0, Math.min(100, _cr / 3 * 100));
+              var _col = _cr < 2 ? '#FF9D9D' : _cr < 2.6 ? '#FFCF87' : '#8FE3B0';
+              var _word = _cr < 2 ? '按质押率盖不住欠款，要尽快还款或追加担保'
+                : _cr < 2.6 ? '刚够盖住，股价再跌就要补' : '盖得住，还有余量';
+              return '<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;' +
+                'font-size:12px"><span>质押覆盖</span><b style="color:' + _col + '">' +
+                _cr.toFixed(2) + ' 倍 · ' + _word + '</b></div>' +
+                '<div style="height:8px;border-radius:999px;background:rgba(255,255,255,.10);margin-top:4px">' +
+                '<div style="height:8px;border-radius:999px;width:' + _w.toFixed(1) +
+                '%;background:' + _col + '"></div></div></div>';
+            })() : '') +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
         '<label style="font-size:12.5px;font-weight:700">还款 ' +
         '<input id="lstPledgeRepayWan" type="number" min="0" step="10" placeholder="万元" ' +

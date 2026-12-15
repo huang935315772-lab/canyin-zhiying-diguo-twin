@@ -82,9 +82,11 @@ var CAP_LISTED_EQUITY_KEYS = [
 
 /* ================= 小工具（守卫式读外部口径，缺席不崩） ================= */
 function _capListedNum(v, dflt) {
-  if (v == null || typeof v === 'boolean' || typeof v === 'object' || typeof v === 'function')
+  /* 存档清洗只认真数字：字符串/布尔/对象冒充金额股数一律不认
+   * （与办理入口、追加担保账同一口径；正常存档写的都是数字） */
+  if (typeof v !== 'number' || !isFinite(v))
     return dflt === undefined ? 0 : dflt;
-  v = +v; return isFinite(v) ? v : (dflt === undefined ? 0 : dflt);
+  return v;
 }
 /* 办理入口的数值输入只认真数字：布尔/对象/字符串冒充股数金额一律按非法处理 */
 function _capListedInputNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : NaN; }
@@ -301,6 +303,14 @@ function _capListedCostSummary(st, L) {
 /* ================= 1. 状态懒补齐 / 坏数据清洗 ================= */
 function capListedNormalize(st) {
   st = st || capState();
+  /* 个人账户余额是假类型时先清零：质押/提款/减持所得 += 入账
+   * 不能把字符串拼成天量余额（公司现金不在这里动） */
+  try {
+    if (st.accounts && st.accounts.founder
+        && (typeof st.accounts.founder.bankC !== 'number'
+          || !isFinite(st.accounts.founder.bankC)))
+      st.accounts.founder.bankC = 0;
+  } catch (e) {}
   if (!st.listed || typeof st.listed !== 'object' || Array.isArray(st.listed)) st.listed = {};
   var L = st.listed;
   var today = (typeof capDay === 'function') ? capDay() : 0;
@@ -399,7 +409,9 @@ function capListedNormalize(st) {
     var founderCap = Math.round(L.sharesTotal * _capClamp(_capListedNum(st.equityStruct.founderPct, 0), 0, 100) / 100);
     L.pledge.shares = Math.min(L.pledge.shares, founderCap);
   }
-  L.pledge.loanC = Math.max(0, _capListedInt(L.pledge.loanC, 0));
+  /* 欠款封顶与催告账金额封顶同口径，防天量坏数据溢出对账 */
+  L.pledge.loanC = Math.min(1000000000000000,
+    Math.max(0, _capListedInt(L.pledge.loanC, 0)));
   L.pledge.day = Math.max(0, _capListedInt(L.pledge.day, 0));
   /* 追加担保质押（v2.98）：只押股、不融资的股数是已质押股数的一部分；
    * 质押逾期款是质押融资本金的一部分（逾期子账），两处都不另算一笔钱，
@@ -471,11 +483,12 @@ function capListedNormalize(st) {
     if (x.id && seenLoanIds[x.id]) x.id = x.id + '-' + xi; // 重号提款改号保留，债务不丢、还款不认错笔
     if (x.id) seenLoanIds[x.id] = 1;
     x.day = _capListedInt(x.day, 0);
-    x.principalC = Math.max(0, _capListedInt(x.principalC, 0));
-    x.balanceC = Math.max(0, _capListedInt(x.balanceC, 0));
-    x.accruedC = Math.max(0, _capListedInt(x.accruedC, 0));
-    x.dueC = Math.max(0, _capListedInt(x.dueC, 0));
-    x.paidC = Math.max(_capListedInt(x.paidC, 0), _capListedInt(x.paidInterestC, 0));
+    var _amtCap = 1000000000000000; // 与催告账金额封顶同口径
+    x.principalC = Math.min(_amtCap, Math.max(0, _capListedInt(x.principalC, 0)));
+    x.balanceC = Math.min(_amtCap, Math.max(0, _capListedInt(x.balanceC, 0)));
+    x.accruedC = Math.min(_amtCap, Math.max(0, _capListedInt(x.accruedC, 0)));
+    x.dueC = Math.min(_amtCap, Math.max(0, _capListedInt(x.dueC, 0)));
+    x.paidC = Math.max(0, Math.max(_capListedInt(x.paidC, 0), _capListedInt(x.paidInterestC, 0)));
     x.rateAnnual = _capClamp(_capListedNum(x.rateAnnual, 0), 0, 0.36);
     x.termMonths = _capClamp(_capListedInt(x.termMonths, 12), 1, 24);
     x.maturityDay = _capListedInt(x.maturityDay, 0);
@@ -483,11 +496,21 @@ function capListedNormalize(st) {
     x.lastAccrueDay = _capListedInt(x.lastAccrueDay, x.day);
     x.overdueSinceDay = Math.max(0, _capListedInt(x.overdueSinceDay, 0));
     x.grade = ['A', 'B', 'C', 'D'].indexOf(x.grade) >= 0 ? x.grade : 'B';
-    if (!x.id || !(x.day > 0) || (today > 0 && x.day > today)
-        || !(x.principalC > 0) || !(x.rateAnnual > 0)
-        || x.balanceC > x.principalC
-        || !(x.maturityDay > x.day) || !(x.nextInterestDay > x.day)
-        || x.lastAccrueDay < x.day || (today > 0 && x.lastAccrueDay > today)) return false;
+    /* 编号/提款日本身是假的才整笔丢弃；真欠款的字段对不上就修复
+     * 保留——余额超本金、本金/利率丢了、到期/付息/计息日写坏，
+     * 都不能让债务蒸发、逾期消失、冻结被绕过 */
+    if (!x.id || !(x.day > 0) || (today > 0 && x.day > today)) return false;
+    var owedC = x.balanceC + x.accruedC + x.dueC;
+    if (!(x.principalC > 0) && !(owedC > 0)) return false;
+    if (x.balanceC > x.principalC) x.principalC = x.balanceC;
+    if (!(x.principalC > 0)) x.principalC = Math.min(_amtCap, owedC);
+    if (!(x.rateAnnual > 0))
+      x.rateAnnual = (CAP_LISTED_PARAMS.creditLprBasePct
+        + CAP_LISTED_PARAMS.creditSpreadPct[x.grade]) / 100;
+    if (!(x.maturityDay > x.day)) x.maturityDay = x.day + x.termMonths * 30;
+    if (!(x.nextInterestDay > x.day)) x.nextInterestDay = x.day + 30;
+    x.lastAccrueDay = Math.max(x.day,
+      today > 0 ? Math.min(x.lastAccrueDay, today) : x.lastAccrueDay);
     x.maturityDay = Math.min(x.maturityDay, x.day + 24 * 30); // 期限最长24个月，坏数据不能把到期推到天边
     x.nextInterestDay = Math.min(x.nextInterestDay, x.maturityDay);
     x.status = (x.balanceC <= 0 && x.dueC <= 0 && x.accruedC <= 0) ? '已还清'
@@ -537,8 +560,13 @@ function capListedNormalize(st) {
       var _mcEnforcedDay = Math.max(0, _capListedStrictInt(_mc.enforcedDay) || 0);
       var _mcEnforcedC = _mcAmt(_mc.enforcedC);
       var _mcPaidC = _mcAmt(_mc.paidC), _mcShortC = _mcAmt(_mc.shortfallC);
+      /* 处置账对不上作废标记；但天量超额被金额封顶截断时
+       * 已付+短缺只会大于封顶后的处置额，那是真处置过的账，
+       * 标记必须保留，否则同一催告会被重复处置扣款 */
       if (!(_mcEnforcedDay >= _mcSince) || (today > 0 && _mcEnforcedDay > today)
-          || !(_mcEnforcedC > 0) || _mcPaidC + _mcShortC !== _mcEnforcedC) {
+          || !(_mcEnforcedC > 0)
+          || (_mcPaidC + _mcShortC !== _mcEnforcedC
+            && !(_mcEnforcedC >= _mcCap && _mcPaidC + _mcShortC >= _mcEnforcedC))) {
         _mcEnforcedDay = 0; _mcEnforcedC = 0; _mcPaidC = 0; _mcShortC = 0;
       }
       L.creditMarginCall = { sinceDay: _mcSince, dueDay: _mcDue,
@@ -1072,7 +1100,13 @@ function _capListedCreditMarginSync(st, day) {
   }
   var call = L.creditMarginCall, changed = false;
   if (call.amountC !== ms.excessC) { call.amountC = ms.excessC; changed = true; }
-  if (day > call.dueDay && !call.enforcedDay) {
+  /* 同一催告只处置一次：处置记录里已有这一轮（催告日+截止日），
+   * 哪怕处置标记被坏数据清洗作废，也不再重复扣款 */
+  var alreadyEnforced = (L.creditMarginHist || []).some(function (x) {
+    return x && x.sinceDay === call.sinceDay && x.dueDay === call.dueDay
+      && x.enforcedDay >= call.sinceDay;
+  });
+  if (day > call.dueDay && !call.enforcedDay && !alreadyEnforced) {
     _capListedCreditMarginEnforce(st, day, ms.excessC);
     changed = true;
     /* 处置后重新算超额：补足了就解除催告重置；还差着的保留催告
@@ -1489,7 +1523,7 @@ function capListedQuote() {
   L.divHist.forEach(function (x) { var age = capDay() - x.day; if (age >= 0 && age <= 365) dps12C += x.dpsC; });
   var prev5 = L.bars.slice(-6, -1);
   var avgV5 = prev5.length ? prev5.reduce(function (s, b) { return s + b.v; }, 0) / prev5.length : 0;
-  var founderShares = Math.round(L.sharesTotal * _capListedNum(st.equityStruct.founderPct, 0) / 100);
+  var founderShares = _capListedFounderShares(st);
   var halted = _capListedIsHalted(L, capDay());
   var tradingState = capDay() < L.listDay ? '待挂牌（' + _capListedDateLabel(L.listDay) + '起交易）'
     : halted ? '停牌中'
@@ -1553,7 +1587,7 @@ function capListedTopHolders() {
     investorPct: '早期投资人', employeePct: '员工行权持股', esop2Pct: '二期员工持股',
     bondholderPct: '可转债转股股东', treasuryPct: '库存股' };
   Object.keys(labels).forEach(function (k) {
-    var pct = _capListedNum(st.equityStruct[k], 0);
+    var pct = _capClamp(_capListedNum(st.equityStruct[k], 0), 0, 100);
     if (pct > 0) rows.push({ name: labels[k], shares: Math.round(total * pct / 100), pct: Math.round(pct * 100) / 100,
       changeShares: 0, kind: '上市前股东',
       lockNote: k === 'founderPct' || k === 'familyPct' ? '限售36个月'
@@ -1659,7 +1693,10 @@ function capListedCalendar() {
 function _capListedFounderShares(st) {
   var L = st.listed;
   if (!_capListedIsListed(st)) return 0;
-  return Math.round(L.sharesTotal * _capListedNum(st.equityStruct.founderPct, 0) / 100);
+  /* 持股比例越界（坏数据写成 200% 或负数）钳回 0–100：
+   * 持股不超过总股本，市值与授信额度不虚增 */
+  return Math.round(L.sharesTotal
+    * _capClamp(_capListedNum(st.equityStruct.founderPct, 0), 0, 100) / 100);
 }
 function _capListedTrustC() {
   try { return Math.max(0, _capListedInt(GAME.state.founderLife.legacy.trust.balanceC, 0)); } catch (e) { return 0; }
@@ -1719,8 +1756,8 @@ function capFounderBank() {
     - L.pledge.loanC - personalDebtC - creditDrawnC; // creditDrawnC 已含已计利息，不双扣
   var day = capDay();
   var founderUnlockDay = listed ? L.listDay + CAP_LISTED_PARAMS.founderLockDays : null;
-  var platformShares = listed ? Math.round(L.sharesTotal * _capListedNum(st.equityStruct.platformPct, 0) / 100) : 0;
-  var optionShares = listed ? Math.round(L.sharesTotal * _capListedNum(st.equityStruct.optionPoolPct, 0) / 100) : 0;
+  var platformShares = listed ? Math.round(L.sharesTotal * _capClamp(_capListedNum(st.equityStruct.platformPct, 0), 0, 100) / 100) : 0;
+  var optionShares = listed ? Math.round(L.sharesTotal * _capClamp(_capListedNum(st.equityStruct.optionPoolPct, 0), 0, 100) / 100) : 0;
   var sens = listed ? _capListedSensitivePeriod() : null;
   var locked = listed && day < founderUnlockDay;
   var sold90 = 0, soldAuction90 = 0, soldBlock90 = 0;
@@ -1839,7 +1876,7 @@ function capFounderBank() {
     trustC: trustC, otherAssetsC: otherC, personalDebtC: personalDebtC, pledgeLoanC: L.pledge.loanC,
     pledgeRisk: _pledgeRiskNow,
     holding: listed ? {
-      shares: founderShares, pct: Math.round(_capListedNum(st.equityStruct.founderPct, 0) * 100) / 100,
+      shares: founderShares, pct: Math.round(_capClamp(_capListedNum(st.equityStruct.founderPct, 0), 0, 100) * 100) / 100,
       priceC: priceC, marketValueC: equityMktC,
       restrictedShares: locked ? founderShares : 0,
       floatShares: locked ? 0 : founderShares,

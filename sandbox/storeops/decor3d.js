@@ -356,7 +356,9 @@ function _d3CloneItems(items) {
 }
 /* 认门店表里的真店（v2.93 A1）：传进来的对象只认 id，面积/状态/
  * 已付造价一律读真店那份；表里没有这家店就不办，不给不存在的店
- * 真扣钱挂摆法。门店表还没建起来时（独立测算）才认对象本身。 */
+ * 真扣钱挂摆法。门店表还没建起来时（独立测算）才认对象本身；
+ * 表已建好哪怕暂时一家店都没有，也以表为准（v3.01 B1：空表时
+ * 表外假店照样不扣钱、来客不加成）。 */
 function _d3ResolveStore(store) {
   if (!store || typeof store !== 'object') return null;
   var list = null;
@@ -364,7 +366,7 @@ function _d3ResolveStore(store) {
     if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores &&
         Array.isArray(GAME.state.stores.list)) list = GAME.state.stores.list;
   } catch (e) {}
-  if (!list || !list.length) return store;
+  if (!list) return store;
   if (store.id == null) return null;
   for (var i = 0; i < list.length; i++) {
     if (list[i] && String(list[i].id) === String(store.id)) return list[i];
@@ -642,13 +644,14 @@ function _d3ApplyInner(store, items, style) {
   }
   /* 已付造价按整数认、封顶预算限额：小数/天价坏数不造差额。
    * 负数/NaN/读不出的已付造价按店里现摆法对齐（与清洗同一口径，
-   * v2.97 B5），不把已付过的家具钱再收一遍。 */
+   * v2.97 B5），不把已付过的家具钱再收一遍；现摆法里混了重叠/
+   * 不认识的坏件也照测算口径逐件剔除后对齐（v3.01 B2），
+   * 不因为一两件坏件就把整店造价当没付过。 */
   var prevRaw = store.decor3d ? store.decor3d.appliedCost : undefined;
   var prevCost;
   if (typeof prevRaw === 'number' && isFinite(prevRaw) && prevRaw >= 0) {
     prevCost = Math.min(Math.round(prevRaw), metrics.budgetLimit);
-  } else if (store.decor3d && Array.isArray(store.decor3d.items) &&
-      decor3dValidate(store.decor3d.items).ok) {
+  } else if (store.decor3d && Array.isArray(store.decor3d.items)) {
     prevCost = Math.min(
       decor3dMetrics(store.decor3d.items, store,
         decor3dStyleOf(store.decor3d.style)).cost,
@@ -973,6 +976,16 @@ function decor3dPeoplePlan(items, mood) {
     return !occ[cx + ',' + cz];
   }
   var people = [];
+  /* 人与人不重叠（v3.01 B3）：后上的人离先站好的人太近就换个
+   * 位置或不上，免得端托盘的、门口进来的与当班/坐客站成一个人。
+   * 默认摆法里人与人本来就离得远，这条不改开局样子。 */
+  function tooClose(wx, wz) {
+    for (var pi = 0; pi < people.length; pi++) {
+      var dx = people[pi].x - wx, dz = people[pi].z - wz;
+      if (dx * dx + dz * dz < 0.45 * 0.45) return true;
+    }
+    return false;
+  }
   /* 当班店员 */
   var staffCount = 0;
   _d3StaffOrder.forEach(function (id) {
@@ -986,6 +999,7 @@ function decor3dPeoplePlan(items, mood) {
       if (w.x < -DECOR3D_COLS / 2 || w.x >= DECOR3D_COLS / 2 ||
           w.z < -DECOR3D_ROWS / 2 || w.z >= DECOR3D_ROWS / 2) continue;
       if (spot[3] === 'kitchen' && !cellFree(w.x, w.z)) continue;
+      if (tooClose(w.x, w.z)) continue;
       people.push({
         role: 'staff', duty: spot[3], pose: 'stand',
         x: w.x, z: w.z, rotY: w.rotY,
@@ -1024,6 +1038,7 @@ function decor3dPeoplePlan(items, mood) {
     Math.max(0, Math.round(totalSeats * 0.24 * moodP.sitRatio)));
   var customers = 0;
   for (var si2 = 0; si2 < seatCands.length && customers < sitWant; si2++) {
+    if (tooClose(seatCands[si2].person.x, seatCands[si2].person.z)) continue;
     people.push(seatCands[si2].person);
     customers += 1;
   }
@@ -1036,16 +1051,17 @@ function decor3dPeoplePlan(items, mood) {
       var qw = toWorld(cashier, -0.55, 1.18 + qi * 0.78, Math.PI);
       /* 收银台贴着店门时队尾会排到店外，第二位起改在门边等位，
        * 人还是在店里；第一位照旧（午市样子不变）。 */
-      if (!cellFree(qw.x, qw.z) && qi > 0) {
+      if ((!cellFree(qw.x, qw.z) || tooClose(qw.x, qw.z)) && qi > 0) {
         var waitSpots = [[-0.7, 4.45], [1.7, 4.45], [-1.9, 4.45]];
         for (var wi = 0; wi < waitSpots.length; wi++) {
-          if (cellFree(waitSpots[wi][0], waitSpots[wi][1])) {
+          if (cellFree(waitSpots[wi][0], waitSpots[wi][1]) &&
+              !tooClose(waitSpots[wi][0], waitSpots[wi][1])) {
             qw = { x: waitSpots[wi][0], z: waitSpots[wi][1], rotY: Math.PI };
             break;
           }
         }
       }
-      if (!cellFree(qw.x, qw.z)) continue;
+      if (!cellFree(qw.x, qw.z) || tooClose(qw.x, qw.z)) continue;
       people.push({
         role: 'customer', duty: 'floor', pose: 'stand',
         x: qw.x, z: qw.z, rotY: qw.rotY,
@@ -1055,7 +1071,8 @@ function decor3dPeoplePlan(items, mood) {
       customers += 1;
     }
   }
-  if (moodP.door && valid.length && customers < DECOR3D_ART.customerMax && cellFree(0.5, 4.45)) {
+  if (moodP.door && valid.length && customers < DECOR3D_ART.customerMax &&
+      cellFree(0.5, 4.45) && !tooClose(0.5, 4.45)) {
     people.push({
       role: 'customer', duty: 'floor', pose: 'stand',
       x: 0.5, z: 4.45, rotY: Math.PI,
@@ -1067,7 +1084,7 @@ function decor3dPeoplePlan(items, mood) {
   if (staffCount > 0 && people.length < DECOR3D_ART.peopleMax) {
     var aisle = [[0.5, 0.5], [-1.5, 0.5], [2.5, 0.5], [0.5, 2.5], [-2.5, 2.5], [3.5, 2.5]];
     for (var ai = 0; ai < aisle.length; ai++) {
-      if (cellFree(aisle[ai][0], aisle[ai][1])) {
+      if (cellFree(aisle[ai][0], aisle[ai][1]) && !tooClose(aisle[ai][0], aisle[ai][1])) {
         people.push({
           role: 'staff', duty: 'floor', pose: 'stand',
           x: aisle[ai][0], z: aisle[ai][1], rotY: -0.7,
@@ -1840,20 +1857,29 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   heatGroup.visible = false;
   scene.add(heatGroup);
 
+  /* 释放兜底（v3.01 B4）：一处释放抛错不拦其余，关界面时
+   * 画布上下文与贴图照样放得掉，反复进出不攒着占地方。 */
+  function safeDispose(fn) { try { fn(); } catch (e) {} }
   /* 放掉一整组东西：几何、材质和材质上挂的每张贴图（木纹/大理石/
    * 皮革等表面贴图与它的凹凸层）都放，同一张不重复放。缩略图画完
    * 一件放一件，摆法重建、关界面都走这里，不攒着占地方。 */
   function disposeObj(o) {
     var seenTex = [], seenMat = [];
     o.traverse(function (n) {
-      if (n.geometry) n.geometry.dispose();
+      if (n.geometry) safeDispose(function () { n.geometry.dispose(); });
       if (n.material) {
         (Array.isArray(n.material) ? n.material : [n.material]).forEach(function (m) {
           ['map', 'bumpMap', 'roughnessMap', 'normalMap', 'emissiveMap', 'aoMap'].forEach(function (k) {
             var t = m[k];
-            if (t && seenTex.indexOf(t) < 0) { seenTex.push(t); t.dispose(); }
+            if (t && seenTex.indexOf(t) < 0) {
+              seenTex.push(t);
+              safeDispose(function () { t.dispose(); });
+            }
           });
-          if (seenMat.indexOf(m) < 0) { seenMat.push(m); m.dispose(); }
+          if (seenMat.indexOf(m) < 0) {
+            seenMat.push(m);
+            safeDispose(function () { m.dispose(); });
+          }
         });
       }
     });
@@ -2244,10 +2270,13 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       thumbsPending = false;
       if (thumbCleanup === cleanup) thumbCleanup = null;
       if (thumbTimer != null) { clearTimeout(thumbTimer); thumbTimer = null; }
-      if (shadowPlane) disposeObj(shadowPlane);
-      if (tSun.shadow && tSun.shadow.map) { tSun.shadow.map.dispose(); tSun.shadow.map = null; }
-      try { tr.dispose(); } catch (e) {}
-      try { if (tr.forceContextLoss) tr.forceContextLoss(); } catch (e) {}
+      if (shadowPlane) safeDispose(function () { disposeObj(shadowPlane); });
+      if (tSun.shadow && tSun.shadow.map) {
+        safeDispose(function () { tSun.shadow.map.dispose(); });
+        tSun.shadow.map = null;
+      }
+      safeDispose(function () { tr.dispose(); });
+      safeDispose(function () { if (tr.forceContextLoss) tr.forceContextLoss(); });
     }
     /* 关界面时靠它放离屏画布（v2.97 B9）：画到一半关掉也不能把
      * 离屏上下文攒着，反复进出会把画面挤没。 */
@@ -2280,9 +2309,10 @@ function _d3BuildScene(THREE, stage, S, hooks) {
           tScene.add(piece);
           tr.render(tScene, tCam);
           _d3ThumbCache[c.id] = tr.domElement.toDataURL('image/png');
-          tScene.remove(piece);
         } catch (e) { /* 这一件画不出来就留色块，不耽误别的 */ }
-        if (piece) disposeObj(piece);
+        finally { if (piece) tScene.remove(piece); }
+        /* 画失败也把这件移走再放掉（v3.01 B4），不叠进下一张图。 */
+        if (piece) safeDispose(function () { disposeObj(piece); });
       }
       if (onProgress) onProgress();
       if (idx < missing.length) thumbTimer = setTimeout(step, 0);
@@ -2508,29 +2538,36 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       if (rafId != null) cancelAnimationFrame(rafId);
       rafId = null;
       if (idleTimer != null) { clearTimeout(idleTimer); idleTimer = null; }
-      if (thumbCleanup) thumbCleanup();
+      safeDispose(function () { if (thumbCleanup) thumbCleanup(); });
       if (thumbTimer != null) { clearTimeout(thumbTimer); thumbTimer = null; }
-      if (ro) ro.disconnect();
+      if (ro) safeDispose(function () { ro.disconnect(); });
       window.removeEventListener('resize', resize);
-      clearGroup(furniture);
-      clearGroup(peopleGroup);
+      safeDispose(function () { clearGroup(furniture); });
+      safeDispose(function () { clearGroup(peopleGroup); });
       peopleAnim = [];
       while (pendantLights.children.length) pendantLights.remove(pendantLights.children[0]);
-      clearGroup(heatGroup);
-      if (selBox) { scene.remove(selBox); disposeObj(selBox); selBox = null; }
-      if (ghost) { scene.remove(ghost); disposeObj(ghost); ghost = null; }
-      disposeObj(room);
-      disposeObj(grid);
+      safeDispose(function () { clearGroup(heatGroup); });
+      if (selBox) { scene.remove(selBox); safeDispose(function () { disposeObj(selBox); }); selBox = null; }
+      if (ghost) { scene.remove(ghost); safeDispose(function () { disposeObj(ghost); }); ghost = null; }
+      safeDispose(function () { disposeObj(room); });
+      safeDispose(function () { disposeObj(grid); });
       /* 表面纹理的画布缓存也一并放掉，下次打开再现画。 */
       if (typeof Decor3DModels !== 'undefined' && Decor3DModels.clearTextureCache) {
-        try { Decor3DModels.clearTextureCache(); } catch (e) {}
+        safeDispose(function () { Decor3DModels.clearTextureCache(); });
       }
       /* 灯光的阴影贴图与画布上下文一并放掉（v2.93 A11）：
        * 反复进出装修不攒着占地方，关了就真停。 */
-      if (sun.shadow && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
-      if (envTex) { scene.environment = null; envTex.dispose(); envTex = null; }
-      renderer.dispose();
-      try { if (renderer.forceContextLoss) renderer.forceContextLoss(); } catch (e) {}
+      if (sun.shadow && sun.shadow.map) {
+        safeDispose(function () { sun.shadow.map.dispose(); });
+        sun.shadow.map = null;
+      }
+      if (envTex) {
+        scene.environment = null;
+        safeDispose(function () { envTex.dispose(); });
+        envTex = null;
+      }
+      safeDispose(function () { renderer.dispose(); });
+      safeDispose(function () { if (renderer.forceContextLoss) renderer.forceContextLoss(); });
       if (el.parentNode) el.parentNode.removeChild(el);
     },
   };

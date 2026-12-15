@@ -6,6 +6,18 @@
   'use strict';
   var clamp = function (v, lo, hi) { return Math.max(lo, Math.min(hi, v)); };
   var num = function (v, d) { var n = Number(v); return isFinite(n) ? n : d; };
+  /* v3.01 C1 原型键守卫：城市/天气/动作等外部键查表只认自有键，
+     '__proto__'/'constructor'/'toString' 不再命中 Object 原型
+     （此前地标编排抛错、天气系数变 NaN 毒化经营口径）。 */
+  var own = function (o, k) {
+    return o != null && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
+  };
+  /* v3.01 C2 节日坏值统一口径：只有 true 或带名字的节日对象才算
+     节日，字符串/数字/空对象一律不算（与总编排同一判法）。 */
+  var festFlagOf = function (v) {
+    return v === true || (!!v && typeof v === 'object' && !Array.isArray(v) &&
+      typeof v.name === 'string' && !!v.name);
+  };
   /* v2.97 C4 坏天数守卫：天数钳在 1–36500（约一百年），极端/坏值
      不再算出 NaN 气温与 NaN 月日上屏。 */
   var wxDay = function (v, dflt) { return clamp(Math.round(num(v, dflt)), 1, 36500); };
@@ -31,7 +43,7 @@
   function pedLevel(o) {
     o = o || {};
     var flow = clamp(num(o.flow, 1), 0.2, 2.2);
-    var wx = WX_PED[o.weather] != null ? WX_PED[o.weather] : 1;
+    var wx = own(WX_PED, o.weather) != null ? own(WX_PED, o.weather) : 1;
     var h = ((num(o.hour, 12) % 24) + 24) % 24;
     var night = (h >= 20 || h < 2) ? (o.weather === 'cold' ? 0.78 : o.weather === 'heat' ? 1.1 : 1) : 1;
     var v = hourCurve(o.hour) * (0.55 + 0.45 * flow) * wx * night * (o.holiday ? 1.18 : 1);
@@ -50,7 +62,7 @@
   /* 骑手速度系数：雨雪雾与路面拥堵都拖慢 */
   function riderSpeedFactor(o) {
     o = o || {};
-    var wx = { sun: 1, cloud: 0.98, rain: 0.86, storm: 0.68, snow: 0.62, fog: 0.8, heat: 0.94, cold: 0.82 }[o.weather];
+    var wx = own({ sun: 1, cloud: 0.98, rain: 0.86, storm: 0.68, snow: 0.62, fog: 0.8, heat: 0.94, cold: 0.82 }, o.weather);
     if (wx == null) wx = 1;
     var traffic = clamp(num(o.traffic, 0), 0, 1);
     return clamp(wx * (1 - 0.28 * traffic), 0.45, 1);
@@ -92,7 +104,7 @@
   Object.keys(WX_OPS).forEach(function (k) { Object.freeze(WX_OPS[k]); });
   Object.freeze(WX_OPS);
   function wxOpsFactors(weather) {
-    var b = WX_OPS[weather] || WX_OPS.sun;
+    var b = own(WX_OPS, weather) || WX_OPS.sun;
     return { dine: b.dine, takeout: b.takeout, ped: b.ped, riderSpeed: b.riderSpeed, fog: b.fog,
       drink: b.drink, hotpot: b.hotpot, util: b.util, nightPed: b.nightPed, timeout: b.timeout };
   }
@@ -100,8 +112,8 @@
   /* 城市环境系数：天气改到店/外卖/行人/骑手，季节微调，雾决定能见度 */
   function envFactors(o) {
     o = o || {};
-    var base = WX_OPS[o.weather] || WX_OPS.sun;
-    var seasonMul = { '春': 1.02, '夏': 1.05, '秋': 1.03, '冬': 0.96 }[o.season] || 1;
+    var base = own(WX_OPS, o.weather) || WX_OPS.sun;
+    var seasonMul = own({ '春': 1.02, '夏': 1.05, '秋': 1.03, '冬': 0.96 }, o.season) || 1;
     return {
       dine: +(base.dine * seasonMul).toFixed(3),
       takeout: base.takeout,
@@ -131,14 +143,14 @@
     else if (h < 19.5) base = 0.86; else if (h < 21.5) base = 0.5;
     else if (h < 23) base = 0.26; else base = 0.12;
     var flow = clamp(num(o.flow, 1), 0.2, 2.2);
-    var wxAdd = { sun: 0, cloud: 0.02, rain: 0.13, storm: 0.24, snow: 0.2, fog: 0.1, heat: 0.03, cold: 0.08 }[o.weather] || 0;
+    var wxAdd = own({ sun: 0, cloud: 0.02, rain: 0.13, storm: 0.24, snow: 0.2, fog: 0.1, heat: 0.03, cold: 0.08 }, o.weather) || 0;
     return +clamp(base + (flow - 1) * 0.16 + wxAdd + (o.holiday ? 0.07 : 0), 0, 1).toFixed(3);
   }
   /* 车速系数：越堵越慢，暴雨大雾再压一截。 */
   function carSpeedFactor(o) {
     o = o || {};
     var cong = o.congestion != null ? clamp(num(o.congestion, 0), 0, 1) : congestionIndex(o);
-    var wx = { sun: 1, cloud: 0.98, rain: 0.88, storm: 0.72, snow: 0.66, fog: 0.82, heat: 0.97, cold: 0.85 }[o.weather];
+    var wx = own({ sun: 1, cloud: 0.98, rain: 0.88, storm: 0.72, snow: 0.66, fog: 0.82, heat: 0.97, cold: 0.85 }, o.weather);
     if (wx == null) wx = 1;
     return +clamp(wx * (1 - 0.62 * cong), 0.3, 1).toFixed(3);
   }
@@ -171,7 +183,7 @@
     rating = clamp(rating, 2.5, 5);
     var seats = Math.max(10, num(o.seats, 60));
     var queueRatio = clamp(num(o.queue, 0) / seats, 0, 1.5);
-    var wxAdd = { sun: 0, cloud: 0, rain: 0.03, storm: -0.05, snow: -0.02, fog: -0.03, heat: -0.02, cold: -0.03 }[o.weather] || 0;
+    var wxAdd = own({ sun: 0, cloud: 0, rain: 0.03, storm: -0.05, snow: -0.02, fog: -0.03, heat: -0.02, cold: -0.03 }, o.weather) || 0;
     return +clamp(0.16 + (rating - 4) * 0.09 - queueRatio * 0.11 + wxAdd, 0.03, 0.55).toFixed(3);
   }
   /* 分流对账：给了真实到店人数 arrived 时，进店数就等于它（图上的人只是
@@ -430,9 +442,9 @@
   };
   function wxCityKey(name) {
     if (name == null) return null;
-    if (WX_CITY[name]) return name; /* 热路径直查，免正则 */
+    if (own(WX_CITY, name)) return name; /* 热路径直查，免正则 */
     var n = String(name).replace(/市$/, '');
-    return WX_CITY[n] ? n : null;
+    return own(WX_CITY, n) ? n : null;
   }
   /* 只带纬度时认最近的已知城市（地图传当前城市纬度，与按城市名查同口径） */
   function wxCityByLat(lat) {
@@ -479,9 +491,9 @@
       if (lat == null && typeof d.wxLat === 'number') lat = d.wxLat;
     }
     if (!city) city = '广州';
-    if (lat == null) lat = (city === '广州' && !(opts.city || (d && d.wxCity))) ? 23.1 : WX_CITY[city].lat;
+    if (lat == null) lat = (city === '广州' && !(opts.city || (d && d.wxCity))) ? 23.1 : own(WX_CITY, city).lat;
     if (remember && d && known && (opts.city != null || opts.lat != null)) { d.wxCity = city; d.wxLat = lat; }
-    return { city: city, lat: lat, profile: WX_CITY[city] };
+    return { city: city, lat: lat, profile: own(WX_CITY, city) };
   }
   var _wxCache = {}, _wxCacheN = 0;
   function wxForecast(day, opts) {
@@ -516,12 +528,12 @@
   /* 当天气温：城市纬度与时节定大盘，天气再推一把，同日同城恒定 */
   function wxTempOf(day, city, weather, seed) {
     day = wxDay(day, 214);
-    var lat = (WX_CITY[city] || WX_CITY['广州']).lat;
+    var lat = (own(WX_CITY, city) || WX_CITY['广州']).lat;
     var dt = new Date(Date.UTC(2026, 4, 4) + (day - 1) * 864e5);
     var doy = Math.round((Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()) -
       Date.UTC(dt.getUTCFullYear(), 0, 0)) / 864e5);
     var base = 29 - lat * 0.35 + (8 + lat * 0.12) * Math.cos((doy - 200) / 365 * 2 * Math.PI);
-    var adj = { sun: 2, cloud: 0, rain: -2, storm: -3, fog: -1, snow: -4, heat: 6, cold: -8 }[weather] || 0;
+    var adj = own({ sun: 2, cloud: 0, rain: -2, storm: -3, fog: -1, snow: -4, heat: 6, cold: -8 }, weather) || 0;
     var jitter = Math.round((wxHash01(seed + '|temp|' + day + '|' + city) - 0.5) * 4);
     var t = Math.round(base + adj + jitter);
     if (weather === 'heat') t = Math.max(t, 33);
@@ -639,7 +651,7 @@
     stock: { name: '提前备货', perStore: 140, lossMul: 0.72, riderSpeedMul: 1, note: '爆单时厨房不断档' },
     hours: { name: '调整营业安排', perStore: 50, lossMul: 0.82, riderSpeedMul: 1, note: '人手往高峰挪，低峰少留人' }
   };
-  Object.keys(WX_ACTIONS).forEach(function (k) { Object.freeze(WX_ACTIONS[k]); });
+  Object.keys(WX_ACTIONS).forEach(function (k) { Object.freeze(own(WX_ACTIONS, k)); });
   Object.freeze(WX_ACTIONS);
   function wxPrepOf(forDay) {
     var d = dynState(); if (!d) return null;
@@ -653,7 +665,7 @@
     var p = forDay != null ? wxPrepOf(forDay) : wxPrepOf(nowDay());
     var lossMul = 1, speed = 1;
     if (p && isObj(p.actions)) Object.keys(p.actions).forEach(function (k) {
-      if (WX_ACTIONS[k]) { lossMul *= WX_ACTIONS[k].lossMul; speed *= WX_ACTIONS[k].riderSpeedMul; }
+      if (own(WX_ACTIONS, k)) { lossMul *= own(WX_ACTIONS, k).lossMul; speed *= own(WX_ACTIONS, k).riderSpeedMul; }
     });
     return { lossMul: +clamp(lossMul, 0.35, 1).toFixed(3), riderSpeedMul: +clamp(speed, 1, 1.25).toFixed(3),
       spent: p ? Math.max(0, Math.round(num(p.spent, 0))) : 0 };
@@ -662,7 +674,7 @@
   function wxRespond(action, opts) {
     opts = opts || {};
     var d = dynState(); var G = gameRef();
-    var def = WX_ACTIONS[action];
+    var def = own(WX_ACTIONS, action);
     if (!d || !G || !def) return { ok: false, reason: '这项安排现在做不了。' };
     var forDay = Math.round(num(opts.forDay, nowDay() + 1));
     if (forDay < nowDay()) return { ok: false, reason: '那天的天气已经过去了。' };
@@ -900,7 +912,7 @@
      这里只作总览定色，勿与子项强度叠乘。 */
   function wxVisualPlan(o) {
     o = o || {};
-    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var wx = own(WX_NAME, o.weather) ? o.weather : 'sun';
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
     var dark = clamp(num(o.dark, 0), 0, 1);
     var rain = { sun: 0, cloud: 0, rain: 0.45, storm: 1, snow: 0.35, fog: 0.08, heat: 0, cold: 0 }[wx];
@@ -937,9 +949,24 @@
     /* v2.97 C5 节日装饰记号只留今年与去年：每年六个节日，
        不回收会随年份线性涨档。 */
     var year = dateOfDay(today).getUTCFullYear();
+    /* v3.01 C4 装饰记号只认六个真节日近三年：假节日名/远未来
+       年份是坏档塞的，不回收会随塞入量线性涨档。 */
+    var festNames = {};
+    FESTIVALS.forEach(function (f) { festNames[f.name] = 1; });
     Object.keys(d.v244.fest.decor).forEach(function (k) {
-      var y = Number(String(k).slice(-4));
-      if (!isFinite(y) || y < year - 1) delete d.v244.fest.decor[k];
+      var m = /^(.+)-(\d{4})$/.exec(k);
+      var y = m ? Number(m[2]) : NaN;
+      if (!m || !own(festNames, m[1]) || y < year - 1 || y > year + 1) delete d.v244.fest.decor[k];
+    });
+    /* v3.01 C4 街区走势坏条目回收：非数组/原型键删掉，超长
+       一次截到保留窗（此前只有被记到的街区才截，坏档塞的
+       超长走势会一直随存档走）。 */
+    Object.keys(d.streetHist).forEach(function (k) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype' ||
+          !Array.isArray(d.streetHist[k])) delete d.streetHist[k];
+      else if (d.streetHist[k].length > HIST_CAP) {
+        d.streetHist[k].splice(0, d.streetHist[k].length - HIST_CAP);
+      }
     });
   }
 
@@ -961,7 +988,7 @@
     var groups = {};
     openStores().forEach(function (s) {
       var key = (s.city || '') + (s.zone ? '·' + s.zone : '');
-      if (!key) return;
+      if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') return;
       var g = groups[key] || (groups[key] = { own: 0, rev: 0, closed: 0 });
       g.own++; g.rev += Math.max(0, num(s.revenue, 0));
     });
@@ -1075,7 +1102,7 @@
     o = o || {};
     var day = Math.round(num(o.day, nowDay()));
     var hour = num(o.hour, 20);
-    var fest = o.festival !== undefined ? o.festival : festivalOf(day);
+    var fest = o.festival !== undefined ? (festFlagOf(o.festival) ? (o.festival === true ? {} : o.festival) : null) : festivalOf(day);
     var wx = o.weather || wxOfDay(day, o).weather;
     var night = hour >= 18.5 || hour < 5.5;
     var scene = '平日夜景';
@@ -1162,7 +1189,7 @@
     var flow = o.flow != null ? clamp(num(o.flow, 1), 0.2, 2.2)
       : clamp(stores.length ? (rev / stores.length) / 6000 : 1, 0.2, 2.2);
     /* 坏天气名回退当天唯一口径，坏单量归零，不出 undefined/NaN */
-    var wx = WX_NAME[o.weather] ? o.weather : wxOfDay(day, o).weather;
+    var wx = own(WX_NAME, o.weather) ? o.weather : wxOfDay(day, o).weather;
     var fest = festivalOf(day);
     var holiday = o.holiday != null ? !!o.holiday : !!fest;
     var orders = o.orders;
@@ -1302,7 +1329,7 @@
       var prep = wxPrepOf(warn.forDay);
       html += '<p>' + esc(warn.title) + '。' + esc(warn.text) + '</p>';
       html += Object.keys(WX_ACTIONS).map(function (k) {
-        var def = WX_ACTIONS[k];
+        var def = own(WX_ACTIONS, k);
         var done = prep && prep.actions && prep.actions[k];
         var cost = def.perStore * Math.max(1, openStores().length);
         return '<p><button data-dyn-wx="' + k + '"' + (done ? ' disabled' : '') + '>' +
@@ -1404,7 +1431,7 @@
     var height = clamp(num(o.height, 18), 3, 320);
     var kind = o.kind || 'resi';
     var dark = clamp(num(o.dark, 0), 0, 1);
-    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var wx = own(WX_NAME, o.weather) ? o.weather : 'sun';
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
     var glass = kind === 'office' || kind === 'hotel' || kind === 'landmark' || height >= 90;
     var floors = Math.max(1, Math.round(height / 3.1));
@@ -1451,7 +1478,7 @@
     o = o || {};
     var kind = o.kind || 'major';
     var dark = clamp(num(o.dark, 0), 0, 1);
-    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var wx = own(WX_NAME, o.weather) ? o.weather : 'sun';
     var zoom = clamp(num(o.zoom, 14), 10, 18);
     var near = clamp((zoom - 12.8) / 2.2, 0, 1);
     var major = kind === 'major' || kind === 'highway';
@@ -1473,7 +1500,7 @@
   function riverPlan(o) {
     o = o || {};
     var dark = clamp(num(o.dark, 0), 0, 1);
-    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var wx = own(WX_NAME, o.weather) ? o.weather : 'sun';
     var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22, heat: 1.18, cold: 0.42 }[wx];
     var span = clamp(num(o.spanM, 220), 40, 900);
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
@@ -1492,13 +1519,15 @@
      雨雾天雾更浓、远景楼群更淡，晴天只留一层薄雾托天际线。
      v2.98 高温天空更透亮偏暖、雾更薄、远景楼群更实；寒潮天空
      偏冷灰、雾增厚、远景更淡。夜里天空照旧，只留雾的厚薄差。
-     晴天与坏天气值回退晴天，数值不变。 */
+     晴天与坏天气值回退晴天，数值不变。
+     v3.01 C3 时段如实回报：此前 hour 过通用钳制 r3（上限 9），
+     正午与夜里都被压成 9 点，集成组按 hour 定光照会错位。 */
   function atmospherePlan(o) {
     o = o || {};
     var hour = ((num(o.hour, 12) % 24) + 24) % 24;
     var dark = o.dark != null ? clamp(num(o.dark, 0), 0, 1)
       : (hour >= 19 || hour < 5.5 ? 1 : hour >= 17.5 || hour < 7 ? 0.45 : 0);
-    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var wx = own(WX_NAME, o.weather) ? o.weather : 'sun';
     var warm = (hour >= 6 && hour < 8.5) || (hour >= 16.5 && hour < 19) ? 1 : 0;
     var fogBase = { sun: 0.32, cloud: 0.45, rain: 0.62, storm: 0.72, snow: 0.58, fog: 0.92, heat: 0.2, cold: 0.56 }[wx];
     var sky = dark > 0.6 ? '#0B1626'
@@ -1513,7 +1542,7 @@
       : wx === 'heat' ? '#EFE0C2'
       : wx === 'cold' ? '#C3D0D8'
       : warm ? '#EBC9A0' : '#D3E2EC';
-    return { hour: r3(hour), dark: dark, warm: warm, weather: wx,
+    return { hour: +hour.toFixed(3), dark: dark, warm: warm, weather: wx,
       skyTone: sky,
       horizonTone: horizon,
       fogTone: fogTone,
@@ -1528,13 +1557,14 @@
      1.12），树冠密度与株数不动、预算不涨；寒潮绿化照旧。 */
   function greenPlan(o) {
     o = o || {};
-    var season = o.season || '夏';
+    var seasonMulMap = { '春': 1.05, '夏': 1, '秋': 0.88, '冬': 0.74 };
+    var season = own(seasonMulMap, o.season) != null ? o.season : '夏';
     var dark = clamp(num(o.dark, 0), 0, 1);
-    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var wx = own(WX_NAME, o.weather) ? o.weather : 'sun';
     var heatDay = wx === 'heat' && dark <= 0.5;
     var prosperity = clamp(num(o.prosperity, 50), 0, 100) / 100;
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
-    var seasonMul = { '春': 1.05, '夏': 1, '秋': 0.88, '冬': 0.74 }[season] || 1;
+    var seasonMul = seasonMulMap[season];
     return { season: season,
       woodlandTone: dark > 0.5 ? '#1B2B22' : heatDay ? '#478236' : '#4E7D3A',
       lawnTone: dark > 0.5 ? '#1D3020' : heatDay ? '#86BC5A' : '#7FB069',
@@ -1551,10 +1581,10 @@
   function signPlan(o) {
     o = o || {};
     var dark = clamp(num(o.dark, 0), 0, 1);
-    var wx = WX_NAME[o.weather] ? o.weather : 'sun';
+    var wx = own(WX_NAME, o.weather) ? o.weather : 'sun';
     var prosperity = clamp(num(o.prosperity, 50), 0, 100);
     var sign = streetProsperity({ own: prosperity / 12, flow: 1, vacant: 1 - prosperity / 100 }).sign;
-    var fest = !!o.festival;
+    var fest = festFlagOf(o.festival);
     return { prosperity: prosperity,
       brightness: r3(clamp(0.35 + sign * 0.4 + dark * sign * 0.35 + (fest ? 0.08 : 0)
         + (wx === 'heat' ? 0.06 * (1 - dark) : 0), 0.2, 1)),
@@ -1584,7 +1614,7 @@
     var span = clamp(num(o.spanM, 220), 40, 900);
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
     var prosperity = clamp(num(o.prosperity, 50), 0, 100) / 100;
-    var fest = !!o.festival;
+    var fest = festFlagOf(o.festival);
     var tiersBase = clamp(Math.round(span / 80) + 2, 3, 7);
     var cableTiers = clamp(Math.round(tiersBase * (0.55 + 0.45 * scale)), 3, 7);
     var anchors = span >= 300 ? 6 : span >= 180 ? 4 : 2;
@@ -1616,7 +1646,7 @@
     var wx = wxKey(o);
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
     var prosperity = clamp(num(o.prosperity, 50), 0, 100) / 100;
-    var fest = !!o.festival;
+    var fest = festFlagOf(o.festival);
     /* v2.98 与 riverPlan 同口径：高温波光亮度（glint）提一截、
        寒潮弱一截，波光点数与倒影栋数仍封顶，只提亮不多画。 */
     var wxMul = { sun: 1, cloud: 0.62, rain: 0.3, storm: 0.18, snow: 0.4, fog: 0.22, heat: 1.18, cold: 0.42 }[wx];
@@ -1778,12 +1808,12 @@
     var wx = wxKey(o);
     var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
     var prosperity = clamp(num(o.prosperity, 50), 0, 100);
-    var fest = !!o.festival;
+    var fest = festFlagOf(o.festival);
     /* 城市清洗：没给/给坏了按默认广州画面；给了没收录的城市就
        如实返回空地标，绝不把别城地标摆过去。带「市」后缀照认。 */
     var rawCity = typeof o.city === 'string' ? o.city.trim().replace(/市$/, '') : '';
     var city = rawCity || '广州';
-    var table = LANDMARK_CITIES[city] || null;
+    var table = own(LANDMARK_CITIES, city) || null;
     var rows = table ? table.slice(0, LANDMARK_MAX_SITES) : [];
     var windowCap = Math.min(LANDMARK_WINDOW_CAP,
       Math.floor(DETAIL_CAPS.windowInstances * scale * 0.2));
@@ -1856,8 +1886,8 @@
         flow: clamp(revAvg / 6000, 0.2, 2.2), vacant: 0.12 }).score;
     } else prosperity = 50;
     var festRaw = o.festival !== undefined ? o.festival : festivalOf(Math.round(num(o.day, nowDay())));
-    var fest = (festRaw && typeof festRaw === 'object' && typeof festRaw.name === 'string') ? festRaw : null;
-    var festFlag = !!fest || festRaw === true;
+    var fest = (festFlagOf(festRaw) && festRaw !== true) ? festRaw : null;
+    var festFlag = festFlagOf(festRaw);
     /* v2.98 天气一路喂到立面/标线/绿化/招牌：高温寒潮两档在总编排
        里真生效（此前这四项没接天气），晴天数值与从前一致。 */
     return { budget: budget, atmosphere: atmo,
