@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.27';
+var TWIN_GAME_VERSION = 'v3.28';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1722,6 +1722,9 @@ function twinSaveRestorePayload(payload, opts) {
   /* v3.27 宏观形势台账以存档为准强制覆盖，旧档无键清残留防串档
    * （旧档第一次接上从平常水平起步、系数恒 1，不跳账）。 */
   try { if (typeof macroOpsRestore === 'function') macroOpsRestore(g && g.cross ? _saveClone(g.cross.macroops327) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'macroops327'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof bankBsRestore === 'function') bankBsRestore(g && g.cross ? _saveClone(g.cross.bankbs328) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'bankbs328'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof orgAlignRestore === 'function') orgAlignRestore(g && g.cross ? _saveClone(g.cross.orgalign328) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'orgalign328'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof storeOrderRestore === 'function') storeOrderRestore(g && g.cross ? _saveClone(g.cross.storeorder328) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'storeorder328'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* ④b 补跑基线跨度封顶：各域 _day/_tickDay 与今天差超 370 天
    * 对齐今天，不让下一次日推进逐日重放远古跨度挂死。 */

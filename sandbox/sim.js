@@ -1428,6 +1428,8 @@ SIM._onDayBoundary = function (day) {
   /* v3.27 宏观形势：每月初公布新读数（补齐到期月份、重复调不
    * 重复公布）；第一次到日界落锚，当月系数恒 1。 */
   try { if (typeof macroOpsTick === 'function') macroOpsTick(day); } catch (e) {}
+  try { if (typeof bankBsTick === 'function') bankBsTick(day); } catch (e) {}
+  try { if (typeof storeOrderTick === 'function') storeOrderTick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案

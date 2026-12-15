@@ -556,6 +556,15 @@ function bankCreditLine(bankId) {
   if (lineAdj) line = Math.max(0, line + lineAdj);
   var esgTilt = (typeof _bankEsgLineTilt === 'function') ? _bankEsgLineTilt(bankId) : 1;
   if (esgTilt !== 1) line = Math.round(line * esgTilt);
+  /* v3.28 银行家底：坏账与资本决定放款松紧，只乘新授信额度
+   * 这一处（地板与豁免已在 bank-bs-ops 内算好）；没接上恒 1，
+   * 已签合同不回头改。 */
+  try {
+    if (typeof bankCreditFactor === 'function') {
+      var _bsF = bankCreditFactor();
+      if (typeof _bsF === 'number' && isFinite(_bsF) && _bsF > 0 && _bsF !== 1) line = Math.round(line * _bsF);
+    }
+  } catch (e) {}
   var used = bankUsedLine(bankId);
   return { line: line, used: used, left: Math.max(0, line - used), coeff: tier.coeff, relCoeff: relCoeff, quotaFactor: quotaFactor,
     lineAdj: lineAdj, esgLineTilt: esgTilt,

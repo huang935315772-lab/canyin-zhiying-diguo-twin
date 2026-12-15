@@ -2609,6 +2609,7 @@ function capCapitalHome(el, B, d) {
     } catch (e) {}
     try {
       if (typeof macroOpsMount === 'function') macroOpsMount(body);
+      if (typeof bankBsMount === 'function') bankBsMount(body);
     } catch (e) {}
     if (capUiAcct === 'founder') {
       /* 银证转账入口（稿 §3.2 末）：只调 GAME.mut.capital.bankSecTransfer（唯一写入口），

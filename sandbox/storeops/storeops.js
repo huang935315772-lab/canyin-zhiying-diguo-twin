@@ -1445,6 +1445,14 @@ function storeOpsTrafficFactor(storeOrId, day) {
       if (typeof _qcF === 'number' && isFinite(_qcF) && _qcF > 0) f *= _qcF;
     }
   } catch (e) {}
+  /* v3.28 门店订单流：高峰加派打包台后次日来客多一截，只乘
+   * 这一处（封顶已在订单模块内算好）；没加派恒 1。 */
+  try {
+    if (typeof storeOrderTrafficFactor === 'function') {
+      var _soF = storeOrderTrafficFactor(store, d);
+      if (typeof _soF === 'number' && isFinite(_soF) && _soF > 0) f *= _soF;
+    }
+  } catch (e) {}
   /* v3.27 周边居民与街坊环境：按街坊口味调整过的店，来客随街坊
    * 需求走，天气/拥堵/节假日对不同街坊的差别也算细一截。只经
    * popEnvCombinedFactor 一处出口（已含 v3.26 那截、共用封顶
