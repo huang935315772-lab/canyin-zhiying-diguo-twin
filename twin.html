@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.99）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.00）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -52952,7 +52952,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.99</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.00</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -63507,7 +63507,12 @@ var CITYSTATS = {
      上限），地标窗格计入既有 windowInstances 硬上限之内只占两成
      且封顶 1800，细节预算越低窗格与放样段数只降不升。纯视觉
      编排，不改任何经营数值，五动态口径不动，离线图不接高德，
-     不贴实景图，图例照旧。 */
+     不贴实景图，图例照旧。
+     v3.00 再扩围成都、武汉、西安、南京各两处（天府熊猫塔/
+     新世纪环球中心、黄鹤楼/武汉长江大桥桥头堡、大雁塔/西安
+     钟楼、紫峰大厦/南京长江大桥桥头堡），口径与预算上限一字
+     不放宽；冠部光带与航空障碍灯改为显式字段随编排给出，
+     白天强度为 0，既有城市晴天画面零变化。 */
   var LANDMARK_CITIES = {
     '广州': [
       { id: 'gz-canton-tower', name: '广州塔', lngLat: [113.3240, 23.1089], heightM: 604, footprintM: 50, form: 'hyperboloid-tower', tone: '#D6DEE6', litTone: '#F2C14E',
@@ -63542,6 +63547,40 @@ var CITYSTATS = {
         profile: [[0, 0.82], [0.6, 1], [1, 0.94]] },
       { id: 'hz-leifeng-pagoda', name: '雷峰塔', lngLat: [120.1450, 30.2339], heightM: 72, footprintM: 48, form: 'pagoda', tone: '#B07A4F', litTone: '#FFC978',
         profile: [[0, 1], [0.2, 0.88], [0.4, 0.76], [0.6, 0.64], [0.8, 0.52], [1, 0.2]] }
+    ],
+    /* v3.00 再扩围四城（坐标/高度为公开通行数值，WGS-84 四位小数）：
+       成都天府熊猫塔 339 米（上塔楼在 204–218 米，剖面在六成高处
+       鼓出塔楼）、新世纪环球中心 100 米（主体长 500 米宽 400 米，
+       aspect 长宽比 1.25，footprintM 取宽边 400）；武汉黄鹤楼
+       51.4 米（五层、底层各宽 30 米）、武汉长江大桥桥头堡 35 米
+       （落点取大桥公开坐标近似）；西安大雁塔 64.1 米（连塔座，
+       塔身底层边长 25 米）、西安钟楼 36 米（基座每边 35.5 米，
+       footprintM 取整 36）；南京紫峰大厦 450 米（尖顶高，屋顶
+       381 米约在八成半高处收分）、南京长江大桥桥头堡 70.4 米
+       （大堡塔楼地面至顶尖，落点取大桥公开坐标近似）。 */
+    '成都': [
+      { id: 'cd-panda-tower', name: '天府熊猫塔', lngLat: [104.0922, 30.6646], heightM: 339, footprintM: 40, form: 'tv-tower-pod', tone: '#C9D2D8', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.08, 0.55], [0.55, 0.32], [0.6, 0.72], [0.65, 0.72], [0.7, 0.28], [0.85, 0.12], [1, 0.03]] },
+      { id: 'cd-global-center', name: '新世纪环球中心', lngLat: [104.0608, 30.5711], heightM: 100, footprintM: 400, aspect: 1.25, form: 'wave-roof-block', tone: '#A9C2D4', litTone: '#FFD98A',
+        profile: [[0, 1], [0.7, 1], [0.9, 0.96], [1, 0.88]] }
+    ],
+    '武汉': [
+      { id: 'wh-yellow-crane-tower', name: '黄鹤楼', lngLat: [114.2969, 30.5469], heightM: 51.4, footprintM: 30, form: 'tiered-pavilion', tone: '#C98A3D', litTone: '#FFC978',
+        profile: [[0, 1], [0.2, 0.85], [0.4, 0.72], [0.6, 0.6], [0.8, 0.48], [0.92, 0.36], [1, 0.08]] },
+      { id: 'wh-yangtze-bridgehead', name: '武汉长江大桥桥头堡', lngLat: [114.2884, 30.5496], heightM: 35, footprintM: 32, form: 'bridgehead-pavilion', tone: '#B8A88F', litTone: '#FFE9AD',
+        profile: [[0, 1], [0.55, 0.9], [0.8, 0.78], [0.92, 0.95], [1, 0.25]] }
+    ],
+    '西安': [
+      { id: 'xa-giant-wild-goose-pagoda', name: '大雁塔', lngLat: [108.9593, 34.2198], heightM: 64.1, footprintM: 25, form: 'square-pagoda', tone: '#A98A6E', litTone: '#FFC978',
+        profile: [[0, 1], [0.15, 0.92], [0.35, 0.8], [0.55, 0.68], [0.75, 0.56], [0.9, 0.44], [1, 0.12]] },
+      { id: 'xa-bell-tower', name: '西安钟楼', lngLat: [108.9424, 34.2610], heightM: 36, footprintM: 36, form: 'bell-tower', tone: '#7E8B74', litTone: '#FFC978',
+        profile: [[0, 1], [0.24, 1], [0.3, 0.78], [0.55, 0.72], [0.62, 0.85], [0.82, 0.6], [1, 0.1]] }
+    ],
+    '南京': [
+      { id: 'nj-zifeng-tower', name: '紫峰大厦', lngLat: [118.7781, 32.0625], heightM: 450, footprintM: 60, form: 'tri-spire', tone: '#9FB6C9', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.5, 0.82], [0.75, 0.62], [0.85, 0.45], [1, 0.05]] },
+      { id: 'nj-yangtze-bridgehead', name: '南京长江大桥桥头堡', lngLat: [118.7397, 32.1153], heightM: 70.4, footprintM: 44, form: 'bridgehead-towers', tone: '#C4B393', litTone: '#FFE9AD',
+        profile: [[0, 1], [0.6, 0.88], [0.85, 0.76], [0.93, 0.82], [1, 0.3]] }
     ]
   };
   var LANDMARK_MAX_SITES = 4;       /* 每城地标上限：广州既有 4 处即封顶，不放宽 */
@@ -63575,10 +63614,18 @@ var CITYSTATS = {
       var windowInstances = Math.min(perSite,
         Math.round(windowRows * facade.colsPer10m * s.footprintM / 10));
       windowTotal += windowInstances;
+      /* v3.00 冠部光带与航空障碍灯显式编排：光带贴塔顶一圈、入夜
+         随繁荣度亮起（白天强度为 0，晴天画面零变化），节日染庆典
+         色；障碍灯只给百米以上的高塔（古塔古楼不装），入夜红光
+         闪烁。集成组按这两个字段画，不再自己猜高度门槛。 */
+      var crownGlow = r3(clamp(dark * (0.45 + prosperity / 100 * 0.45) * (fest ? 1.15 : 1), 0, 1));
+      var litTone = fest && dark > 0.3 ? '#E8452C' : s.litTone;
+      var aviation = s.heightM >= 100;
       return { id: s.id, name: s.name, city: city,
         lngLat: [s.lngLat[0], s.lngLat[1]],
         heightM: s.heightM, displayHeightM: Math.round(s.heightM * LANDMARK_HEIGHT_SCALE),
         heightScale: LANDMARK_HEIGHT_SCALE, footprintM: s.footprintM,
+        aspect: s.aspect || 1,
         form: s.form, leanDeg: s.leanDeg || 0,
         profile: s.profile.map(function (p) { return [p[0], p[1]]; }),
         loftSegments: segments,
@@ -63590,8 +63637,12 @@ var CITYSTATS = {
         contactShadow: { radiusM: Math.round(s.footprintM * 0.75),
           opacity: r3(clamp(0.32 * (1 - dark * 0.6), 0, 0.32)), tone: '#1E2A38' },
         night: { litRatio: facade.litRatio, litWarmShare: facade.litWarmShare,
-          litTone: fest && dark > 0.3 ? '#E8452C' : s.litTone,
-          crownGlow: r3(clamp(dark * (0.45 + prosperity / 100 * 0.45) * (fest ? 1.15 : 1), 0, 1)) } };
+          litTone: litTone, crownGlow: crownGlow,
+          crownBand: { heightRatio: 0.985,
+            thicknessM: Math.max(2, Math.round(s.heightM * 0.012 * 10) / 10),
+            opacity: crownGlow, tone: litTone },
+          aviationLight: { present: aviation, tone: '#FF3B30',
+            opacity: aviation ? r3(dark) : 0, blinkMs: 1600 } } };
     });
     return { city: city, known: !!table, sites: sites,
       budget: { maxSites: LANDMARK_MAX_SITES, siteCount: sites.length,
@@ -64324,7 +64375,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.99';
+var TWIN_GAME_VERSION = 'v3.00';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -106953,6 +107004,10 @@ function capFounderBank() {
       requiredShares: _unpledgeFig.requiredShares,
       maxUnpledgeShares: _unpledgeFig.maxUnpledgeShares,
       maxUnpledgeRawShares: _unpledgeFig.maxUnpledgeRawShares,
+      repayableC: _unpledgeFig.pledgeLoanC,
+      capacityC: Math.floor(_unpledgeFig.pledgedValueC * CAP_LISTED_PARAMS.pledgeRate),
+      coverageHeadroomC: Math.floor(_unpledgeFig.pledgedValueC
+        * CAP_LISTED_PARAMS.pledgeRate) - _unpledgeFig.pledgeLoanC,
       note: !listed ? '挂牌上市后才能质押股份'
         : _unpledgeFig.pledgedShares <= 0 ? '眼下没有质押股份'
         : '已质押 ' + _unpledgeFig.pledgedShares.toLocaleString() + ' 股'
@@ -107393,6 +107448,251 @@ function capFounderUnpledge(shares) {
       : '')
     + (fig.remainingPledgedShares <= 0
       ? '，股份全部解押（限售期内的仍按限售规矩）' : '');
+  fig.note = fig.reason;
+  fig.founderBankC = st.accounts.founder.bankC;
+  return fig;
+}
+
+/* 质押融资主动提前还款（v3.00）：补上质押融资本身的还款入口，
+ * 可还部分或全部（不填金额即全部还清，与提款还款同口径）。
+ * 利息口径沿用现有质押账：质押融资不另计正常利息、没有提前
+ * 还款违约金，界面明说；只有追加担保处置转出的逾期子账按原
+ * 利率上浮 50% 计罚息（日推进里计入融资余额），还款先冲逾期
+ * 子账、再冲其余本金——与强制处置里提款「逾期款→已计利息→
+ * 本金」的顺序同理，逾期子账是融资余额的一部分，只扣一次、
+ * 不双计。只扣创始人个人账户，绝不扣公司现金；个人账户不够
+ * 拒绝明说还差多少。还款不自动解押（股份仍押着，另办解押），
+ * 但覆盖余量随欠款变小而变大：可解押股数与授信可用额都按
+ * 还款后的欠款走原单一出口重算（解押上限口径与 v2.99 一致、
+ * 可用额走 _capListedCreditAvailableC），不另记一本账。
+ * 催告期内还款使超额归零当场解除催告；还差着的催告与截止日
+ * 照旧、超额数更新为还款后的数，逾期未补足的强制处置仍由
+ * 日推进按 v2.98 口径办，主动还款本身只扣填的这一笔。
+ * 停牌/窗口期不拦还款（还钱给银行不需要股价，也不买卖股份）。
+ * 未上市恒不触发；拒绝零副作用；公告/流水留痕。 */
+function _capListedPledgeRepayFigures(st, L, amountC) {
+  var day = capDay();
+  var listed = _capListedIsListed(st);
+  var pledged = listed ? L.pledge.shares : 0;
+  var collateral = listed ? Math.min(pledged, L.pledge.collateralShares || 0) : 0;
+  var loanC = listed ? L.pledge.loanC : 0;
+  var overdueC = listed ? Math.min(loanC, L.pledge.overdueC || 0) : 0;
+  var priceC = listed ? _capListedLastPriceC(st) : 0;
+  var founderShares = listed ? _capListedFounderShares(st) : 0;
+  var bankC = st.accounts.founder.bankC;
+  var ms = listed ? _capListedCreditMarginState(st, day)
+    : { approved: false, limitC: null, usedC: 0, drawnC: 0, excessC: 0, call: null, frozen: false };
+  var otherOverdueC = listed ? (L.creditLoans || []).reduce(function (s, x) {
+    return s + (x.dueC || 0); }, 0) : 0;
+  var valid = typeof amountC === 'number' && isFinite(amountC)
+    && Math.floor(amountC) === amountC && amountC > 0;
+  var amt = valid ? amountC : 0;
+  var loanAfterC = Math.max(0, loanC - amt);
+  var overduePayC = Math.min(amt, overdueC);
+  var principalPayC = amt - overduePayC;
+  var overdueAfterC = overdueC - overduePayC;
+  var pledgedValueC = pledged * priceC;
+  var capacityC = Math.floor(pledgedValueC * CAP_LISTED_PARAMS.pledgeRate);
+  var usedAfterC = ms.usedC - amt;
+  var excessAfterC = ms.approved
+    ? Math.max(0, usedAfterC - ms.limitC - ms.collateralCreditC) : 0;
+  var riskLevel = function (loan) {
+    if (!(pledged > 0 && loan > 0 && priceC > 0)) return 'none';
+    var ratio = pledged * priceC / loan;
+    return ratio <= CAP_LISTED_PARAMS.pledgeLiquidLine ? 'liquid'
+      : ratio <= CAP_LISTED_PARAMS.pledgeWarnLine ? 'warn' : 'safe';
+  };
+  var available = function (loan, excessC, overdueTotalC) {
+    if (!ms.approved) return 0;
+    var frozen = overdueTotalC > 0 || (excessC > 0 && !!ms.call
+      && (day > ms.call.dueDay || ms.call.shortfallC > 0));
+    if (frozen) return 0;
+    var lvl = riskLevel(loan);
+    return _capListedCreditAvailableC(ms.limitC, loan, ms.drawnC,
+      lvl === 'liquid' ? 0 : lvl === 'warn' ? 0.5 : 1);
+  };
+  /* 还款后可解押上限：覆盖与超额两道约束取小，与解押办理同一
+   * 口径，只是欠款与占用换成还款后的数（质押股数本身不动）。 */
+  var maxUnpledge = function (loan, usedC, excessC) {
+    var required = (loan > 0 && priceC > 0)
+      ? Math.ceil(loan / (priceC * CAP_LISTED_PARAMS.pledgeRate)) : 0;
+    var byCoverage = loan <= 0 ? pledged
+      : priceC > 0 ? Math.max(0, pledged - required) : 0;
+    var byMargin = pledged;
+    if (ms.approved && priceC > 0) {
+      var needCreditC = usedC - ms.limitC - excessC;
+      var minCollateral = 0;
+      if (needCreditC > 0) {
+        minCollateral = Math.ceil(needCreditC / (priceC * CAP_LISTED_PARAMS.pledgeRate));
+        while (minCollateral > 0 && Math.round((minCollateral - 1) * priceC
+            * CAP_LISTED_PARAMS.pledgeRate) >= needCreditC) minCollateral--;
+        while (Math.round(minCollateral * priceC
+            * CAP_LISTED_PARAMS.pledgeRate) < needCreditC) minCollateral++;
+      }
+      byMargin = (pledged - collateral) + Math.max(0, collateral - minCollateral);
+    }
+    var raw = Math.min(pledged, byCoverage, byMargin);
+    return { raw: raw, shares: raw >= pledged ? pledged : Math.floor(raw / 100) * 100,
+      requiredShares: required };
+  };
+  var maxNow = maxUnpledge(loanC, ms.usedC, ms.excessC);
+  var maxAfter = maxUnpledge(loanAfterC, usedAfterC, excessAfterC);
+  var fig = {
+    listed: listed, day: day, priceC: priceC, founderShares: founderShares,
+    pledgedShares: pledged, collateralShares: collateral,
+    pledgeLoanC: loanC, pledgeOverdueC: overdueC, otherOverdueC: otherOverdueC,
+    amountC: amt, overduePayC: overduePayC, principalPayC: principalPayC,
+    loanAfterC: loanAfterC, overdueAfterC: overdueAfterC,
+    remainC: loanAfterC, founderBankC: bankC, bankAfterC: bankC - amt,
+    pledgedValueC: pledgedValueC, capacityC: capacityC,
+    coverageHeadroomC: capacityC - loanC,
+    coverageHeadroomAfterC: capacityC - loanAfterC,
+    coverageRatio: loanC > 0 && pledged > 0 && priceC > 0
+      ? Math.round(pledgedValueC / loanC * 10000) / 10000 : null,
+    coverageRatioAfter: loanAfterC > 0 && pledged > 0 && priceC > 0
+      ? Math.round(pledgedValueC / loanAfterC * 10000) / 10000 : null,
+    requiredShares: maxNow.requiredShares,
+    requiredSharesAfter: maxAfter.requiredShares,
+    maxUnpledgeShares: maxNow.shares,
+    maxUnpledgeAfterShares: maxAfter.shares,
+    maxUnpledgeAfterRawShares: maxAfter.raw,
+    creditApproved: !!ms.approved, creditLimitC: ms.limitC,
+    usedC: ms.usedC, usedAfterC: usedAfterC, drawnC: ms.drawnC,
+    excessC: ms.excessC, excessAfterC: excessAfterC,
+    marginCall: ms.call ? { dueDay: ms.call.dueDay,
+      dueDateLabel: _capListedDateLabel(ms.call.dueDay),
+      shortfallC: ms.call.shortfallC || 0 } : null,
+    availableC: available(loanC, ms.excessC, otherOverdueC + overdueC),
+    availableAfterC: available(loanAfterC, excessAfterC, otherOverdueC + overdueAfterC),
+    riskLevel: riskLevel(loanC), riskLevelAfter: riskLevel(loanAfterC),
+    warnPriceAfterC: pledged > 0 && loanAfterC > 0
+      ? Math.round(loanAfterC * CAP_LISTED_PARAMS.pledgeWarnLine / pledged) : 0,
+    liquidPriceAfterC: pledged > 0 && loanAfterC > 0
+      ? Math.round(loanAfterC * CAP_LISTED_PARAMS.pledgeLiquidLine / pledged) : 0,
+    penaltyC: 0, // 现有质押账没有提前还款违约金，不编造
+  };
+  fig.blockers = [];
+  if (!listed) fig.blockers.push('公司还没挂牌上市，没有质押融资要还');
+  else if (!(loanC > 0)) fig.blockers.push(pledged > 0
+    ? '质押融资已经结清，眼下没什么可还的；押着的股份可以另办解押'
+    : '眼下没有质押融资，没什么可还的');
+  else if (!valid) fig.blockers.push('先填这次打算还多少（填全部欠款 '
+    + capMoneyC(loanC) + ' 就是一次还清）');
+  else if (amt > loanC) fig.blockers.push('质押融资连逾期款一共还欠 '
+    + capMoneyC(loanC) + '，不用还这么多；这次最多还这么多');
+  else if (amt > bankC) fig.blockers.push('个人账户只有 '
+    + capMoneyC(Math.max(0, bankC)) + '，不够还 ' + capMoneyC(amt)
+    + '，还差 ' + capMoneyC(amt - Math.max(0, bankC))
+    + '；公司的钱不能直接拿来还，先走分红、薪酬这些正路，或先少还一点');
+  fig.ok = fig.blockers.length === 0;
+  fig.reason = fig.ok ? '' : fig.blockers[0];
+  return fig;
+}
+function _capListedPledgeRepayNote(fig) {
+  var parts = [];
+  if (fig.overduePayC > 0) parts.push('先冲质押逾期款 ' + capMoneyC(fig.overduePayC));
+  if (fig.principalPayC > 0) parts.push((parts.length ? '再冲' : '冲')
+    + '质押融资本金 ' + capMoneyC(fig.principalPayC));
+  return '从个人账户还 ' + capMoneyC(fig.amountC) + '（' + parts.join('、')
+    + '），没有提前还款违约金，公司现金不动；还完质押融资还欠 '
+    + (fig.loanAfterC > 0 ? capMoneyC(fig.loanAfterC) : '零，融资结清')
+    + (fig.overdueAfterC > 0 ? '，其中逾期款还剩 ' + capMoneyC(fig.overdueAfterC)
+        + '，罚息照旧按原利率上浮 50% 计' : '')
+    + '，个人账户还剩 ' + capMoneyC(fig.bankAfterC)
+    + '。押着的 ' + fig.pledgedShares.toLocaleString() + ' 股不动（还款不自动解押）'
+    + (fig.priceC > 0
+      ? '，质押市值 ' + capMoneyC(fig.pledgedValueC) + ' 按质押率 '
+        + (CAP_LISTED_PARAMS.pledgeRate * 100) + '% 能盖住融资 '
+        + capMoneyC(fig.capacityC) + '，覆盖余量从 '
+        + capMoneyC(fig.coverageHeadroomC) + ' 变成 '
+        + capMoneyC(fig.coverageHeadroomAfterC)
+        + '，眼下最多可解押从 ' + fig.maxUnpledgeShares.toLocaleString()
+        + ' 股变成 ' + fig.maxUnpledgeAfterShares.toLocaleString() + ' 股'
+        + (fig.loanAfterC > 0
+          ? '；股价跌破 ' + capPriceC(fig.warnPriceAfterC) + ' 元触发预警、跌破 '
+            + capPriceC(fig.liquidPriceAfterC) + ' 元触及平仓线' : '')
+      : '')
+    + (fig.creditApproved
+      ? '；授信占用从 ' + capMoneyC(fig.usedC) + ' 降到 ' + capMoneyC(fig.usedAfterC)
+        + '，还能用 ' + capMoneyC(fig.availableAfterC)
+        + (fig.excessAfterC > 0
+          ? '，占用仍超过额度 ' + capMoneyC(fig.excessAfterC)
+            + (fig.marginCall ? '，请在' + fig.marginCall.dueDateLabel
+              + '前补足，逾期未补足银行将冻结新提款并按超额从个人账户强制提前还款（不扣公司现金）' : '')
+          : fig.marginCall ? '，占用回到额度内，银行解除追加担保催告' : '')
+      : '')
+    + (fig.otherOverdueC > 0
+      ? '；私人银行提款另有 ' + capMoneyC(fig.otherOverdueC)
+        + ' 逾期没还，新提款仍冻结，那笔要在提款还款里还' : '')
+    + '。';
+}
+/* 还款预计（界面实时预览）：填金额当场算还后欠款、覆盖余量、
+ * 可解押与还能用多少；只测算，账户与欠款一分不动。 */
+function capFounderPledgeRepayPreview(amountC) {
+  var st = capState(), L = capListedNormalize(st);
+  var fig = _capListedPledgeRepayFigures(st, L, _capListedInputNum(amountC));
+  if (fig.ok) fig.note = _capListedPledgeRepayNote(fig);
+  return fig;
+}
+function capFounderPledgeRepay(amountC) {
+  var st = capState(), L = capListedNormalize(st);
+  /* 不填金额即全部还清（与提款还款同口径）；填了就只认真数字 */
+  var amt = amountC == null ? (L.pledge ? L.pledge.loanC : 0)
+    : _capListedInputNum(amountC);
+  var fig = _capListedPledgeRepayFigures(st, L, amt);
+  if (!fig.ok) return fig; // 拒绝零副作用：上面只读数，没动任何账
+  var day = fig.day, hadCall = !!L.creditMarginCall;
+  st.accounts.founder.bankC -= fig.amountC; // 只扣个人账户，公司现金一分不动
+  L.pledge.loanC -= fig.amountC;
+  L.pledge.overdueC = fig.overdueAfterC; // 逾期子账先冲，余额只扣一次
+  if (L.pledge.overdueC <= 0) {
+    L.pledge.overdueC = 0; L.pledge.overdueSinceDay = 0;
+    L.pledge.overdueLastAccrueDay = 0;
+  }
+  var riskAfter = _capListedPledgeRisk(st);
+  L.pledgeWarnLevel = riskAfter.level === 'liquid' ? 2
+    : riskAfter.level === 'warn' ? 1 : 0;
+  L.pledge.hist.push({ day: day, shares: 0, loanC: -fig.amountC,
+    priceC: fig.priceC, repay: true, overduePayC: fig.overduePayC,
+    loanAfterC: fig.loanAfterC });
+  if (L.pledge.hist.length > 60) L.pledge.hist.splice(0, L.pledge.hist.length - 60);
+  try { _capLedger(st, 'founderBank', '质押还款', -fig.amountC,
+    '提前偿还质押融资 ' + capMoneyC(fig.amountC)
+    + (fig.overduePayC > 0 ? '（先冲质押逾期款 ' + capMoneyC(fig.overduePayC)
+      + (fig.principalPayC > 0 ? '，再冲本金 ' + capMoneyC(fig.principalPayC) : '') + '）' : '')
+    + '，从个人账户扣除（公司现金不动），没有提前还款违约金；还后质押融资还欠 '
+    + (fig.loanAfterC > 0 ? capMoneyC(fig.loanAfterC) : '零，融资结清')
+    + '，押着的 ' + fig.pledgedShares.toLocaleString()
+    + ' 股不动，可另办解押（眼下最多可解押 '
+    + fig.maxUnpledgeAfterShares.toLocaleString() + ' 股）', L.code); } catch (e) {}
+  capListedDisclose('其他',
+    fig.loanAfterC > 0 ? '行无疆控股股东质押融资提前还款公告'
+      : '行无疆控股股东质押融资结清公告',
+    '创始人提前偿还质押融资 ' + capMoneyC(fig.amountC)
+    + (fig.overduePayC > 0 ? '（含质押逾期款 ' + capMoneyC(fig.overduePayC) + '）' : '')
+    + '，质押融资余额由 ' + capMoneyC(fig.pledgeLoanC) + ' 降至 '
+    + capMoneyC(fig.loanAfterC)
+    + (fig.loanAfterC > 0 ? '' : '，融资已结清')
+    + '；累计质押 ' + fig.pledgedShares.toLocaleString() + ' 股，占其持股 '
+    + (fig.founderShares > 0
+      ? Math.round(fig.pledgedShares / fig.founderShares * 10000) / 100 : 0)
+    + '%、占公司总股本 '
+    + (L.sharesTotal > 0 ? Math.round(fig.pledgedShares / L.sharesTotal * 10000) / 100 : 0)
+    + '%，还款不解除质押，解押另行办理并公告。',
+    { shock: 0 });
+  /* 催告对账：超额归零解除重置；还差着的催告照旧，只把超额数
+   * 更新成还款后的数（强制处置仍由日推进按原口径办）。 */
+  fig.cured = false;
+  if (hadCall && fig.excessAfterC <= 0 && fig.creditApproved)
+    fig.cured = _capListedCreditMarginClear(st, day,
+      '创始人提前偿还质押融资 ' + capMoneyC(fig.amountC)
+      + '，占用已回到随市值浮动的授信额度内，银行解除追加担保催告'
+      + (fig.overdueAfterC > 0 || fig.otherOverdueC > 0
+        ? '；逾期的款仍按逾期账还清，罚息与信用等级照逾期口径' : ''));
+  else if (L.creditMarginCall && fig.excessAfterC > 0)
+    L.creditMarginCall.amountC = fig.excessAfterC;
+  capEmit('pledge-repay');
+  fig.reason = '还款办好了：' + _capListedPledgeRepayNote(fig);
   fig.note = fig.reason;
   fig.founderBankC = st.accounts.founder.bankC;
   return fig;
@@ -108206,6 +108506,12 @@ function capListedInstall() {
     }
     if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderUnpledge) {
       GAME.mut.capital.founderUnpledge = capFounderUnpledge;
+    }
+    if (GAME.sel && !GAME.sel.capFounderPledgeRepayPreview) {
+      GAME.sel.capFounderPledgeRepayPreview = capFounderPledgeRepayPreview;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderPledgeRepay) {
+      GAME.mut.capital.founderPledgeRepay = capFounderPledgeRepay;
     }
     if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.listedBonusPropose) {
       GAME.mut.capital.listedBonusPropose = capListedBonusPropose;
@@ -109494,6 +109800,50 @@ function _lstUnpledgePreviewHtml(p) {
       : '') +
     '持股、成本与个人账户的钱都不动；限售期内的股份解押后仍卖不了。';
 }
+/* 质押还款预览：填金额当场算还后欠款、覆盖余量、可解押与还能用多少 */
+function _lstPledgeRepayPreviewHtml(p) {
+  if (!p)
+    return '填打算还的金额，这里当场算还完还欠多少、能解押多少、还能用多少。';
+  if (!p.ok)
+    return '<span style="color:#FF9D9D">' + _lstEsc(p.reason || '这一笔还款办不了') + '</span>' +
+      (_lstNum(p.pledgeLoanC) > 0
+        ? '<br>质押融资还欠 ' + _lstMoneyC(p.pledgeLoanC) +
+          '，个人账户有 ' + _lstMoneyC(Math.max(0, _lstNum(p.founderBankC) || 0)) + '。'
+        : '');
+  return '<b style="color:#F5C86B">还款预览</b><br>' +
+    '从个人账户还 <b>' + _lstMoneyC(p.amountC) + '</b>' +
+    (_lstNum(p.overduePayC) > 0
+      ? '（先冲质押逾期款 ' + _lstMoneyC(p.overduePayC) +
+        (_lstNum(p.principalPayC) > 0
+          ? '，再冲本金 ' + _lstMoneyC(p.principalPayC) : '') + '）' : '') +
+    '，没有提前还款违约金，公司现金不动；还完质押融资还欠 <b>' +
+    (_lstNum(p.loanAfterC) > 0 ? _lstMoneyC(p.loanAfterC) : '零，融资结清') + '</b>' +
+    (_lstNum(p.overdueAfterC) > 0
+      ? '，其中逾期款还剩 ' + _lstMoneyC(p.overdueAfterC) : '') +
+    '，个人账户还剩 ' + _lstMoneyC(p.bankAfterC) + '。<br>' +
+    '押着的 ' + _lstShares(p.pledgedShares) + ' 股不动（还款不自动解押）；' +
+    '质押市值按质押率 50% 能盖住融资 ' + _lstMoneyC(p.capacityC) +
+    '，覆盖余量从 ' + _lstMoneyC(p.coverageHeadroomC) + ' 变成 <b>' +
+    _lstMoneyC(p.coverageHeadroomAfterC) + '</b>，眼下最多可解押从 ' +
+    _lstShares(p.maxUnpledgeShares) + ' 变成 <b>' +
+    _lstShares(p.maxUnpledgeAfterShares) + '</b>' +
+    (_lstNum(p.loanAfterC) > 0
+      ? '；股价跌破 ' + _lstPriceC(p.warnPriceAfterC) + ' 元触发预警、跌破 ' +
+        _lstPriceC(p.liquidPriceAfterC) + ' 元触及平仓线' : '') + '。<br>' +
+    (p.creditApproved
+      ? '授信占用从 ' + _lstMoneyC(p.usedC) + ' 降到 ' + _lstMoneyC(p.usedAfterC) +
+        '，还能用 <b>' + _lstMoneyC(p.availableAfterC) + '</b>' +
+        (_lstNum(p.excessAfterC) > 0
+          ? '，占用仍超过额度 ' + _lstMoneyC(p.excessAfterC) +
+            (p.marginCall && p.marginCall.dueDateLabel
+              ? '，请在' + _lstEsc(p.marginCall.dueDateLabel) + '前补足' : '')
+          : (p.marginCall ? '，占用回到额度内，银行解除追加担保催告' : '')) + '。<br>'
+      : '') +
+    (_lstNum(p.otherOverdueC) > 0
+      ? '私人银行提款另有 ' + _lstMoneyC(p.otherOverdueC) +
+        ' 逾期没还，新提款仍冻结，那笔要在提款还款里还。<br>' : '') +
+    '质押融资不另计利息，只有逾期款按原利率上浮 50% 计罚息。';
+}
 function _lstCreditHtml(bank) {
   var credit = bank.credit || {};
   var limit = _lstNum(credit.limitC), used = _lstNum(credit.usedC);
@@ -109585,13 +109935,39 @@ function _lstCreditHtml(bank) {
     (_lstNum(credit.marginCallC)
       ? '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">'
         + '追加担保只押股、不提款，个人账户不进钱；押入的股份按质押率抵超额，'
-        + '也可以在上面提前还款，或等股价回升。'
+        + '也可以提前还款（提款还款在上面、质押融资还款在下面），或等股价回升。'
         + (credit.marginCall && credit.marginCall.dueDateLabel
           ? '请在' + _lstEsc(credit.marginCall.dueDateLabel) + '前补足，'
             + '逾期未补足银行将冻结新提款，并按超额从个人账户强制提前还款（不扣公司现金）。'
           : '')
         + '</div>'
       : '') +
+    '<h4 style="margin-top:14px">质押融资提前还款</h4>' +
+    (_pledgeLoan > 0
+      ? _lstKv('质押融资还欠', _lstMoneyC(_pledgeLoan) +
+          (_lstNum(_pl.overdueC) > 0
+            ? '（含逾期款 ' + _lstMoneyC(_pl.overdueC) + '，还款先冲逾期款）' : '')) +
+        (_lstNum(_pl.coverageHeadroomC) != null
+          ? _lstKv('覆盖余量', _lstMoneyC(_pl.coverageHeadroomC) +
+            '（质押市值按质押率 50% 能盖住的数，减去还欠的融资）') : '') +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
+        '<label style="font-size:12.5px;font-weight:700">还款 ' +
+        '<input id="lstPledgeRepayWan" type="number" min="0" step="10" placeholder="万元" ' +
+        'style="width:96px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+        'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 万元</label>' +
+        '<button class="actBtn" id="lstPledgeRepayBtn" style="min-height:44px">提前还款</button>' +
+        '<button class="actBtn blue" id="lstPledgeRepayAllBtn" style="min-height:44px">全部还清</button></div>' +
+        '<div id="lstPledgeRepayPreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+        'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+        '填打算还的金额，这里当场算还完还欠多少、能解押多少、还能用多少。</div>' +
+        '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">' +
+        '还款只从个人账户出，公司的钱不能直接拿来还；没有提前还款违约金，' +
+        '质押融资不另计利息，只有逾期款按原利率上浮 50% 计罚息，还款先冲逾期款、再冲本金。' +
+        '还款不自动解押，押着的股份不动；欠款变小，覆盖余量变大，' +
+        '能解押的股份和授信还能用的数都跟着变，解押在下面另办。</div>'
+      : '<div style="font-size:12px;color:var(--mut);line-height:1.8">' +
+        (_pledged > 0 ? '质押融资已经结清，没什么可还的；押着的股份在下面办理解押。'
+          : '眼下没有质押融资，没什么可还的。') + '</div>') +
     '<h4 style="margin-top:14px">股权解押</h4>' +
     (_pledged > 0
       ? _lstKv('已质押', _lstShares(_pledged) +
@@ -109955,6 +110331,83 @@ function capRenderFounderBank(body, st, el, B, d) {
         ? _lstNum(bank.pledge.shares)
         : _lstNum(bank.holding && bank.holding.pledgedShares);
       doUnpledge(pledged);
+    });
+  }
+  var pledgeRepayInp = _lstQ(body, '#lstPledgeRepayWan');
+  var pledgeRepayBox = _lstQ(body, '#lstPledgeRepayPreview');
+  var updatePledgeRepayPreview = function () {
+    if (!pledgeRepayBox) return;
+    var wan = pledgeRepayInp ? parseFloat(pledgeRepayInp.value) : NaN;
+    if (!isFinite(wan)) {
+      var loan0 = bank.pledge ? _lstNum(bank.pledge.loanC) : null;
+      pledgeRepayBox.innerHTML =
+        '填打算还的金额，这里当场算还完还欠多少、能解押多少、还能用多少。' +
+        (loan0 > 0 ? '<br>质押融资还欠 ' + _lstMoneyC(loan0) +
+          '，点全部还清就是一次结清。' : '');
+      return;
+    }
+    var p = null;
+    if (typeof capFounderPledgeRepayPreview === 'function') {
+      try { p = capFounderPledgeRepayPreview(Math.round(wan * 1000000)); }
+      catch (e) { p = null; }
+    }
+    pledgeRepayBox.innerHTML = _lstPledgeRepayPreviewHtml(p);
+  };
+  if (pledgeRepayInp && pledgeRepayInp.addEventListener) {
+    pledgeRepayInp.addEventListener('input', updatePledgeRepayPreview);
+    pledgeRepayInp.addEventListener('change', updatePledgeRepayPreview);
+  }
+  updatePledgeRepayPreview();
+  var doPledgeRepay = function (amountC) {
+    var msg = _lstQ(body, '#lstCreditMsg');
+    var pv = null;
+    if (typeof capFounderPledgeRepayPreview === 'function') {
+      try { pv = capFounderPledgeRepayPreview(amountC); } catch (e) { pv = null; }
+    }
+    if (pv && !pv.ok) {
+      if (msg) { msg.textContent = pv.reason; msg.style.color = '#FF9D9D'; }
+      _lstToast(pv.reason);
+      updatePledgeRepayPreview();
+      return;
+    }
+    if (!_lstConfirm('从个人账户提前偿还质押融资 ' + _lstMoneyC(amountC) + '？\n' +
+      (pv ? '还完还欠 ' + (_lstNum(pv.loanAfterC) > 0
+          ? _lstMoneyC(pv.loanAfterC) : '零，融资结清') +
+        '，眼下最多可解押 ' + _lstShares(pv.maxUnpledgeAfterShares) +
+        (pv.creditApproved ? '，授信还能用 ' + _lstMoneyC(pv.availableAfterC) : '') +
+        '。\n' : '') +
+      '没有提前还款违约金，公司现金不动；还款不自动解押，公告一出，市场都看得见。')) return;
+    var r = null;
+    if (typeof capFounderPledgeRepay === 'function') {
+      try { r = capFounderPledgeRepay(amountC); } catch (e) { r = null; }
+    }
+    if (r && r.ok) {
+      _lstToast(r.reason || '还款办好了');
+      capRenderFounderBank(body, st, el, B, d);
+      return;
+    }
+    var reason = (r && r.reason) || '还款的通道还没开通，稍后再试';
+    if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
+    _lstToast(reason);
+    updatePledgeRepayPreview();
+  };
+  var pledgeRepayBtn = _lstQ(body, '#lstPledgeRepayBtn');
+  if (pledgeRepayBtn && pledgeRepayBtn.addEventListener) {
+    pledgeRepayBtn.addEventListener('click', function () {
+      var wan = pledgeRepayInp ? parseFloat(pledgeRepayInp.value) : NaN;
+      var msg = _lstQ(body, '#lstCreditMsg');
+      if (!isFinite(wan) || wan <= 0) {
+        if (msg) { msg.textContent = '先填这次打算还多少万元，或点全部还清。'; msg.style.color = '#FF9D9D'; }
+        return;
+      }
+      doPledgeRepay(Math.round(wan * 1000000));
+    });
+  }
+  var pledgeRepayAllBtn = _lstQ(body, '#lstPledgeRepayAllBtn');
+  if (pledgeRepayAllBtn && pledgeRepayAllBtn.addEventListener) {
+    pledgeRepayAllBtn.addEventListener('click', function () {
+      var loan = bank.pledge ? _lstNum(bank.pledge.loanC) : null;
+      doPledgeRepay(loan);
     });
   }
   return true;
@@ -147348,6 +147801,9 @@ STOREOPS_READY = true;
 // 时段氛围（v2.99）：发光材质挂 userData.d3Glow（neon/bulb/halo/pool/streak）
 // 与原亮度 d3GlowBase，玻璃挂原色 d3GlassBase，装修界面按清晨/午市/黄昏/
 // 夜宵调已有材质亮度与玻璃色调；午市倍率全 1，样子与从前一模一样。
+// 家具库扩充（v3.00）：包间隔断、儿童游乐角、自助调料台、等位长椅、
+// 明档玻璃柜、绿植墙六件新模型，沿用同一调色板与发光/玻璃记号，
+// 占地与家具库 w/d 对齐，缩略图与摆放预览照常走通用路子。
 // 画风：写实拟真、高饱和明快、柔和光影、现代感；木地板 / 墨绿卡座 / 原木桌 / 玻璃幕墙 / 吊灯绿植。
 // 全部程序化几何 + MeshStandardMaterial，离线无外部素材/字体：木纹、大理石、皮革、
 // 织物、墙面与地板纹理都由离屏 canvas 现画并缓存画布（上限 8 张），每件模型从缓存
@@ -148716,12 +149172,396 @@ var Decor3DModels = (function () {
       // 底部小绿植
       pottedPlant(g, THREE, P, -0.82, 0.22, 0.55, P.cream);
       pottedPlant(g, THREE, P, 0.82, 0.22, 0.55, P.terra);
+    }    ,
+
+    boothScreen: function (g, THREE, P) {
+      // 包间隔断：原木立柱横梁 + 格栅 + 磨砂玻璃，下半截实木裙板，
+      // 脚下花槽，正面挂一盏小壁灯，隔出包间又不挡光
+      [-0.94, 0.94].forEach(function (x) {
+        B(g, THREE, P.woodDark, 0.09, 2.16, 0.09, x, 1.08, -0.05);              // 立柱
+        CY(g, THREE, P.brass, 0.055, 0.065, 0.05, x, 0.025, -0.05, 14);         // 柱脚铜套
+        SP(g, THREE, P.brass, 0.045, x, 2.2, -0.05);                            // 柱头铜球
+      });
+      B(g, THREE, P.woodDark, 1.97, 0.09, 0.1, 0, 2.12, -0.05);                 // 顶梁
+      B(g, THREE, P.brass, 1.97, 0.025, 0.11, 0, 2.06, -0.05);                  // 顶梁金线
+      B(g, THREE, P.wood, 1.82, 0.06, 0.06, 0, 1.02, -0.05);                    // 中横档
+      // 上半截：竖格栅疏密相间，两侧磨砂玻璃透光
+      for (var i = 0; i < 11; i++) {
+        var sx = -0.8 + i * 0.16;
+        if (i === 0 || i === 10) continue;                                      // 两端让给玻璃
+        B(g, THREE, P.wood, 0.035, 1.0, 0.035, sx, 1.55, -0.05);
+      }
+      [-0.72, 0.72].forEach(function (x) {
+        glassPanel(g, THREE, P, 0.34, 0.98, 0.015, x, 1.55, -0.05);
+        B(g, THREE, P.woodLight, 0.38, 0.035, 0.045, x, 2.05, -0.05);
+        B(g, THREE, P.woodLight, 0.38, 0.035, 0.045, x, 1.05, -0.05);
+      });
+      // 中央圆月洞景：铜环 + 绿植剪影，包间一眼有景
+      TOR(g, THREE, P.brass, 0.3, 0.02, 0, 1.58, -0.03);
+      ICO(g, THREE, P.leaf1, 0.2, -0.08, 1.52, -0.09, 1.15, 0.9, 0.55, 0.5);
+      ICO(g, THREE, P.leaf4, 0.14, 0.14, 1.68, -0.09, 1.1, 0.85, 0.5, 1.4);
+      CY(g, THREE, P.woodDeep, 0.018, 0.03, 0.42, 0.02, 1.32, -0.09, 8, 0, 0, 0.18);
+      // 下半截实木裙板 + 竖拼缝 + 黄铜压条
+      B(g, THREE, P.woodPanel(1.82, 0.92), 1.82, 0.92, 0.05, 0, 0.54, -0.05);
+      for (var j = 0; j < 7; j++) {
+        B(g, THREE, P.woodDark, 0.018, 0.86, 0.012, -0.72 + j * 0.24, 0.54, -0.018);
+      }
+      B(g, THREE, P.brass, 1.84, 0.03, 0.06, 0, 0.99, -0.05);
+      B(g, THREE, P.woodDark, 1.9, 0.1, 0.14, 0, 0.05, -0.05);                  // 踢脚
+      // 脚下花槽（正面）：灌木 + 小花，隔断不显生硬
+      B(g, THREE, P.woodDark, 1.8, 0.3, 0.34, 0, 0.15, 0.26);
+      slatFront(g, THREE, P, 1.68, 0.2, 0.44, P.wood);
+      B(g, THREE, P.soil, 1.7, 0.035, 0.28, 0, 0.31, 0.26);
+      var flowerCols = [0xd94f6a, 0xf2b134, 0xf6efe3];
+      for (var p = 0; p < 5; p++) {
+        var px = -0.68 + p * 0.34;
+        ICO(g, THREE, p % 2 ? P.leaf2 : P.leaf1, 0.16, px, 0.46, 0.26, 1.15, 0.85, 1, p * 0.8);
+        SP(g, THREE, P.mat(flowerCols[p % 3], 0.7), 0.026, px + 0.07, 0.55, 0.36);
+        SP(g, THREE, P.mat(flowerCols[(p + 1) % 3], 0.7), 0.022, px - 0.08, 0.52, 0.34);
+      }
+      // 正面小壁灯：铜臂 + 暖光灯罩
+      [-0.55, 0.55].forEach(function (x) {
+        CY(g, THREE, P.brass, 0.012, 0.012, 0.2, x, 1.92, 0.04, 8, Math.PI / 2);
+        CY(g, THREE, P.greenDeep, 0.035, 0.085, 0.1, x, 1.88, 0.14, 16);
+        SP(g, THREE, P.bulb, 0.032, x, 1.82, 0.14).castShadow = false;
+      });
+    },
+
+    kidsCorner: function (g, THREE, P) {
+      // 儿童游乐角：彩色软垫地、矮围栏、小滑梯、海洋球池、
+      // 小桌小凳与积木，带娃的客人一眼看得见
+      var matCols = [0xf6c6d8, 0xa8d8ec, 0xf2d13c, 0x9fd8b4];
+      for (var mx = 0; mx < 4; mx++) {
+        for (var mz = 0; mz < 4; mz++) {
+          B(g, THREE, P.mat(matCols[(mx + mz * 2) % 4], 0.92), 0.48, 0.035, 0.48,
+            -0.75 + mx * 0.5, 0.018, -0.75 + mz * 0.5);
+        }
+      }
+      // 后墙彩绘板：奶油底 + 彩色圆点与小太阳
+      B(g, THREE, P.cream, 1.96, 1.5, 0.05, 0, 0.79, -0.95);
+      B(g, THREE, P.woodLight, 2.0, 0.06, 0.07, 0, 1.56, -0.95);
+      var dotCols = [0xe4572e, 0x2e8b8b, 0xf2b134, 0xd94f6a, 0x57a85e, 0x6fb3d9];
+      for (var d = 0; d < 8; d++) {
+        CY(g, THREE, P.mat(dotCols[d % 6], 0.8), 0.07 + (d % 3) * 0.02,
+          0.07 + (d % 3) * 0.02, 0.015, -0.82 + d * 0.235,
+          1.28 - (d % 2) * 0.22, -0.915, 18, Math.PI / 2);
+      }
+      SP(g, THREE, P.mat(0xf2b134, 0.75), 0.13, 0.78, 1.34, -0.9, 1, 1, 0.35);  // 小太阳
+      // 矮围栏（正面留进出口）：彩色圆柱栏杆 + 木扶手
+      function fenceRun(x0, z0, x1, z1) {
+        var len = Math.hypot(x1 - x0, z1 - z0);
+        var n = Math.max(2, Math.round(len / 0.16));
+        for (var i = 0; i <= n; i++) {
+          var t = i / n;
+          CY(g, THREE, P.mat(dotCols[i % 6], 0.75), 0.021, 0.021, 0.52,
+            x0 + (x1 - x0) * t, 0.29, z0 + (z1 - z0) * t, 10);
+          SP(g, THREE, P.woodLight, 0.03, x0 + (x1 - x0) * t, 0.57, z0 + (z1 - z0) * t);
+        }
+        var rail = B(g, THREE, P.wood, len, 0.045, 0.06,
+          (x0 + x1) / 2, 0.55, (z0 + z1) / 2, 0, -Math.atan2(z1 - z0, x1 - x0), 0);
+        return rail;
+      }
+      fenceRun(-0.95, 0.95, -0.28, 0.95);
+      fenceRun(0.34, 0.95, 0.95, 0.95);
+      fenceRun(-0.95, 0.95, -0.95, -0.9);
+      fenceRun(0.95, 0.95, 0.95, -0.9);
+      // 小滑梯（左后）：台阶 + 滑道 + 两侧扶手
+      for (var s = 0; s < 3; s++) {
+        B(g, THREE, P.mat(dotCols[s % 6], 0.8), 0.44, 0.09, 0.24,
+          -0.68, 0.14 + s * 0.24, -0.78 + s * 0.02);
+      }
+      B(g, THREE, P.mat(0xe4572e, 0.55), 0.42, 0.045, 1.05, -0.68, 0.48, -0.18, 0.62);
+      [-0.9, -0.46].forEach(function (x) {
+        B(g, THREE, P.mat(0xf2b134, 0.6), 0.04, 0.14, 1.05, x, 0.55, -0.18, 0.62);
+        CY(g, THREE, P.woodDark, 0.025, 0.025, 0.72, x, 0.36, -0.72, 10);
+      });
+      B(g, THREE, P.mat(0x2e8b8b, 0.8), 0.5, 0.06, 0.34, -0.68, 0.82, -0.74);   // 滑梯平台
+      // 海洋球池（右后）：软包边 + 彩球
+      B(g, THREE, P.fabric(0x6fb3d9, 0.8, 0.35), 0.82, 0.34, 0.08, 0.52, 0.2, -0.86);
+      B(g, THREE, P.fabric(0x6fb3d9, 0.8, 0.35), 0.82, 0.34, 0.08, 0.52, 0.2, -0.14);
+      B(g, THREE, P.fabric(0x2e8b8b, 0.7, 0.35), 0.08, 0.34, 0.72, 0.14, 0.2, -0.5);
+      B(g, THREE, P.fabric(0x2e8b8b, 0.7, 0.35), 0.08, 0.34, 0.72, 0.9, 0.2, -0.5);
+      var ballCols = [0xe4572e, 0xf2d13c, 0x57a85e, 0xd94f6a, 0x6fb3d9, 0xf6efe3];
+      for (var b = 0; b < 22; b++) {
+        var bx = 0.24 + (b % 6) * 0.115 + ((b * 7) % 3) * 0.018;
+        var bz = -0.74 + Math.floor(b / 6) * 0.16 + ((b * 5) % 3) * 0.02;
+        SP(g, THREE, P.mat(ballCols[b % 6], 0.5), 0.055, bx, 0.36 + (b % 3) * 0.035, bz);
+      }
+      // 小圆桌 + 两只小凳 + 积木塔
+      CY(g, THREE, P.woodTop(0.62, 0.62), 0.31, 0.31, 0.04, 0.42, 0.46, 0.52, 24);
+      CY(g, THREE, P.white, 0.045, 0.045, 0.42, 0.42, 0.23, 0.52, 12);
+      CY(g, THREE, P.white, 0.2, 0.22, 0.03, 0.42, 0.03, 0.52, 20);
+      [[0.02, 0.72, 0xd94f6a], [0.82, 0.34, 0x57a85e]].forEach(function (p) {
+        CY(g, THREE, P.mat(p[2], 0.8), 0.14, 0.15, 0.07, p[0], 0.3, p[1], 18);
+        CY(g, THREE, P.woodDark, 0.03, 0.04, 0.27, p[0], 0.14, p[1], 10);
+      });
+      for (var k = 0; k < 5; k++) {
+        B(g, THREE, P.mat(ballCols[k % 6], 0.75), 0.11, 0.11, 0.11,
+          0.34 + (k % 2) * 0.12, 0.54 + Math.floor(k / 2) * 0.115, 0.46, 0, k * 0.35, 0);
+      }
+      // 摇摇马（左前）与散落的积木
+      B(g, THREE, P.wood, 0.5, 0.045, 0.16, -0.55, 0.1, 0.55, 0, 0.4, 0.06);
+      SP(g, THREE, P.mat(0xf2b134, 0.75), 0.15, -0.55, 0.34, 0.55, 1.35, 0.85, 0.62);
+      SP(g, THREE, P.mat(0xe4572e, 0.75), 0.09, -0.36, 0.47, 0.47, 1.15, 0.9, 0.7);
+      CY(g, THREE, P.woodDark, 0.02, 0.02, 0.3, -0.44, 0.3, 0.5, 8, 0.5, 0, 0.4);
+      [[-0.12, 0.82], [0.08, 0.16], [-0.85, 0.12]].forEach(function (p, idx) {
+        B(g, THREE, P.mat(ballCols[(idx + 2) % 6], 0.75), 0.12, 0.12, 0.12,
+          p[0], 0.09, p[1], 0, idx * 0.6, 0);
+      });
+      // 顶部三角彩旗串
+      CY(g, THREE, P.cream, 0.006, 0.006, 1.86, 0, 1.52, -0.86, 6, 0, 0, Math.PI / 2);
+      for (var f = 0; f < 7; f++) {
+        B(g, THREE, P.mat(dotCols[f % 6], 0.85), 0.13, 0.16, 0.012,
+          -0.78 + f * 0.26, 1.42, -0.86, 0, 0, (f % 2 ? 0.1 : -0.1));
+      }
+    },
+
+    sauceBar: function (g, THREE, P) {
+      // 自助调料台：木格栅柜身 + 大理石台面，两层调料碗阵、
+      // 油醋瓶、小碟摞与招牌，客人自己取、自己调
+      counterBody(g, THREE, P, 1.9, 0.92, 0.8, P.wood, P.marbleTop(1.9, 0.8));
+      slatFront(g, THREE, P, 1.75, 0.62, 0.4, P.woodLight);
+      B(g, THREE, P.green, 1.78, 0.13, 0.02, 0, 0.79, 0.405);                   // 墨绿腰线
+      [-0.46, 0.46].forEach(function (x) {                                      // 柜门缝与铜拉手
+        B(g, THREE, P.woodDark, 0.015, 0.52, 0.01, x, 0.42, 0.415);
+        CY(g, THREE, P.brass, 0.012, 0.012, 0.16, x + (x < 0 ? 0.09 : -0.09), 0.62, 0.43, 8, 0, 0, Math.PI / 2);
+      });
+      // 上层架：立柱 + 木层板 + 暖光灯带
+      [-0.88, 0.88].forEach(function (x) { B(g, THREE, P.woodDark, 0.045, 0.62, 0.045, x, 1.22, -0.3); });
+      B(g, THREE, P.woodPanel(1.9, 0.42), 1.9, 0.04, 0.42, 0, 1.54, -0.14);
+      B(g, THREE, P.bulb, 1.7, 0.018, 0.035, 0, 1.51, 0.02).castShadow = false;
+      // 招牌板（墨绿底 + 奶油字带 + 金线）
+      B(g, THREE, P.greenDeep, 0.96, 0.3, 0.035, 0, 1.78, -0.24);
+      B(g, THREE, P.brass, 1.02, 0.36, 0.02, 0, 1.78, -0.265);
+      var tex = signTexture(THREE, '行无疆', null, '#155c3d', '#f6efe3', '#c9a24b', false);
+      if (tex) {
+        PLANE(g, THREE, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }),
+          0.9, 0.27, 0, 1.78, -0.218);
+      } else {
+        B(g, THREE, P.cream, 0.56, 0.12, 0.01, 0, 1.82, -0.218);
+        B(g, THREE, P.mustard, 0.4, 0.035, 0.01, 0, 1.68, -0.218);
+      }
+      [-0.4, 0.4].forEach(function (x) { B(g, THREE, P.woodDark, 0.035, 0.14, 0.035, x, 1.6, -0.24); });
+      // 台面调料碗阵：红油、蒜泥、香菜、花生碎、辣椒圈、葱花
+      var sauceCols = [0xc22f1e, 0xf6efe3, 0x3d8b4f, 0xd9a45c, 0xe4572e, 0x57a85e];
+      for (var i = 0; i < 6; i++) {
+        var bx = -0.75 + i * 0.3;
+        bowlFood(g, THREE, P, bx, 0.945, 0.16, sauceCols[i], 1.25);
+        CY(g, THREE, P.steel, 0.008, 0.008, 0.2, bx + 0.07, 1.05, 0.1, 6, 0.7, 0, -0.5); // 小勺柄
+        SP(g, THREE, P.steel, 0.024, bx + 0.115, 1.12, 0.05, 1, 0.45, 1.3);
+        B(g, THREE, P.cream, 0.13, 0.07, 0.008, bx, 0.99, 0.36, -0.3);         // 料牌
+      }
+      // 上层：油醋酱油瓶 + 小菜碟
+      bottle(g, THREE, P, -0.72, 1.56, -0.16, 0x8a5a1e, 0.95);
+      bottle(g, THREE, P, -0.52, 1.56, -0.16, 0x3a2a1a, 0.95);
+      bottle(g, THREE, P, -0.32, 1.56, -0.16, 0xc22f1e, 0.9);
+      bottle(g, THREE, P, 0.62, 1.56, -0.16, 0xe8a34c, 0.9);
+      bottle(g, THREE, P, 0.8, 1.56, -0.16, 0x2e8b8b, 0.85);
+      bowlFood(g, THREE, P, 0.05, 1.56, -0.14, 0xd94f6a, 1.1);                  // 泡菜碟
+      bowlFood(g, THREE, P, 0.32, 1.56, -0.14, 0x7cb668, 1.1);                  // 凉拌黄瓜
+      // 台面一角：小碟摞、筷筒、纸巾盒
+      for (var s = 0; s < 4; s++) {
+        CY(g, THREE, P.white, 0.085, 0.06, 0.02, -0.82, 0.96 + s * 0.022, -0.22, 18);
+      }
+      CY(g, THREE, P.teal, 0.055, 0.05, 0.13, 0.82, 1.01, -0.2, 14);            // 筷筒
+      for (var c = 0; c < 5; c++) {
+        CY(g, THREE, P.woodDark, 0.005, 0.005, 0.24,
+          0.8 + (c % 3) * 0.02, 1.14, -0.22 + Math.floor(c / 3) * 0.025, 6, 0.12, 0, (c - 2) * 0.07);
+      }
+      B(g, THREE, P.woodLight, 0.24, 0.09, 0.13, 0.52, 0.99, -0.24);           // 纸巾盒
+      B(g, THREE, P.white, 0.16, 0.05, 0.02, 0.52, 1.05, -0.24, 0.25);
+      // 柜下小冰箱门（冷藏小菜）+ 散热格栅
+      B(g, THREE, P.steel, 0.52, 0.5, 0.02, -0.62, 0.4, 0.42);
+      B(g, THREE, P.black, 0.44, 0.06, 0.012, -0.62, 0.16, 0.43);
+      CY(g, THREE, P.steelDark, 0.011, 0.011, 0.3, -0.42, 0.44, 0.45, 8);
+    },
+
+    waitBench: function (g, THREE, P) {
+      // 等位长椅：原木条座面 + 三段织物坐垫、铸铁腿架、扶手分隔，
+      // 一头带小边几放杂志绿植，排队的人坐得住
+      var seatCols = [0x2f9e68, 0x1e7350, 0x2f9e68];
+      for (var i = 0; i < 5; i++) {                                             // 木条座面
+        B(g, THREE, P.wood, 2.42, 0.035, 0.1, -0.22, 0.44, -0.22 + i * 0.115);
+      }
+      [-0.85, 0, 0.85].forEach(function (x, idx) {                              // 三段坐垫
+        B(g, THREE, P.fabric(seatCols[idx], 0.78, 0.55), 0.76, 0.09, 0.52, x - 0.07, 0.5, 0.02);
+        B(g, THREE, P.fabric(idx === 1 ? 0x2f9e68 : 0x1e7350, 0.78, 0.42),
+          0.76, 0.4, 0.13, x - 0.07, 0.76, -0.3, -0.1);                         // 靠背垫
+      });
+      B(g, THREE, P.woodDark, 2.46, 0.07, 0.06, -0.22, 0.98, -0.36, -0.1);      // 靠背顶木
+      B(g, THREE, P.wood, 2.46, 0.05, 0.05, -0.22, 0.62, -0.34, -0.1);
+      // 铸铁腿架与扶手（两端 + 中间分隔）
+      [-1.38, -0.5, 0.36, 0.98].forEach(function (x) {
+        B(g, THREE, P.black, 0.05, 0.44, 0.05, x, 0.22, 0.26);
+        B(g, THREE, P.black, 0.05, 0.44, 0.05, x, 0.22, -0.28);
+        B(g, THREE, P.black, 0.05, 0.04, 0.62, x, 0.03, -0.01);
+        B(g, THREE, P.black, 0.045, 0.3, 0.045, x, 0.58, 0.26);
+        B(g, THREE, P.woodLight, 0.07, 0.04, 0.66, x, 0.75, -0.02);             // 木扶手面
+      });
+      B(g, THREE, P.black, 2.42, 0.035, 0.035, -0.22, 0.16, 0.26);              // 脚踏横杆
+      // 抱枕两只，颜色跳一点
+      B(g, THREE, P.fabric(0xe0a93e, 0.34, 0.34), 0.33, 0.33, 0.1, -1.02, 0.68, -0.18, -0.16, 0.08, 0.12);
+      B(g, THREE, P.fabric(0xc25e3a, 0.34, 0.34), 0.33, 0.33, 0.1, 0.68, 0.68, -0.18, -0.16, -0.06, -0.1);
+      // 一头小边几：杂志、叫号牌、小盆栽
+      B(g, THREE, P.woodTop(0.44, 0.62), 0.44, 0.04, 0.62, 1.26, 0.56, 0);
+      B(g, THREE, P.woodDark, 0.4, 0.5, 0.56, 1.26, 0.29, 0);
+      B(g, THREE, P.black, 0.42, 0.06, 0.58, 1.26, 0.03, 0);
+      B(g, THREE, P.mat(0xd94f6a, 0.8), 0.24, 0.015, 0.32, 1.24, 0.59, 0.1, 0, 0.25);
+      B(g, THREE, P.mat(0x2e8b8b, 0.8), 0.24, 0.015, 0.32, 1.27, 0.605, 0.08, 0, -0.15);
+      B(g, THREE, P.cream, 0.2, 0.26, 0.015, 1.3, 0.72, -0.18, -0.18);          // 叫号牌
+      B(g, THREE, P.greenDeep, 0.14, 0.09, 0.008, 1.3, 0.76, -0.165, -0.18);
+      CY(g, THREE, P.terra, 0.07, 0.055, 0.11, 1.14, 0.64, -0.2, 14);
+      ICO(g, THREE, P.leaf2, 0.11, 1.14, 0.8, -0.2, 1.1, 0.85, 1, 0.6);
+      // 椅下放一双等位拖鞋与手提袋，生活气
+      B(g, THREE, P.mat(0xe88ca0, 0.85), 0.1, 0.035, 0.26, -0.62, 0.02, 0.34, 0, 0.15);
+      B(g, THREE, P.mat(0xe88ca0, 0.85), 0.1, 0.035, 0.26, -0.48, 0.02, 0.36, 0, -0.1);
+      B(g, THREE, P.fabric(0xf2e3c8, 0.3, 0.34), 0.3, 0.34, 0.14, 0.42, 0.19, 0.32, 0, 0.3);
+      TOR(g, THREE, P.woodDark, 0.09, 0.014, 0.42, 0.42, 0.32, 0, 0.3, 0, Math.PI);
+    },
+
+    mingdang: function (g, THREE, P) {
+      // 明档玻璃柜：不锈钢柜身 + 整面玻璃，里面挂炉烧味、砧板
+      // 现切、卤味托盘与保温灯，师傅在柜后当班
+      B(g, THREE, P.woodDark, 2.9, 0.62, 0.78, 0, 0.35, -0.04);                // 柜身
+      slatFront(g, THREE, P, 2.72, 0.42, 0.36, P.wood);
+      B(g, THREE, P.black, 2.8, 0.09, 0.7, 0, 0.045, -0.05);
+      B(g, THREE, P.steel, 2.96, 0.045, 0.86, 0, 0.685, -0.02);                 // 不锈钢台面
+      [-0.95, 0, 0.95].forEach(function (x) {                                   // 柜门缝与拉手
+        B(g, THREE, P.woodDark, 0.015, 0.4, 0.01, x + 0.47, 0.36, 0.37);
+        CY(g, THREE, P.brass, 0.011, 0.011, 0.2, x, 0.52, 0.39, 8, 0, 0, Math.PI / 2);
+      });
+      // 玻璃罩：前/顶/两侧 + 黄铜边框 + 背墙奶油砖
+      B(g, THREE, P.cream, 2.86, 1.06, 0.04, 0, 1.24, -0.4);
+      for (var t = 0; t < 9; t++) {
+        B(g, THREE, P.mat(0xe2d5ba, 0.9), 0.014, 1.02, 0.008, -1.28 + t * 0.32, 1.24, -0.375);
+      }
+      B(g, THREE, P.mat(0xe2d5ba, 0.9), 2.84, 0.014, 0.008, 0, 1.24, -0.375);
+      glassPanel(g, THREE, P, 2.86, 1.04, 0.015, 0, 1.24, 0.38);
+      glassPanel(g, THREE, P, 2.86, 0.015, 0.78, 0, 1.77, -0.01);
+      glassPanel(g, THREE, P, 0.015, 1.04, 0.78, -1.43, 1.24, -0.01);
+      glassPanel(g, THREE, P, 0.015, 1.04, 0.78, 1.43, 1.24, -0.01);
+      [[-1.43, 0.38], [1.43, 0.38], [-1.43, -0.4], [1.43, -0.4]].forEach(function (p) {
+        B(g, THREE, P.brass, 0.04, 1.1, 0.04, p[0], 1.24, p[1]);
+      });
+      B(g, THREE, P.brass, 2.92, 0.045, 0.045, 0, 1.79, 0.38);
+      B(g, THREE, P.bulb, 2.7, 0.02, 0.04, 0, 1.72, 0.3).castShadow = false;    // 柜内灯带
+      // 挂炉：横杆 + 铁钩 + 烧鹅叉烧（油亮棕红，大小错落）
+      CY(g, THREE, P.steelDark, 0.016, 0.016, 1.5, -0.62, 1.62, -0.18, 10, 0, 0, Math.PI / 2);
+      var roastCols = [0x9a4a22, 0xb45a28, 0x8a3d1e, 0xa8522a, 0x7c3a20];
+      for (var r = 0; r < 5; r++) {
+        var rx = -1.24 + r * 0.31;
+        CY(g, THREE, P.steel, 0.006, 0.006, 0.14, rx, 1.55, -0.18, 6);
+        TOR(g, THREE, P.steel, 0.03, 0.006, rx, 1.47, -0.18, 0, 0, 0, Math.PI);
+        var body = SP(g, THREE, P.mat(roastCols[r], 0.32, 0.05, { envMapIntensity: 0.9 }),
+          0.13, rx, 1.24, -0.18, 0.78, 1.45, 0.72);
+        body.rotation.z = (r % 2 ? 0.08 : -0.08);
+        SP(g, THREE, P.mat(0xd98a4a, 0.35), 0.055, rx - 0.03, 1.34, -0.1, 0.8, 1.2, 0.6); // 油亮高光面
+      }
+      // 砧板现切区（中）：圆砧板 + 切好的肉片排 + 菜刀
+      CY(g, THREE, P.woodLight, 0.3, 0.32, 0.07, 0.42, 0.745, 0.08, 24);
+      for (var s = 0; s < 6; s++) {
+        B(g, THREE, P.mat(s % 2 ? 0xc96a3a : 0xb45a28, 0.45), 0.16, 0.018, 0.09,
+          0.3 + s * 0.045, 0.79 + s * 0.004, 0.02, 0, 0.12, 0);
+      }
+      B(g, THREE, P.steel, 0.2, 0.11, 0.012, 0.68, 0.82, 0.16, -0.5, 0.3, 0);   // 菜刀身
+      CY(g, THREE, P.woodDark, 0.016, 0.016, 0.13, 0.78, 0.88, 0.2, 8, 0, 0, 1.1);
+      // 卤味托盘（右）：三盘不同卤货 + 小价牌
+      var braiseCols = [0x6b3a22, 0x8a5a34, 0xd9a45c];
+      for (var b = 0; b < 3; b++) {
+        var bx2 = 0.98 + (b % 2) * 0.34, bz2 = b === 2 ? 0.18 : -0.12;
+        B(g, THREE, P.steel, 0.32, 0.03, 0.26, bx2, 0.725, bz2);
+        for (var m = 0; m < 4; m++) {
+          SP(g, THREE, P.mat(braiseCols[b], 0.4), 0.045,
+            bx2 - 0.09 + (m % 2) * 0.16, 0.77, bz2 - 0.05 + Math.floor(m / 2) * 0.1, 1.25, 0.7, 0.9);
+        }
+        B(g, THREE, P.cream, 0.11, 0.06, 0.008, bx2, 0.76, bz2 + 0.16, -0.3);
+      }
+      // 保温灯两盏（铜罩 + 暖光）
+      [-0.62, 0.62].forEach(function (x) {
+        CY(g, THREE, P.copper, 0.04, 0.14, 0.15, x, 1.66, 0.12, 20);
+        SP(g, THREE, P.amberLamp, 0.042, x, 1.59, 0.12).castShadow = false;
+        CY(g, THREE, P.black, 0.007, 0.007, 0.12, x, 1.79, 0.12, 6);
+      });
+      // 顶部招牌：墨绿板 + 字牌 + 两侧小灯
+      B(g, THREE, P.greenDeep, 1.7, 0.34, 0.05, 0, 2.02, -0.05);
+      B(g, THREE, P.brass, 1.76, 0.4, 0.025, 0, 2.02, -0.085);
+      var tex2 = signTexture(THREE, '行无疆', null, '#155c3d', '#f6efe3', '#c9a24b', false);
+      if (tex2) {
+        PLANE(g, THREE, new THREE.MeshStandardMaterial({ map: tex2, roughness: 0.6 }),
+          1.6, 0.3, 0, 2.02, -0.02);
+      } else {
+        B(g, THREE, P.cream, 0.9, 0.14, 0.01, 0, 2.05, -0.02);
+        B(g, THREE, P.mustard, 0.6, 0.04, 0.01, 0, 1.9, -0.02);
+      }
+      [-0.98, 0.98].forEach(function (x) {
+        B(g, THREE, P.woodDark, 0.04, 0.2, 0.04, x, 1.9, -0.05);
+        SP(g, THREE, P.bulb, 0.035, x, 2.04, -0.05).castShadow = false;
+      });
+      // 柜台前小碟与葱花碗，客人点单顺手
+      bowlFood(g, THREE, P, -1.15, 0.71, 0.22, 0x57a85e, 0.95);
+      bowlFood(g, THREE, P, -0.82, 0.71, 0.24, 0xc22f1e, 0.95);
+    },
+
+    greenWall: function (g, THREE, P) {
+      // 绿植墙：深色木框 + 一格格种植袋，叶丛深浅错落、小花点缀，
+      // 顶部灯带照下来，脚下花槽收边
+      B(g, THREE, P.greenDeep, 2.86, 2.3, 0.08, 0, 1.25, -0.32);                // 背板
+      B(g, THREE, P.woodDark, 3.0, 0.09, 0.16, 0, 2.44, -0.28);                 // 顶框
+      B(g, THREE, P.woodDark, 3.0, 0.09, 0.16, 0, 0.1, -0.28);                  // 底框
+      [-1.47, 1.47].forEach(function (x) {
+        B(g, THREE, P.woodDark, 0.09, 2.42, 0.16, x, 1.27, -0.28);              // 边框
+        CY(g, THREE, P.brass, 0.014, 0.014, 2.2, x * 0.94, 1.27, -0.16, 8);     // 浇灌铜管
+      });
+      B(g, THREE, P.bulb, 2.8, 0.025, 0.05, 0, 2.38, -0.12).castShadow = false;  // 顶部灯带
+      [-0.95, 0, 0.95].forEach(function (x) {                                   // 小射灯
+        CY(g, THREE, P.black, 0.032, 0.045, 0.09, x, 2.36, -0.02, 12, 0.6);
+        SP(g, THREE, P.bulb, 0.024, x, 2.32, 0.01).castShadow = false;
+      });
+      // 种植格：4 行 × 6 列，袋口与叶丛逐格错落
+      var leafMats = [P.leaf1, P.leaf2, P.leaf3, P.leaf4];
+      var flowerCols2 = [0xd94f6a, 0xf2b134, 0xf6efe3, 0xe88ca0];
+      for (var row = 0; row < 4; row++) {
+        for (var col = 0; col < 6; col++) {
+          var cx = -1.18 + col * 0.472;
+          var cy = 0.52 + row * 0.47;
+          var seed = row * 6 + col;
+          B(g, THREE, seed % 2 ? P.mat(0x2a4a38, 0.9) : P.mat(0x22402f, 0.9),
+            0.42, 0.36, 0.14, cx, cy, -0.22);                                   // 种植袋
+          B(g, THREE, P.soil, 0.38, 0.04, 0.12, cx, cy + 0.18, -0.2);
+          ICO(g, THREE, leafMats[seed % 4], 0.19 + (seed % 3) * 0.025,
+            cx, cy + 0.16, -0.08, 1.2, 0.95, 0.85, seed * 0.7);
+          ICO(g, THREE, leafMats[(seed + 1) % 4], 0.13,
+            cx + (seed % 2 ? 0.13 : -0.13), cy + 0.3, -0.06, 1.1, 0.85, 0.8, seed * 1.1);
+          if (seed % 3 === 0) {                                                 // 小花点缀
+            SP(g, THREE, P.mat(flowerCols2[seed % 4], 0.7), 0.03, cx - 0.08, cy + 0.26, 0.05);
+            SP(g, THREE, P.mat(flowerCols2[(seed + 1) % 4], 0.7), 0.025, cx + 0.1, cy + 0.2, 0.06);
+          }
+          if (row === 3 && col % 2 === 0) {                                     // 顶行垂藤
+            ICO(g, THREE, P.leaf2, 0.09, cx + 0.16, cy - 0.12, -0.02, 0.75, 1.5, 0.75, col);
+          }
+        }
+      }
+      // 脚下花槽 + 灌木，墙根不露空
+      B(g, THREE, P.woodDark, 2.9, 0.3, 0.44, 0, 0.15, 0.08);
+      slatFront(g, THREE, P, 2.76, 0.2, 0.31, P.wood);
+      B(g, THREE, P.soil, 2.8, 0.035, 0.36, 0, 0.31, 0.08);
+      for (var p = 0; p < 7; p++) {
+        ICO(g, THREE, p % 2 ? P.leaf2 : P.leaf1, 0.17, -1.2 + p * 0.4, 0.46, 0.1,
+          1.2, 0.85, 1, p * 0.9);
+      }
+      // 正面一排暖光小地灯，夜里墙面有层次
+      [-1.1, -0.37, 0.37, 1.1].forEach(function (x) {
+        CY(g, THREE, P.black, 0.035, 0.045, 0.07, x, 0.035, 0.42, 12);
+        SP(g, THREE, P.bulb, 0.026, x, 0.085, 0.42).castShadow = false;
+      });
     }
   };
 
   var IDS = ['booth4', 'table2', 'boothRound', 'stool', 'booth6', 'table4',
     'stove', 'fridge', 'prep', 'sink', 'oven', 'cashier', 'bar', 'display',
-    'pickup', 'shelf', 'plant', 'planter', 'sofa', 'pendant', 'brandwall', 'neon'];
+    'pickup', 'sauceBar', 'mingdang', 'shelf', 'plant', 'planter', 'sofa',
+    'boothScreen', 'kidsCorner', 'waitBench', 'pendant', 'brandwall', 'neon',
+    'greenWall'];
 
   function build(THREE, catItem) {
     var g = new THREE.Group();
@@ -149374,6 +150214,11 @@ if (typeof window !== 'undefined') window['Decor3DModels'] = Decor3DModels;
  * 店里人气样子，方便老板看这家店一天里不同时候的样子；不进
  * 经营数值、不扣钱、不进存档（只记在装修界面当次打开期间，
  * 关掉再进来回到午市），旧档零变化，默认午市与从前一模一样。
+ * 家具库扩充（v3.00）：新增包间隔断、儿童游乐角、自助调料台、
+ * 等位长椅、明档玻璃柜、绿植墙六件，归进原有五类；造价、座位
+ * 与舒适分照旧口径进整店造价与环境舒适度，再顺来客系数同一
+ * 个出口走、封顶不变。默认摆法不含新件，开局与旧档零变化；
+ * 摆了新件的店存档照常读，坏件照常逐件清洗。
  * 界面文案只写店里世界的事（摆什么、花多少钱、客人走得顺不顺），
  * 不写实现口径。就绪旗 DECOR3D_READY：函数声明会提升、var 初始化不会，
  * 守卫只认它。
@@ -149426,13 +150271,19 @@ var DECOR3D_CATALOG = [
   { id: 'bar',        cat: 'counter', name: '酒水吧台',       price: 7600,  seats: 0, w: 3, d: 1, comfort: 0.06, desc: '现调饮品，配高脚椅' },
   { id: 'display',    cat: 'counter', name: '冷藏展示柜',     price: 6800,  seats: 0, w: 2, d: 1, comfort: 0.04, desc: '甜品凉菜看得见，顺手加单' },
   { id: 'pickup',     cat: 'counter', name: '外卖取餐台',     price: 4200,  seats: 0, w: 2, d: 1, comfort: 0.02, desc: '骑手取餐不进堂食区' },
+  { id: 'sauceBar',   cat: 'counter', name: '自助调料台',     price: 3800,  seats: 0, w: 2, d: 1, comfort: 0.04, desc: '蘸料小菜自己取，口味自己调' },
+  { id: 'mingdang',   cat: 'counter', name: '明档玻璃柜',     price: 9800,  seats: 0, w: 3, d: 1, comfort: 0.07, desc: '现切现做看得见，客人吃得放心' },
   { id: 'shelf',      cat: 'green',   name: '隔断绿植书架',   price: 1600,  seats: 0, w: 2, d: 1, comfort: 0.06, desc: '隔出小天地，隐私更好' },
   { id: 'plant',      cat: 'green',   name: '落地绿植',       price: 650,   seats: 0, w: 1, d: 1, comfort: 0.08, desc: '角落添生气' },
   { id: 'planter',    cat: 'green',   name: '花槽隔断',       price: 1900,  seats: 0, w: 2, d: 1, comfort: 0.10, desc: '分区又养眼' },
   { id: 'sofa',       cat: 'green',   name: '等位沙发',       price: 3600,  seats: 2, w: 2, d: 1, comfort: 0.12, desc: '等位坐得住，不流失' },
+  { id: 'boothScreen', cat: 'green',  name: '包间隔断',       price: 2200,  seats: 0, w: 2, d: 1, comfort: 0.09, desc: '隔出包间小天地，谈事不被打扰' },
+  { id: 'kidsCorner', cat: 'green',   name: '儿童游乐角',     price: 4200,  seats: 0, w: 2, d: 2, comfort: 0.14, desc: '带娃的客人坐得住，孩子有地方玩' },
+  { id: 'waitBench',  cat: 'green',   name: '等位长椅',       price: 2800,  seats: 3, w: 3, d: 1, comfort: 0.09, desc: '排队时有地方坐，等位不流失' },
   { id: 'pendant',    cat: 'light',   name: '吊灯',           price: 950,   seats: 0, w: 1, d: 1, comfort: 0.08, desc: '暖光打在桌面上，菜更香' },
   { id: 'brandwall',  cat: 'light',   name: '品牌形象墙',     price: 6800,  seats: 0, w: 3, d: 1, comfort: 0.10, desc: '进门第一眼就认出招牌' },
   { id: 'neon',       cat: 'light',   name: '霓虹灯牌',       price: 2900,  seats: 0, w: 2, d: 1, comfort: 0.06, desc: '夜里老远看得见' },
+  { id: 'greenWall',  cat: 'light',   name: '绿植墙',         price: 5600,  seats: 0, w: 3, d: 1, comfort: 0.13, desc: '一整面绿意，进门心情就好' },
 ];
 var DECOR3D_CATS = [
   { id: 'seats', name: '桌椅卡座' },
@@ -150251,6 +151102,7 @@ var _d3SeatSpots = {
   boothRound: [[-0.72, -0.34], [0, -0.6], [0.72, -0.34], [-0.55, 0.62], [0.55, 0.62]],
   sofa: [[-0.44, 0.02, 0], [0.44, 0.02, 0]],
   stool: [[0, 0, Math.PI]],
+  waitBench: [[-0.85, 0.02, 0], [0, 0.02, 0], [0.85, 0.02, 0]],
 };
 /* 当班位置：[本地 x, 本地 z, 面朝 rotY, 差事]，按这个顺序优先上人 */
 var _d3StaffSpots = {
@@ -150262,8 +151114,11 @@ var _d3StaffSpots = {
   display: [0.35, -0.88, 0, 'counter'],
   sink: [0, 0.92, Math.PI, 'kitchen'],
   oven: [0, 0.92, Math.PI, 'kitchen'],
+  /* 明档师傅站在玻璃柜后现切现做，面朝客人；排在最后，
+   * 默认摆法当班的人一个不变，撤了别的柜台才轮到明档。 */
+  mingdang: [0, -0.88, 0, 'kitchen'],
 };
-var _d3StaffOrder = ['cashier', 'stove', 'bar', 'prep', 'pickup', 'display', 'sink', 'oven'];
+var _d3StaffOrder = ['cashier', 'stove', 'bar', 'prep', 'pickup', 'display', 'sink', 'oven', 'mingdang'];
 
 /* mood 只改坐客/排队的人数样子（v2.99 时段氛围），不给或给
  * 午市与从前一模一样；人数上限照旧封顶，不进经营数值。 */

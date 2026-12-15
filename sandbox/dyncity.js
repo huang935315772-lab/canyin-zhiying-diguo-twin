@@ -1693,7 +1693,12 @@
      上限），地标窗格计入既有 windowInstances 硬上限之内只占两成
      且封顶 1800，细节预算越低窗格与放样段数只降不升。纯视觉
      编排，不改任何经营数值，五动态口径不动，离线图不接高德，
-     不贴实景图，图例照旧。 */
+     不贴实景图，图例照旧。
+     v3.00 再扩围成都、武汉、西安、南京各两处（天府熊猫塔/
+     新世纪环球中心、黄鹤楼/武汉长江大桥桥头堡、大雁塔/西安
+     钟楼、紫峰大厦/南京长江大桥桥头堡），口径与预算上限一字
+     不放宽；冠部光带与航空障碍灯改为显式字段随编排给出，
+     白天强度为 0，既有城市晴天画面零变化。 */
   var LANDMARK_CITIES = {
     '广州': [
       { id: 'gz-canton-tower', name: '广州塔', lngLat: [113.3240, 23.1089], heightM: 604, footprintM: 50, form: 'hyperboloid-tower', tone: '#D6DEE6', litTone: '#F2C14E',
@@ -1728,6 +1733,40 @@
         profile: [[0, 0.82], [0.6, 1], [1, 0.94]] },
       { id: 'hz-leifeng-pagoda', name: '雷峰塔', lngLat: [120.1450, 30.2339], heightM: 72, footprintM: 48, form: 'pagoda', tone: '#B07A4F', litTone: '#FFC978',
         profile: [[0, 1], [0.2, 0.88], [0.4, 0.76], [0.6, 0.64], [0.8, 0.52], [1, 0.2]] }
+    ],
+    /* v3.00 再扩围四城（坐标/高度为公开通行数值，WGS-84 四位小数）：
+       成都天府熊猫塔 339 米（上塔楼在 204–218 米，剖面在六成高处
+       鼓出塔楼）、新世纪环球中心 100 米（主体长 500 米宽 400 米，
+       aspect 长宽比 1.25，footprintM 取宽边 400）；武汉黄鹤楼
+       51.4 米（五层、底层各宽 30 米）、武汉长江大桥桥头堡 35 米
+       （落点取大桥公开坐标近似）；西安大雁塔 64.1 米（连塔座，
+       塔身底层边长 25 米）、西安钟楼 36 米（基座每边 35.5 米，
+       footprintM 取整 36）；南京紫峰大厦 450 米（尖顶高，屋顶
+       381 米约在八成半高处收分）、南京长江大桥桥头堡 70.4 米
+       （大堡塔楼地面至顶尖，落点取大桥公开坐标近似）。 */
+    '成都': [
+      { id: 'cd-panda-tower', name: '天府熊猫塔', lngLat: [104.0922, 30.6646], heightM: 339, footprintM: 40, form: 'tv-tower-pod', tone: '#C9D2D8', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.08, 0.55], [0.55, 0.32], [0.6, 0.72], [0.65, 0.72], [0.7, 0.28], [0.85, 0.12], [1, 0.03]] },
+      { id: 'cd-global-center', name: '新世纪环球中心', lngLat: [104.0608, 30.5711], heightM: 100, footprintM: 400, aspect: 1.25, form: 'wave-roof-block', tone: '#A9C2D4', litTone: '#FFD98A',
+        profile: [[0, 1], [0.7, 1], [0.9, 0.96], [1, 0.88]] }
+    ],
+    '武汉': [
+      { id: 'wh-yellow-crane-tower', name: '黄鹤楼', lngLat: [114.2969, 30.5469], heightM: 51.4, footprintM: 30, form: 'tiered-pavilion', tone: '#C98A3D', litTone: '#FFC978',
+        profile: [[0, 1], [0.2, 0.85], [0.4, 0.72], [0.6, 0.6], [0.8, 0.48], [0.92, 0.36], [1, 0.08]] },
+      { id: 'wh-yangtze-bridgehead', name: '武汉长江大桥桥头堡', lngLat: [114.2884, 30.5496], heightM: 35, footprintM: 32, form: 'bridgehead-pavilion', tone: '#B8A88F', litTone: '#FFE9AD',
+        profile: [[0, 1], [0.55, 0.9], [0.8, 0.78], [0.92, 0.95], [1, 0.25]] }
+    ],
+    '西安': [
+      { id: 'xa-giant-wild-goose-pagoda', name: '大雁塔', lngLat: [108.9593, 34.2198], heightM: 64.1, footprintM: 25, form: 'square-pagoda', tone: '#A98A6E', litTone: '#FFC978',
+        profile: [[0, 1], [0.15, 0.92], [0.35, 0.8], [0.55, 0.68], [0.75, 0.56], [0.9, 0.44], [1, 0.12]] },
+      { id: 'xa-bell-tower', name: '西安钟楼', lngLat: [108.9424, 34.2610], heightM: 36, footprintM: 36, form: 'bell-tower', tone: '#7E8B74', litTone: '#FFC978',
+        profile: [[0, 1], [0.24, 1], [0.3, 0.78], [0.55, 0.72], [0.62, 0.85], [0.82, 0.6], [1, 0.1]] }
+    ],
+    '南京': [
+      { id: 'nj-zifeng-tower', name: '紫峰大厦', lngLat: [118.7781, 32.0625], heightM: 450, footprintM: 60, form: 'tri-spire', tone: '#9FB6C9', litTone: '#BFE3FF',
+        profile: [[0, 1], [0.5, 0.82], [0.75, 0.62], [0.85, 0.45], [1, 0.05]] },
+      { id: 'nj-yangtze-bridgehead', name: '南京长江大桥桥头堡', lngLat: [118.7397, 32.1153], heightM: 70.4, footprintM: 44, form: 'bridgehead-towers', tone: '#C4B393', litTone: '#FFE9AD',
+        profile: [[0, 1], [0.6, 0.88], [0.85, 0.76], [0.93, 0.82], [1, 0.3]] }
     ]
   };
   var LANDMARK_MAX_SITES = 4;       /* 每城地标上限：广州既有 4 处即封顶，不放宽 */
@@ -1761,10 +1800,18 @@
       var windowInstances = Math.min(perSite,
         Math.round(windowRows * facade.colsPer10m * s.footprintM / 10));
       windowTotal += windowInstances;
+      /* v3.00 冠部光带与航空障碍灯显式编排：光带贴塔顶一圈、入夜
+         随繁荣度亮起（白天强度为 0，晴天画面零变化），节日染庆典
+         色；障碍灯只给百米以上的高塔（古塔古楼不装），入夜红光
+         闪烁。集成组按这两个字段画，不再自己猜高度门槛。 */
+      var crownGlow = r3(clamp(dark * (0.45 + prosperity / 100 * 0.45) * (fest ? 1.15 : 1), 0, 1));
+      var litTone = fest && dark > 0.3 ? '#E8452C' : s.litTone;
+      var aviation = s.heightM >= 100;
       return { id: s.id, name: s.name, city: city,
         lngLat: [s.lngLat[0], s.lngLat[1]],
         heightM: s.heightM, displayHeightM: Math.round(s.heightM * LANDMARK_HEIGHT_SCALE),
         heightScale: LANDMARK_HEIGHT_SCALE, footprintM: s.footprintM,
+        aspect: s.aspect || 1,
         form: s.form, leanDeg: s.leanDeg || 0,
         profile: s.profile.map(function (p) { return [p[0], p[1]]; }),
         loftSegments: segments,
@@ -1776,8 +1823,12 @@
         contactShadow: { radiusM: Math.round(s.footprintM * 0.75),
           opacity: r3(clamp(0.32 * (1 - dark * 0.6), 0, 0.32)), tone: '#1E2A38' },
         night: { litRatio: facade.litRatio, litWarmShare: facade.litWarmShare,
-          litTone: fest && dark > 0.3 ? '#E8452C' : s.litTone,
-          crownGlow: r3(clamp(dark * (0.45 + prosperity / 100 * 0.45) * (fest ? 1.15 : 1), 0, 1)) } };
+          litTone: litTone, crownGlow: crownGlow,
+          crownBand: { heightRatio: 0.985,
+            thicknessM: Math.max(2, Math.round(s.heightM * 0.012 * 10) / 10),
+            opacity: crownGlow, tone: litTone },
+          aviationLight: { present: aviation, tone: '#FF3B30',
+            opacity: aviation ? r3(dark) : 0, blinkMs: 1600 } } };
     });
     return { city: city, known: !!table, sites: sites,
       budget: { maxSites: LANDMARK_MAX_SITES, siteCount: sites.length,

@@ -19,6 +19,11 @@
  * 店里人气样子，方便老板看这家店一天里不同时候的样子；不进
  * 经营数值、不扣钱、不进存档（只记在装修界面当次打开期间，
  * 关掉再进来回到午市），旧档零变化，默认午市与从前一模一样。
+ * 家具库扩充（v3.00）：新增包间隔断、儿童游乐角、自助调料台、
+ * 等位长椅、明档玻璃柜、绿植墙六件，归进原有五类；造价、座位
+ * 与舒适分照旧口径进整店造价与环境舒适度，再顺来客系数同一
+ * 个出口走、封顶不变。默认摆法不含新件，开局与旧档零变化；
+ * 摆了新件的店存档照常读，坏件照常逐件清洗。
  * 界面文案只写店里世界的事（摆什么、花多少钱、客人走得顺不顺），
  * 不写实现口径。就绪旗 DECOR3D_READY：函数声明会提升、var 初始化不会，
  * 守卫只认它。
@@ -71,13 +76,19 @@ var DECOR3D_CATALOG = [
   { id: 'bar',        cat: 'counter', name: '酒水吧台',       price: 7600,  seats: 0, w: 3, d: 1, comfort: 0.06, desc: '现调饮品，配高脚椅' },
   { id: 'display',    cat: 'counter', name: '冷藏展示柜',     price: 6800,  seats: 0, w: 2, d: 1, comfort: 0.04, desc: '甜品凉菜看得见，顺手加单' },
   { id: 'pickup',     cat: 'counter', name: '外卖取餐台',     price: 4200,  seats: 0, w: 2, d: 1, comfort: 0.02, desc: '骑手取餐不进堂食区' },
+  { id: 'sauceBar',   cat: 'counter', name: '自助调料台',     price: 3800,  seats: 0, w: 2, d: 1, comfort: 0.04, desc: '蘸料小菜自己取，口味自己调' },
+  { id: 'mingdang',   cat: 'counter', name: '明档玻璃柜',     price: 9800,  seats: 0, w: 3, d: 1, comfort: 0.07, desc: '现切现做看得见，客人吃得放心' },
   { id: 'shelf',      cat: 'green',   name: '隔断绿植书架',   price: 1600,  seats: 0, w: 2, d: 1, comfort: 0.06, desc: '隔出小天地，隐私更好' },
   { id: 'plant',      cat: 'green',   name: '落地绿植',       price: 650,   seats: 0, w: 1, d: 1, comfort: 0.08, desc: '角落添生气' },
   { id: 'planter',    cat: 'green',   name: '花槽隔断',       price: 1900,  seats: 0, w: 2, d: 1, comfort: 0.10, desc: '分区又养眼' },
   { id: 'sofa',       cat: 'green',   name: '等位沙发',       price: 3600,  seats: 2, w: 2, d: 1, comfort: 0.12, desc: '等位坐得住，不流失' },
+  { id: 'boothScreen', cat: 'green',  name: '包间隔断',       price: 2200,  seats: 0, w: 2, d: 1, comfort: 0.09, desc: '隔出包间小天地，谈事不被打扰' },
+  { id: 'kidsCorner', cat: 'green',   name: '儿童游乐角',     price: 4200,  seats: 0, w: 2, d: 2, comfort: 0.14, desc: '带娃的客人坐得住，孩子有地方玩' },
+  { id: 'waitBench',  cat: 'green',   name: '等位长椅',       price: 2800,  seats: 3, w: 3, d: 1, comfort: 0.09, desc: '排队时有地方坐，等位不流失' },
   { id: 'pendant',    cat: 'light',   name: '吊灯',           price: 950,   seats: 0, w: 1, d: 1, comfort: 0.08, desc: '暖光打在桌面上，菜更香' },
   { id: 'brandwall',  cat: 'light',   name: '品牌形象墙',     price: 6800,  seats: 0, w: 3, d: 1, comfort: 0.10, desc: '进门第一眼就认出招牌' },
   { id: 'neon',       cat: 'light',   name: '霓虹灯牌',       price: 2900,  seats: 0, w: 2, d: 1, comfort: 0.06, desc: '夜里老远看得见' },
+  { id: 'greenWall',  cat: 'light',   name: '绿植墙',         price: 5600,  seats: 0, w: 3, d: 1, comfort: 0.13, desc: '一整面绿意，进门心情就好' },
 ];
 var DECOR3D_CATS = [
   { id: 'seats', name: '桌椅卡座' },
@@ -896,6 +907,7 @@ var _d3SeatSpots = {
   boothRound: [[-0.72, -0.34], [0, -0.6], [0.72, -0.34], [-0.55, 0.62], [0.55, 0.62]],
   sofa: [[-0.44, 0.02, 0], [0.44, 0.02, 0]],
   stool: [[0, 0, Math.PI]],
+  waitBench: [[-0.85, 0.02, 0], [0, 0.02, 0], [0.85, 0.02, 0]],
 };
 /* 当班位置：[本地 x, 本地 z, 面朝 rotY, 差事]，按这个顺序优先上人 */
 var _d3StaffSpots = {
@@ -907,8 +919,11 @@ var _d3StaffSpots = {
   display: [0.35, -0.88, 0, 'counter'],
   sink: [0, 0.92, Math.PI, 'kitchen'],
   oven: [0, 0.92, Math.PI, 'kitchen'],
+  /* 明档师傅站在玻璃柜后现切现做，面朝客人；排在最后，
+   * 默认摆法当班的人一个不变，撤了别的柜台才轮到明档。 */
+  mingdang: [0, -0.88, 0, 'kitchen'],
 };
-var _d3StaffOrder = ['cashier', 'stove', 'bar', 'prep', 'pickup', 'display', 'sink', 'oven'];
+var _d3StaffOrder = ['cashier', 'stove', 'bar', 'prep', 'pickup', 'display', 'sink', 'oven', 'mingdang'];
 
 /* mood 只改坐客/排队的人数样子（v2.99 时段氛围），不给或给
  * 午市与从前一模一样；人数上限照旧封顶，不进经营数值。 */

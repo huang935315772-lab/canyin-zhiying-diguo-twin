@@ -318,9 +318,10 @@ function genericLandmark(s) {
   const topW = sections[sections.length - 1].s;
   const band = new THREE.Mesh(new THREE.CylinderGeometry(r * topW * 1.02, r * topW * 1.02, Math.max(2, s.heightM * 0.012), 40, 1, true),
     glowMat(tone, new THREE.Color((s.night && s.night.litTone) || '#FFD98A').getHex(), 0.04, 1.5));
-  band.position.y = s.heightM * 0.985;
+  band.position.y = s.heightM * ((s.night && s.night.crownBand && s.night.crownBand.heightRatio) || 0.985);
   grp.add(band);
-  if (s.heightM >= 200) grp.add(beacon(0, s.heightM + 2, 0, 1.6));
+  if ((s.night && s.night.aviationLight) ? s.night.aviationLight.present : s.heightM >= 200) grp.add(beacon(0, s.heightM + 2, 0, 1.6));
+  if (s.aspect && s.aspect > 1) grp.scale.x = s.aspect;
   if (s.leanDeg) grp.rotation.z = s.leanDeg * Math.PI / 180;
   return grp;
 }

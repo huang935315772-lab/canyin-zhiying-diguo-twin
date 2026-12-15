@@ -1274,6 +1274,50 @@ function _lstUnpledgePreviewHtml(p) {
       : '') +
     '持股、成本与个人账户的钱都不动；限售期内的股份解押后仍卖不了。';
 }
+/* 质押还款预览：填金额当场算还后欠款、覆盖余量、可解押与还能用多少 */
+function _lstPledgeRepayPreviewHtml(p) {
+  if (!p)
+    return '填打算还的金额，这里当场算还完还欠多少、能解押多少、还能用多少。';
+  if (!p.ok)
+    return '<span style="color:#FF9D9D">' + _lstEsc(p.reason || '这一笔还款办不了') + '</span>' +
+      (_lstNum(p.pledgeLoanC) > 0
+        ? '<br>质押融资还欠 ' + _lstMoneyC(p.pledgeLoanC) +
+          '，个人账户有 ' + _lstMoneyC(Math.max(0, _lstNum(p.founderBankC) || 0)) + '。'
+        : '');
+  return '<b style="color:#F5C86B">还款预览</b><br>' +
+    '从个人账户还 <b>' + _lstMoneyC(p.amountC) + '</b>' +
+    (_lstNum(p.overduePayC) > 0
+      ? '（先冲质押逾期款 ' + _lstMoneyC(p.overduePayC) +
+        (_lstNum(p.principalPayC) > 0
+          ? '，再冲本金 ' + _lstMoneyC(p.principalPayC) : '') + '）' : '') +
+    '，没有提前还款违约金，公司现金不动；还完质押融资还欠 <b>' +
+    (_lstNum(p.loanAfterC) > 0 ? _lstMoneyC(p.loanAfterC) : '零，融资结清') + '</b>' +
+    (_lstNum(p.overdueAfterC) > 0
+      ? '，其中逾期款还剩 ' + _lstMoneyC(p.overdueAfterC) : '') +
+    '，个人账户还剩 ' + _lstMoneyC(p.bankAfterC) + '。<br>' +
+    '押着的 ' + _lstShares(p.pledgedShares) + ' 股不动（还款不自动解押）；' +
+    '质押市值按质押率 50% 能盖住融资 ' + _lstMoneyC(p.capacityC) +
+    '，覆盖余量从 ' + _lstMoneyC(p.coverageHeadroomC) + ' 变成 <b>' +
+    _lstMoneyC(p.coverageHeadroomAfterC) + '</b>，眼下最多可解押从 ' +
+    _lstShares(p.maxUnpledgeShares) + ' 变成 <b>' +
+    _lstShares(p.maxUnpledgeAfterShares) + '</b>' +
+    (_lstNum(p.loanAfterC) > 0
+      ? '；股价跌破 ' + _lstPriceC(p.warnPriceAfterC) + ' 元触发预警、跌破 ' +
+        _lstPriceC(p.liquidPriceAfterC) + ' 元触及平仓线' : '') + '。<br>' +
+    (p.creditApproved
+      ? '授信占用从 ' + _lstMoneyC(p.usedC) + ' 降到 ' + _lstMoneyC(p.usedAfterC) +
+        '，还能用 <b>' + _lstMoneyC(p.availableAfterC) + '</b>' +
+        (_lstNum(p.excessAfterC) > 0
+          ? '，占用仍超过额度 ' + _lstMoneyC(p.excessAfterC) +
+            (p.marginCall && p.marginCall.dueDateLabel
+              ? '，请在' + _lstEsc(p.marginCall.dueDateLabel) + '前补足' : '')
+          : (p.marginCall ? '，占用回到额度内，银行解除追加担保催告' : '')) + '。<br>'
+      : '') +
+    (_lstNum(p.otherOverdueC) > 0
+      ? '私人银行提款另有 ' + _lstMoneyC(p.otherOverdueC) +
+        ' 逾期没还，新提款仍冻结，那笔要在提款还款里还。<br>' : '') +
+    '质押融资不另计利息，只有逾期款按原利率上浮 50% 计罚息。';
+}
 function _lstCreditHtml(bank) {
   var credit = bank.credit || {};
   var limit = _lstNum(credit.limitC), used = _lstNum(credit.usedC);
@@ -1365,13 +1409,39 @@ function _lstCreditHtml(bank) {
     (_lstNum(credit.marginCallC)
       ? '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">'
         + '追加担保只押股、不提款，个人账户不进钱；押入的股份按质押率抵超额，'
-        + '也可以在上面提前还款，或等股价回升。'
+        + '也可以提前还款（提款还款在上面、质押融资还款在下面），或等股价回升。'
         + (credit.marginCall && credit.marginCall.dueDateLabel
           ? '请在' + _lstEsc(credit.marginCall.dueDateLabel) + '前补足，'
             + '逾期未补足银行将冻结新提款，并按超额从个人账户强制提前还款（不扣公司现金）。'
           : '')
         + '</div>'
       : '') +
+    '<h4 style="margin-top:14px">质押融资提前还款</h4>' +
+    (_pledgeLoan > 0
+      ? _lstKv('质押融资还欠', _lstMoneyC(_pledgeLoan) +
+          (_lstNum(_pl.overdueC) > 0
+            ? '（含逾期款 ' + _lstMoneyC(_pl.overdueC) + '，还款先冲逾期款）' : '')) +
+        (_lstNum(_pl.coverageHeadroomC) != null
+          ? _lstKv('覆盖余量', _lstMoneyC(_pl.coverageHeadroomC) +
+            '（质押市值按质押率 50% 能盖住的数，减去还欠的融资）') : '') +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
+        '<label style="font-size:12.5px;font-weight:700">还款 ' +
+        '<input id="lstPledgeRepayWan" type="number" min="0" step="10" placeholder="万元" ' +
+        'style="width:96px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+        'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 万元</label>' +
+        '<button class="actBtn" id="lstPledgeRepayBtn" style="min-height:44px">提前还款</button>' +
+        '<button class="actBtn blue" id="lstPledgeRepayAllBtn" style="min-height:44px">全部还清</button></div>' +
+        '<div id="lstPledgeRepayPreview" style="font-size:12.5px;line-height:1.8;margin-top:10px;' +
+        'padding:8px 10px;border:1px solid rgba(201,162,39,.35);border-radius:8px">' +
+        '填打算还的金额，这里当场算还完还欠多少、能解押多少、还能用多少。</div>' +
+        '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">' +
+        '还款只从个人账户出，公司的钱不能直接拿来还；没有提前还款违约金，' +
+        '质押融资不另计利息，只有逾期款按原利率上浮 50% 计罚息，还款先冲逾期款、再冲本金。' +
+        '还款不自动解押，押着的股份不动；欠款变小，覆盖余量变大，' +
+        '能解押的股份和授信还能用的数都跟着变，解押在下面另办。</div>'
+      : '<div style="font-size:12px;color:var(--mut);line-height:1.8">' +
+        (_pledged > 0 ? '质押融资已经结清，没什么可还的；押着的股份在下面办理解押。'
+          : '眼下没有质押融资，没什么可还的。') + '</div>') +
     '<h4 style="margin-top:14px">股权解押</h4>' +
     (_pledged > 0
       ? _lstKv('已质押', _lstShares(_pledged) +
@@ -1735,6 +1805,83 @@ function capRenderFounderBank(body, st, el, B, d) {
         ? _lstNum(bank.pledge.shares)
         : _lstNum(bank.holding && bank.holding.pledgedShares);
       doUnpledge(pledged);
+    });
+  }
+  var pledgeRepayInp = _lstQ(body, '#lstPledgeRepayWan');
+  var pledgeRepayBox = _lstQ(body, '#lstPledgeRepayPreview');
+  var updatePledgeRepayPreview = function () {
+    if (!pledgeRepayBox) return;
+    var wan = pledgeRepayInp ? parseFloat(pledgeRepayInp.value) : NaN;
+    if (!isFinite(wan)) {
+      var loan0 = bank.pledge ? _lstNum(bank.pledge.loanC) : null;
+      pledgeRepayBox.innerHTML =
+        '填打算还的金额，这里当场算还完还欠多少、能解押多少、还能用多少。' +
+        (loan0 > 0 ? '<br>质押融资还欠 ' + _lstMoneyC(loan0) +
+          '，点全部还清就是一次结清。' : '');
+      return;
+    }
+    var p = null;
+    if (typeof capFounderPledgeRepayPreview === 'function') {
+      try { p = capFounderPledgeRepayPreview(Math.round(wan * 1000000)); }
+      catch (e) { p = null; }
+    }
+    pledgeRepayBox.innerHTML = _lstPledgeRepayPreviewHtml(p);
+  };
+  if (pledgeRepayInp && pledgeRepayInp.addEventListener) {
+    pledgeRepayInp.addEventListener('input', updatePledgeRepayPreview);
+    pledgeRepayInp.addEventListener('change', updatePledgeRepayPreview);
+  }
+  updatePledgeRepayPreview();
+  var doPledgeRepay = function (amountC) {
+    var msg = _lstQ(body, '#lstCreditMsg');
+    var pv = null;
+    if (typeof capFounderPledgeRepayPreview === 'function') {
+      try { pv = capFounderPledgeRepayPreview(amountC); } catch (e) { pv = null; }
+    }
+    if (pv && !pv.ok) {
+      if (msg) { msg.textContent = pv.reason; msg.style.color = '#FF9D9D'; }
+      _lstToast(pv.reason);
+      updatePledgeRepayPreview();
+      return;
+    }
+    if (!_lstConfirm('从个人账户提前偿还质押融资 ' + _lstMoneyC(amountC) + '？\n' +
+      (pv ? '还完还欠 ' + (_lstNum(pv.loanAfterC) > 0
+          ? _lstMoneyC(pv.loanAfterC) : '零，融资结清') +
+        '，眼下最多可解押 ' + _lstShares(pv.maxUnpledgeAfterShares) +
+        (pv.creditApproved ? '，授信还能用 ' + _lstMoneyC(pv.availableAfterC) : '') +
+        '。\n' : '') +
+      '没有提前还款违约金，公司现金不动；还款不自动解押，公告一出，市场都看得见。')) return;
+    var r = null;
+    if (typeof capFounderPledgeRepay === 'function') {
+      try { r = capFounderPledgeRepay(amountC); } catch (e) { r = null; }
+    }
+    if (r && r.ok) {
+      _lstToast(r.reason || '还款办好了');
+      capRenderFounderBank(body, st, el, B, d);
+      return;
+    }
+    var reason = (r && r.reason) || '还款的通道还没开通，稍后再试';
+    if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
+    _lstToast(reason);
+    updatePledgeRepayPreview();
+  };
+  var pledgeRepayBtn = _lstQ(body, '#lstPledgeRepayBtn');
+  if (pledgeRepayBtn && pledgeRepayBtn.addEventListener) {
+    pledgeRepayBtn.addEventListener('click', function () {
+      var wan = pledgeRepayInp ? parseFloat(pledgeRepayInp.value) : NaN;
+      var msg = _lstQ(body, '#lstCreditMsg');
+      if (!isFinite(wan) || wan <= 0) {
+        if (msg) { msg.textContent = '先填这次打算还多少万元，或点全部还清。'; msg.style.color = '#FF9D9D'; }
+        return;
+      }
+      doPledgeRepay(Math.round(wan * 1000000));
+    });
+  }
+  var pledgeRepayAllBtn = _lstQ(body, '#lstPledgeRepayAllBtn');
+  if (pledgeRepayAllBtn && pledgeRepayAllBtn.addEventListener) {
+    pledgeRepayAllBtn.addEventListener('click', function () {
+      var loan = bank.pledge ? _lstNum(bank.pledge.loanC) : null;
+      doPledgeRepay(loan);
     });
   }
   return true;

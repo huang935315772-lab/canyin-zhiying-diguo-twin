@@ -1821,6 +1821,10 @@ function capFounderBank() {
       requiredShares: _unpledgeFig.requiredShares,
       maxUnpledgeShares: _unpledgeFig.maxUnpledgeShares,
       maxUnpledgeRawShares: _unpledgeFig.maxUnpledgeRawShares,
+      repayableC: _unpledgeFig.pledgeLoanC,
+      capacityC: Math.floor(_unpledgeFig.pledgedValueC * CAP_LISTED_PARAMS.pledgeRate),
+      coverageHeadroomC: Math.floor(_unpledgeFig.pledgedValueC
+        * CAP_LISTED_PARAMS.pledgeRate) - _unpledgeFig.pledgeLoanC,
       note: !listed ? '挂牌上市后才能质押股份'
         : _unpledgeFig.pledgedShares <= 0 ? '眼下没有质押股份'
         : '已质押 ' + _unpledgeFig.pledgedShares.toLocaleString() + ' 股'
@@ -2261,6 +2265,251 @@ function capFounderUnpledge(shares) {
       : '')
     + (fig.remainingPledgedShares <= 0
       ? '，股份全部解押（限售期内的仍按限售规矩）' : '');
+  fig.note = fig.reason;
+  fig.founderBankC = st.accounts.founder.bankC;
+  return fig;
+}
+
+/* 质押融资主动提前还款（v3.00）：补上质押融资本身的还款入口，
+ * 可还部分或全部（不填金额即全部还清，与提款还款同口径）。
+ * 利息口径沿用现有质押账：质押融资不另计正常利息、没有提前
+ * 还款违约金，界面明说；只有追加担保处置转出的逾期子账按原
+ * 利率上浮 50% 计罚息（日推进里计入融资余额），还款先冲逾期
+ * 子账、再冲其余本金——与强制处置里提款「逾期款→已计利息→
+ * 本金」的顺序同理，逾期子账是融资余额的一部分，只扣一次、
+ * 不双计。只扣创始人个人账户，绝不扣公司现金；个人账户不够
+ * 拒绝明说还差多少。还款不自动解押（股份仍押着，另办解押），
+ * 但覆盖余量随欠款变小而变大：可解押股数与授信可用额都按
+ * 还款后的欠款走原单一出口重算（解押上限口径与 v2.99 一致、
+ * 可用额走 _capListedCreditAvailableC），不另记一本账。
+ * 催告期内还款使超额归零当场解除催告；还差着的催告与截止日
+ * 照旧、超额数更新为还款后的数，逾期未补足的强制处置仍由
+ * 日推进按 v2.98 口径办，主动还款本身只扣填的这一笔。
+ * 停牌/窗口期不拦还款（还钱给银行不需要股价，也不买卖股份）。
+ * 未上市恒不触发；拒绝零副作用；公告/流水留痕。 */
+function _capListedPledgeRepayFigures(st, L, amountC) {
+  var day = capDay();
+  var listed = _capListedIsListed(st);
+  var pledged = listed ? L.pledge.shares : 0;
+  var collateral = listed ? Math.min(pledged, L.pledge.collateralShares || 0) : 0;
+  var loanC = listed ? L.pledge.loanC : 0;
+  var overdueC = listed ? Math.min(loanC, L.pledge.overdueC || 0) : 0;
+  var priceC = listed ? _capListedLastPriceC(st) : 0;
+  var founderShares = listed ? _capListedFounderShares(st) : 0;
+  var bankC = st.accounts.founder.bankC;
+  var ms = listed ? _capListedCreditMarginState(st, day)
+    : { approved: false, limitC: null, usedC: 0, drawnC: 0, excessC: 0, call: null, frozen: false };
+  var otherOverdueC = listed ? (L.creditLoans || []).reduce(function (s, x) {
+    return s + (x.dueC || 0); }, 0) : 0;
+  var valid = typeof amountC === 'number' && isFinite(amountC)
+    && Math.floor(amountC) === amountC && amountC > 0;
+  var amt = valid ? amountC : 0;
+  var loanAfterC = Math.max(0, loanC - amt);
+  var overduePayC = Math.min(amt, overdueC);
+  var principalPayC = amt - overduePayC;
+  var overdueAfterC = overdueC - overduePayC;
+  var pledgedValueC = pledged * priceC;
+  var capacityC = Math.floor(pledgedValueC * CAP_LISTED_PARAMS.pledgeRate);
+  var usedAfterC = ms.usedC - amt;
+  var excessAfterC = ms.approved
+    ? Math.max(0, usedAfterC - ms.limitC - ms.collateralCreditC) : 0;
+  var riskLevel = function (loan) {
+    if (!(pledged > 0 && loan > 0 && priceC > 0)) return 'none';
+    var ratio = pledged * priceC / loan;
+    return ratio <= CAP_LISTED_PARAMS.pledgeLiquidLine ? 'liquid'
+      : ratio <= CAP_LISTED_PARAMS.pledgeWarnLine ? 'warn' : 'safe';
+  };
+  var available = function (loan, excessC, overdueTotalC) {
+    if (!ms.approved) return 0;
+    var frozen = overdueTotalC > 0 || (excessC > 0 && !!ms.call
+      && (day > ms.call.dueDay || ms.call.shortfallC > 0));
+    if (frozen) return 0;
+    var lvl = riskLevel(loan);
+    return _capListedCreditAvailableC(ms.limitC, loan, ms.drawnC,
+      lvl === 'liquid' ? 0 : lvl === 'warn' ? 0.5 : 1);
+  };
+  /* 还款后可解押上限：覆盖与超额两道约束取小，与解押办理同一
+   * 口径，只是欠款与占用换成还款后的数（质押股数本身不动）。 */
+  var maxUnpledge = function (loan, usedC, excessC) {
+    var required = (loan > 0 && priceC > 0)
+      ? Math.ceil(loan / (priceC * CAP_LISTED_PARAMS.pledgeRate)) : 0;
+    var byCoverage = loan <= 0 ? pledged
+      : priceC > 0 ? Math.max(0, pledged - required) : 0;
+    var byMargin = pledged;
+    if (ms.approved && priceC > 0) {
+      var needCreditC = usedC - ms.limitC - excessC;
+      var minCollateral = 0;
+      if (needCreditC > 0) {
+        minCollateral = Math.ceil(needCreditC / (priceC * CAP_LISTED_PARAMS.pledgeRate));
+        while (minCollateral > 0 && Math.round((minCollateral - 1) * priceC
+            * CAP_LISTED_PARAMS.pledgeRate) >= needCreditC) minCollateral--;
+        while (Math.round(minCollateral * priceC
+            * CAP_LISTED_PARAMS.pledgeRate) < needCreditC) minCollateral++;
+      }
+      byMargin = (pledged - collateral) + Math.max(0, collateral - minCollateral);
+    }
+    var raw = Math.min(pledged, byCoverage, byMargin);
+    return { raw: raw, shares: raw >= pledged ? pledged : Math.floor(raw / 100) * 100,
+      requiredShares: required };
+  };
+  var maxNow = maxUnpledge(loanC, ms.usedC, ms.excessC);
+  var maxAfter = maxUnpledge(loanAfterC, usedAfterC, excessAfterC);
+  var fig = {
+    listed: listed, day: day, priceC: priceC, founderShares: founderShares,
+    pledgedShares: pledged, collateralShares: collateral,
+    pledgeLoanC: loanC, pledgeOverdueC: overdueC, otherOverdueC: otherOverdueC,
+    amountC: amt, overduePayC: overduePayC, principalPayC: principalPayC,
+    loanAfterC: loanAfterC, overdueAfterC: overdueAfterC,
+    remainC: loanAfterC, founderBankC: bankC, bankAfterC: bankC - amt,
+    pledgedValueC: pledgedValueC, capacityC: capacityC,
+    coverageHeadroomC: capacityC - loanC,
+    coverageHeadroomAfterC: capacityC - loanAfterC,
+    coverageRatio: loanC > 0 && pledged > 0 && priceC > 0
+      ? Math.round(pledgedValueC / loanC * 10000) / 10000 : null,
+    coverageRatioAfter: loanAfterC > 0 && pledged > 0 && priceC > 0
+      ? Math.round(pledgedValueC / loanAfterC * 10000) / 10000 : null,
+    requiredShares: maxNow.requiredShares,
+    requiredSharesAfter: maxAfter.requiredShares,
+    maxUnpledgeShares: maxNow.shares,
+    maxUnpledgeAfterShares: maxAfter.shares,
+    maxUnpledgeAfterRawShares: maxAfter.raw,
+    creditApproved: !!ms.approved, creditLimitC: ms.limitC,
+    usedC: ms.usedC, usedAfterC: usedAfterC, drawnC: ms.drawnC,
+    excessC: ms.excessC, excessAfterC: excessAfterC,
+    marginCall: ms.call ? { dueDay: ms.call.dueDay,
+      dueDateLabel: _capListedDateLabel(ms.call.dueDay),
+      shortfallC: ms.call.shortfallC || 0 } : null,
+    availableC: available(loanC, ms.excessC, otherOverdueC + overdueC),
+    availableAfterC: available(loanAfterC, excessAfterC, otherOverdueC + overdueAfterC),
+    riskLevel: riskLevel(loanC), riskLevelAfter: riskLevel(loanAfterC),
+    warnPriceAfterC: pledged > 0 && loanAfterC > 0
+      ? Math.round(loanAfterC * CAP_LISTED_PARAMS.pledgeWarnLine / pledged) : 0,
+    liquidPriceAfterC: pledged > 0 && loanAfterC > 0
+      ? Math.round(loanAfterC * CAP_LISTED_PARAMS.pledgeLiquidLine / pledged) : 0,
+    penaltyC: 0, // 现有质押账没有提前还款违约金，不编造
+  };
+  fig.blockers = [];
+  if (!listed) fig.blockers.push('公司还没挂牌上市，没有质押融资要还');
+  else if (!(loanC > 0)) fig.blockers.push(pledged > 0
+    ? '质押融资已经结清，眼下没什么可还的；押着的股份可以另办解押'
+    : '眼下没有质押融资，没什么可还的');
+  else if (!valid) fig.blockers.push('先填这次打算还多少（填全部欠款 '
+    + capMoneyC(loanC) + ' 就是一次还清）');
+  else if (amt > loanC) fig.blockers.push('质押融资连逾期款一共还欠 '
+    + capMoneyC(loanC) + '，不用还这么多；这次最多还这么多');
+  else if (amt > bankC) fig.blockers.push('个人账户只有 '
+    + capMoneyC(Math.max(0, bankC)) + '，不够还 ' + capMoneyC(amt)
+    + '，还差 ' + capMoneyC(amt - Math.max(0, bankC))
+    + '；公司的钱不能直接拿来还，先走分红、薪酬这些正路，或先少还一点');
+  fig.ok = fig.blockers.length === 0;
+  fig.reason = fig.ok ? '' : fig.blockers[0];
+  return fig;
+}
+function _capListedPledgeRepayNote(fig) {
+  var parts = [];
+  if (fig.overduePayC > 0) parts.push('先冲质押逾期款 ' + capMoneyC(fig.overduePayC));
+  if (fig.principalPayC > 0) parts.push((parts.length ? '再冲' : '冲')
+    + '质押融资本金 ' + capMoneyC(fig.principalPayC));
+  return '从个人账户还 ' + capMoneyC(fig.amountC) + '（' + parts.join('、')
+    + '），没有提前还款违约金，公司现金不动；还完质押融资还欠 '
+    + (fig.loanAfterC > 0 ? capMoneyC(fig.loanAfterC) : '零，融资结清')
+    + (fig.overdueAfterC > 0 ? '，其中逾期款还剩 ' + capMoneyC(fig.overdueAfterC)
+        + '，罚息照旧按原利率上浮 50% 计' : '')
+    + '，个人账户还剩 ' + capMoneyC(fig.bankAfterC)
+    + '。押着的 ' + fig.pledgedShares.toLocaleString() + ' 股不动（还款不自动解押）'
+    + (fig.priceC > 0
+      ? '，质押市值 ' + capMoneyC(fig.pledgedValueC) + ' 按质押率 '
+        + (CAP_LISTED_PARAMS.pledgeRate * 100) + '% 能盖住融资 '
+        + capMoneyC(fig.capacityC) + '，覆盖余量从 '
+        + capMoneyC(fig.coverageHeadroomC) + ' 变成 '
+        + capMoneyC(fig.coverageHeadroomAfterC)
+        + '，眼下最多可解押从 ' + fig.maxUnpledgeShares.toLocaleString()
+        + ' 股变成 ' + fig.maxUnpledgeAfterShares.toLocaleString() + ' 股'
+        + (fig.loanAfterC > 0
+          ? '；股价跌破 ' + capPriceC(fig.warnPriceAfterC) + ' 元触发预警、跌破 '
+            + capPriceC(fig.liquidPriceAfterC) + ' 元触及平仓线' : '')
+      : '')
+    + (fig.creditApproved
+      ? '；授信占用从 ' + capMoneyC(fig.usedC) + ' 降到 ' + capMoneyC(fig.usedAfterC)
+        + '，还能用 ' + capMoneyC(fig.availableAfterC)
+        + (fig.excessAfterC > 0
+          ? '，占用仍超过额度 ' + capMoneyC(fig.excessAfterC)
+            + (fig.marginCall ? '，请在' + fig.marginCall.dueDateLabel
+              + '前补足，逾期未补足银行将冻结新提款并按超额从个人账户强制提前还款（不扣公司现金）' : '')
+          : fig.marginCall ? '，占用回到额度内，银行解除追加担保催告' : '')
+      : '')
+    + (fig.otherOverdueC > 0
+      ? '；私人银行提款另有 ' + capMoneyC(fig.otherOverdueC)
+        + ' 逾期没还，新提款仍冻结，那笔要在提款还款里还' : '')
+    + '。';
+}
+/* 还款预计（界面实时预览）：填金额当场算还后欠款、覆盖余量、
+ * 可解押与还能用多少；只测算，账户与欠款一分不动。 */
+function capFounderPledgeRepayPreview(amountC) {
+  var st = capState(), L = capListedNormalize(st);
+  var fig = _capListedPledgeRepayFigures(st, L, _capListedInputNum(amountC));
+  if (fig.ok) fig.note = _capListedPledgeRepayNote(fig);
+  return fig;
+}
+function capFounderPledgeRepay(amountC) {
+  var st = capState(), L = capListedNormalize(st);
+  /* 不填金额即全部还清（与提款还款同口径）；填了就只认真数字 */
+  var amt = amountC == null ? (L.pledge ? L.pledge.loanC : 0)
+    : _capListedInputNum(amountC);
+  var fig = _capListedPledgeRepayFigures(st, L, amt);
+  if (!fig.ok) return fig; // 拒绝零副作用：上面只读数，没动任何账
+  var day = fig.day, hadCall = !!L.creditMarginCall;
+  st.accounts.founder.bankC -= fig.amountC; // 只扣个人账户，公司现金一分不动
+  L.pledge.loanC -= fig.amountC;
+  L.pledge.overdueC = fig.overdueAfterC; // 逾期子账先冲，余额只扣一次
+  if (L.pledge.overdueC <= 0) {
+    L.pledge.overdueC = 0; L.pledge.overdueSinceDay = 0;
+    L.pledge.overdueLastAccrueDay = 0;
+  }
+  var riskAfter = _capListedPledgeRisk(st);
+  L.pledgeWarnLevel = riskAfter.level === 'liquid' ? 2
+    : riskAfter.level === 'warn' ? 1 : 0;
+  L.pledge.hist.push({ day: day, shares: 0, loanC: -fig.amountC,
+    priceC: fig.priceC, repay: true, overduePayC: fig.overduePayC,
+    loanAfterC: fig.loanAfterC });
+  if (L.pledge.hist.length > 60) L.pledge.hist.splice(0, L.pledge.hist.length - 60);
+  try { _capLedger(st, 'founderBank', '质押还款', -fig.amountC,
+    '提前偿还质押融资 ' + capMoneyC(fig.amountC)
+    + (fig.overduePayC > 0 ? '（先冲质押逾期款 ' + capMoneyC(fig.overduePayC)
+      + (fig.principalPayC > 0 ? '，再冲本金 ' + capMoneyC(fig.principalPayC) : '') + '）' : '')
+    + '，从个人账户扣除（公司现金不动），没有提前还款违约金；还后质押融资还欠 '
+    + (fig.loanAfterC > 0 ? capMoneyC(fig.loanAfterC) : '零，融资结清')
+    + '，押着的 ' + fig.pledgedShares.toLocaleString()
+    + ' 股不动，可另办解押（眼下最多可解押 '
+    + fig.maxUnpledgeAfterShares.toLocaleString() + ' 股）', L.code); } catch (e) {}
+  capListedDisclose('其他',
+    fig.loanAfterC > 0 ? '行无疆控股股东质押融资提前还款公告'
+      : '行无疆控股股东质押融资结清公告',
+    '创始人提前偿还质押融资 ' + capMoneyC(fig.amountC)
+    + (fig.overduePayC > 0 ? '（含质押逾期款 ' + capMoneyC(fig.overduePayC) + '）' : '')
+    + '，质押融资余额由 ' + capMoneyC(fig.pledgeLoanC) + ' 降至 '
+    + capMoneyC(fig.loanAfterC)
+    + (fig.loanAfterC > 0 ? '' : '，融资已结清')
+    + '；累计质押 ' + fig.pledgedShares.toLocaleString() + ' 股，占其持股 '
+    + (fig.founderShares > 0
+      ? Math.round(fig.pledgedShares / fig.founderShares * 10000) / 100 : 0)
+    + '%、占公司总股本 '
+    + (L.sharesTotal > 0 ? Math.round(fig.pledgedShares / L.sharesTotal * 10000) / 100 : 0)
+    + '%，还款不解除质押，解押另行办理并公告。',
+    { shock: 0 });
+  /* 催告对账：超额归零解除重置；还差着的催告照旧，只把超额数
+   * 更新成还款后的数（强制处置仍由日推进按原口径办）。 */
+  fig.cured = false;
+  if (hadCall && fig.excessAfterC <= 0 && fig.creditApproved)
+    fig.cured = _capListedCreditMarginClear(st, day,
+      '创始人提前偿还质押融资 ' + capMoneyC(fig.amountC)
+      + '，占用已回到随市值浮动的授信额度内，银行解除追加担保催告'
+      + (fig.overdueAfterC > 0 || fig.otherOverdueC > 0
+        ? '；逾期的款仍按逾期账还清，罚息与信用等级照逾期口径' : ''));
+  else if (L.creditMarginCall && fig.excessAfterC > 0)
+    L.creditMarginCall.amountC = fig.excessAfterC;
+  capEmit('pledge-repay');
+  fig.reason = '还款办好了：' + _capListedPledgeRepayNote(fig);
   fig.note = fig.reason;
   fig.founderBankC = st.accounts.founder.bankC;
   return fig;
@@ -3074,6 +3323,12 @@ function capListedInstall() {
     }
     if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderUnpledge) {
       GAME.mut.capital.founderUnpledge = capFounderUnpledge;
+    }
+    if (GAME.sel && !GAME.sel.capFounderPledgeRepayPreview) {
+      GAME.sel.capFounderPledgeRepayPreview = capFounderPledgeRepayPreview;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderPledgeRepay) {
+      GAME.mut.capital.founderPledgeRepay = capFounderPledgeRepay;
     }
     if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.listedBonusPropose) {
       GAME.mut.capital.listedBonusPropose = capListedBonusPropose;
