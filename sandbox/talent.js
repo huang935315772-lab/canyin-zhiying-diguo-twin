@@ -83,7 +83,10 @@ function deptEffLive(d) {
   const sat = es.length ? es.reduce((n, e) => n + (e.satisfaction || 70), 0) / es.length : 75;
   const en = es.length ? es.reduce((n, e) => n + (e.energy || 75), 0) / es.length : 75;
   const orgMod = (typeof orgEffMod === 'function') ? orgEffMod(d) : 0;
-  return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod));
+  /* v3.20 内控评价消费方：低分与逾期未销问题只经 auditOpsEffDrag
+   * 一处压效率、封顶 5 分；没评过/没逾期时恒为 0，开局零变化。 */
+  const audDrag = (typeof auditOpsEffDrag === 'function') ? auditOpsEffDrag(d.id) : 0;
+  return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod + audDrag));
 }
 /* v2.73 员工满意度 → 门店来客（单一出口）；v2.74 细到单店；
  * v2.75 店员个体满意度补齐（employee/emp3.js 生成种子 68–77 分、

@@ -1303,7 +1303,7 @@
     var split = pedSplit(o);
     var warn = wxWarning(o.forDay, o);
     var traj = trajList().slice(0, 5);
-    var html = '<div class="dyn-panel">' + overviewHTML(o) + daylightHTML(o);
+    var html = '<div class="dyn-panel">' + overviewHTML(o) + daylightHTML(o) + mapLayerHTML(o);
     html += '<div class="dyn-sec"><h4>路上</h4><p>' + congestionLabel(cong) + '，拥堵指数 ' + Math.round(cong * 100) +
       '。' + (detourShare(cong) > 0 ? '约 ' + Math.round(detourShare(cong) * 100) + '% 的车改走次干道，' : '') +
       '外卖预计用时约为平时的 ' + deliveryTimeFactor({ congestion: cong, prepSpeed: wxPrepFactors(nowDay()).riderSpeedMul }) + ' 倍。</p></div>';
@@ -1360,7 +1360,12 @@
       var lmLabelBtn = t && t.closest ? t.closest('[data-dyn-lm-label]') : null;
       var lmSeenBtn = t && t.closest ? t.closest('[data-dyn-lm-seen]') : null;
       var daylightBtn = t && t.closest ? t.closest('[data-dyn-daylight]') : null;
-      if (daylightBtn && !daylightBtn.disabled) {
+      var layerBtn = t && t.closest ? t.closest('[data-dyn-layer]') : null;
+      if (layerBtn && !layerBtn.disabled) {
+        mapLayerToggle(layerBtn.getAttribute('data-dyn-layer'));
+        if (typeof opts.onLayer === 'function') opts.onLayer(mapLayerPlan(opts));
+        if (typeof opts.rerender === 'function') opts.rerender();
+      } else if (daylightBtn && !daylightBtn.disabled) {
         daylightPreviewSet(daylightBtn.getAttribute('data-dyn-daylight'));
         if (typeof opts.onDaylight === 'function') opts.onDaylight(daylightPreviewPlan(opts), daylightPreviewMode());
         if (typeof opts.rerender === 'function') opts.rerender();
@@ -1617,7 +1622,9 @@
      b3-podium 裙楼石材边与 winlights 亮窗。预算沿 v2.94：detailScale
      只降不升，桥梁体量≤650、拉索段≤480、倒影带≤240、灯带≤20、
      波光点≤900 全部封顶；示意体量图例照旧，不贴实景图。 */
-  function wxKey(o) { return WX_NAME[o && o.weather] ? o.weather : 'sun'; }
+  /* v3.20 补原型键守卫：此前直查 WX_NAME，'constructor'/'__proto__'
+     会命中 Object 原型被当成合法天气（与 v3.01 C1 同一口径）。 */
+  function wxKey(o) { return own(WX_NAME, o && o.weather) ? o.weather : 'sun'; }
   /* 桥梁：跨长定桥塔高与拉索锚点，细节预算定拉索台阶级数（级数越
      多斜线越顺，但段数乘锚点不得越 cableSegments 封顶，地图侧再按
      总量截断）；桥面两侧灯带白天是浅色护栏带、入夜转暖金，节日染
@@ -2279,6 +2286,193 @@
       btn('live', '跟随现在') + ' ' + btn('dawn', '清晨') + ' ' + btn('noon', '正午') + ' ' +
       btn('dusk', '黄昏') + ' ' + btn('night', '夜里') + '</p></div>';
   }
+  /* ================= v3.20 地图街区质感再靠一档 =================
+     向照片级 3D 鸟瞰参考图（高楼群+宽阔大道+江面大桥+远景雾气）
+     与 inZOI 明快柔光再靠一档，本批做实三项，纯视觉编排、无随机、
+     无副作用、不落存档，五动态与经营数值一字不动，昼夜连续过渡
+     （v3.15）照旧只读它的 dark/golden/太阳高度：
+       ① 街区立面层次：玻璃幕墙每隔几层一条反光带（晨昏吃暖金）、
+          裙楼一圈招牌带（颜色亮度与街区繁荣度、节日同源）、屋顶
+          绿化（低层多、高层少，随季节，株数算进既有树冠预算内）。
+       ② 街道细节：主干道中央绿化带与行道树间距、路口斑马线条数
+          与停止线、商业街路灯密度（越红火的街灯越密，入夜随路灯
+          爬坡亮起，不是一齐蹦出来）。
+       ③ 大气透视与楼脚柔影：近中远三档向雾色收饱和、抬明度，
+          楼脚一圈柔和接触影（太阳越低影子越往外摊、越淡）。
+     画面仍在 twin-repo/cityreal.js 既有图层落地（本文件不画图）：
+     反光带/招牌带贴 b3-* 立面与 b3-sign，屋顶绿化喂 tree-canopy
+     既有实例池，绿化带/行道树喂 trees 与绿地，斑马线喂标线层，
+     路灯喂既有路灯层，大气透视喂 skyline 远景档与雾效。预算只
+     降不升：不新增实例池，反光带每栋≤8 条、斑马线≤10 条、路灯
+     总量封顶且随 detailScale 缩，屋顶绿化株数计入 canopyBlobs
+     硬上限之内（至多占一成二）。示意体量图例照旧，不贴实景图。 */
+  function blockScenePlan(o) {
+    o = o || {};
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var golden = clamp(num(o.golden, 0), 0, 1) * (1 - dark);
+    var wx = wxKey(o);
+    var height = clamp(num(o.height, 18), 3, 320);
+    var kind = o.kind || 'resi';
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var prosperity = clamp(num(o.prosperity, 50), 0, 100);
+    var fest = festFlagOf(o.festival);
+    var material = facadeMaterialPlan({ kind: kind, height: height, dark: dark,
+      weather: wx, prosperity: prosperity, detailScale: scale });
+    var sign = signPlan({ dark: dark, weather: wx, prosperity: prosperity, festival: fest });
+    var green = greenPlan({ season: o.season, dark: dark, weather: wx,
+      prosperity: prosperity, detailScale: scale });
+    var floors = Math.max(1, Math.round(height / 3.1));
+    /* ① 幕墙反光带：玻璃面每 6 层一条、石材每 9 层一条收边带，
+       涂料面不做（住宅靠阳台窗格本身分层）；条数封顶 8，拉远
+       （detailScale 低）先减条数。晨昏反光带染暖金，正午是天光
+       蓝白，入夜沉下去只留一点深蓝。 */
+    var bandEvery = material.material === 'glass' ? 6 : material.material === 'stone' ? 9 : 0;
+    var bandCount = bandEvery ? clamp(Math.round(floors / bandEvery * (0.5 + 0.5 * scale)), 0, 8) : 0;
+    var bandRatios = [];
+    for (var i = 0; i < bandCount; i++) bandRatios.push(r3((i + 1) / (bandCount + 1)));
+    var bandBaseTone = dark > 0.5 ? '#2E4A63' : material.material === 'glass' ? '#D8EAF6' : '#E4D8C4';
+    /* ② 裙楼招牌带：临街的楼（商业/酒店/15 米以上）脚下一圈招牌，
+       颜色从街区招牌色板按楼散列取一色，节日换庆典色；带高随
+       繁荣度（红火的街招牌做得大），亮度辉光与 signPlan 同源。 */
+    var podiumPresent = kind === 'commercial' || kind === 'retail' || kind === 'hotel' || height >= 15;
+    var palette = sign.palette;
+    var signTone = palette[Math.floor(hash01(o.id, 'podium-sign') * palette.length) % palette.length];
+    /* ③ 屋顶绿化：低层与裙楼屋面种得多，超高层只留一小片；占比
+       按楼散列分档，季节与绿化同口径。株数上限算进既有树冠
+       预算（canopyBlobs 硬上限的一成二以内），不另开实例池。 */
+    var seasonMul = { '春': 1.05, '夏': 1, '秋': 0.88, '冬': 0.74 }[green.season];
+    var greenShare = clamp((height >= 90 ? 0.1 : height >= 35 ? 0.24 : 0.42) *
+      (0.45 + hash01(o.id, 'roof-green') * 0.75) * seasonMul, 0, 0.5);
+    return { kind: kind, height: height, material: material.material,
+      reflectBand: { present: bandCount > 0, count: bandCount, ratios: bandRatios,
+        everyFloors: bandEvery, thicknessM: material.material === 'glass' ? 0.9 : 0.6,
+        tone: mixTone(bandBaseTone, '#F2C98A', golden * 0.75),
+        opacity: r3(clamp(material.reflect * 0.55 * (1 - dark * 0.65) + golden * 0.2, 0, 0.62)) },
+      podiumSign: { present: podiumPresent,
+        bandHeightM: r3(clamp(1.1 + prosperity / 100 * 1.3, 1.1, 2.4)),
+        tone: signTone, letterTone: dark > 0.5 ? '#FFF3D6' : '#FFFFFF',
+        brightness: sign.brightness, glow: sign.glow,
+        opacity: r3(clamp(0.55 + scale * 0.4, 0, 0.95)) },
+      roofGreen: { share: r3(greenShare),
+        tone: green.canopyTones[1], lawnTone: green.lawnTone,
+        blobsCap: Math.floor(DETAIL_CAPS.canopyBlobs * 0.12 * scale),
+        countsWithin: 'canopyBlobs' },
+      budget: { newInstances: 0, bandStripesCap: 8,
+        roofGreenBlobsCap: Math.floor(DETAIL_CAPS.canopyBlobs * 0.12 * scale) } };
+  }
+  /* ② 街道细节：主干道中央绿化带+双侧行道树，支路只行道树；
+     树距随繁荣度（红火的街种得密、养护得好），季节与绿化同
+     口径。斑马线只在拉近时出条纹（与 roadDetailPlan 同一缩放
+     门槛），条数封顶 10。路灯密度随繁荣度，亮度跟 v3.15 路灯
+     爬坡（streetlight）走，黄昏陆续亮；总量封顶随预算缩。 */
+  function streetScenePlan(o) {
+    o = o || {};
+    var kind = o.kind || 'major';
+    var major = kind === 'major' || kind === 'highway';
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var wx = wxKey(o);
+    var zoom = clamp(num(o.zoom, 14), 10, 18);
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var prosperity = clamp(num(o.prosperity, 50), 0, 100);
+    var fest = festFlagOf(o.festival);
+    var road = roadDetailPlan({ kind: kind, dark: dark, weather: wx, zoom: zoom });
+    var green = greenPlan({ season: o.season, dark: dark, weather: wx,
+      prosperity: prosperity, detailScale: scale });
+    var lampRamp = o.streetlight != null ? clamp(num(o.streetlight, 0), 0, 1) : dark;
+    var near = clamp((zoom - 12.8) / 2.2, 0, 1);
+    var stripes = road.crosswalk ? clamp(Math.round(4 + near * 6), 4, 10) : 0;
+    return { kind: kind,
+      median: { present: major, widthM: major ? 3.2 : 0,
+        tone: green.lawnTone, canopyTone: green.canopyTones[0],
+        treeSpacingM: r3(clamp(13 - prosperity / 100 * 4, 9, 13)) },
+      sidewalkTrees: { spacingM: r3(clamp((major ? 11 : 13) - prosperity / 100 * 3, 8, 13)),
+        canopyTones: green.canopyTones, pitTone: dark > 0.5 ? '#2E3742' : '#B9B2A2',
+        density: green.canopyDensity },
+      crosswalk: { present: stripes > 0, stripes: stripes, stripeWidthM: 0.45,
+        opacity: road.markingOpacity, tone: road.markingTone,
+        stopLine: stripes > 0 },
+      lamps: { per100m: major ? clamp(Math.round(6 + prosperity / 100 * 8), 6, 14)
+          : clamp(Math.round(4 + prosperity / 100 * 5), 4, 9),
+        sides: major ? 2 : 1,
+        glow: r3(clamp(lampRamp * (0.45 + prosperity / 100 * 0.55) * (fest ? 1.1 : 1), 0, 1)),
+        tone: fest && dark > 0.3 ? '#FFC978' : '#FFD98A',
+        haloRadiusM: r3(clamp(5 + prosperity / 100 * 4, 5, 9)),
+        totalCap: Math.floor(320 * scale) },
+      cornerRadiusM: major ? 9 : 5,
+      budget: { newInstances: 0, crosswalkStripesCap: 10, lampCap: Math.floor(320 * scale) } };
+  }
+  /* ③ 大气透视与楼脚柔影：离得越远的楼群越向雾色靠、饱和越低
+     （参考图远景江岸楼群就是这样淡下去的），雨雾天收得更狠，
+     晴天只留薄薄一层；楼脚接触影白天托住楼体、太阳越低摊得
+     越开越淡，入夜交给灯火、影子收掉。只给三档系数与渐变
+     停靠点，不新增实例，柔边随 detailScale 缩。 */
+  function aerialTonePlan(o) {
+    o = o || {};
+    var dark = clamp(num(o.dark, 0), 0, 1);
+    var wx = wxKey(o);
+    var scale = clamp(num(o.detailScale, 0.82), 0.1, 1);
+    var fogBase = { sun: 0.32, cloud: 0.45, rain: 0.62, storm: 0.72, snow: 0.58, fog: 0.92, heat: 0.2, cold: 0.56 }[wx];
+    var elev = o.sunElevationDeg != null && isFinite(Number(o.sunElevationDeg))
+      ? clamp(Number(o.sunElevationDeg), -18, 90) : (dark > 0.5 ? -10 : 45);
+    var haze = clamp(fogBase * (1 - dark * 0.3), 0.08, 0.92);
+    var band = function (f) {
+      return { mixToFog: r3(clamp(haze * f, 0, 0.85)),
+        saturationMul: r3(clamp(1 - haze * f * 0.55, 0.45, 1)),
+        lift: r3(clamp(haze * f * 0.4, 0, 0.4)) };
+    };
+    return { weather: wx, haze: r3(haze),
+      fogTone: typeof o.fogTone === 'string' && /^#[0-9A-Fa-f]{6}$/.test(o.fogTone)
+        ? o.fogTone.toUpperCase() : atmospherePlan({ dark: dark, weather: wx }).fogTone,
+      bands: { near: band(0.12), mid: band(0.45), far: band(1) },
+      horizonHaze: { opacity: r3(clamp(0.18 + haze * 0.5, 0.18, 0.68)), gradientStops: 4 },
+      contactShade: { tone: '#22303E',
+        opacity: r3(clamp((0.1 + 0.24 * smooth01(elev / 22)) * (1 - dark * 0.75), 0, 0.34)),
+        radiusScale: r3(clamp(1.2 - smooth01(elev / 30) * 0.14, 1.06, 1.2)),
+        blurPx: r3(clamp(8 * scale, 0.8, 8)) },
+      budget: { newInstances: 0, gradientStops: 4, blurCapPx: 8 } };
+  }
+  /* 地图上看什么（本版 UI 交互一项）：招牌与灯火、街区绿化、
+     路面标线三样可各自收起/挂回，想清净看街景或只看路网都行。
+     默认全开、画面与从前一字不差；只记当次打开游戏期间，不落
+     存档、不改经营数值。开关状态不只靠颜色：按钮上写明「开 ✓/
+     关」并带 aria-pressed，触控高度 44px；切换是即时显隐，
+     减少动态时不做过渡（transitionMs 为 0）。 */
+  var MAP_LAYER_DEFS = [
+    { key: 'signs', label: '招牌与灯火' },
+    { key: 'green', label: '街区绿化' },
+    { key: 'roads', label: '路面标线' }
+  ];
+  var mapLayerState = { signs: true, green: true, roads: true };
+  function mapLayerToggle(key) {
+    if (!own(mapLayerState, key) && !MAP_LAYER_DEFS.some(function (d) { return d.key === key; })) return null;
+    mapLayerState[key] = !mapLayerState[key];
+    return { key: key, on: mapLayerState[key] };
+  }
+  function mapLayerPlan(o) {
+    o = o || {};
+    var items = MAP_LAYER_DEFS.map(function (d) {
+      return { key: d.key, label: d.label, on: !!mapLayerState[d.key],
+        text: d.label + ' · ' + (mapLayerState[d.key] ? '开 ✓' : '关') };
+    });
+    return { layers: { signs: !!mapLayerState.signs, green: !!mapLayerState.green,
+        roads: !!mapLayerState.roads },
+      items: items,
+      allOn: items.every(function (it) { return it.on; }),
+      transitionMs: o.reducedMotion ? 0 : 180 };
+  }
+  function mapLayerHTML(o) {
+    var plan = mapLayerPlan(o);
+    var off = plan.items.filter(function (it) { return !it.on; })
+      .map(function (it) { return it.label; });
+    return '<div class="dyn-sec"><h4>地图上看什么</h4><p>' +
+      (plan.allOn ? '招牌灯火、街区绿化和路面标线都挂在地图上，想清净些看街景可以先收起一样。'
+        : '已经收起' + esc(off.join('、')) + '，点回来就重新挂上。') + '</p><p>' +
+      plan.items.map(function (it) {
+        return '<button data-dyn-layer="' + it.key + '" aria-pressed="' + it.on +
+          '" style="min-height:44px">' + esc(it.text) + '</button>';
+      }).join(' ') + '</p></div>';
+  }
+
   /* 总编排：一处取齐四项，输入全是游戏世界已有口径（时段/天气/繁荣度/
      缩放/门店数），集成组每帧或每档变化时读一次即可，不新增请求。
      v2.95 追加 bridge/waterfront/facadeMaterial 三项，原有键值不变。 */
@@ -2303,6 +2497,8 @@
     var festFlag = festFlagOf(festRaw);
     /* v2.98 天气一路喂到立面/标线/绿化/招牌：高温寒潮两档在总编排
        里真生效（此前这四项没接天气），晴天数值与从前一致。 */
+    var daylight = daylightPlan({ hour: o.hour, day: o.day, city: o.city, lat: o.lat, lng: o.lng,
+      weather: atmo.weather, detailScale: budget.detailScale });
     return { budget: budget, atmosphere: atmo,
       facade: { office: facadePlan({ id: 'office', kind: 'office', height: 110, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }),
         resi: facadePlan({ id: 'resi', kind: 'resi', height: 54, dark: dark, weather: atmo.weather, prosperity: prosperity, detailScale: budget.detailScale }),
@@ -2326,8 +2522,21 @@
         prosperity: prosperity, festival: festFlag, detailScale: budget.detailScale }),
       /* v3.15 昼夜连续过渡：太阳位置/天空三色/影子/灯光爬坡，
          正午晴天与深夜锚定既有画面，原有键值一字不变。 */
-      daylight: daylightPlan({ hour: o.hour, day: o.day, city: o.city, lat: o.lat, lng: o.lng,
-        weather: atmo.weather, detailScale: budget.detailScale }),
+      daylight: daylight,
+      /* v3.20 街区质感：立面反光带/裙楼招牌带/屋顶绿化、街道
+         绿化带与斑马线与路灯密度、大气透视与楼脚柔影，只读
+         daylight 的 dark/golden/太阳高度与路灯爬坡，不新增
+         实例池，原有键值一字不变。layers 是面板「地图上看
+         什么」三样开关，默认全开。 */
+      blockScene: { office: blockScenePlan({ id: 'office', kind: 'office', height: 110, dark: dark, golden: daylight.golden, weather: atmo.weather, season: o.season, prosperity: prosperity, festival: festFlag, detailScale: budget.detailScale }),
+        resi: blockScenePlan({ id: 'resi', kind: 'resi', height: 54, dark: dark, golden: daylight.golden, weather: atmo.weather, season: o.season, prosperity: prosperity, festival: festFlag, detailScale: budget.detailScale }),
+        low: blockScenePlan({ id: 'low', kind: 'resi', height: 15, dark: dark, golden: daylight.golden, weather: atmo.weather, season: o.season, prosperity: prosperity, festival: festFlag, detailScale: budget.detailScale }) },
+      streetScene: { major: streetScenePlan({ kind: 'major', dark: dark, weather: atmo.weather, zoom: budget.zoom, season: o.season, prosperity: prosperity, festival: festFlag, streetlight: daylight.streetlight, detailScale: budget.detailScale }),
+        minor: streetScenePlan({ kind: 'minor', dark: dark, weather: atmo.weather, zoom: budget.zoom, season: o.season, prosperity: prosperity, festival: festFlag, streetlight: daylight.streetlight, detailScale: budget.detailScale }) },
+      aerial: aerialTonePlan({ dark: dark, weather: atmo.weather,
+        sunElevationDeg: daylight.sunElevationDeg, fogTone: daylight.fogTone,
+        detailScale: budget.detailScale }),
+      layers: mapLayerPlan(o),
       festival: fest ? fest.name : null };
   }
 
@@ -2363,7 +2572,11 @@
     landmarkSeenClear: landmarkSeenClear,
     daylightPlan: daylightPlan, daylightHTML: daylightHTML,
     daylightPreviewSet: daylightPreviewSet, daylightPreviewMode: daylightPreviewMode,
-    daylightPreviewPlan: daylightPreviewPlan };
+    daylightPreviewPlan: daylightPreviewPlan,
+    blockScenePlan: blockScenePlan, streetScenePlan: streetScenePlan,
+    aerialTonePlan: aerialTonePlan,
+    mapLayerPlan: mapLayerPlan, mapLayerToggle: mapLayerToggle,
+    mapLayerHTML: mapLayerHTML };
   root.DynCity = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   /* 日推进自订阅（与其它系统同一通道）；GAME 不在场时只留纯演算。 */

@@ -51,8 +51,8 @@ const DEPTS = [
     appr: [['行无疆·科学城店租赁合同终稿', '拓展建设中心'], ['外包保洁服务协议', '行政部']],
     proj: [['合同电子化归档', 69], ['合规培训全员覆盖', 51]] },
   { id: 'aud', icon: '🔍', name: '审计风控中心', lead: '郑丽娟 · 审计总监（独立汇报董事会）', hc: 7, budget: 52, used: 39, eff: 95,
-    kpis: [['在审项目', '5 个'], ['审计问题整改率', '89%'], ['资金异常监控', '实时'], ['举报渠道', '畅通 · 本月 2 件']],
-    mods: [{ t: '专项审计与风控核查', sp: 'audcheck' }, { t: '专项审计', rows: [['采购专项审计', '进行中 · 抽查 26 家供应商', 'mid'], ['门店经营审计', '华南区已完成 · 问题 7 项', ''], ['库存盘点审计', '差异率 0.8%', ''], ['工程项目审计', '行无疆·杭州店结算审计待启动', 'mid']] }, { t: '风险监控', rows: [['资金异常', '1 笔大额夜间转账待核实', 'warn'], ['供应商关联风险', '1 家疑似关联交易', 'warn'], ['权限使用审计', '超权限操作 0 次', ''], ['舞弊举报处理', '2 件 · 已立案 1', 'mid']] }],
+    kpis: [['在审专项', '见审计卡'], ['待整改问题', '逐项销项'], ['待核查举报', '见举报箱'], ['内控评价', '逐中心打分']],
+    mods: [{ t: '专项审计与风控核查', sp: 'audcheck' }, { t: '专项审计', rows: [['采购专项审计', '在审计卡里立项翻账', 'mid'], ['门店经营审计', '逐店对现金日结', ''], ['库存盘点审计', '进仓盘实数对账面', ''], ['工程结算审计', '翻工程与装修结算', 'mid']] }, { t: '风险监控', rows: [['举报箱', '半夜大额支出、关联往来、拆单在审计卡里核查', 'warn'], ['问题清单', '拖过两周升级督办', 'warn'], ['内控评价', '分低的中心办事先慢一截', ''], ['舞弊线索', '在下方内控里立案深挖', 'mid']] }],
     appr: [['采购审计报告发布', '审计部'], ['门店审计问题整改延期申请', '运营管理中心']],
     proj: [['内控评价体系', 57], ['风控数据看板', 45]] },
   { id: 'str', icon: '📊', name: '战略数据中心', lead: '数据总监 · 沈亦舟', hc: 12, budget: 96, used: 61, eff: 91,
@@ -61,8 +61,8 @@ const DEPTS = [
     appr: [['Q4 经营决策报告发布', '数据部'], ['新城市进入评估（武汉）', '战略部']],
     proj: [['经营数据仓库二期', 64], ['管理驾驶舱升级', 77]] },
   { id: 'cs', icon: '🎧', name: '客户服务中心', lead: '客服总监 · 何晓彤', hc: 18, budget: 72, used: 57, eff: 88,
-    kpis: [['客户满意度', '94.6%'], ['今日工单', '126 单'], ['重大客诉', '1 起处理中'], ['平均响应', '3.2 分钟']],
-    mods: [{ t: '客诉工单队列', sp: 'tickets' }, { t: '服务质量', rows: [['门店服务评分', '4.5 / 5 · 行无疆·天河城店最高', ''], ['客户流失预警', '高价值会员 86 人待回访', 'mid'], ['退款赔偿（本月）', '¥8,420 · 审批合规', ''], ['服务知识库', '428 条 · 本周更新 12', '']] }],
+    kpis: [['待处理客诉', '见客服卡'], ['重大客诉', '逐单盯着'], ['近30天投诉办结', '看投诉账'], ['高价值会员待回访', '金卡黑金']],
+    mods: [{ t: '客诉工单队列', sp: 'tickets' }, { t: '服务质量', rows: [['门店服务分', '电话回访抽检在客服卡里办', ''], ['高价值会员挽回', '金卡黑金待回访在客服卡里派', 'mid'], ['赔偿与补券', '近30天花了多少看客服卡', '']] }],
     appr: [['重大客诉赔偿 ¥2,000', '客服部'], ['会员回访外包方案', '运营部']],
     proj: [['智能客服系统', 38], ['满意度调研体系', 70]] },
   { id: 'dlv', icon: '🚚', name: '配送管理中心', lead: '周建军 · 配送总监', hc: 16, budget: 96, used: 58, eff: 89,
@@ -715,7 +715,9 @@ function deptWorkbench(B, d, modIx) {
   $('#sheetCrumb').textContent = '行无疆总部 › ' + d.name;
   $('#sheetSub').textContent = (typeof DEPT_MISSION !== 'undefined' && DEPT_MISSION[d.id]) ? DEPT_MISSION[d.id] : (d.lead + ' · 编制 ' + d.hc + ' 人');
   const mod = d.mods[modIx] || d.mods[0];
-  const kpis = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d) : d.kpis;
+  const kpis = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d)
+    : (d.id === 'cs' && typeof csOpsKpis === 'function') ? csOpsKpis()
+    : (d.id === 'aud' && typeof auditOpsKpis === 'function') ? auditOpsKpis() : d.kpis;
   if (d.id === 'mkt') { try { /* 会员总数与储值余额读 member 台账现算（MEMBER-SPLICE 第 6 条，与 twin.html 本体同款） */
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberTotal === 'function') d.kpis.forEach(function (k) { if (k[0] === '会员总数') k[1] = GAME.sel.memberTotal().toLocaleString('zh-CN'); });
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storedLiability === 'function') (d.mods || []).forEach(function (m) { (m.rows || []).forEach(function (r) { if (r[0] === '储值余额') r[1] = '¥' + Math.round(GAME.sel.storedLiability()).toLocaleString('zh-CN'); }); });
@@ -3832,27 +3834,10 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'audcheck') {
-    // v1.2.1 补：与原型 twin.html 的同名分支等效（专项审计与风控核查）。全局量 typeof 守卫；
-    // 督办 owner 用审计总监郑丽娟（花名册无“周审”其人，与 twin.html v1.2.1 修复同步）。
-    const _fmtA = (typeof fmt === 'function') ? fmt : function (n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); };
-    const hiBud = DEPTS.filter(x => x.used >= 70);
-    const lossSt = ((typeof BIZ !== 'undefined' && BIZ.storesX) ? BIZ.storesX : []).filter(s => (s.profit || 0) < 0 || (s.health || 90) < 80);
-    const bigAppr = (typeof APPR !== 'undefined' && Array.isArray(APPR)) ? APPR.filter(a => a.status === '待审批' && (a.amount || 0) >= 100000) : [];
-    const items = [
-      ...hiBud.map(x => ({ kind: '预算预警', target: x.name, desc: '本月预算已消耗 ' + x.used + '%', dept: x.name })),
-      ...lossSt.map(s => ({ kind: '经营异常', target: s.name, desc: '利润 ' + _fmtA(s.profit) + ' · 健康度 ' + s.health + ' 分', dept: '运营管理中心' })),
-      ...bigAppr.map(a => ({ kind: '大额审批', target: a.no + ' · ' + a.title, desc: '金额 ' + _fmtA(a.amount), dept: a.dept })),
-    ];
-    el.innerHTML = '<h4>专项审计与全公司风控扫描（发现 ' + items.length + ' 项）</h4>' +
-      (items.length ? '<table class="pl"><tr><th>类别</th><th>审计对象</th><th>风险说明</th><th></th></tr>' + items.slice(0, 6).map((it, i) => '<tr><td><span class="pill warn">' + it.kind + '</span></td><td>' + it.target + '</td><td style="color:var(--mut);font-size:11.5px">' + it.desc + '</td><td class="r" id="audSt' + i + '"><button class="actBtn red" data-aud="' + i + '">专项核查</button></td></tr>').join('') + '</table>' : '<div class="cpNote">经审计扫描，各中心预算与大额支出均在受控范围内。</div>') +
-      '<div id="audMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div><div id="ictrlBox" style="margin-top:14px"></div>';
+    // v3.20：专项审计/举报核查/内控评价都在本页上方审计卡里办（audit-ops.js，
+    // 真扣钱等天数、问题逐项销项）；下方内控体系建设照旧（钱路体检/拆岗/线索深挖）。
+    el.innerHTML = '<h4>专项审计与风控核查</h4><div style="font-size:13px;color:var(--mut);font-weight:700;line-height:1.8">采购、门店经营、库存盘点、工程结算四摊账在本页上方的审计卡里立项：郑丽娟带队翻几天账出问题清单，问题逐项整改销项，拖过两周升级督办；举报箱与内控评价也在审计卡里。</div><div id="ictrlBox" style="margin-top:14px"></div>';
     if (typeof renderInternalControl === 'function') { const _ic = el.querySelector('#ictrlBox'); if (_ic) renderInternalControl(_ic, (typeof BIZ !== 'undefined' ? BIZ : null), d); }
-    el.querySelectorAll('[data-aud]').forEach(b => b.addEventListener('click', () => {
-      const it = items[+b.dataset.aud];
-      if (it && typeof XTASK !== 'undefined') XTASK.unshift({ name: '审计核查：' + it.target, dept: '审计风控中心', owner: '郑丽娟', due: (typeof gDay !== 'undefined' ? gDay : 0) + 3, pr: 0 });
-      const stEl = (typeof $ === 'function') ? $('#audSt' + b.dataset.aud) : null; if (stEl) stEl.innerHTML = '<span class="pill">已立案</span>';
-      const mEl = (typeof $ === 'function') ? $('#audMsg') : null; if (mEl && it) mEl.textContent = '✔ 已对「' + it.target + '」下发专项审计整改督办。';
-    }));
     return;
   }
   if (mod.sp === 'diag') {
@@ -3904,15 +3889,7 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'tickets') {
-    el.innerHTML = '<h4>客诉工单队列（今日）</h4>' + [['#CS-2214 · 行无疆·天河城店', '外卖洒漏 · 已致歉并补发', '普通', true], ['#CS-2211 · 行无疆·北京1店', '出餐等待 40 分钟 · 要求赔偿', '重大', false], ['#CS-2209 · 行无疆·广州2店', '会员积分未到账', '普通', false], ['#CS-2205 · 行无疆·白云店', '建议增加儿童餐椅', '建议', true]].map((r, i) => '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + r[0] + '</span>' + (r[2] === '重大' ? '<span class="pill warn">重大客诉</span>' : '<span class="pill">' + r[2] + '</span>') + '<span style="margin-left:auto" id="tkSt' + i + '">' + (r[3] ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已闭环</span>' : '<button class="actBtn" data-tk="' + i + '">处理闭环</button>') + '</span></div><div class="rc">' + r[1] + '</div></div>').join('');
-    el.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => {
-      const idx = +b.dataset.tk;
-      const stNames = ['天河城店', '北京1店', '广州2店', '白云店'];
-      const st = (BIZ.storesX || []).find(s => s.name.indexOf(stNames[idx]) >= 0);
-      if (st) st.rating = Math.min(5, +(Number(st.rating || 4.2) + 0.1).toFixed(1));
-      if (typeof SIM !== 'undefined' && SIM.log) SIM.log('客服', '客户服务中心闭环工单 #' + idx + '，门店口碑回升');
-      $('#tkSt' + idx).innerHTML = '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已闭环 · 口碑与满意度回升</span>';
-    }));
+    el.innerHTML = '<h4>客诉工单队列</h4><div style="font-size:13px;color:var(--mut);font-weight:700;line-height:1.8">待处理的投诉、等电话回访确认的单子、金卡黑金待回访名单和服务质量抽检都在本页上方的客服卡里办：标准处理、回访挽回、加急赔付三档由你定，拖过约好日子没人管的单子排在最前面。</div>';
     return;
   }
   el.innerHTML = '<h4>' + mod.t + '</h4>';
