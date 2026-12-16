@@ -1456,6 +1456,8 @@ function storeOpsTrafficFactor(storeOrId, day) {
     if (typeof kitchen331TrafficFactor === 'function') { var _kF = kitchen331TrafficFactor(store, d); if (typeof _kF === 'number' && isFinite(_kF) && _kF > 0) f *= _kF; }
     /* v3.36 逐单评价回访与打包台/帮厨/补货合算至多多 2%（模块内只补差额）。 */
     try { if (typeof orderReview336TrafficFactor === 'function') { var _orF = orderReview336TrafficFactor(store, d); if (typeof _orF === 'number' && isFinite(_orF) && _orF > 0) f *= _orF; } } catch (e) {}
+    /* v3.39 设备大检修/食安自查多带的来客只乘这一处（与打包台帮厨补货回访合算封顶已在模块内算好）；没办恒 1。 */
+    try { if (typeof equipSafe339TrafficFactor === 'function') { var _esF = equipSafe339TrafficFactor(store, d); if (typeof _esF === 'number' && isFinite(_esF) && _esF > 0) f *= _esF; } } catch (e) {}
   } catch (e) {}
   /* v3.30 结伴下馆子：来客只经 popSocialCombinedTrafficFactor
    * 一处出口（已含街坊环境那截与群体套餐增量、共用封顶
