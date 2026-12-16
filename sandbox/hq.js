@@ -676,6 +676,10 @@ function secHQ(B, tab) {
       if (typeof inv358Mount === 'function') inv358Mount(_inv358Box);
       var _equip359Box = document.createElement('div'); _equip359Box.id = 'equip359Box'; B.appendChild(_equip359Box);
       if (typeof equip359Mount === 'function') equip359Mount(_equip359Box);
+      var _comp360Box = document.createElement('div'); _comp360Box.id = 'compliance360Box'; B.appendChild(_comp360Box);
+      if (typeof compliance360Mount === 'function') compliance360Mount(_comp360Box);
+      var _causal360Box = document.createElement('div'); _causal360Box.id = 'causal360Box'; B.appendChild(_causal360Box);
+      if (typeof causal360Mount === 'function') causal360Mount(_causal360Box);
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);

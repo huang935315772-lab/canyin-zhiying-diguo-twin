@@ -92,3 +92,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.59（2026-12-17 上线）
 上线内容：地图纵深第一步（倾斜视角建筑分类立面绿化街道环境）+深玻璃UI体系+设备资产第一步+我的房子和车。快照目录：`v359/`（CITY-RENDERING-DESIGN.md、STORE-COST-SYSTEMS-DESIGN.md、PERSONAL-FINANCE-DESIGN.md，与源文件 md5 一致）
+
+## v3.60（2026-12-17 上线）
+上线内容：地图纵深第二步（建筑去玻璃感真实材质光影绿化街道）+合规风险第一步+因果链食材行情追踪。快照目录：`v360/`（CITY-CAUSAL-DESIGN.md、ENTREPRENEUR-LIFE-DESIGN.md、CITY-RENDERING-DESIGN.md、STORE-COST-SYSTEMS-DESIGN.md）
