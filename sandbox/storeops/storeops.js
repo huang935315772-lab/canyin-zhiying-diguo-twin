@@ -1458,18 +1458,26 @@ function storeOpsTrafficFactor(storeOrId, day) {
     try { if (typeof orderReview336TrafficFactor === 'function') { var _orF = orderReview336TrafficFactor(store, d); if (typeof _orF === 'number' && isFinite(_orF) && _orF > 0) f *= _orF; } } catch (e) {}
     /* v3.39 设备大检修/食安自查多带的来客只乘这一处（与打包台帮厨补货回访合算封顶已在模块内算好）；没办恒 1。 */
     try { if (typeof equipSafe339TrafficFactor === 'function') { var _esF = equipSafe339TrafficFactor(store, d); if (typeof _esF === 'number' && isFinite(_esF) && _esF > 0) f *= _esF; } } catch (e) {}
+    /* v3.42 加派骑手/专送小队多带的来客只乘这一处（与打包台帮厨补货回访设备食安合算封顶已在模块内算好）；没办恒 1。 */
+    try { if (typeof delivery342TrafficFactor === 'function') { var _dvF = delivery342TrafficFactor(store, d); if (typeof _dvF === 'number' && isFinite(_dvF) && _dvF > 0) f *= _dvF; } } catch (e) {}
   } catch (e) {}
   /* v3.30 结伴下馆子：来客只经 popSocialCombinedTrafficFactor
    * 一处出口（已含街坊环境那截与群体套餐增量、共用封顶
    * 0.94–1.06，不再另乘）；没推套餐原样是街坊系数，恒 1 开局。 */
   try {
     var _popF = null;
-    if (typeof popFlowCombinedTrafficFactor === 'function') _popF = popFlowCombinedTrafficFactor(store, d);
-    else if (typeof popSocialCombinedTrafficFactor === 'function') _popF = popSocialCombinedTrafficFactor(store, d);
-    else if (typeof popEnvCombinedFactor === 'function') _popF = popEnvCombinedFactor(store, d);
-    else if (typeof popTrafficFactor === 'function') _popF = popTrafficFactor(store, d);
-    /* v3.35 街坊试吃/熟客招呼只补差额，与街坊/结伴/人流共用 0.94–1.06 总封顶。 */
-    if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0 && typeof popNearTrafficClaim === 'function') { var _pnC = +popNearTrafficClaim(store, d); if (isFinite(_pnC) && _pnC > 0) _popF = Math.max(0.94, Math.min(1.06, _popF + _pnC)); }
+    /* v3.42 路口招呼：popRoute342TrafficFactor 内部已含人流合算
+     * 与试吃截、共用 0.94–1.06 总封顶只补差额，整段认它一处，
+     * 不再另加试吃截防双计；模块不在场退回旧合算。 */
+    if (typeof popRoute342TrafficFactor === 'function') _popF = popRoute342TrafficFactor(store, d);
+    else {
+      if (typeof popFlowCombinedTrafficFactor === 'function') _popF = popFlowCombinedTrafficFactor(store, d);
+      else if (typeof popSocialCombinedTrafficFactor === 'function') _popF = popSocialCombinedTrafficFactor(store, d);
+      else if (typeof popEnvCombinedFactor === 'function') _popF = popEnvCombinedFactor(store, d);
+      else if (typeof popTrafficFactor === 'function') _popF = popTrafficFactor(store, d);
+      /* v3.35 街坊试吃/熟客招呼只补差额，与街坊/结伴/人流共用 0.94–1.06 总封顶。 */
+      if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0 && typeof popNearTrafficClaim === 'function') { var _pnC = +popNearTrafficClaim(store, d); if (isFinite(_pnC) && _pnC > 0) _popF = Math.max(0.94, Math.min(1.06, _popF + _pnC)); }
+    }
     if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0) f *= _popF;
   } catch (e) {}
   /* v3.27 宏观形势：消费信心与居民收入决定街坊下馆子的劲头，

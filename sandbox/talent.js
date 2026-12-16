@@ -83,6 +83,7 @@ function deptAttrition(d) {
  * 回退链再漂移。 */
 function _deptSpeedFactor(id) {
   const fns = [
+    typeof finLedger342SpeedFactor === 'function' ? finLedger342SpeedFactor : null,
     typeof orgLoopSpeedFactor === 'function' ? orgLoopSpeedFactor : null,
     typeof orgDynSpeedFactor === 'function' ? orgDynSpeedFactor : null,
     typeof orgPageSpeedFactor === 'function' ? orgPageSpeedFactor : null,

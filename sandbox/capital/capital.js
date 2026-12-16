@@ -2617,6 +2617,7 @@ function capCapitalHome(el, B, d) {
       if (typeof marginMount === 'function') marginMount(body);
       if (typeof founderViewMount === 'function') founderViewMount(body);
       if (typeof maIntegMount === 'function') maIntegMount(body);
+      if (typeof finLedger342Mount === 'function') finLedger342Mount(body);
     } catch (e) {}
     if (capUiAcct === 'founder') {
       /* 银证转账入口（稿 §3.2 末）：只调 GAME.mut.capital.bankSecTransfer（唯一写入口），
