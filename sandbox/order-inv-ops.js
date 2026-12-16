@@ -104,6 +104,14 @@ function _oi334StoreById(id) {
   _oi334Stores().forEach(function (s) { if (String(s.id) === String(id)) found = s; });
   return found;
 }
+/* 直传门店对象也只认真实名单里那一家：名单上没有的假店
+ * 对象一律当没找到，假店自带的座位营收不算数、不花钱。 */
+function _oi334ResolveStore(storeOrId) {
+  if (storeOrId && typeof storeOrId === 'object') {
+    return _oi334BadId(storeOrId.id) ? null : _oi334StoreById(storeOrId.id);
+  }
+  return _oi334StoreById(storeOrId);
+}
 function _oi334Open(store) { return !!store && (!store.status || store.status === '营业中'); }
 function _oi334Seats(store) {
   return (store && typeof store.seats === 'number' && isFinite(store.seats) && store.seats > 0)
@@ -122,11 +130,14 @@ function _oi334KindOf(store) {
 /* 日订单量与三种单占比：先读订单流现账，读不到按同一把尺折
  * （日营收÷每单约 33 元，没有营收按座位翻台估），不另记账。 */
 function _oi334Orders(store, day) {
+  /* 日单量钳到门店量级：每座位一天至多按二十单算，坏账
+   * 塞进天文单量也不把四类料读数毒成无穷大。 */
+  var cap = _oi334Seats(store) * 20;
   try {
     if (typeof storeOrderView === 'function') {
       var v = storeOrderView(store, day);
       if (v && typeof v.orders === 'number' && isFinite(v.orders) && v.orders > 0) {
-        return { orders: Math.round(v.orders),
+        return { orders: Math.min(cap, Math.round(v.orders)),
           takeawayPct: Math.round(_oi334Num((+v.pickupPct || 0) + (+v.deliveryPct || 0), 0, 100, 33)) };
       }
     }
@@ -138,7 +149,7 @@ function _oi334Orders(store, day) {
   var orders = revenue > 0
     ? Math.max(1, Math.round(revenue / P.avgTicket))
     : Math.round(_oi334Seats(store) * (weekend ? 2.6 : 2.2));
-  return { orders: orders, takeawayPct: weekend ? 31 : 33 };
+  return { orders: Math.min(cap, orders), takeawayPct: weekend ? 31 : 33 };
 }
 
 /* ---------- 状态：挂 cross.orderinv334，懒种子、坏档清洗 ---------- */
@@ -151,7 +162,6 @@ function _oi334Blank(today) {
 }
 function _oi334StoreKeyOk(k) {
   if (_oi334BadId(k)) return false;
-  if (/^-?\d+$/.test(String(k))) return true;
   return _oi334Stores().some(function (x) { return String(x.id) === String(k); });
 }
 function _oi334CatKeyOk(k) {
@@ -168,7 +178,8 @@ function _oi334Clean(st) {
   var seen = Object.create(null), rounds = [];
   (Array.isArray(st.rounds) ? st.rounds : []).forEach(function (r) {
     if (!r || typeof r !== 'object' || Array.isArray(r) || _oi334BadId(r.id) || seen[r.id]) return;
-    if (_oi334BadId(r.storeId)) return;
+    if (!_oi334StoreKeyOk(r.storeId)) return; /* 名单上没有的店，轮次不算数、不占三家名额 */
+    if (!(+r.cost >= P.costBase)) return; /* 没真花过钱的轮次不白给来客好处 */
     if (isFinite(+r.startDay) && +r.startDay < today - 60 - P.days) return; /* 早已过期的轮次清掉 */
     var startDay = Math.round(_oi334Num(r.startDay, today - 60, today + 7, today + 1));
     var endDay = startDay + P.days;
@@ -290,7 +301,7 @@ function _oi334PendingFor(st, storeId, day) {
  * 不落键、不动钱。 */
 function orderInvView(storeId, day) {
   var P = ORDERINV334_PARAMS;
-  var store = (storeId && typeof storeId === 'object') ? storeId : _oi334StoreById(storeId);
+  var store = _oi334ResolveStore(storeId);
   var today = (day == null) ? _oi334Day() : Math.round(_oi334Num(day, 0, 100000, _oi334Day()));
   var view = { store: store || null, today: today, dateText: _oi334Date(today),
     open: false, seats: 0, orders: 0, takeawayPct: 0, kind: '', kindName: '',
@@ -385,7 +396,7 @@ function orderInvTightest(day) {
 function orderInvRestockBonus(storeOrId, day) {
   var st = _oi334Peek();
   if (!st) return 0;
-  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _oi334StoreById(storeOrId);
+  var store = _oi334ResolveStore(storeOrId);
   if (!store || _oi334BadId(store.id) || !_oi334Open(store)) return 0;
   var d = (day == null) ? _oi334Day() : Math.round(_oi334Num(day, 0, 100000, _oi334Day()));
   var round = _oi334RoundFor(st, store.id, d);
@@ -475,7 +486,8 @@ function orderInvRestock(storeId, opts) {
 function orderInvTick(day) {
   var st = _oi334Peek();
   if (!st) return { ended: 0 };
-  var today = (day == null) ? _oi334Day() : Math.round(_oi334Num(day, 0, 100000, _oi334Day()));
+  var today = (day == null) ? _oi334Day()
+    : Math.min(_oi334Day(), Math.round(_oi334Num(day, 0, 100000, _oi334Day())));
   var ended = 0;
   st.rounds.forEach(function (r) {
     if (!r.endedLogged && r.endDay <= today) {
@@ -497,6 +509,14 @@ function _oi334SuffWords(v) {
   if (v.suffPct >= 80) return '备料吃紧';
   return '备料很紧';
 }
+/* 状态签变体：宽裕金星、够用绿签、吃紧黄三角、很紧红叉，
+ * 不只靠颜色分好坏。 */
+function _oi334SuffPill(v) {
+  if (v.suffPct >= 120) return 'pill gold';
+  if (v.suffPct >= 100) return 'pill';
+  if (v.suffPct >= 80) return 'pill warn';
+  return 'pill red';
+}
 function orderInvCardHTML() {
   orderInvTick();
   var stores = _oi334Stores().filter(_oi334Open);
@@ -505,7 +525,7 @@ function orderInvCardHTML() {
     '包装逐单扣下来，和开餐前备下的量一比，哪类料先见底、预计哪个时段售罄，一眼看清。' +
     '备料吃紧的店可以加急补货管三天，客人少扑空，来客约多一截（至多多 0.8%，' +
     '与打包台、帮厨合起来至多多 2%）。</div>';
-  if (_oi334Msg) h += '<div class="oi334-msg" role="status">' + _oi334Esc(_oi334Msg) + '</div>';
+  if (_oi334Msg) h += '<div class="oi334-msg" role="status" aria-live="polite">' + _oi334Esc(_oi334Msg) + '</div>';
   if (!stores.length) {
     h += '<div class="oi334-note">眼下没有营业中的门店，没单可出、料也不用备。</div></div>';
     return h;
@@ -519,8 +539,8 @@ function orderInvCardHTML() {
     var barPct = Math.max(0, Math.min(100, Math.round(v.suffPct)));
     h += '<div class="oi334-row">' +
       '<div class="oi334-line"><span>' + _oi334Esc(v.store.name) + '（' + _oi334Esc(v.kindName) +
-      ' · 今天约 ' + v.orders + ' 单）</span><b>' + _oi334SuffWords(v) + ' · 充足率约 ' +
-      v.suffPct + '%</b></div>' +
+      ' · 今天约 ' + v.orders + ' 单）</span><span><span class="' + _oi334SuffPill(v) + '">' +
+      _oi334SuffWords(v) + '</span> <b>充足率约 ' + v.suffPct + '%</b></span></div>' +
       '<div class="oi334-bar" aria-hidden="true" style="height:10px;border-radius:5px;background:#e8e0d0;overflow:hidden">' +
       '<i style="display:block;height:10px;width:' + barPct + '%;background:' +
       (v.tight ? '#b23a2e' : '#4a7c59') + '"></i></div>' +
@@ -535,7 +555,7 @@ function orderInvCardHTML() {
       '</div>';
   });
   /* 最吃紧店四类料逐单扣减摆细账 */
-  h += '<div class="oi334-detail" role="status">' +
+  h += '<div class="oi334-detail">' +
     '<div class="oi334-line"><span>' + _oi334Esc(tightest.store.name) + '四类料今天怎么扣</span>' +
     '<b>今天约 ' + tightest.orders + ' 单</b></div>';
   tightest.cats.forEach(function (c) {

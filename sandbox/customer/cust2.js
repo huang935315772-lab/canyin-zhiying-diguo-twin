@@ -340,7 +340,8 @@ function cust2ResetRuntime(opts) {
 var _CUST2_RESID_CROSS_KEYS = ['popops326', 'popsocial330', 'popflow332',
   'patrol326', 'queuecare325', 'storeorder328', 'kitchen331', 'macroops327',
   'peakops', 'insureops', 'equipops', 'banquetops', 'groupbuyops',
-  'expiryops', 'mktledger330', 'mktfunnel332', 'memberdeep336', 'orderreview336'];
+  'expiryops', 'mktledger330', 'mktfunnel332', 'coupon334', 'orderinv334',
+  'popnear335', 'memberdeep336', 'orderreview336'];
 var _CUST2_RESID_SO_KEYS = ['anniv', 'banquet', 'night', 'roster',
   'thanks', 'kin', 'taste', 'deep'];
 function _cust2ResidMix(h, n) {

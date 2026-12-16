@@ -142,9 +142,13 @@ function orgStaffBandFor(storeCount) {
     high: Math.round(last[2] + slopeHigh * (n - last[0])),
   };
 }
-/* 真实门店数：门店总数账为准，名册逐家数若更多以名册为
- * 准（总数账没跟上时不低估摊子）；两处都读不到返回
- * null，明说暂缺，不编门店数。已关店的不再占总部人手。 */
+/* 真实门店数：总数账是全链规模、名单只是逐家摆出来的
+ * 重点店，分布账记各城市有几家，三处不能相加双计。
+ * 名单里已关的店不再占总部人手：分布账在场（正式账形）
+ * 时从总数账里扣掉已关的重点店；分布账不在场、名单是
+ * 唯一逐家账时，总数账含关店纠不回来，以名单里营业中
+ * 的店数为准。总数账读不到才退读分布账与名单营业数，
+ * 两处都读不到返回 null，明说暂缺，不编门店数。 */
 function _os335StoreCount() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) {}
@@ -152,34 +156,43 @@ function _os335StoreCount() {
   if (!stores) return null;
   var total = (typeof stores.total === 'number' && isFinite(stores.total))
     ? Math.max(0, Math.min(100000, Math.floor(stores.total))) : null;
-  var counted = null;
   var list = Array.isArray(stores.list) ? stores.list : [];
-  if (list.length > 1) {
-    counted = 0;
-    list.slice(0, 100000).forEach(function (s) {
-      if (s && typeof s === 'object' && s.status !== '已关店' && s.status !== 'closed') counted++;
-    });
-  } else {
-    var gz = (typeof stores.gz === 'number' && isFinite(stores.gz))
-      ? Math.max(0, Math.min(100000, Math.floor(stores.gz))) : null;
-    var byCity = (stores.byCity && typeof stores.byCity === 'object' && !Array.isArray(stores.byCity))
-      ? stores.byCity : null;
-    if (gz != null || byCity) {
-      counted = gz || 0;
-      if (byCity) {
-        Object.keys(byCity).slice(0, 500).forEach(function (city) {
-          if (city === '__proto__' || city === 'constructor' || city === 'prototype') return;
-          var c = (typeof byCity[city] === 'number' && isFinite(byCity[city]))
-            ? Math.max(0, Math.min(100000, Math.floor(byCity[city]))) : 0;
-          /* 广州数与各城市数里若都有广州，是同一批店记了两处，以多的为准不双计 */
-          if (city === '广州') counted = Math.max(counted, c);
-          else counted += c;
-        });
-      }
+  var openCount = 0, closedCount = 0;
+  list.slice(0, 100000).forEach(function (x) {
+    if (!x || typeof x !== 'object') return;
+    if (x.status === '已关店' || x.status === 'closed') closedCount++;
+    else if (!x.status || x.status === '营业中') openCount++;
+  });
+  var gz = (typeof stores.gz === 'number' && isFinite(stores.gz))
+    ? Math.max(0, Math.min(100000, Math.floor(stores.gz))) : null;
+  var byCity = (stores.byCity && typeof stores.byCity === 'object' && !Array.isArray(stores.byCity))
+    ? stores.byCity : null;
+  var dist = null;
+  if (gz != null || byCity) {
+    dist = gz || 0;
+    if (byCity) {
+      Object.keys(byCity).slice(0, 500).forEach(function (city) {
+        if (city === '__proto__' || city === 'constructor' || city === 'prototype') return;
+        var c = (typeof byCity[city] === 'number' && isFinite(byCity[city]))
+          ? Math.max(0, Math.min(100000, Math.floor(byCity[city]))) : 0;
+        /* 广州数与各城市数里若都有广州，是同一批店记了两处，以多的为准不双计 */
+        if (city === '广州') dist = Math.max(dist, c);
+        else dist += c;
+      });
     }
+    dist = Math.min(100000, dist);
   }
-  if (total == null && counted == null) return null;
-  return Math.max(total || 0, counted || 0);
+  if (closedCount > 0 && dist == null && list.length) return openCount;
+  if (total != null) return Math.max(openCount, total - closedCount);
+  if (list.length || dist != null) return Math.max(openCount, dist || 0);
+  return null;
+}
+/* 编制账上能记的人数上限跟着应有编制走：门店摊子大、
+ * 应有编制上千时，招来的人不能被旧的五百上限吞掉；
+ * 小摊子仍守五百，坏档塞的天文人数收回界内。 */
+function _os335PeopleCap() {
+  var band = orgStaffBandFor(_os335StoreCount());
+  return Math.max(500, band ? band.high : 0);
 }
 
 /* ---------- 现有总部人数与工资（只读真实名册，不编人） ---------- */
@@ -261,8 +274,9 @@ function _os335Clean(st) {
   var out = _os335Blank();
   out.lastActionDay = (st.lastActionDay == null || !isFinite(+st.lastActionDay)) ? null
     : Math.min(today, Math.round(_os335Num(st.lastActionDay, 0, 100000, 0)));
-  out.hired = Math.round(_os335Num(st.hired, 0, 500, 0));
-  out.trimmedBase = Math.round(_os335Num(st.trimmedBase, 0, 500, 0));
+  var peopleCap = _os335PeopleCap();
+  out.hired = Math.round(_os335Num(st.hired, 0, peopleCap, 0));
+  out.trimmedBase = Math.round(_os335Num(st.trimmedBase, 0, peopleCap, 0));
   var fz = (st.freeze && typeof st.freeze === 'object' && !Array.isArray(st.freeze)) ? st.freeze : null;
   if (fz && isFinite(+fz.startDay) && isFinite(+fz.untilDay)) {
     var startDay = Math.min(today, Math.round(_os335Num(fz.startDay, 0, 100000, 0)));
@@ -271,7 +285,7 @@ function _os335Clean(st) {
         today + ORG_STAFF_PARAMS.freezeDays - 1), startDay));
     out.freeze = {
       startDay: startDay, untilDay: untilDay,
-      trimCap: Math.round(_os335Num(fz.trimCap, 0, 500, 0)),
+      trimCap: Math.round(_os335Num(fz.trimCap, 0, peopleCap, 0)),
       cost: Math.round(_os335Num(fz.cost, 0, 1000000, 0)),
       notified: fz.notified ? 1 : 0,
     };
@@ -575,6 +589,11 @@ function orgStaffHireBatch(opts) {
         ' 人，编制' + v.status + '，不缺人就别多花这笔招聘费，钱一分没动。' };
   }
   var batch = v.hireBatch;
+  if (v.hired + batch > _os335PeopleCap()) {
+    return { ok: false, reason: 'cap',
+      msg: '总部编制账上已经记了 ' + v.hired + ' 名扩编专员，眼下这摊子先记到这里，' +
+        '这一批先不招，钱一分没动。' };
+  }
   var cost = v.hireCost;
   var why = '扩编招聘：总部专员 ' + batch + ' 人入职';
   var done = _os335Commit(pre, cost, what, why, opts, function (st) {
@@ -648,7 +667,7 @@ function orgStaffTick(day) {
   var out = { ended: 0 };
   if (!_os335HasState()) return out;
   var today = (day == null) ? _os335Day()
-    : Math.round(_os335Num(day, 0, 100000, _os335Day()));
+    : Math.min(_os335Day(), Math.round(_os335Num(day, 0, 100000, _os335Day())));
   var st = _os335Ensure();
   if (!st) return out;
   if (st.freeze && today > st.freeze.untilDay && !st.freeze.notified) {
@@ -669,6 +688,86 @@ function _os335PaceTxt() {
   if (d === 0) return '各中心办事如常';
   return '各中心办事约慢百分之' + (Math.round(Math.abs(d) * 1000) / 10);
 }
+/* 集团组织一览（只读条）：十二单元负责人齐不齐、六大区
+ * 各有几家店、区域经理谁带哪片、编制缺不缺人，一眼看
+ * 清，并指路去哪张卡办。只读高管与区域两本现账，读不
+ * 到明说暂缺不编；不落键、不动钱、不另算一遍好处。 */
+function _os335OverviewHTML(v) {
+  var lineStyle = 'font-size:11.5px;font-weight:700;line-height:1.8';
+  var execLine = '十二单元负责人暂缺，高管那本账眼下读不到，先不摆齐缺。';
+  try {
+    if (typeof orgExecView === 'function') {
+      var ev = orgExecView();
+      var execs = (ev && Array.isArray(ev.execs)) ? ev.execs.filter(function (e) { return e && typeof e === 'object'; }) : [];
+      if (execs.length) {
+        var seated = execs.filter(function (e) { return !e.vacant && e.name; });
+        var vacant = execs.filter(function (e) { return e.vacant || !e.name; })
+          .map(function (e) { return String(e.centerName || e.name || '有单元').slice(0, 20); });
+        execLine = '十二单元负责人：' + seated.length + ' 位在任' +
+          (vacant.length
+            ? '，<span class="pill warn">' + vacant.map(_os335Esc).join('、') + '待任命</span>'
+            : '，<span class="pill gold">负责人齐了</span>') + '。';
+      }
+    }
+  } catch (e) {}
+  var regionLine = '六大区门店分布与区域经理暂缺，区域那本账眼下读不到，先不硬分。';
+  try {
+    if (typeof orgRegionView === 'function') {
+      var rv = orgRegionView();
+      var regions = (rv && Array.isArray(rv.regions)) ? rv.regions.filter(function (r) { return r && typeof r === 'object' && r.name; }) : [];
+      if (regions.length) {
+        var dist = regions.map(function (r) {
+          return _os335Esc(String(r.name).slice(0, 10)) + ' ' +
+            (typeof r.storeCount === 'number' && isFinite(r.storeCount)
+              ? Math.max(0, Math.round(r.storeCount)) + ' 家' : '暂缺');
+        }).join(' · ');
+        var led = [], waiting = [], unopened = [];
+        regions.forEach(function (r) {
+          var mgr = (r.manager && typeof r.manager === 'object') ? r.manager : null;
+          var nm = _os335Esc(String(r.name).slice(0, 10));
+          if (!r.opened) unopened.push(nm);
+          else if (mgr && (mgr.status === '在岗' || mgr.status === '已任命')) {
+            led.push(nm + (mgr.name ? '（' + _os335Esc(String(mgr.name).slice(0, 20)) + '带）' : '有人带'));
+          } else waiting.push(nm);
+        });
+        var countedNote = '';
+        try {
+          var tt = (rv.totals && typeof rv.totals === 'object') ? rv.totals : null;
+          if (tt && typeof tt.storeTotal === 'number' && typeof tt.countedStores === 'number' &&
+              tt.countedStores < tt.storeTotal) {
+            countedNote = '（眼下能对上城市的 ' + tt.countedStores + ' 家，其余分布暂缺）';
+          }
+        } catch (e2) {}
+        regionLine = '六大区门店：' + dist + countedNote + '。<br>区域经理：' +
+          (led.length ? led.join('、') + '；' : '') +
+          (waiting.length ? '<span class="pill warn">' + waiting.join('、') + '待任命</span>；' : '') +
+          (unopened.length ? unopened.join('、') + '还没开拓，先空着。' : '已开拓的大区都有人带。');
+      }
+    }
+  } catch (e) {}
+  var gapLine;
+  if (!v.band || v.effective == null || v.gap == null) {
+    gapLine = '编制缺口暂缺，门店数与总部人数对齐了再摆。';
+  } else if (v.gap > 0) {
+    gapLine = '编制缺口：<span class="pill warn">缺 ' + v.gap + ' 人</span>（应有 ' +
+      v.band.low + ' 至 ' + v.band.high + ' 人，眼下 ' + v.effective + ' 人）。';
+  } else if (v.redundant > 0) {
+    gapLine = '编制缺口：<span class="pill mid">不缺，多 ' + v.redundant + ' 人</span>（应有 ' +
+      v.band.low + ' 至 ' + v.band.high + ' 人，眼下 ' + v.effective + ' 人）。';
+  } else {
+    gapLine = '编制缺口：<span class="pill gold">不缺，编制达标</span>（应有 ' +
+      v.band.low + ' 至 ' + v.band.high + ' 人，眼下 ' + v.effective + ' 人）。';
+  }
+  return '<div style="border:1px solid var(--line,rgba(128,128,128,.35));border-radius:10px;' +
+    'padding:9px 11px;margin-top:9px;background:rgba(128,160,200,.05)">' +
+    '<div style="font-size:13px;font-weight:800">集团组织一览</div>' +
+    '<div style="' + lineStyle + '">' + execLine + '</div>' +
+    '<div style="' + lineStyle + '">' + regionLine + '</div>' +
+    '<div style="' + lineStyle + '">' + gapLine + '</div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+    '负责人调风格、送培训去「高管团队」卡办；大区任命区域经理、增派督导去「区域事业部」卡办；' +
+    '扩编招聘与冻结编制就在这张「总部编制」卡办。</div></div>';
+}
 function orgStaffCardHTML() {
   orgStaffTick();
   var v = orgStaffView();
@@ -678,7 +777,8 @@ function orgStaffCardHTML() {
   var headLine = v.band
     ? '门店 ' + v.stores + ' 家 · 总部应有 ' + v.band.low + ' 至 ' + v.band.high + ' 人 · 眼下 ' +
       (v.effective == null ? '人数暂缺' : v.effective + ' 人') +
-      ' · <b>' + v.status + '</b>' +
+      ' · <span class="pill' + (v.status === '吃紧' ? ' warn' : v.status === '冗余' ? ' mid'
+        : v.status === '达标' ? ' gold' : ' mid') + '">' + v.status + '</span>' +
       (v.gap > 0 ? '（缺 ' + v.gap + ' 人）' : v.redundant > 0 ? '（多 ' + v.redundant + ' 人）' : '') +
       ' · ' + _os335PaceTxt()
     : '门店数暂缺，总部应有多少人先不摆';
@@ -702,12 +802,12 @@ function orgStaffCardHTML() {
     btns += v.canHire
       ? '<button class="actBtn" data-orgstaff-hire="1" style="' + btnStyle +
         '">扩编招聘 ' + v.hireBatch + ' 名专员 · 花 ' + _os335Money(v.hireCost) + '</button>'
-      : '<button class="actBtn" disabled aria-pressed="false" style="' + btnStyle +
+      : '<button class="actBtn" disabled style="' + btnStyle +
         '">扩编招聘 · ' + (v.freeze && v.freeze.active ? '冻结中，解冻再招' : '不缺人，不用招') + '</button>';
     btns += v.canFreeze
       ? '<button class="actBtn" data-orgstaff-freeze="1" style="' + btnStyle +
         '">冻结编制九十天 · 花 ' + _os335Money(v.freezeCost) + '</button>'
-      : '<button class="actBtn" disabled aria-pressed="false" style="' + btnStyle +
+      : '<button class="actBtn" disabled style="' + btnStyle +
         '">冻结编制 · ' + (v.freeze && v.freeze.active
           ? '冻结中，管到' + _os335Esc(v.freeze.untilTxt) : '人不冗余，不用冻') + '</button>';
   }
@@ -721,7 +821,7 @@ function orgStaffCardHTML() {
     '一批专员补缺口；人数高于应有区间，组织成本压在那里，老板可以冻结编制九十天，离职不补慢慢瘦身。' +
     _os335Esc(v.note) +
     (v.nextTxt ? '老板刚办过一件，' + _os335Esc(v.nextTxt) + '之后再办下一件。' : '') + '</div>' +
-    (msg ? '<div style="font-size:12px;font-weight:800;line-height:1.8;margin:6px 0">' + _os335Esc(msg) + '</div>' : '') +
+    (msg ? '<div role="status" aria-live="polite" style="font-size:12px;font-weight:800;line-height:1.8;margin:6px 0;border-left:3px solid var(--gold,#F09A1F);padding-left:10px">' + _os335Esc(msg) + '</div>' : '') +
     '<div style="border:1px solid ' +
     (v.status === '吃紧' ? 'rgba(217,83,79,.55)' : 'var(--line,rgba(128,128,128,.35))') +
     ';border-radius:10px;padding:9px 11px;background:rgba(128,160,200,.06)">' +
@@ -732,6 +832,7 @@ function orgStaffCardHTML() {
       ? '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">' + centerLine + '</div>'
       : '') +
     (btns ? '<div style="margin-top:4px">' + btns + '</div>' : '') + '</div>' +
+    _os335OverviewHTML(v) +
     (logRows ? '<div style="margin-top:9px">' + logRows + '</div>' : '') +
     '</div>';
 }

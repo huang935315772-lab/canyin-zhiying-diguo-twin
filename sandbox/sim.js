@@ -1453,6 +1453,15 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof orgRegionTick === 'function') orgRegionTick(day); } catch (e) {}
   try { if (typeof fin3Tick === 'function') fin3Tick(day); } catch (e) {}
   try { if (typeof kitchen331Tick === 'function') kitchen331Tick(day); } catch (e) {}
+  /* v3.34/35 六摊日界结算：优惠券到期复盘、盘口逐日成交与到期
+   * 撤单退冻结、备料轮次收尾、基金赎回 T+1 到账、编制冻结到期、
+   * 街坊活动到期提醒；各自幂等，卡面懒调重复跑不双付。 */
+  try { if (typeof couponTick === 'function') couponTick(day); } catch (e) {}
+  try { if (typeof orderBookTick === 'function') orderBookTick(day); } catch (e) {}
+  try { if (typeof orderInvTick === 'function') orderInvTick(day); } catch (e) {}
+  try { if (typeof fundTick === 'function') fundTick(day); } catch (e) {}
+  try { if (typeof orgStaffTick === 'function') orgStaffTick(day); } catch (e) {}
+  try { if (typeof popNearTick === 'function') popNearTick(day); } catch (e) {}
   try { if (typeof memberDeep336Tick === 'function') memberDeep336Tick(day); } catch (e) {}
   try { if (typeof orderReview336Tick === 'function') orderReview336Tick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}

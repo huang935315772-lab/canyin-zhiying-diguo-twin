@@ -49,8 +49,10 @@ var _fundParams = {
   costCap: 500000,           /* 持有成本合计上限（元），涨上去不强赎 */
   sharesCap: 2000000,        /* 单只份额清洗上限，防坏档天文数 */
   costCleanCap: 1000000,     /* 单只成本清洗上限（元） */
-  pendingCap: 600000,        /* 赎回在途清洗上限（元） */
-  lotCap: 60, pendingRowsCap: 20, logCap: 40,
+  /* 赎回在途清洗上限（元）：份额上限乘净值上限推导，合法
+   * 大额赎回（净值涨后必然超过成本上限）不会被整笔吞掉 */
+  pendingCap: 40000000,
+  lotCap: 60, pendingRowsCap: 500, logCap: 40,
 };
 /* 四类基金机构：规模底子与盘口席位同一口径（亿元），
  * equityRatio 是仓位，flowRate 是申赎进出的日幅度，
@@ -105,10 +107,21 @@ function _fundNum(v, lo, hi, dft) {
   if (!isFinite(n)) return dft;
   return Math.max(lo, Math.min(hi, n));
 }
-function _fundClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _fundClamp(v, lo, hi) {
+  var n = +v;
+  if (!isFinite(n)) return lo;
+  return Math.max(lo, Math.min(hi, n));
+}
 function _fundRound(v, digits) {
+  if (!isFinite(+v)) return 0;
   var p = Math.pow(10, digits == null ? 2 : digits);
   return Math.round(v * p) / p;
+}
+/* 基本面强弱：增速/利润率读不到时按中性算（增速 8%、利润率
+ * 10% 正好是零点），坏行情不把机构动向毒成 NaN。 */
+function _fundQuality(comp) {
+  return _fundClamp((_fundNum(comp.growthPct, -50, 80, 8) - 8) / 16
+    + (_fundNum(comp.marginPct, -30, 60, 10) - 10) / 30, -1, 1);
 }
 function _fundBadId(id) {
   return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
@@ -281,7 +294,7 @@ function _fundRebalance(inst, day) {
  * 价值型看增速利润率、跌了敢接；动量型跟涨跌走。调仓日
  * 态度落到实处，非调仓日只是小修小补。 */
 function _fundSignalOf(inst, comp, day) {
-  var quality = _fundClamp((comp.growthPct - 8) / 16 + (comp.marginPct - 10) / 30, -1, 1);
+  var quality = _fundQuality(comp);
   var chg = _fundNum(comp.changePct, -9.8, 9.8, 0);
   var pref = _fundNum(inst.sectors[comp.sectorId], 0, 100, 0) / 20 - 0.5;
   var key = 'fund|sig|' + inst.id + '|' + comp.sym + '|' + day;
@@ -312,7 +325,7 @@ function _fundMoveYi(inst, comp, day, signal) {
 function _fundTopHoldings(inst, day) {
   var bucket = Math.floor(Math.max(0, day - _fundParams.anchorDay) / inst.rebalanceDays);
   var rows = _fundCompaniesAt(day).map(function (c) {
-    var quality = _fundClamp((c.growthPct - 8) / 16 + (c.marginPct - 10) / 30, -1, 1);
+    var quality = _fundQuality(c);
     var pref = _fundNum(inst.sectors[c.sectorId], 0, 100, 0);
     var score = pref * (1 + quality * 0.35)
       * (0.85 + 0.3 * _fundUnit('fund|hold|' + inst.id + '|' + c.sym + '|' + bucket));
@@ -500,7 +513,7 @@ function _fundBlank(today) {
   return { v: 1, seq: 0, engagedDay: today, holdings: {}, pending: [],
     stats: { subscribed: 0, redeemedNet: 0, fees: 0, realized: 0 }, log: [] };
 }
-function _fundCleanHolding(raw, today) {
+function _fundCleanHolding(raw, today, fundId) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   var shares = _fundRound(_fundNum(raw.shares, 0, _fundParams.sharesCap, 0), 2);
   var realized = Math.round(_fundNum(raw.realized, -_fundParams.costCleanCap, _fundParams.costCleanCap, 0));
@@ -508,34 +521,83 @@ function _fundCleanHolding(raw, today) {
   /* 有份额却没花过一分成本是坏账：赎回整笔落袋等于白捡钱，
    * 清洗时把份额收回，只留已实现盈亏的记录。 */
   if (shares > 0 && cost <= 0) shares = 0;
+  /* 成本与份额量级对不上（一元成本十万份）也是坏账：份额按
+   * 成本能撑住的量收回——净值再怎么涨，成本也不该低于眼下
+   * 市值的五十分之一，超出的份额不认、赎不出一分白捡钱。 */
+  if (shares > 0 && fundId) {
+    var navNow = fundNavOf(fundId, today);
+    if (navNow > 0) {
+      var supported = Math.floor(cost / (navNow * 0.02) * 100) / 100;
+      if (shares > supported) shares = Math.max(0, supported);
+    }
+  }
   if (!(shares > 0) && !realized) return null;
   var lots = [];
   if (shares > 0) {
-    var seenLot = Object.create(null);
-    (Array.isArray(raw.lots) ? raw.lots : []).slice(0, _fundParams.lotCap)
+    (Array.isArray(raw.lots) ? raw.lots : []).slice(0, 10000)
       .forEach(function (lot) {
         if (!lot || typeof lot !== 'object' || Array.isArray(lot)) return;
         var ls = _fundRound(_fundNum(lot.shares, 0, _fundParams.sharesCap, 0), 2);
         var lc = Math.round(_fundNum(lot.cost, 0, _fundParams.costCleanCap, 0));
         var ld = Math.min(today, Math.round(_fundNum(lot.day, 0, 100000, today)));
         if (!(ls > 0) || !(lc > 0)) return;
-        var key = ld + '|' + ls + '|' + lc;
-        if (seenLot[key]) return;
-        seenLot[key] = true;
         lots.push({ day: ld, shares: ls, cost: lc });
       });
-    var lotShares = lots.reduce(function (s, l) { return s + l.shares; }, 0);
-    var lotCost = lots.reduce(function (s, l) { return s + l.cost; }, 0);
-    if (!lots.length || Math.abs(lotShares - shares) > 0.01 || lotCost > cost * 1.01) {
-      /* 批次对不上总份额：按总份额与总成本重记一笔，日子取
-       * 最早那批（没有就取今天，赎回费按最重那档起算）。 */
-      var earliest = lots.length
-        ? Math.min.apply(null, lots.map(function (l) { return l.day; })) : today;
-      lots = [{ day: earliest, shares: shares, cost: cost }];
-    } else {
+    lots.sort(function (a, b) { return a.day - b.day; });
+    /* 同日批次合并（一天只认购一笔，同日多批只会是坏档或
+     * 旧账），合并后日子不变，T+1 与费率档不受影响。 */
+    var merged = [];
+    lots.forEach(function (lot) {
+      var last = merged[merged.length - 1];
+      if (last && last.day === lot.day) {
+        last.shares = _fundRound(last.shares + lot.shares, 2);
+        last.cost += lot.cost;
+      } else merged.push(lot);
+    });
+    lots = merged;
+    var lotShares = lots.reduce(function (sum, l) { return sum + l.shares; }, 0);
+    var lotCost = lots.reduce(function (sum, l) { return sum + l.cost; }, 0);
+    if (!lots.length) {
+      /* 没有批次记录：按今天记一笔，明天确认后才可赎回，
+       * 赎回费按最重那档起算，不白送持有期。 */
+      lots = [{ day: today, shares: shares, cost: cost }];
+    } else if (lotShares > shares + 0.01) {
+      /* 批次份额多于总份额：从最老批次往回收，留住最近批次
+       * 的日子——今天认购的那批不能被重记成老批次绕 T+1。 */
+      var excess = _fundRound(lotShares - shares, 2);
+      for (var i = 0; i < lots.length && excess > 0.001; i++) {
+        var cut = Math.min(lots[i].shares, excess);
+        lots[i].cost = cut >= lots[i].shares ? 0
+          : Math.max(1, Math.round(lots[i].cost * (lots[i].shares - cut) / lots[i].shares));
+        lots[i].shares = _fundRound(lots[i].shares - cut, 2);
+        excess = _fundRound(excess - cut, 2);
+      }
+      lots = lots.filter(function (l) { return l.shares > 0.001; });
+      lotCost = lots.reduce(function (sum, l) { return sum + l.cost; }, 0);
+      if (lotCost > 0) cost = Math.min(cost, lotCost) || lotCost;
+      else cost = Math.min(cost, lotCost);
+      if (!lots.length) lots = [{ day: today, shares: shares, cost: cost }];
+    } else if (lotShares < shares - 0.01) {
+      /* 批次份额少于总份额：差额按今天新记一笔（明天才可
+       * 赎回），成本差额一并记上，不把差额塞进老批次。 */
+      lots.push({ day: today, shares: _fundRound(shares - lotShares, 2),
+        cost: Math.max(1, cost - lotCost) });
+    } else if (lotCost > 0) {
       cost = lotCost;
     }
-    lots.sort(function (a, b) { return a.day - b.day; });
+    /* 批次超过上限：合并最老几批，合并批日子取其中最晚的
+     * 一天，持有期只会算短不会算长，费率档与 T+1 不被绕。 */
+    if (lots.length > _fundParams.lotCap) {
+      var head = lots.slice(0, lots.length - _fundParams.lotCap + 1);
+      var headLot = {
+        day: head[head.length - 1].day,
+        shares: _fundRound(head.reduce(function (sum, l) { return sum + l.shares; }, 0), 2),
+        cost: head.reduce(function (sum, l) { return sum + l.cost; }, 0),
+      };
+      lots = [headLot].concat(lots.slice(head.length));
+    }
+    shares = _fundRound(lots.reduce(function (sum, l) { return sum + l.shares; }, 0), 2);
+    cost = lots.reduce(function (sum, l) { return sum + l.cost; }, 0);
   }
   return {
     shares: shares, cost: shares > 0 ? cost : 0, lots: lots,
@@ -555,11 +617,11 @@ function _fundClean(st) {
   var holdings = {};
   Object.keys(src).forEach(function (id) {
     if (_fundBadId(id) || !_fundPublic(id)) return;
-    var h = _fundCleanHolding(src[id], today);
+    var h = _fundCleanHolding(src[id], today, id);
     if (h) holdings[id] = h;
   });
   st.holdings = holdings;
-  var seenPending = Object.create(null), pendingTotal = 0;
+  var seenPending = Object.create(null);
   st.pending = (Array.isArray(st.pending) ? st.pending : [])
     .slice(0, _fundParams.pendingRowsCap).map(function (raw) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw) || _fundBadId(raw.id)) return null;
@@ -568,21 +630,28 @@ function _fundClean(st) {
       var gross = Math.round(_fundNum(raw.gross, 0, _fundParams.pendingCap, 0));
       var fee = Math.round(_fundNum(raw.fee, 0, _fundParams.pendingCap, 0));
       var net = Math.round(_fundNum(raw.net, 0, _fundParams.pendingCap, 0));
-      /* 在途赎回款须对得上：净额＝毛额－赎回费，对不上不认，
-       * 免得坏档凭空变出一笔到账款。 */
+      /* 旧档在途可能没记净值：按毛额除份额推回，超出净值
+       * 界的照样不认；记了净值的按记的数严格对账。 */
+      var nav = isFinite(+raw.nav)
+        ? _fundRound(_fundNum(raw.nav, 0.05, 20, 1), 4)
+        : (shares > 0 ? _fundRound(gross / shares, 4) : 0);
+      if (!(nav >= 0.05 && nav <= 20)) return null;
+      /* 在途赎回款须三处对得上：净额＝毛额－赎回费、毛额≈
+       * 份额×申请日净值、赎回费在最轻到最重档之间。对不上
+       * 不认，免得坏档凭空变出一笔到账款；合法大额赎回三处
+       * 都对得上，不会被金额上限整笔吞掉。 */
       if (!(shares > 0) || !(gross > 0) || fee < 0 || fee > gross
         || Math.abs(net - (gross - fee)) > 1 || !(net > 0)) return null;
+      if (Math.abs(gross - shares * nav) > Math.max(2, shares * nav * 0.005)) return null;
+      if (fee < gross * 0.0025 - 2 || fee > gross * 0.015 + 2) return null;
       var applyDay = Math.min(today, Math.round(_fundNum(raw.applyDay, 0, 100000, today)));
       var id = String(raw.id).slice(0, 40);
       if (seenPending[id]) return null;
       seenPending[id] = true;
-      if (pendingTotal + net > _fundParams.pendingCap) return null;
-      pendingTotal += net;
       var m = /^fund(\d+)$/.exec(id);
       if (m) st.seq = Math.max(st.seq, Math.round(+m[1]) || 0);
       return { id: id, fundId: String(raw.fundId), shares: shares,
-        gross: gross, fee: fee, net: net,
-        nav: _fundRound(_fundNum(raw.nav, 0.05, 20, 1), 4),
+        gross: gross, fee: fee, net: net, nav: nav,
         applyDay: applyDay, payDay: applyDay + 1 };
     }).filter(Boolean);
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
@@ -779,7 +848,14 @@ function fundSubscribe(fundId, amount, opts) {
       lastSubDay: 0, lastRedeemDay: 0, realized: 0 });
   h.shares = _fundRound(h.shares + q.shares, 2);
   h.cost += q.amount; /* 成本含申购费，浮盈按真花的钱算 */
-  h.lots.push({ day: q.today, shares: q.shares, cost: q.amount });
+  var sameDayLot = null;
+  h.lots.forEach(function (lot) { if (lot.day === q.today) sameDayLot = lot; });
+  if (sameDayLot) {
+    sameDayLot.shares = _fundRound(sameDayLot.shares + q.shares, 2);
+    sameDayLot.cost += q.amount;
+  } else {
+    h.lots.push({ day: q.today, shares: q.shares, cost: q.amount });
+  }
   h.lastSubDay = q.today;
   st.stats.subscribed += q.amount;
   st.stats.fees += q.fee;
@@ -876,6 +952,13 @@ function fundRedeem(fundId, shares, opts) {
     return { ok: false, reason: 'amount', quote: q,
       msg: '这一笔赎回扣完费用落不下钱，先不赎，一分没动。' };
   }
+  /* 在途笔数到顶先拒绝、份额不动，等到账几笔再赎——不能
+   * 先扣份额再让在途款被台账上限挤掉。 */
+  var peekSt = _fundPeek();
+  if (peekSt && peekSt.pending.length >= _fundParams.pendingRowsCap) {
+    return { ok: false, reason: 'pending', quote: q,
+      msg: '赎回在途的笔数已经够多了，等几笔到账再赎这一笔，一分没动。' };
+  }
   var st = _fundEnsure();
   var h = _fundHolding(st, q.fundId);
   /* 逐批扣份额与成本，先进先出；今天认购的那批不动 */
@@ -922,8 +1005,9 @@ function fundRedeem(fundId, shares, opts) {
 function fundTick(day) {
   var out = { ok: true, paid: 0, amount: 0, msgs: [] };
   if (!_fundHasState()) return out;
+  /* 目标日钳到今天：传未来日子等同今天，不提前支付赎回款 */
   var today = (day == null) ? _fundDay()
-    : Math.round(_fundNum(day, 1, 100000, _fundDay()));
+    : Math.min(_fundDay(), Math.round(_fundNum(day, 1, 100000, _fundDay())));
   var st = _fundEnsure();
   if (!st) return out;
   st.pending.slice().forEach(function (p) {
@@ -1061,7 +1145,7 @@ function fundCardHTML() {
     }).join('、');
     return '<div style="padding:7px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
       + '<b>' + _fundEsc(inst.name) + '</b> '
-      + '<span class="pill">规模 ' + _fundYi(inst.scaleYi) + ' · 仓位 '
+      + '<span class="pill mid">规模 ' + _fundYi(inst.scaleYi) + ' · 仓位 '
       + Math.round(inst.equityRatio * 100) + '%</span>'
       + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
       + _fundEsc(inst.stance) + '。今日申购约 ' + _fundYi(inst.subYi)
@@ -1080,7 +1164,8 @@ function fundCardHTML() {
     return '<div style="display:flex;gap:10px;flex-wrap:wrap;padding:4px 0;'
       + 'border-bottom:1px solid var(--line,rgba(128,128,128,.2));font-size:12px;font-weight:700">'
       + '<span style="min-width:84px">' + _fundEsc(m.fundName) + '</span>'
-      + '<span style="color:' + color + '">' + _fundEsc(m.direction) + '</span>'
+      + '<span style="color:' + color + '">' + (m.moveYi > 0 ? '▲ ' : '▼ ')
+      + _fundEsc(m.direction) + '</span>'
       + '<span>' + _fundEsc(m.name) + '（' + _fundEsc(m.sectorName) + '）约 '
       + _fundYi(Math.abs(m.moveYi)) + '</span></div>';
   }).join('');
@@ -1096,7 +1181,8 @@ function fundCardHTML() {
     var holdingTxt = f.shares > 0
       ? '持有 ' + f.shares.toLocaleString('zh-CN') + ' 份 · 市值 ' + _fundMoney(f.value)
         + ' · 成本 ' + _fundMoney(f.cost) + ' · <span style="color:' + pnlColor
-        + '">浮动盈亏 ' + (f.floatPnl > 0 ? '+' : '') + _fundMoney(f.floatPnl) + '</span>'
+        + '">' + (f.floatPnl > 0 ? '▲ ' : f.floatPnl < 0 ? '▼ ' : '● ')
+        + '浮动盈亏 ' + (f.floatPnl > 0 ? '+' : '') + _fundMoney(f.floatPnl) + '</span>'
         + (f.availShares > 0
           ? ' · 可赎回 ' + f.availShares.toLocaleString('zh-CN') + ' 份'
           : ' · 今天认购的明天确认后可赎回')
@@ -1105,13 +1191,14 @@ function fundCardHTML() {
       ? '<button class="actBtn blue" data-fund-redeem="' + f.id + '" style="'
         + _fundBtnStyle(false) + '">赎回全部可赎份额</button>'
       : '<button class="actBtn blue" data-fund-redeem="' + f.id + '" disabled style="'
-        + _fundBtnStyle(false) + 'opacity:.45">'
-        + (f.shares > 0 ? '明天可赎回' : '赎回') + '</button>';
+        + _fundBtnStyle(false) + '">'
+        + (f.shares > 0 ? '明天可赎回' : '未持有 · 不能赎回') + '</button>';
     return '<div style="padding:7px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
       + '<b>' + _fundEsc(f.name) + '</b> '
       + '<span style="font-weight:800">净值 ' + f.nav.toFixed(4) + '</span> '
       + '<span style="color:' + color + ';font-weight:800">'
-      + (f.navChangePct > 0 ? '+' : '') + f.navChangePct.toFixed(2) + '%</span>'
+      + (f.navChangePct > 0 ? '▲ +' : f.navChangePct < 0 ? '▼ ' : '● ')
+      + _fundNum(f.navChangePct, -99, 99, 0).toFixed(2) + '%</span>'
       + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
       + _fundEsc(f.note) + '。偏爱' + _fundEsc(f.sectorPref) + '，仓位 '
       + Math.round(f.equityRatio * 100) + '%，申购费 '
@@ -1121,6 +1208,7 @@ function fundCardHTML() {
   }).join('');
   var pendingRows = v.pending.map(function (p) {
     return '<div style="font-size:12px;font-weight:700;padding:4px 0">'
+      + '<span class="pill blue">在途</span> '
       + _fundEsc(p.fundName) + '赎回 ' + p.shares.toLocaleString('zh-CN')
       + ' 份，净得 ' + _fundMoney(p.net) + '（已扣赎回费 ' + _fundMoney(p.fee)
       + '），' + _fundEsc(p.applyTxt) + '申请、' + _fundEsc(p.payTxt)
@@ -1133,7 +1221,8 @@ function fundCardHTML() {
     + '对同业股的增减持摆在下面——它们买得多不等于股价必涨，动向只供看盘口强弱。'
     + '老板能亲手认购的是三只公募：真扣集团现金、份额记账，净值随同业行情与城里大气候走，'
     + '涨了只是浮盈好看，赎回才落袋，赎回款下一个交易日到账。</div>'
-    + '<div class="toolRow"><span class="cnt fundMsg">' + _fundEsc(msg) + '</span></div>'
+    + '<div class="toolRow"><span class="cnt fundMsg" role="status" aria-live="polite">'
+    + _fundEsc(msg) + '</span></div>'
     + '<div style="margin-top:8px"><div style="font-size:12.5px;font-weight:800">四类基金机构</div>'
     + instRows + '</div>'
     + '<div style="margin-top:10px"><div style="font-size:12.5px;font-weight:800">今日增减持动向</div>'
@@ -1142,11 +1231,11 @@ function fundCardHTML() {
     + '<div style="margin-top:10px"><div style="font-size:12.5px;font-weight:800">认购一只公募基金</div>'
     + '<label style="font-size:11.5px;font-weight:700">选基金 <select data-fund-field="fundId" style="'
     + _fundInputStyle() + 'width:auto">' + fundOpts + '</select></label>'
-    + '<label style="font-size:11.5px;font-weight:700">认购金额（元） <input type="number" min="'
+    + '<label style="font-size:11.5px;font-weight:700">认购金额（元） <input type="number" inputmode="numeric" min="'
     + _fundParams.subMin + '" max="' + _fundParams.subMax
     + '" step="1000" value="50000" data-fund-field="amount" style="'
     + _fundInputStyle() + '"></label>'
-    + '<div data-fund-preview="1" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">'
+    + '<div data-fund-preview="1" aria-live="polite" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">'
     + preview + '</div>'
     + '<button class="actBtn" data-fund-subscribe="1" style="' + _fundBtnStyle(true)
     + '">按上面选的认购</button>'

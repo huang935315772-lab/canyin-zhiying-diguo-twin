@@ -104,10 +104,12 @@ function _md336BadId(id) {
   return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
 }
 function _md336IsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
-/* 账上读到的数：是有限非负数才认，读不到返回 null（暂缺，不编） */
-function _md336ReadNum(v) {
+/* 账上读到的数：是有限非负数才认，读不到返回 null（暂缺，不编）；
+ * 认下的数钳到量级上限，天文坏账不毒报价与卡面。 */
+function _md336ReadNum(v, cap) {
   var n = +v;
-  return (v != null && isFinite(n) && n >= 0) ? n : null;
+  if (v == null || !isFinite(n) || n < 0) return null;
+  return Math.min(n, cap == null ? 1000000000000 : cap);
 }
 function _md336Day() {
   try { return Math.floor(GAME.state.time.day); } catch (e) {}
@@ -137,7 +139,8 @@ function _md336Stores() {
   } catch (e) { return []; }
 }
 function _md336Open(s) {
-  return !!s && s.status !== '已关店' && s.status !== '停业整顿' && s.status !== '装修中' && s.status !== 'closed' && s.status !== '停业';
+  /* 白名单：只有营业中算开门（缺失状态按旧档兼容）。 */
+  return !!s && (!s.status || s.status === '营业中');
 }
 function _md336KindId(v) {
   if (_md336Has(_md336Kinds, v)) return v;
@@ -175,8 +178,8 @@ function _md336MemberBook() {
     } catch (e) { cm = null; }
     if (cm) {
       book.source = 'customers';
-      book.total = _md336ReadNum(cm.total);
-      book.storedBalance = _md336ReadNum(cm.stored);
+      book.total = _md336ReadNum(cm.total, 50000000);
+      book.storedBalance = _md336ReadNum(cm.stored, 100000000000);
     }
     book.missing = ['等级人数', '积分', '沉睡会员'];
     if (book.total == null) book.missing.unshift('会员总数');
@@ -184,8 +187,8 @@ function _md336MemberBook() {
     return book;
   }
   book.source = 'member';
-  book.total = _md336ReadNum(st.total);
-  if (_md336IsObj(st.stored)) book.storedBalance = _md336ReadNum(st.stored.balance);
+  book.total = _md336ReadNum(st.total, 50000000);
+  if (_md336IsObj(st.stored)) book.storedBalance = _md336ReadNum(st.stored.balance, 100000000000);
   if (_md336IsObj(st.points)) {
     var issued = _md336ReadNum(st.points.issued);
     var redeemed = _md336ReadNum(st.points.redeemed);
@@ -193,13 +196,13 @@ function _md336MemberBook() {
     if (issued != null && redeemed != null && expired != null) {
       book.pointsOutstanding = Math.max(0, Math.round(issued - redeemed - expired));
     }
-    book.pointsLiability = _md336ReadNum(st.points.liabilityYuan);
+    book.pointsLiability = _md336ReadNum(st.points.liabilityYuan, 100000000000);
   }
-  if (_md336IsObj(st.concession)) book.concessionMonth = _md336ReadNum(st.concession.monthYuan);
+  if (_md336IsObj(st.concession)) book.concessionMonth = _md336ReadNum(st.concession.monthYuan, 10000000000);
   var byTier = _md336IsObj(st.byTier) ? st.byTier : null;
   var tierSum = 0, tierKnown = 0;
   book.tiers.forEach(function (row) {
-    row.count = byTier ? _md336ReadNum(byTier[row.id]) : null;
+    row.count = byTier ? _md336ReadNum(byTier[row.id], 50000000) : null;
     if (row.count != null) { row.count = Math.round(row.count); tierSum += row.count; tierKnown++; }
   });
   if (tierKnown === _md336Tiers.length) {
@@ -211,21 +214,25 @@ function _md336MemberBook() {
   if (Array.isArray(st.sleep)) {
     var sleepSum = 0, lostSum = 0, weightedDays = 0, daysWeight = 0;
     book.tiers.forEach(function (row) { row.sleep = 0; row.lost = 0; });
-    st.sleep.forEach(function (b) {
+    st.sleep.slice(0, 1000).forEach(function (b) {
       if (!_md336IsObj(b) || !_md336Has(_md336TierNames, b.tier)) return;
       var row = null;
       book.tiers.forEach(function (r) { if (r.id === b.tier) row = r; });
-      var count = _md336ReadNum(b.count);
-      var lost = _md336ReadNum(b.lost);
+      var count = _md336ReadNum(b.count, 50000000);
+      var lost = _md336ReadNum(b.lost, 50000000);
       if (count != null) {
         row.sleep += Math.round(count); sleepSum += Math.round(count);
-        var sd = _md336ReadNum(b.sleepDays);
+        var sd = _md336ReadNum(b.sleepDays, 3650);
         if (sd != null && count > 0) { weightedDays += sd * count; daysWeight += count; }
       }
       if (lost != null) { row.lost += Math.round(lost); lostSum += Math.round(lost); }
     });
-    book.sleepTotal = sleepSum;
-    book.lostTotal = lostSum;
+    book.tiers.forEach(function (row) {
+      row.sleep = Math.min(row.sleep, 50000000);
+      row.lost = Math.min(row.lost, 50000000);
+    });
+    book.sleepTotal = Math.min(sleepSum, 50000000);
+    book.lostTotal = Math.min(lostSum, 50000000);
     book.avgSleepDays = daysWeight > 0 ? Math.round(weightedDays / daysWeight) : null;
   }
   if (book.tierTotal != null && book.sleepTotal != null) {
@@ -240,7 +247,7 @@ function _md336MemberBook() {
     if (_md336IsObj(st.deep.memberDay)) {
       book.monthlyMemberDay = {
         enabled: !!st.deep.memberDay.enabled,
-        dayOfMonth: _md336ReadNum(st.deep.memberDay.dayOfMonth),
+        dayOfMonth: _md336ReadNum(st.deep.memberDay.dayOfMonth, 31),
       };
     }
     if (_md336IsObj(st.deep.winback) && Array.isArray(st.deep.winback.campaigns)) {
@@ -282,21 +289,51 @@ function _md336CleanCampaign(raw, today) {
     if (!(budget > 0) || !_md336Has(_md336Params.recall.channels, raw.channel)) return null;
     channel = raw.channel;
   }
+  var targeted = kind === 'recall'
+    ? Math.round(_md336Num(raw.targeted, 0, _md336Params.recall.targetedCap, 0)) : 0;
   var people = Math.round(_md336Num(raw.people, 0, 500000, 0));
-  var gross = Math.round(_md336Num(raw.gross, 0, 20000000, 0));
+  /* 召回回来的人不超过找过的人、也不超过回来比例的上限；
+   * 没找过人却回来几十万的坏档收回零。 */
+  if (kind === 'recall') people = Math.min(people, Math.ceil(targeted * 0.22) + 4);
+  /* 真扣的钱与办的事对账：会员日备货宣传至少底费量级、至多
+   * 封顶量级；召回真扣不超预算。没花钱的在办记录不给来客
+   * 好处（dailyFresh 归零），免得无成本白招客。 */
+  var upfront = kind === 'memberday'
+    ? Math.round(_md336Num(raw.upfront, 0, 60000, 0))
+    : Math.min(budget, Math.round(_md336Num(raw.upfront, 0, _md336Params.recall.budgetMax, 0)));
+  var paid = kind === 'memberday' ? upfront >= _md336Params.memberDay.prepBase : upfront > 0;
+  var gross = Math.min(Math.round(_md336Num(raw.gross, 0, 50000000, 0)), people * 85);
+  var couponCost = kind === 'recall'
+    ? Math.min(Math.round(_md336Num(raw.couponCost, 0, 5000000, 0)), people * 40) : 0;
+  var concession = kind === 'memberday'
+    ? Math.min(Math.round(_md336Num(raw.concession, 0, 5000000, 0)),
+        Math.round(gross * discount) + 1)
+    : couponCost;
+  /* 每日多回来的人按总人数与天数重算封顶，不认坏档自报的
+   * 天文 dailyFresh；会员日按逐日衰减的份量摊。 */
+  var dayFactor = days;
+  if (kind === 'memberday') {
+    dayFactor = 0;
+    for (var di = 0; di < days; di++) dayFactor += Math.pow(0.75, di);
+  }
+  var dailyCap = dayFactor > 0 ? people / dayFactor + 1 : 0;
   return {
     id: String(raw.id).slice(0, 40), kind: kind, days: days,
     startDay: startDay, endDay: startDay + days - 1,
     discount: discount, budget: budget, channel: channel,
-    targeted: Math.round(_md336Num(raw.targeted, 0, _md336Params.recall.targetedCap, 0)),
+    targeted: targeted,
     people: people, gross: gross,
-    grossGain: Math.round(_md336Num(raw.grossGain, 0, 20000000, Math.round(gross * _md336Params.marginAfterFood))),
-    concession: Math.round(_md336Num(raw.concession, 0, 5000000, 0)),
-    upfront: Math.round(_md336Num(raw.upfront, 0, 5000000, 0)),
-    touch: Math.round(_md336Num(raw.touch, 0, 5000000, 0)),
-    couponCost: Math.round(_md336Num(raw.couponCost, 0, 5000000, 0)),
-    fulfill: Math.round(_md336Num(raw.fulfill, 0, 5000000, people * _md336Params.fulfillPerOrder)),
-    dailyFresh: _md336Round(_md336Num(raw.dailyFresh, 0, 100000, days > 0 ? people / days : 0), 2),
+    grossGain: Math.min(
+      Math.round(_md336Num(raw.grossGain, 0, 50000000, Math.round(gross * _md336Params.marginAfterFood))),
+      Math.round(gross * _md336Params.marginAfterFood) + 1),
+    concession: concession,
+    upfront: upfront,
+    touch: kind === 'recall'
+      ? Math.min(Math.round(_md336Num(raw.touch, 0, 5000000, 0)), targeted * 5) : 0,
+    couponCost: couponCost,
+    fulfill: people * _md336Params.fulfillPerOrder,
+    dailyFresh: paid
+      ? _md336Round(Math.min(_md336Num(raw.dailyFresh, 0, 100000, dailyCap), dailyCap), 2) : 0,
     expiredNotified: raw.expiredNotified ? 1 : 0,
   };
 }
@@ -358,6 +395,7 @@ function _md336Ensure() {
 /* 读档后以存档为准：传存档里的 memberdeep336，旧档传 undefined 删掉残留。 */
 function memberDeep336Restore(saved) {
   if (arguments.length === 0) return _md336Peek();
+  _md336Msg = ''; /* 读档不串档：上一局卡上话不带进新局 */
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
   if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
     GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
@@ -431,7 +469,9 @@ function _md336EstimateMemberDay(book, days, discount, openStores) {
   for (var i = 0; i < days; i++) dayFactor += Math.pow(0.75, i);
   var peoplePerDay = 0, grossPerDay = 0;
   var rows = book.tiers.map(function (row) {
-    var perDay = (row.active || 0) * p.rate[row.id] * perk;
+    /* 估算入口再钳：每等活跃会员按一千万封顶演算，天文坏账
+     * 也估不出天文人数（预计多回来至多五十万人）。 */
+    var perDay = Math.min(row.active || 0, 10000000) * p.rate[row.id] * perk;
     peoplePerDay += perDay;
     grossPerDay += perDay * _md336Params.ticket[row.id];
     return { tier: row.id, tierName: row.name, active: row.active,
@@ -617,10 +657,12 @@ function memberDeep336Quote(opts) {
     can = false; reason = 'active';
     why = '这一期' + _md336Kinds[kind].name + '正办着（' + _md336Date(activeSame.startDay)
       + '至' + _md336Date(activeSame.endDay) + '），办完再办下一期。';
-  } else if (lastSame && today < lastSame.startDay + p.cooldownDays) {
+  } else if (lastSame && today < lastSame.startDay + lastSame.days + p.cooldownDays) {
+    /* 歇期从办完那天起算：办满一期再歇够天数，不从开始日算。 */
     can = false; reason = 'cooldown';
     why = '上一期' + _md336Kinds[kind].name + '是' + _md336Date(lastSame.startDay)
-      + '办的，至少歇 ' + p.cooldownDays + ' 天，' + _md336Date(lastSame.startDay + p.cooldownDays)
+      + '办的，办完至少歇 ' + p.cooldownDays + ' 天，'
+      + _md336Date(lastSame.startDay + lastSame.days + p.cooldownDays)
       + '再办下一期，免得会员被招呼烦了。';
   }
   var cash = _md336Cash();
@@ -709,10 +751,12 @@ function memberDeep336TrafficClaim(storeOrId, day) {
   if (!st) return 0;
   var d = (day == null) ? _md336Day() : Math.round(_md336Num(day, 0, 100000, _md336Day()));
   var storeId = (storeOrId && typeof storeOrId === 'object') ? storeOrId.id : storeOrId;
-  if (!_md336BadId(storeId)) {
+  if (storeId != null) {
+    /* 指定了店就先核真实名单：不存在的店、没营业的店一律零。 */
+    if (_md336BadId(storeId)) return 0;
     var store = null;
     _md336Stores().forEach(function (s) { if (String(s.id) === String(storeId)) store = s; });
-    if (store && !_md336Open(store)) return 0;
+    if (!store || !_md336Open(store)) return 0;
   }
   var dailyFresh = 0;
   _md336Active(st, d).forEach(function (c) {
@@ -814,7 +858,9 @@ function memberDeep336Review(id) {
 function memberDeep336Tick(day) {
   var out = { expired: 0 };
   if (!_md336HasState()) return out;
-  var today = (day == null) ? _md336Day() : Math.round(_md336Num(day, 0, 100000, _md336Day()));
+  /* 目标日钳到今天：传未来日子等同今天，不提前结算。 */
+  var today = (day == null) ? _md336Day()
+    : Math.min(_md336Day(), Math.round(_md336Num(day, 0, 100000, _md336Day())));
   var st = _md336Ensure();
   if (!st) return out;
   st.campaigns.forEach(function (c) {
@@ -914,7 +960,7 @@ function _md336PreviewHTML(q) {
   return head
     + '预计多回来约 ' + _md336People(e.people) + '、多花约 ' + _md336Money(e.gross)
     + '，让利约 ' + _md336Money(e.concession) + '。按平日估，办完约'
-    + (e.net >= 0 ? '挣 ' + _md336Money(e.net) : '亏 ' + _md336Money(-e.net))
+    + (e.net >= 0 ? '▲挣 ' + _md336Money(e.net) : '▼亏 ' + _md336Money(-e.net))
     + (e.roi == null ? '' : '，回报率约 ' + _md336Round(e.roi * 100, 1) + '%')
     + '。' + rivalTxt
     + (q.can ? '' : '<b>' + _md336Esc(q.why) + '</b>');
@@ -951,7 +997,7 @@ function memberDeep336CardHTML() {
   var activeRows = v.active.map(function (c) {
     return '<div style="padding:7px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
       + '<b>' + _md336Esc(c.kindName) + (c.channelName ? ' · ' + _md336Esc(c.channelName) : '') + '</b> '
-      + '<span class="pill">在办 · ' + _md336Esc(c.startTxt) + '至' + _md336Esc(c.endTxt) + '</span>'
+      + '<span class="pill blue">在办 · ' + _md336Esc(c.startTxt) + '至' + _md336Esc(c.endTxt) + '</span>'
       + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
       + '真扣了 ' + _md336Money(c.upfront) + '，预计多回来约 ' + _md336People(c.people)
       + '，眼下约已多回来 ' + _md336People(c.peopleSoFar) + '、多花约 '
@@ -961,7 +1007,7 @@ function memberDeep336CardHTML() {
     var r = c.review;
     return '<div style="padding:7px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
       + '<b>' + _md336Esc(r.kindName) + (r.channelName ? ' · ' + _md336Esc(r.channelName) : '') + '</b> '
-      + '<span class="pill">已办完复盘</span>'
+      + '<span class="pill gold">已办完复盘</span>'
       + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
       + _md336Esc(r.startTxt) + '至' + _md336Esc(r.endTxt) + '：多回来约 ' + _md336People(r.people)
       + '、多花约 ' + _md336Money(r.gross) + '，扣食材后增量毛利 ' + _md336Money(r.grossGain)
@@ -985,7 +1031,7 @@ function memberDeep336CardHTML() {
         + (b.pointsLiability == null ? '' : '（值约 ' + _md336Money(b.pointsLiability) + '）'))
     + (b.concessionMonth == null ? '' : ' · 本月会员让利 ' + _md336Money(b.concessionMonth))
     + '。' + _md336Esc(bookNote) + '</div></div>'
-    + '<div class="toolRow"><span class="cnt memberDeep336Msg">' + _md336Esc(msg) + '</span></div>'
+    + '<div class="toolRow"><span class="cnt memberDeep336Msg" role="status" aria-live="polite">' + _md336Esc(msg) + '</span></div>'
     + '<div style="margin-top:8px"><div style="font-size:12.5px;font-weight:800">办一期会员日</div>'
     + '<label style="font-size:11.5px;font-weight:700">办几天 <input type="number" min="1" max="7" step="1" value="3" data-md336-field="dayDays" style="'
     + _md336InputStyle() + '"></label>'
@@ -993,7 +1039,7 @@ function memberDeep336CardHTML() {
     + _md336InputStyle() + 'width:auto">'
     + '<option value="0">不多打</option><option value="0.05" selected>多打九五折</option>'
     + '<option value="0.10">多打九折</option></select></label>'
-    + '<div data-md336-preview="memberday" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">' + previewDay + '</div>'
+    + '<div data-md336-preview="memberday" aria-live="polite" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">' + previewDay + '</div>'
     + '<button class="actBtn" data-md336-run="memberday" style="' + _md336BtnStyle(true)
     + '">按上面选的办会员日</button>'
     + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">备货宣传钱真扣；两期会员日至少歇三十天，每月固定会员日开着时不再另办。</div></div>'
@@ -1006,7 +1052,7 @@ function memberDeep336CardHTML() {
     + '<option value="host">店长亲邀</option></select></label>'
     + '<label style="font-size:11.5px;font-weight:700">回店窗口（天） <input type="number" min="7" max="21" step="1" value="14" data-md336-field="recallDays" style="'
     + _md336InputStyle() + '"></label>'
-    + '<div data-md336-preview="recall" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">' + previewRecall + '</div>'
+    + '<div data-md336-preview="recall" aria-live="polite" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">' + previewRecall + '</div>'
     + '<button class="actBtn" data-md336-run="recall" style="' + _md336BtnStyle(true)
     + '">按上面选的办沉睡召回</button>'
     + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">招呼与回店券预提真扣、不超预算；找的人不超过沉睡池与四千人，两期召回至少歇二十一天，招呼越贵回来的人越多、账越难看。</div></div>'

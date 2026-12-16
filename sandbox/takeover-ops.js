@@ -69,7 +69,7 @@ var _tkParams = {
   feeRate: 0.001,          /* 大宗与要约交易费用率，明示外加 */
   synergyRawRate: 0.008,   /* 协同预估底子：对方营收的 0.8% 再乘亲疏与持股 */
   synergyCapRevRate: 0.003,/* 协同预估每年至多按对方营收 0.3% 算 */
-  qtyCap: 5000000000,      /* 单家大宗股数清洗上限，防坏档天文数 */
+  qtyCap: 100000000000,    /* 股数清洗兜底上限；认得公司时按总股本推导 */
   costCap: 2000000000000,  /* 单家成本清洗上限（元） */
   sectorQtyCap: 1000000,   /* 同业投资账单家股数上限，与那本账清洗同界 */
   logCap: 40,
@@ -86,7 +86,11 @@ function _tkNum(v, lo, hi, dft) {
   if (!isFinite(n)) return dft;
   return Math.max(lo, Math.min(hi, n));
 }
-function _tkClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _tkClamp(v, lo, hi) {
+  var n = +v;
+  if (!isFinite(n)) return lo;
+  return Math.max(lo, Math.min(hi, n));
+}
 function _tkRound(v, digits) {
   var p = Math.pow(10, digits == null ? 2 : digits);
   return Math.round(v * p) / p;
@@ -172,7 +176,7 @@ function _tkTotalShares(comp) {
 /* 同业投资账现持股（集团+创始人，一致行动）：只读不清洗别
  * 人的账；没花过成本的股数不算（与那本账清洗同一规矩），
  * 股数钳在那本账的上限内，坏档撑不大持股比例。 */
-function _tkSectorQty(sym) {
+function _tkSectorQty(sym, comp) {
   var out = { corp: 0, founder: 0, total: 0 };
   try {
     var st = (typeof GAME !== 'undefined' && GAME.state && GAME.state.cross)
@@ -183,6 +187,13 @@ function _tkSectorQty(sym) {
       if (!h || typeof h !== 'object') return;
       var qty = Math.round(_tkNum(h.qty, 0, _tkParams.sectorQtyCap, 0));
       if (!(qty > 0) || !(+h.costC > 0)) return;
+      /* 成本与股数市值量级对不上（一分钱一百万股）不认：
+       * 股数按成本能撑住的量收回，股价再怎么涨成本也不该
+       * 低于眼下市值的五十分之一。 */
+      if (comp && comp.priceC > 0) {
+        qty = Math.min(qty, Math.floor(+h.costC / (comp.priceC * 0.02)));
+        if (!(qty > 0)) return;
+      }
       out[acct] = qty;
       out.total += qty;
     });
@@ -192,8 +203,8 @@ function _tkSectorQty(sym) {
 /* 基本面强弱：营收增速与利润率越好，大宗卖家与对方股东
  * 要价越高。-1 弱、+1 强。 */
 function _tkQuality(comp) {
-  return _tkClamp((_tkNum(comp.growthPct, -50, 80, 0) - 8) / 16
-    + (_tkNum(comp.marginPct, -30, 60, 0) - 10) / 30, -1, 1);
+  return _tkClamp((_tkNum(comp.growthPct, -50, 80, 8) - 8) / 16
+    + (_tkNum(comp.marginPct, -30, 60, 10) - 10) / 30, -1, 1);
 }
 function _tkBlockPremiumPct(comp) {
   return _tkRound(_tkClamp(9 + _tkQuality(comp) * 4, 5, 15), 1);
@@ -231,13 +242,23 @@ function _tkBlank(today) {
 }
 function _tkCleanCompany(raw, comp, today) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  var qty = Math.round(_tkNum(raw.blockQty, 0, _tkParams.qtyCap, 0));
+  /* 股数上限按这家公司总股本推导：银行总股本近百亿股，
+   * 要约走到 75% 就是七十多亿股，不能被死上限截断丢股。 */
+  var totalShares = comp ? _tkTotalShares(comp) : 0;
+  var qtyCap = totalShares > 0 ? totalShares : _tkParams.qtyCap;
+  var qty = Math.round(_tkNum(raw.blockQty, 0, qtyCap, 0));
   var cost = Math.round(_tkNum(raw.blockCost, 0, _tkParams.costCap, 0));
   /* 有股却没花过一分成本是坏账：股数收回，不白捡持股比例。 */
   if (qty > 0 && cost <= 0) qty = 0;
-  if (qty > 0 && comp) {
-    var totalShares = _tkTotalShares(comp);
-    var capQty = totalShares > 0 ? Math.floor(totalShares * _tkParams.stakeCapPct / 100) : 0;
+  /* 成本与股数市值量级对不上（一元成本拿下大半家公司）也是
+   * 坏账：股数按成本能撑住的量收回——股价再怎么涨，成本
+   * 也不该低于眼下市值的五十分之一，白拿的控股不认。 */
+  if (qty > 0 && comp && comp.priceC > 0) {
+    var supported = Math.floor(cost * 100 / (comp.priceC * 0.02));
+    if (qty > supported) qty = Math.max(0, supported);
+  }
+  if (qty > 0 && totalShares > 0) {
+    var capQty = Math.floor(totalShares * _tkParams.stakeCapPct / 100);
     if (capQty > 0 && qty > capQty) {
       cost = Math.round(cost * capQty / qty); /* 成本同比例收回，不凭空放大浮盈 */
       qty = capQty;
@@ -253,7 +274,7 @@ function _tkCleanCompany(raw, comp, today) {
   var lastOffer = null;
   var lo = raw.lastOffer;
   if (lo && typeof lo === 'object' && !Array.isArray(lo)) {
-    var loQty = Math.round(_tkNum(lo.acceptedQty, 0, _tkParams.qtyCap, 0));
+    var loQty = Math.round(_tkNum(lo.acceptedQty, 0, qtyCap, 0));
     var loTotal = Math.round(_tkNum(lo.total, 0, _tkParams.costCap, 0));
     var loDay = Math.round(_tkNum(lo.day, 0, 100000, 0));
     if (loQty > 0 && loTotal > 0 && loDay > 0) {
@@ -364,19 +385,22 @@ function _tkSynergy(comp, stakePct, controlled) {
   return {
     estAnnual: estAnnual, rawAnnual: rawAnnual, capAnnual: capAnnual,
     capped: rawAnnual > capAnnual, relatedness: rel, appliedToLedger: false,
-    txt: '控股协同预估每年约 ' + _tkMoneyShort(estAnnual)
-      + '（至多按对方年营收的 0.3% 算），这只是预估、还没进集团账，'
+    txt: '控股后每年约多挣 ' + _tkMoneyShort(estAnnual)
+      + '（至多按对方年营收的 0.3% 算），钱还没落袋、还没进集团账，'
       + '不会直接给集团加钱。',
   };
 }
 function _tkCompanyView(comp, st, today) {
   var totalShares = _tkTotalShares(comp);
-  var sector = _tkSectorQty(comp.sym);
+  var sector = _tkSectorQty(comp.sym, comp);
   var row = _tkRow(st, comp.sym);
   var blockQty = row ? row.blockQty : 0;
   var blockCost = row ? row.blockCost : 0;
   var totalQty = sector.total + blockQty;
-  var stakePct = _tkStakePct(totalQty, totalShares);
+  /* 总持股（含同业投资账）摆出来至多 75%：大宗与要约那截
+   * 清洗时已钳在 75% 以内，同业账小额买入顶过头的部分不
+   * 把持股比例摆过上限。 */
+  var stakePct = Math.min(_tkParams.stakeCapPct, _tkStakePct(totalQty, totalShares));
   var controlled = totalShares > 0 && totalQty > totalShares * _tkParams.controlPct / 100;
   var premiumPct = _tkBlockPremiumPct(comp);
   var premiumPriceC = _tkPremiumPriceC(comp, premiumPct);
@@ -414,7 +438,8 @@ function _tkCompanyView(comp, st, today) {
     blockPremiumPct: premiumPct,
     offerRequiredPremiumPct: _tkOfferRequiredPremiumPct(comp),
     canOffer: _tkReached(totalQty, totalShares, _tkParams.offerTriggerPct)
-      && stakePct < _tkParams.stakeCapPct,
+      && totalShares > 0
+      && totalQty * 100 < totalShares * _tkParams.stakeCapPct,
     controlled: controlled,
     controlledDay: row && row.controlledDay ? row.controlledDay : null,
     synergy: _tkSynergy(comp, stakePct, controlled),
@@ -552,12 +577,15 @@ function takeoverQuoteBlock(sym, points, opts) {
   }
   var comp = _tkComp(sym);
   if (!comp) return { ok: false, reason: 'none', msg: '没找着这家同业公司，先看同业榜再定，一分没动。' };
-  var pts = _tkRound(+points, 1);
-  if (!isFinite(+points) || pts < _tkParams.blockMinPoints || pts > _tkParams.blockMaxPoints) {
+  /* 先校验原始输入再取整：5.04 个百分点不能四舍五入成 5
+   * 绕过一笔上限，0.05 也不能进位成 0.1 绕过下限。 */
+  if (!isFinite(+points) || +points < _tkParams.blockMinPoints
+    || +points > _tkParams.blockMaxPoints) {
     return { ok: false, reason: 'points',
       msg: '大宗增持一笔 ' + _tkParams.blockMinPoints + '–' + _tkParams.blockMaxPoints
         + ' 个百分点，定准了再增持，一分没动。' };
   }
+  var pts = _tkRound(+points, 1);
   var today = _tkDay();
   var st = _tkPeek();
   var v = _tkCompanyView(comp, st, today);
@@ -588,7 +616,7 @@ function takeoverQuoteBlock(sym, points, opts) {
     can = false; reason = 'cooldown';
     why = comp.name + '上次增持还在披露期，' + _tkDate(v.blockCooldownUntilDay)
       + '起才能再大宗增持。';
-  } else if (v.stakePct >= _tkParams.blockStakeCapPct) {
+  } else if (_tkReached(v.totalQty, v.totalShares, _tkParams.blockStakeCapPct)) {
     can = false; reason = 'cap';
     why = '大宗增持最多走到 ' + _tkParams.blockStakeCapPct + '%，眼下已持有 '
       + _tkRound(v.stakePct, 2) + '%，已经到 30%，再往前请发要约收购。';
@@ -678,19 +706,22 @@ function takeoverQuoteOffer(sym, targetPct, premiumPct, opts) {
   }
   var comp = _tkComp(sym);
   if (!comp) return { ok: false, reason: 'none', msg: '没找着这家同业公司，先看同业榜再定，一分没动。' };
-  var target = targetPct == null ? 51 : _tkRound(+targetPct, 1);
-  if (!isFinite(target) || target <= _tkParams.offerTriggerPct || target > _tkParams.stakeCapPct) {
+  /* 先校验原始输入再取整，界外目标/溢价不靠四舍五入进门 */
+  if (targetPct != null && (!isFinite(+targetPct)
+    || +targetPct <= _tkParams.offerTriggerPct || +targetPct > _tkParams.stakeCapPct)) {
     return { ok: false, reason: 'target',
       msg: '要约目标持股得在 ' + _tkParams.offerTriggerPct + '% 以上、'
         + _tkParams.stakeCapPct + '% 以内（过半就是控股），定准了再发，一分没动。' };
   }
-  var premium = premiumPct == null ? 25 : _tkRound(+premiumPct, 1);
-  if (!isFinite(premium) || premium < _tkParams.offerMinPremiumPct
-    || premium > _tkParams.offerMaxPremiumPct) {
+  var target = targetPct == null ? 51 : _tkRound(+targetPct, 1);
+  if (premiumPct != null && (!isFinite(+premiumPct)
+    || +premiumPct < _tkParams.offerMinPremiumPct
+    || +premiumPct > _tkParams.offerMaxPremiumPct)) {
     return { ok: false, reason: 'premium',
       msg: '要约溢价 ' + _tkParams.offerMinPremiumPct + '%–'
         + _tkParams.offerMaxPremiumPct + '%，溢价摆明了再发，一分没动。' };
   }
+  var premium = premiumPct == null ? 25 : _tkRound(+premiumPct, 1);
   var today = _tkDay();
   var st = _tkPeek();
   var v = _tkCompanyView(comp, st, today);
@@ -706,11 +737,13 @@ function takeoverQuoteOffer(sym, targetPct, premiumPct, opts) {
   var total = amount + fee;
   var stakeAfterPct = _tkStakePct(v.totalQty + acceptedQty, v.totalShares);
   var can = true, reason = '', why = '';
-  if (v.stakePct < _tkParams.offerTriggerPct) {
+  /* 30% 门用股数精确判：差一百股到 30% 时显示会四舍五入
+   * 成 30%，但还没到门槛，不能发要约。 */
+  if (!_tkReached(v.totalQty, v.totalShares, _tkParams.offerTriggerPct)) {
     can = false; reason = 'trigger';
     why = '持股到 ' + _tkParams.offerTriggerPct + '% 才能发要约收购，眼下持有'
       + comp.name + ' ' + _tkRound(v.stakePct, 2) + '%，先大宗增持举牌走到 30%。';
-  } else if (target <= v.stakePct) {
+  } else if (!(desiredQty > 0)) {
     can = false; reason = 'target';
     why = '眼下已持有' + comp.name + ' ' + _tkRound(v.stakePct, 2)
       + '%，要约目标 ' + target + '% 还没眼下高，目标定高些再发。';
@@ -832,8 +865,8 @@ function _tkInputStyle() {
 function _tkLadderHTML(r) {
   return r.ladder.map(function (l) {
     var state = l.disclosedDay
-      ? '已披露（' + _tkEsc(l.disclosedTxt) + '）'
-      : l.reached ? '已到档、待披露'
+      ? '✓ 已披露（' + _tkEsc(l.disclosedTxt) + '）'
+      : l.reached ? '▲ 已到档、待披露'
       : '还差 ' + l.needQty.toLocaleString('zh-CN') + ' 股 · 约 ' + _tkMoneyShort(l.estCost);
     return '<div style="display:flex;gap:10px;flex-wrap:wrap;padding:4px 0;'
       + 'border-bottom:1px solid var(--line,rgba(128,128,128,.2));font-size:12px;font-weight:700">'
@@ -909,13 +942,14 @@ function takeoverCardHTML() {
       + (r.blockQty > 0
         ? ' · 大宗与要约市值 ' + _tkMoneyShort(r.blockValue) + ' · 成本 '
           + _tkMoneyShort(r.blockCost) + ' · <span style="color:' + pnlColor
-          + '">浮动盈亏 ' + (r.blockFloatPnl > 0 ? '+' : '') + _tkMoneyShort(r.blockFloatPnl)
+          + '">' + (r.blockFloatPnl > 0 ? '▲ ' : r.blockFloatPnl < 0 ? '▼ ' : '● ')
+          + '浮动盈亏 ' + (r.blockFloatPnl > 0 ? '+' : '') + _tkMoneyShort(r.blockFloatPnl)
           + '</span>'
         : '')
       + (r.disclosedPcts.length
         ? ' · 已披露 ' + r.disclosedPcts.map(function (p) { return p + '%'; }).join('、')
         : '')
-      + (r.controlled ? ' · 已控股' : '')
+      + (r.controlled ? ' · <span class="pill gold">已控股</span>' : '')
       + (r.synergy ? '<br>' + _tkEsc(r.synergy.txt) : '')
       + '</div>';
   }).join('')
@@ -928,10 +962,11 @@ function takeoverCardHTML() {
     + '10%、15%、20% 一档档往上；大宗增持最多走到 30%，到了 30% 发要约收购，'
     + '溢价给够对方股东才全额接受，过半就是控股。持股比例把同业投资账里集团与'
     + '创始人两个账户的股和大宗、要约买到的股合起来算；大宗与要约真扣集团现金，'
-    + '股价涨了只是浮动盈亏好看，不会给集团加一分现金。大宗增持的股眼下不能在'
-    + '同业投资卡上卖，减持举牌股份后续再开。集团账上现金 '
+    + '股价涨了只是浮动盈亏好看，不会给集团加一分现金。大宗增持的股先拿着，'
+    + '不在同业投资卡上随手卖。集团账上现金 '
     + (v.cash == null ? '暂缺' : _tkMoneyShort(v.cash)) + '。</div>'
-    + '<div class="toolRow"><span class="cnt tkMsg">' + _tkEsc(msg) + '</span></div>'
+    + '<div class="toolRow"><span class="cnt tkMsg" role="status" aria-live="polite">'
+    + _tkEsc(msg) + '</span></div>'
     + '<div style="margin-top:8px"><div style="font-size:12.5px;font-weight:800">看哪家</div>'
     + '<label style="font-size:11.5px;font-weight:700">公司 <select data-tk-field="sym" style="'
     + _tkInputStyle() + 'width:auto">' + options + '</select></label>'
@@ -946,29 +981,29 @@ function takeoverCardHTML() {
     + '<div style="font-size:12.5px;font-weight:800;margin-top:8px">举牌披露阶梯</div>'
     + _tkLadderHTML(sel) + '</div>'
     + '<div style="margin-top:10px"><div style="font-size:12.5px;font-weight:800">大宗增持</div>'
-    + '<label style="font-size:11.5px;font-weight:700">增持百分点 <input type="number" min="'
+    + '<label style="font-size:11.5px;font-weight:700">增持百分点 <input type="number" inputmode="decimal" min="'
     + _tkParams.blockMinPoints + '" max="' + _tkParams.blockMaxPoints
     + '" step="0.1" value="' + _tkUiPoints + '" data-tk-field="points" style="'
     + _tkInputStyle() + '"></label>'
-    + '<div data-tk-block-preview="1" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">'
+    + '<div data-tk-block-preview="1" aria-live="polite" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">'
     + _tkBlockPreviewHTML(takeoverQuoteBlock(sel.sym, _tkUiPoints)) + '</div>'
     + '<button class="actBtn" data-tk-block="1" style="' + _tkBtnStyle(true)
     + '">按上面选的大宗增持</button></div>'
     + '<div style="margin-top:10px"><div style="font-size:12.5px;font-weight:800">要约收购</div>'
-    + '<label style="font-size:11.5px;font-weight:700">目标持股（%） <input type="number" min="31" max="'
+    + '<label style="font-size:11.5px;font-weight:700">目标持股（%） <input type="number" inputmode="decimal" min="31" max="'
     + _tkParams.stakeCapPct + '" step="1" value="' + _tkUiTarget
     + '" data-tk-field="target" style="' + _tkInputStyle() + '"></label>'
-    + '<label style="font-size:11.5px;font-weight:700">溢价（%） <input type="number" min="'
+    + '<label style="font-size:11.5px;font-weight:700">溢价（%） <input type="number" inputmode="decimal" min="'
     + _tkParams.offerMinPremiumPct + '" max="' + _tkParams.offerMaxPremiumPct
     + '" step="1" value="' + _tkUiPremium + '" data-tk-field="premium" style="'
     + _tkInputStyle() + '"></label>'
-    + '<div data-tk-offer-preview="1" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">'
+    + '<div data-tk-offer-preview="1" aria-live="polite" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">'
     + _tkOfferPreviewHTML(takeoverQuoteOffer(sel.sym, _tkUiTarget, _tkUiPremium)) + '</div>'
     + '<button class="actBtn" data-tk-offer="1" style="' + _tkBtnStyle(true)
     + '">按上面选的发要约</button>'
     + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
     + '持股到 30% 才能发要约；好公司股东要价高，溢价给不够只接受一部分，'
-    + '没接受的那截不花钱。控股后协同只摆预估、还没进集团账。</div></div>'
+    + '没接受的那截不花钱。控股后每年约多挣一截，钱还没落袋、还没进集团账。</div></div>'
     + '<div style="margin-top:10px"><div style="font-size:12.5px;font-weight:800">集团持股</div>'
     + holdingRows + '</div>'
     + (v.log.length ? '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.7">'

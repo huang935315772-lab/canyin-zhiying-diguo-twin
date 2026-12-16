@@ -116,7 +116,9 @@ function _cpnStores() {
   } catch (e) { return []; }
 }
 function _cpnOpen(s) {
-  return !!s && s.status !== '已关店' && s.status !== '停业整顿' && s.status !== '装修中' && s.status !== 'closed' && s.status !== '停业';
+  /* 白名单：只有营业中算开门（缺失状态按旧档兼容）；筹备中、
+   * 装修中、停业等未知状态一律不算营业。 */
+  return !!s && (!s.status || s.status === '营业中');
 }
 /* 人群入参：五类客人标识或中文名、全客群都认，其余不认。 */
 function _cpnAudienceId(v) {
@@ -218,17 +220,22 @@ function _cpnCleanBatch(raw, today) {
   if (!audience) return null;
   var faceC = Math.round(_cpnNum(raw.faceC, 100, 5000, 1000));
   var thresholdC = Math.round(_cpnNum(raw.thresholdC, 1000, 30000, 5000));
-  if (faceC >= thresholdC) return null;
+  /* 与发券报价同一档位口径：减得达到门槛四成的券不认
+   * （满11减10 这类坏档整批作废，不钳成寻常券白给好处）。 */
+  if (faceC >= thresholdC || faceC / thresholdC > 0.4) return null;
   var issuedDay = Math.round(_cpnNum(raw.issuedDay, 0, 100000, today));
   if (issuedDay > today) return null; /* 还没发出去的批次不认 */
   var days = Math.round(_cpnNum(raw.days, _cpnParams.daysMin, _cpnParams.daysMax, 7));
   var count = Math.round(_cpnNum(raw.count, 1, _cpnParams.countMax, 0));
   if (!(count > 0)) return null;
+  /* 发放费按张数重算下限：零费/少费的坏档按真发一批的费记账，
+   * 复盘里一分不少算，免得白发券还显得挣钱。 */
+  var feeFloor = Math.round(_cpnParams.issueBaseFee + count * _cpnParams.issuePerCoupon);
   return {
     id: String(raw.id).slice(0, 40), audience: audience,
     faceC: faceC, thresholdC: thresholdC, count: count, days: days,
     issuedDay: issuedDay, startDay: issuedDay, endDay: issuedDay + days - 1,
-    issueFee: Math.round(_cpnNum(raw.issueFee, 0, 100000, 0)),
+    issueFee: Math.max(feeFloor, Math.round(_cpnNum(raw.issueFee, 0, 100000, 0))),
     expiredNotified: raw.expiredNotified ? 1 : 0,
   };
 }
@@ -239,13 +246,26 @@ function _cpnClean(st) {
   st.seq = Math.round(_cpnNum(st.seq, 0, 1000000, 0));
   st.engagedDay = Math.min(today, Math.round(_cpnNum(st.engagedDay, 0, 100000, 0)));
   var seen = Object.create(null);
-  st.batches = (Array.isArray(st.batches) ? st.batches : []).slice(0, 400)
-    .map(function (raw) {
-      var b = _cpnCleanBatch(raw, today);
-      if (!b || seen[b.id]) return null;
-      seen[b.id] = true;
-      return b;
-    }).filter(Boolean);
+  var kept = [];
+  (Array.isArray(st.batches) ? st.batches : []).slice(0, 400).forEach(function (raw) {
+    var b = _cpnCleanBatch(raw, today);
+    if (!b || seen[b.id]) return;
+    /* 与发券同一规矩清洗：同一类客人七天内只发一批、同时在发
+     * 至多三批（按有效期重叠算）。坏档塞十批同发，超出的整批
+     * 作废，不让聚合与档位被坏档绕过。 */
+    var sameTooSoon = kept.some(function (k) {
+      return k.audience === b.audience
+        && Math.abs(b.issuedDay - k.issuedDay) < _cpnParams.cooldownDays;
+    });
+    if (sameTooSoon) return;
+    var overlapping = kept.filter(function (k) {
+      return b.startDay <= k.endDay && k.startDay <= b.endDay;
+    }).length;
+    if (overlapping >= _cpnParams.activeCap) return;
+    seen[b.id] = true;
+    kept.push(b);
+  });
+  st.batches = kept;
   /* 记满时先腾早已到期的批次，在发的绝不顶掉 */
   while (st.batches.length > _cpnParams.batchCap) {
     var idx = -1;
@@ -290,6 +310,7 @@ function _cpnEnsure() {
 /* 读档后以存档为准：传存档里的 coupon334，旧档传 undefined 删掉残留。 */
 function couponRestore(saved) {
   if (arguments.length === 0) return _cpnPeek();
+  _cpnMsg = ''; /* 读档不串档：上一局卡上话不带进新局 */
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
   if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
     GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
@@ -469,10 +490,13 @@ function couponTrafficClaim(storeOrId, day) {
   if (!st) return 0;
   var d = (day == null) ? _cpnDay() : Math.round(_cpnNum(day, 0, 100000, _cpnDay()));
   var storeId = (storeOrId && typeof storeOrId === 'object') ? storeOrId.id : storeOrId;
-  if (!_cpnBadId(storeId)) {
+  if (storeId != null) {
+    /* 指定了店就先核真实名单：不存在的店、没营业的店一律零，
+     * 不认传进来的假店对象自报营业。没指定店才是全店合算。 */
+    if (_cpnBadId(storeId)) return 0;
     var store = null;
     _cpnStores().forEach(function (s) { if (String(s.id) === String(storeId)) store = s; });
-    if (store && !_cpnOpen(store)) return 0;
+    if (!store || !_cpnOpen(store)) return 0;
   }
   var freshToday = 0;
   _cpnActive(st, d).forEach(function (b) {
@@ -558,7 +582,9 @@ function couponReview(id) {
 function couponTick(day) {
   var out = { expired: 0 };
   if (!_cpnHasState()) return out;
-  var today = (day == null) ? _cpnDay() : Math.round(_cpnNum(day, 0, 100000, _cpnDay()));
+  /* 目标日钳到今天：传未来日子等同今天，不提前标过期。 */
+  var today = (day == null) ? _cpnDay()
+    : Math.min(_cpnDay(), Math.round(_cpnNum(day, 0, 100000, _cpnDay())));
   var st = _cpnEnsure();
   if (!st) return out;
   st.batches.forEach(function (b) {
@@ -662,7 +688,7 @@ function _cpnPreviewHTML(q) {
     + '预计核销约 ' + e.redeemed.toLocaleString('zh-CN') + ' 张、让利约 ' + _cpnMoney(e.discount)
     + '，其中真多招来的约 ' + e.freshOrders.toLocaleString('zh-CN') + ' 单，'
     + '本来就会来、白让利约 ' + _cpnMoney(e.cannibalization) + '。'
-    + '按平日估，这批券到期约' + (e.net >= 0 ? '挣 ' + _cpnMoney(e.net) : '亏 ' + _cpnMoney(-e.net))
+    + '按平日估，这批券到期约' + (e.net >= 0 ? '▲挣 ' + _cpnMoney(e.net) : '▼亏 ' + _cpnMoney(-e.net))
     + (e.roi == null ? '' : '，回报率约 ' + _cpnRound(e.roi * 100, 1) + '%')
     + '。' + _cpnEsc(q.trait) + '。'
     + (q.can ? '' : '<b>' + _cpnEsc(q.why) + '</b>');
@@ -691,7 +717,7 @@ function couponCardHTML() {
   var activeRows = v.active.map(function (b) {
     return '<div style="padding:7px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
       + '<b>' + _cpnEsc(b.label) + ' · 发给' + _cpnEsc(b.audienceName) + '客人</b> '
-      + '<span class="pill">在发 · 共 ' + b.count.toLocaleString('zh-CN') + ' 张</span>'
+      + '<span class="pill blue">在发 · 共 ' + b.count.toLocaleString('zh-CN') + ' 张</span>'
       + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
       + _cpnEsc(b.startTxt) + '至' + _cpnEsc(b.endTxt) + '可用。已核销约 '
       + b.redeemedSoFar.toLocaleString('zh-CN') + ' 张（预计全批约 '
@@ -705,7 +731,7 @@ function couponCardHTML() {
     var r = b.review;
     return '<div style="padding:7px 0;border-bottom:1px solid var(--line,rgba(128,128,128,.25))">'
       + '<b>' + _cpnEsc(r.label) + ' · 发给' + _cpnEsc(r.audienceName) + '客人</b> '
-      + '<span class="pill">已到期复盘</span>'
+      + '<span class="pill gold">已到期复盘</span>'
       + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
       + _cpnEsc(r.startTxt) + '至' + _cpnEsc(r.endTxt) + '：核销约 '
       + r.redeemed.toLocaleString('zh-CN') + ' 张、增量单约 ' + r.freshOrders.toLocaleString('zh-CN')
@@ -718,7 +744,7 @@ function couponCardHTML() {
   return '<div class="miniCard glass" id="couponCard" style="margin-bottom:12px"><h4>优惠券中心 · 定向发券</h4>'
     + '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:6px 0">' + kpis + '</div>'
     + '<div class="cpNote" style="margin:6px 0">券发给谁比发多少更要紧：价格敏感与低频客人多半是被券多招来的，忠诚与高频客人核销不少却大半本来就会来、券面多半白让，高收入客人图新鲜不图便宜。全客群无差别发券看着热闹，增量最差。发之前先看预计核销与白让利，再亲手发。</div>'
-    + '<div class="toolRow"><span class="cnt couponMsg">' + _cpnEsc(msg) + '</span></div>'
+    + '<div class="toolRow"><span class="cnt couponMsg" role="status" aria-live="polite">' + _cpnEsc(msg) + '</span></div>'
     + '<div style="margin-top:8px"><div style="font-size:12.5px;font-weight:800">发一批券</div>'
     + '<label style="font-size:11.5px;font-weight:700">发给哪类客人 <select data-cpn-field="audience" style="'
     + _cpnInputStyle() + 'width:auto">' + audienceOpts + '</select></label>'
@@ -728,7 +754,7 @@ function couponCardHTML() {
     + _cpnInputStyle() + '"></label>'
     + '<label style="font-size:11.5px;font-weight:700">有效天数 <input type="number" min="3" max="30" step="1" value="7" data-cpn-field="days" style="'
     + _cpnInputStyle() + '"></label>'
-    + '<div data-cpn-preview="1" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">' + preview + '</div>'
+    + '<div data-cpn-preview="1" aria-live="polite" style="font-size:12px;font-weight:700;line-height:1.7;margin:6px 0">' + preview + '</div>'
     + '<button class="actBtn" data-cpn-issue="1" style="' + _cpnBtnStyle(true)
     + '">按上面选的定向发券</button>'
     + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">同时在发的券至多三批，同一类客人七天内只发一批；发放费从账上真扣，让利到期复盘时一并算清。</div></div>'

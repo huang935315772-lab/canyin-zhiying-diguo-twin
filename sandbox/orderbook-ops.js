@@ -33,7 +33,7 @@
  *     （打开时先补跑到期结算）；或摆 orderBookCardHTML() 后
  *     orderBookBind(box, 重画函数)。
  *   - 日界调 orderBookTick(day) 一行（逐日结算挂单、到期退
- *     冻结，一次最多补十天）；读档后调
+ *     冻结，跳天也按挂单存续期逐日补）；读档后调
  *     orderBookRestore(存档里的 cross.orderbook334，旧档传
  *     undefined)。 */
 var _obParams = {
@@ -41,7 +41,6 @@ var _obParams = {
   seatBand: 0.095,        /* 席位限价在参考价 ±9.5% 以内 */
   playerBand: 0.10,       /* 玩家限价在参考价 ±10% 以内 */
   validDays: 5,           /* 挂单最多挂五个交易日（含挂单当天） */
-  tickCapDays: 10,        /* 一次补跑至多十天，防日子跳太远挂死 */
   orderCap: 50, fillCap: 40, logCap: 40,
   qtyCap: 1000000, priceCapC: 10000000,
 };
@@ -74,7 +73,17 @@ function _obNum(v, lo, hi, dft) {
   if (!isFinite(n)) return dft;
   return Math.max(lo, Math.min(hi, n));
 }
-function _obClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _obClamp(v, lo, hi) {
+  var n = +v;
+  if (!isFinite(n)) return lo;
+  return Math.max(lo, Math.min(hi, n));
+}
+/* 基本面强弱：增速/利润率读不到时按中性算（增速 8%、利润率
+ * 10% 正好是零点），坏行情不把席位态度毒成 NaN。 */
+function _obQuality(comp) {
+  return _obClamp((_obNum(comp.growthPct, -50, 80, 8) - 8) / 16
+    + (_obNum(comp.marginPct, -30, 60, 10) - 10) / 30, -1, 1);
+}
 function _obBadId(id) {
   return id == null || id === '' || id === '__proto__' || id === 'constructor' || id === 'prototype';
 }
@@ -154,7 +163,7 @@ function orderBookSeats() {
 /* 一路席位今天对这家公司的态度：-1 一心卖、+1 一心买。 */
 function _obSignal(seat, comp, day) {
   var key = 'ob|' + day + '|' + comp.sym + '|' + seat.id;
-  var quality = _obClamp((comp.growthPct - 8) / 16 + (comp.marginPct - 10) / 30, -1, 1);
+  var quality = _obQuality(comp);
   var chg = _obNum(comp.changePct, -9.8, 9.8, 0);
   var s;
   if (seat.style === 'value') {
@@ -176,7 +185,7 @@ function _obSignal(seat, comp, day) {
 function _obOffset(seat, side, comp, day, ladder) {
   var key = 'ob|' + day + '|' + comp.sym + '|' + seat.id + '|' + side + '|' + ladder;
   var u = _obUnit(key + '|px');
-  var quality = _obClamp((comp.growthPct - 8) / 16 + (comp.marginPct - 10) / 30, -1, 1);
+  var quality = _obQuality(comp);
   var chg = _obNum(comp.changePct, -9.8, 9.8, 0) / 100;
   var off;
   if (seat.id === 'quant') {
@@ -213,7 +222,8 @@ function orderBookSeatOrders(sym, day) {
   var d = (day == null) ? _obDay() : Math.round(_obNum(day, 1, 100000, _obDay()));
   var comp = _obComp(sym, d);
   if (!comp) return [];
-  var capScale = _obClamp(Math.sqrt(Math.max(1, comp.capYi) / 120), 0.45, 2.4);
+  if (!(_obNum(comp.priceC, 0, _obParams.priceCapC, 0) > 0)) return [];
+  var capScale = _obClamp(Math.sqrt(_obNum(comp.capYi, 1, 1000000000, 120) / 120), 0.45, 2.4);
   var out = [];
   _obSeats.forEach(function (seat, si) {
     var key = 'ob|' + d + '|' + comp.sym + '|' + seat.id;
@@ -253,14 +263,18 @@ function orderBookSeatOrders(sym, day) {
 function orderBookMatch(orders) {
   var clean = (Array.isArray(orders) ? orders : []).filter(function (o) {
     return o && typeof o === 'object' && (o.side === 'buy' || o.side === 'sell')
+      && isFinite(+o.priceC) && isFinite(+o.qty)
       && Math.round(+o.priceC) > 0 && Math.round(+o.qty) > 0;
   }).map(function (o, i) {
+    /* 价量钳到盘口参数上限，天文数喂进来也产不出 Infinity */
+    var priceC = Math.min(_obParams.priceCapC, Math.round(+o.priceC));
+    var qty = Math.min(_obParams.qtyCap, Math.round(+o.qty));
     return {
       id: o.id == null ? 'o' + i : String(o.id),
       seatId: o.seatId || null, seatName: o.seatName || null,
       owner: o.owner || null, sym: o.sym || null,
-      side: o.side, priceC: Math.round(+o.priceC),
-      qty: Math.round(+o.qty), leftQty: Math.round(+o.qty),
+      side: o.side, priceC: priceC,
+      qty: qty, leftQty: qty,
       seq: isFinite(+o.seq) ? +o.seq : i,
     };
   });
@@ -383,7 +397,7 @@ function _obKnownSyms() {
   list.forEach(function (c) { if (!_obBadId(c.sym)) map[c.sym] = c; });
   return map;
 }
-function _obCleanOrder(raw, today, known) {
+function _obCleanOrder(raw, today, known, refCache) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   if (_obBadId(raw.id) || _obBadId(raw.sym)) return null;
   var sym = String(raw.sym);
@@ -396,8 +410,36 @@ function _obCleanOrder(raw, today, known) {
   var filledQty = Math.min(qty, Math.round(_obNum(raw.filledQty, 0, _obParams.qtyCap, 0)));
   if (!(priceC > 0) || qty < _obParams.lot || filledQty >= qty) return null;
   var placedDay = Math.min(today, Math.round(_obNum(raw.placedDay, 1, 100000, today)));
-  var expiryDay = Math.round(_obNum(raw.expiryDay, placedDay, placedDay + 30,
+  /* 挂单最多挂五个交易日：到期日钳到挂单日后四天，坏档
+   * 写成挂一个月也不认。 */
+  var expiryDay = Math.round(_obNum(raw.expiryDay, placedDay,
+    placedDay + _obParams.validDays - 1,
     placedDay + _obParams.validDays - 1));
+  /* 限价钳回参考价 ±10% 带内（与挂单时同一规矩）：挂单当天
+   * 与今天两个参考价任一带内都算数——挂单后参考价挪了窝，
+   * 不能把正经挂着的单子误杀；两个带都够不着的界外价钳到
+   * 最近的带边，多冻的钱上层退回去。参考价读不到时不动价。 */
+  if (known) {
+    var refs = [];
+    var cacheKey = sym + '|' + placedDay;
+    var placedComp = refCache && Object.prototype.hasOwnProperty.call(refCache, cacheKey)
+      ? refCache[cacheKey] : _obComp(sym, placedDay);
+    if (refCache) refCache[cacheKey] = placedComp;
+    if (placedComp && placedComp.priceC > 0) refs.push(placedComp.priceC);
+    if (known[sym] && known[sym].priceC > 0) refs.push(known[sym].priceC);
+    if (refs.length && !refs.some(function (ref) {
+      return priceC >= Math.ceil(ref * (1 - _obParams.playerBand))
+        && priceC <= Math.floor(ref * (1 + _obParams.playerBand));
+    })) {
+      var bandLo = Math.min.apply(null, refs.map(function (ref) {
+        return Math.ceil(ref * (1 - _obParams.playerBand));
+      }));
+      var bandHi = Math.max.apply(null, refs.map(function (ref) {
+        return Math.floor(ref * (1 + _obParams.playerBand));
+      }));
+      priceC = Math.max(bandLo, Math.min(bandHi, priceC));
+    }
+  }
   var remainQty = qty - filledQty;
   return {
     id: String(raw.id).slice(0, 40), sym: sym,
@@ -413,6 +455,22 @@ function _obCleanOrder(raw, today, known) {
       ? Math.min(remainQty, Math.round(_obNum(raw.frozenQty, 0, _obParams.qtyCap, 0))) : 0,
   };
 }
+/* 坏单被清洗丢弃前，把它冻着的钱/股摘出来退回去：只认
+ * 账户与方向对得上的，金额钳在合理界内，退多少由证券
+ * 账户里真冻着的数把关，退不出账户里没有的钱。 */
+function _obRawFrozenOrder(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (raw.side !== 'buy' && raw.side !== 'sell') return null;
+  if (raw.acct !== 'corp' && raw.acct !== 'founder') return null;
+  if (_obBadId(raw.sym)) return null;
+  return {
+    side: raw.side, acct: raw.acct, sym: String(raw.sym),
+    frozenC: raw.side === 'buy'
+      ? Math.round(_obNum(raw.frozenC, 0, 100000000000, 0)) : 0,
+    frozenQty: raw.side === 'sell'
+      ? Math.round(_obNum(raw.frozenQty, 0, _obParams.qtyCap, 0)) : 0,
+  };
+}
 function _obClean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _obDay();
@@ -421,11 +479,35 @@ function _obClean(st) {
   st.engagedDay = Math.min(today, Math.round(_obNum(st.engagedDay, 0, 100000, 0)));
   st.seq = Math.round(_obNum(st.seq, 0, 100000000, 0));
   st.lastTickDay = Math.min(today, Math.round(_obNum(st.lastTickDay, 0, 100000, 0)));
-  var seen = Object.create(null), orders = [];
+  var seen = Object.create(null), orders = [], refCache = Object.create(null);
   (Array.isArray(st.orders) ? st.orders : []).forEach(function (raw) {
-    if (orders.length >= _obParams.orderCap) return;
-    var o = _obCleanOrder(raw, today, known);
-    if (!o || seen[o.id]) return;
+    var o = _obCleanOrder(raw, today, known, refCache);
+    if (!o || seen[o.id] || orders.length >= _obParams.orderCap) {
+      /* 被清洗挤掉的单子（超上限、重号、坏账）冻结不能留在
+       * 账户里无单可退：按原冻结数当场退回可用/可卖。退不回
+       * 去就把单子留着（哪怕超上限），下次清洗再退，不抹账。 */
+      var drop = _obRawFrozenOrder(raw) || o;
+      if (drop && (drop.frozenC > 0 || drop.frozenQty > 0)) {
+        var back = _obRefund(drop);
+        if (!back.ok && o && !seen[o.id]) {
+          seen[o.id] = true;
+          orders.push(o);
+          if (o.seq > st.seq) st.seq = o.seq;
+        }
+      }
+      return;
+    }
+    /* 清洗把限价/股数钳小后多冻的那截退回可用/可卖，账户
+     * 冻结数与挂单冻结合计才对得上。 */
+    var rawFrozen = _obRawFrozenOrder(raw);
+    if (rawFrozen && (rawFrozen.frozenC > o.frozenC
+      || rawFrozen.frozenQty > o.frozenQty)) {
+      _obRefund({
+        side: o.side, acct: o.acct, sym: o.sym,
+        frozenC: Math.max(0, rawFrozen.frozenC - o.frozenC),
+        frozenQty: Math.max(0, rawFrozen.frozenQty - o.frozenQty),
+      });
+    }
     seen[o.id] = true;
     orders.push(o);
     if (o.seq > st.seq) st.seq = o.seq;
@@ -542,6 +624,29 @@ function _obOrderSnap(o) {
 }
 
 /* ---------- 玩家挂单：冻结、即时成交、余量挂着 ---------- */
+/* 补跑结算时把日子推进到结算日再落账：同业投资账按结算日
+ * 判一天买一笔、钳成交价、记买入日，补跑与逐日走结果一致；
+ * 落完账把日子原样放回，不惊动外面的今天。 */
+function _obAtDay(day, fn) {
+  var savedDay = null, savedGDay = null, hasGDay = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME.state && GAME.state.time) {
+      savedDay = GAME.state.time.day;
+      GAME.state.time.day = day;
+    }
+  } catch (e) {}
+  try {
+    if (typeof gDay !== 'undefined') { hasGDay = true; savedGDay = gDay; gDay = day; }
+  } catch (e) {}
+  try { return fn(); } finally {
+    try {
+      if (savedDay != null && typeof GAME !== 'undefined' && GAME.state && GAME.state.time) {
+        GAME.state.time.day = savedDay;
+      }
+    } catch (e) {}
+    try { if (hasGDay) gDay = savedGDay; } catch (e) {}
+  }
+}
 /* 把一笔挂单这一轮撞上的成交合成一笔真买卖（一天买一笔的
  * 规矩下不能拆成几笔连买）：成交价取各档成交的均价对齐到分，
  * 买入预付按成交股数占余量的比例从冻结里结，多冻的退回可用；
@@ -568,13 +673,17 @@ function _obExecute(st, order, fills, day) {
   if (order.side === 'buy') {
     var allocC = filledQty >= remainBefore ? order.frozenC
       : Math.round(order.frozenC * filledQty / remainBefore);
-    r = sectorInvBuy(order.sym, filledQty,
-      { acct: order.acct, execPriceC: execPriceC, prepaidC: allocC });
+    r = _obAtDay(day, function () {
+      return sectorInvBuy(order.sym, filledQty,
+        { acct: order.acct, execPriceC: execPriceC, prepaidC: allocC });
+    });
     if (!r.ok) return r;
     order.frozenC -= allocC;
   } else {
-    r = sectorInvSell(order.sym, filledQty,
-      { acct: order.acct, execPriceC: execPriceC, frozenQty: filledQty });
+    r = _obAtDay(day, function () {
+      return sectorInvSell(order.sym, filledQty,
+        { acct: order.acct, execPriceC: execPriceC, frozenQty: filledQty });
+    });
     if (!r.ok) return r;
     order.frozenQty = Math.max(0, order.frozenQty - filledQty);
   }
@@ -644,6 +753,34 @@ function _obVoid(st, order, day, whyTxt) {
   return { ok: false, voided: true, refundedC: back.refundedC || 0,
     refundedQty: back.refundedQty || 0, msg: text };
 }
+/* 集团证券账户买单冻结的是集团的钱，过大事门；创始人个人
+ * 账户是老板自己的钱，不设门。门没过当场拒绝、一分不动。 */
+function _obGate(amountC, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try {
+    gate = governanceMajorExecuteGate('invest', Math.round(amountC / 100), opts,
+      { boardCheck: true, boardConsume: true });
+  } catch (e) {
+    return { ok: false, reason: 'gate', cost: Math.round(amountC / 100),
+      msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: Math.round(amountC / 100),
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要冻住 '
+      + _obMoneyC(amountC) + '，没确认之前一分钱不动。',
+  };
+}
+function _obGateRollback(opts) {
+  try { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); } catch (e) {}
+}
+function _obGateCommit(opts) {
+  try { if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts); } catch (e) {}
+}
 /* 挂限价单：{sym, side:'buy'|'sell', priceC, qty, acct}。
  * 价格须在参考价 ±10% 以内、一分钱一档，100 股一手。
  * 拒绝（越界/股数不对/钱不够冻结/可卖不够/没这家公司）
@@ -683,13 +820,18 @@ function orderBookPlace(input) {
     return { ok: false, reason: 'many', msg: '眼下挂着的单子已经够多了，先撤几笔再挂，一分没动。' };
   }
   /* 先冻结再落单：冻结不过当场拒绝，盘口账不落键 */
-  var frozenC = 0, frozenQty = 0, estFeeC = 0;
+  var frozenC = 0, frozenQty = 0, estFeeC = 0, gated = false;
   if (side === 'buy') {
     var quote = sectorInvQuote(comp.sym, 'buy', qty, { acct: acct, execPriceC: priceC });
     if (!quote.ok) return quote;
     estFeeC = quote.feeC;
+    if (acct === 'corp') {
+      var blocked = _obGate(quote.needC, arg, '集团账户挂买单买' + comp.name);
+      if (blocked) return blocked;
+      gated = true;
+    }
     var fr = sectorInvFreeze(acct, quote.needC);
-    if (!fr.ok) return fr;
+    if (!fr.ok) { if (gated) _obGateRollback(arg); return fr; }
     frozenC = quote.needC;
   } else {
     var fs = sectorInvFreezeShares(acct, comp.sym, qty);
@@ -701,6 +843,7 @@ function orderBookPlace(input) {
     /* 冻结已成却落不了单：把冻结退回去，不留悬账 */
     if (frozenC > 0) sectorInvUnfreeze(acct, frozenC);
     if (frozenQty > 0) sectorInvUnfreezeShares(acct, comp.sym, frozenQty);
+    if (gated) _obGateRollback(arg);
     return { ok: false, reason: 'state', msg: '眼下挂不了单，冻结已退回，一分没动。' };
   }
   st.seq += 1;
@@ -721,6 +864,7 @@ function orderBookPlace(input) {
     if (!exec.ok) {
       var voided = _obVoid(st, order, today, exec.msg.replace(/，一分没动。$/, '。'));
       voided.reason = exec.reason;
+      if (gated) _obGateRollback(arg);
       return voided;
     }
   }
@@ -748,6 +892,7 @@ function orderBookPlace(input) {
       + '等成交，' + _obDate(order.expiryDay) + '前有效，可随时撤单退冻结。';
   }
   if (!doneAll && exec.filledQty <= 0) _obLog(st, today, msg.replace(/^✔ /, ''));
+  if (gated) _obGateCommit(arg);
   return { ok: true, order: _obOrderSnap(order), filledQty: exec.filledQty || 0,
     execPriceC: exec.execPriceC || 0, refundC: exec.refundC || 0,
     restingQty: doneAll ? 0 : qty - order.filledQty, msg: msg };
@@ -785,28 +930,26 @@ function orderBookTick(day) {
   var st = _obPeek();
   if (!st) return out;
   var today = _obDay();
+  /* 目标日钳到今天：传未来日子等同今天，不提前结算真钱 */
   var target = (day == null) ? today
-    : Math.round(_obNum(day, 1, 100000, today));
+    : Math.min(today, Math.round(_obNum(day, 1, 100000, today)));
   if (target <= st.lastTickDay) return out;
-  var from = Math.max(st.lastTickDay + 1, target - _obParams.tickCapDays + 1);
-  /* 跳过补跑窗的日子：那时就过期的单先退冻结撤掉 */
-  if (from > st.lastTickDay + 1) {
-    st.orders.slice().forEach(function (order) {
-      if (order.expiryDay >= from) return;
-      var back = _obRefund(order);
-      if (!back.ok) return;
-      st.orders = st.orders.filter(function (o) { return o.id !== order.id; });
-      out.expired += 1;
-      var text0 = _obAcctName(order.acct) + '挂的' + order.name
-        + (order.side === 'buy' ? '买单' : '卖单') + '已经过期，自动撤单，'
-        + (back.refundedC > 0 ? '冻结的 ' + _obMoneyC(back.refundedC) + ' 退回可用。'
-          : back.refundedQty > 0 ? '冻结的 ' + back.refundedQty.toLocaleString('zh-CN') + ' 股放回可卖。'
-          : '没有冻结要退。');
-      _obLog(st, target, text0);
-      out.msgs.push(text0);
-    });
-  }
-  for (var d = from; d <= target; d++) {
+  /* 只走挂单存续期内的日子（挂单日次日到到期日次日）：跳天
+   * 再远也不漏掉到期前的成交；没单的日子直接跳过，不挂死。
+   * 已过期还没退成冻结的单子，今天再退一回。 */
+  var daySet = Object.create(null), days = [];
+  st.orders.forEach(function (order) {
+    var from = Math.max(st.lastTickDay + 1, order.placedDay + 1);
+    var to = Math.min(target, order.expiryDay + 1);
+    for (var d = from; d <= to; d++) {
+      if (!daySet[d]) { daySet[d] = true; days.push(d); }
+    }
+    if (order.expiryDay < target && !daySet[target]) {
+      daySet[target] = true; days.push(target);
+    }
+  });
+  days.sort(function (a, b) { return a - b; });
+  days.forEach(function (d) {
     out.settledDays += 1;
     var seatLeft = {}; /* 当天每家公司撞剩的席位单，多笔玩家单共用一副盘口 */
     st.orders.slice()
@@ -815,7 +958,7 @@ function orderBookTick(day) {
         if (st.orders.indexOf(order) < 0) return;
         if (order.expiryDay < d) {
           var back = _obRefund(order);
-          if (!back.ok) return; /* 退不回去留着，明天再退 */
+          if (!back.ok) return; /* 退不回去留着，下次再退 */
           st.orders = st.orders.filter(function (o) { return o.id !== order.id; });
           out.expired += 1;
           var text = _obAcctName(order.acct) + '挂的' + order.name
@@ -853,8 +996,8 @@ function orderBookTick(day) {
           st.orders = st.orders.filter(function (o) { return o.id !== order.id; });
         }
       });
-    st.lastTickDay = d;
-  }
+  });
+  st.lastTickDay = target;
   return out;
 }
 
@@ -905,8 +1048,8 @@ function orderBookView(sym, day) {
   });
   seats.forEach(function (s) {
     s.stanceTxt = !s.active ? '今天没出手'
-      : s.netC > 0 ? '净买入 ' + _obMoneyC(s.netC)
-      : s.netC < 0 ? '净卖出 ' + _obMoneyC(-s.netC) : '买卖相抵';
+      : s.netC > 0 ? '▲ 净买入 ' + _obMoneyC(s.netC)
+      : s.netC < 0 ? '▼ 净卖出 ' + _obMoneyC(-s.netC) : '● 买卖相抵';
   });
   var vwapC = volumeQty > 0 ? Math.round(amountC / volumeQty) : 0;
   var holding = null, usableC = null, secFrozenC = null;
@@ -1028,6 +1171,7 @@ function orderBookCardHTML() {
   var myRows = v.myOrders.length ? v.myOrders.map(function (o) {
     return '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:5px 0;'
       + 'border-bottom:1px solid var(--line,rgba(128,128,128,.2));font-size:12.5px;font-weight:700">'
+      + '<span class="pill blue">挂单中</span>'
       + '<span>' + _obEsc(o.acctName) + (o.side === 'buy' ? '买入' : '卖出')
       + _obEsc(o.name) + ' 还剩 ' + o.remainQty.toLocaleString('zh-CN')
       + ' 股，限价每股 ' + _obMoneyC(o.priceC) + '，' + _obEsc(o.expiryTxt) + '前有效</span>'
@@ -1049,10 +1193,11 @@ function orderBookCardHTML() {
     + _obEsc(v.name) + '（' + _obEsc(v.sectorName) + ' · ' + _obEsc(v.kind)
     + '）参考价每股 ' + _obMoneyC(v.refPriceC) + '，今日'
     + '<span style="color:' + chgColor + ';font-weight:800">'
-    + (v.changePct > 0 ? '+' : '') + v.changePct.toFixed(2) + '%</span>'
-    + '，市值约 ' + v.capYi.toLocaleString('zh-CN') + ' 亿元，营收增速 '
-    + (v.growthPct > 0 ? '+' : '') + v.growthPct.toFixed(1) + '%、利润率 '
-    + v.marginPct.toFixed(1) + '%。盘口上八路资金各挂各的价，价格优先、'
+    + (v.changePct > 0 ? '▲ +' : v.changePct < 0 ? '▼ ' : '● ')
+    + _obNum(v.changePct, -99, 99, 0).toFixed(2) + '%</span>'
+    + '，市值约 ' + _obNum(v.capYi, 0, 1000000000, 0).toLocaleString('zh-CN') + ' 亿元，营收增速 '
+    + (v.growthPct > 0 ? '+' : '') + _obNum(v.growthPct, -999, 999, 0).toFixed(1) + '%、利润率 '
+    + _obNum(v.marginPct, -999, 999, 0).toFixed(1) + '%。盘口上八路资金各挂各的价，价格优先、'
     + '同价先挂先成交；老板挂的限价单撞上更便宜的卖单，便宜归老板。'
     + '持仓估值只认参考价，成交价只定这一笔的钱，卖掉才落袋。</div>'
     + '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:6px 0">'
@@ -1064,9 +1209,11 @@ function orderBookCardHTML() {
       + (v.vwapDiffPct > 0 ? '高 ' : v.vwapDiffPct < 0 ? '低 ' : '')
       + Math.abs(v.vwapDiffPct).toFixed(2) + '%' : '，还没成交') + '</span></div>'
     + '<div><button class="actBtn' + (v.acct === 'founder' ? '' : ' blue')
-    + '" data-ob-acct="founder" style="' + _obBtnStyle + '">创始人个人账户</button>'
+    + '" data-ob-acct="founder" aria-pressed="' + (v.acct === 'founder') + '" style="'
+    + _obBtnStyle + '">' + (v.acct === 'founder' ? '● ' : '') + '创始人个人账户</button>'
     + '<button class="actBtn' + (v.acct === 'corp' ? '' : ' blue')
-    + '" data-ob-acct="corp" style="' + _obBtnStyle + '">集团账户</button>'
+    + '" data-ob-acct="corp" aria-pressed="' + (v.acct === 'corp') + '" style="'
+    + _obBtnStyle + '">' + (v.acct === 'corp' ? '● ' : '') + '集团账户</button>'
     + '<span style="font-size:12px;font-weight:700">眼下看的是' + _obEsc(v.acctName)
     + (v.usableC == null ? '，账户还没开，先去股票市场开户'
       : '，能用的钱 ' + _obMoneyC(v.usableC)
@@ -1084,28 +1231,31 @@ function orderBookCardHTML() {
     + '<div style="font-size:12.5px;font-weight:800;margin-top:10px">大单动向</div>' + bigRows
     + '<div style="font-size:12.5px;font-weight:800;margin-top:12px">我要挂单</div>'
     + '<div><button class="actBtn' + (_obUiSide === 'buy' ? '' : ' blue')
-    + '" data-ob-side="buy" style="' + _obBtnStyle + '">挂买单</button>'
+    + '" data-ob-side="buy" aria-pressed="' + (_obUiSide === 'buy') + '" style="'
+    + _obBtnStyle + '">' + (_obUiSide === 'buy' ? '● ' : '') + '挂买单</button>'
     + '<button class="actBtn' + (_obUiSide === 'sell' ? '' : ' blue')
-    + '" data-ob-side="sell" style="' + _obBtnStyle + '">挂卖单</button></div>'
+    + '" data-ob-side="sell" aria-pressed="' + (_obUiSide === 'sell') + '" style="'
+    + _obBtnStyle + '">' + (_obUiSide === 'sell' ? '● ' : '') + '挂卖单</button></div>'
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0">'
-    + '<span style="font-size:12px;font-weight:800">限价（元/股）</span>'
+    + '<label for="obPriceInput" style="font-size:12px;font-weight:800">限价（元/股）</label>'
     + '<button class="actBtn blue" data-ob-tick="-1" style="' + _obBtnStyle + '">− 一档</button>'
-    + '<input data-ob-price type="number" step="0.01" min="0.01" value="'
+    + '<input id="obPriceInput" data-ob-price type="number" inputmode="decimal" step="0.01" min="0.01" value="'
     + (priceC / 100).toFixed(2) + '" style="' + _obInputStyle + 'width:110px">'
     + '<button class="actBtn blue" data-ob-tick="1" style="' + _obBtnStyle + '">＋ 一档</button>'
     + '<span style="font-size:12px;font-weight:700">比参考价'
     + (diffPct > 0 ? '高 ' : diffPct < 0 ? '低 ' : '齐平 ')
     + (diffPct !== 0 ? Math.abs(diffPct).toFixed(2) + '%' : '') + '</span></div>'
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0">'
-    + '<span style="font-size:12px;font-weight:800">股数</span>'
-    + '<input data-ob-qty type="number" step="100" min="100" value="' + qty
+    + '<label for="obQtyInput" style="font-size:12px;font-weight:800">股数</label>'
+    + '<input id="obQtyInput" data-ob-qty type="number" inputmode="numeric" step="100" min="100" value="' + qty
     + '" style="' + _obInputStyle + 'width:130px">'
     + '<span style="font-size:12px;font-weight:700">100 股一手，挂着最多五天，到期自动撤单退冻结</span></div>'
     + '<div style="font-size:12px;font-weight:700;line-height:1.7">' + _obEsc(preview) + '</div>'
     + '<div><button class="actBtn" data-ob-place style="' + _obBtnStyle + '">'
     + (_obUiSide === 'buy' ? '挂买单' : '挂卖单') + ' ' + qty.toLocaleString('zh-CN')
     + ' 股 · 限价 ' + _obMoneyC(priceC) + '</button></div>'
-    + '<div class="toolRow"><span class="cnt obMsg">' + _obEsc(msg) + '</span></div>'
+    + '<div class="toolRow"><span class="cnt obMsg" role="status" aria-live="polite">'
+    + _obEsc(msg) + '</span></div>'
     + '<div style="font-size:12.5px;font-weight:800;margin-top:10px">我的挂单</div>' + myRows
     + '<div style="font-size:12.5px;font-weight:800;margin-top:10px">近期成交</div>' + fillRows
     + '</div>';
@@ -1172,8 +1322,16 @@ function orderBookBind(root, rerender) {
         + ' 股，限价每股 ' + _obMoneyC(priceC) + '，'
         + (_obUiSide === 'buy' ? '先冻住限价金额加预估费用' : '先冻住可卖股数')
         + '，确认吗？')) return;
-      var r = orderBookPlace({ sym: v.sym, side: _obUiSide,
-        priceC: priceC, qty: qty, acct: v.acct });
+      var run = function (extra) {
+        var input = { sym: v.sym, side: _obUiSide,
+          priceC: priceC, qty: qty, acct: v.acct };
+        Object.keys(extra || {}).forEach(function (k) { input[k] = extra[k]; });
+        return orderBookPlace(input);
+      };
+      var r = run({});
+      if (r && r.needFounderConfirm && _obConfirm(r.msg + '\n确认要办吗？')) {
+        r = run({ founderConfirmed: true });
+      }
       done(r && r.msg);
     });
   });

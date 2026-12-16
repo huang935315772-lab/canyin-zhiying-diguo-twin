@@ -135,7 +135,9 @@ function _pnearStoreById(id) {
   return found;
 }
 function _pnearOpen(s) {
-  return !!s && s.status !== '已关店' && s.status !== '停业整顿' && s.status !== '装修中' && s.status !== 'closed';
+  /* 白名单：只有营业中算开门（缺失状态按旧档兼容）；筹备中、
+   * 停业等未知状态一律不算营业。 */
+  return !!s && (!s.status || s.status === '营业中');
 }
 function _pnearSeats(s) {
   return (s && typeof s.seats === 'number' && isFinite(s.seats) && s.seats > 0)
@@ -199,21 +201,33 @@ function _pnearClean(st) {
   st.engagedDay = Math.min(today, Math.round(_pnearNum(st.engagedDay, 0, 100000, 0)));
   var programs = {};
   var raw = (st.programs && typeof st.programs === 'object' && !Array.isArray(st.programs)) ? st.programs : {};
+  var cleaned = [];
   Object.keys(raw).slice(0, 400).forEach(function (k) {
-    if (_pnearBadId(k) || Object.keys(programs).length >= _pnearParams.storeCap) return;
+    if (_pnearBadId(k)) return;
     var r = raw[k];
     if (!r || typeof r !== 'object' || Array.isArray(r) || !_pnearAct(r.act)) return;
     var start = Math.min(today, Math.round(_pnearNum(r.startDay, 0, 100000, 0)));
-    programs[k] = {
+    var cost = Math.round(_pnearNum(r.cost, 0, 100000, 0));
+    /* 没花过钱（或花的钱远低于办一轮的量级）的记录不算真办过：
+     * 管期钳回首轮七天内，认领那边再按没付钱归零，不白给好处。
+     * 真付过钱的续一轮管到旧到期日之后 7 天：上限按今天算
+     * （临到期续最多管到今天之后 9 天），不能按首轮开始日算。 */
+    var untilCap = cost >= 250
+      ? today + _pnearParams.actDays + _pnearParams.actRenewWindow
+      : start + _pnearParams.actDays - 1;
+    cleaned.push({ key: k, prog: {
       act: r.act, startDay: start,
-      /* 续一轮管到旧到期日之后 7 天：上限按今天算（临到期续
-       * 最多管到今天之后 9 天），不能按首轮开始日算。 */
-      untilDay: Math.round(_pnearNum(r.untilDay, start, today + _pnearParams.actDays + _pnearParams.actRenewWindow, start + _pnearParams.actDays - 1)),
-      cost: Math.round(_pnearNum(r.cost, 0, 100000, 0)),
+      untilDay: Math.round(_pnearNum(r.untilDay, start, untilCap, start + _pnearParams.actDays - 1)),
+      cost: cost,
       fit: Math.round(_pnearClamp01(r.fit) * 1000) / 1000,
       expiredNotified: r.expiredNotified ? 1 : 0,
-    };
+    } });
   });
+  /* 台账记满时先留正办着的，早已到期的排后面腾位，不顶掉在办。 */
+  cleaned.sort(function (a, b) {
+    return (b.prog.untilDay >= today ? 1 : 0) - (a.prog.untilDay >= today ? 1 : 0);
+  });
+  cleaned.slice(0, _pnearParams.storeCap).forEach(function (x) { programs[x.key] = x.prog; });
   st.programs = programs;
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
   st.stats = {
@@ -243,6 +257,7 @@ function _pnearEnsure() {
  * 删掉残留。 */
 function popNearRestore(saved) {
   if (arguments.length === 0) return _pnearPeek();
+  _pnearMsg = ''; _pnearSel = null; /* 读档不串档：卡上话与选店回默认 */
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
   if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
     GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
@@ -441,7 +456,9 @@ function _pnearActiveProg(storeId, day) {
 /* 一家店门口的街坊册（只读，不落键不动账）：约十二位具名
  * 街坊与今日日程。关店与坏输入返回 null。 */
 function popNearRosterOf(storeOrId, day) {
-  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _pnearStoreById(storeOrId);
+  /* 先核真实名单：传进来的假店对象不认，以名单里那家为准。 */
+  var store = _pnearStoreById(
+    (storeOrId && typeof storeOrId === 'object') ? storeOrId.id : storeOrId);
   if (!store || _pnearBadId(store.id) || !_pnearOpen(store)) return null;
   var d = (day == null) ? _pnearDay() : Math.round(_pnearNum(day, 0, 100000, _pnearDay()));
   var got = _pnearMixOf(store, d);
@@ -565,11 +582,12 @@ function _pnearClaimFor(store, actId, day) {
  * 结伴、人流那几截补差额、共用 0.94–1.06 总封顶，见文件头；
  * 不要把认领当系数再乘一遍。 */
 function popNearTrafficClaim(storeOrId, day) {
-  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _pnearStoreById(storeOrId);
+  var store = _pnearStoreById(
+    (storeOrId && typeof storeOrId === 'object') ? storeOrId.id : storeOrId);
   if (!store || _pnearBadId(store.id) || !_pnearOpen(store)) return 0;
   var d = (day == null) ? _pnearDay() : Math.round(_pnearNum(day, 0, 100000, _pnearDay()));
   var prog = _pnearActiveProg(store.id, d);
-  if (!prog) return 0;
+  if (!prog || !(prog.cost >= 250)) return 0; /* 没真花过钱不白招客 */
   return _pnearClaimFor(store, prog.act, d);
 }
 
@@ -613,6 +631,14 @@ function popNearQuote(storeId, actId) {
   if (!_pnearOpen(store)) {
     can = false;
     reason = String(store.name || '这家店') + '眼下没在营业，门口街坊的事等开起来再办。';
+  } else if (!prog && st && Object.keys(st.programs).filter(function (k) {
+      return st.programs[k].untilDay >= today;
+    }).length >= _pnearParams.storeCap) {
+    /* 台账正办着的已记满：先拒绝、不收钱，免得付了钱记录被
+     * 上限挤掉。已到期的不占位，办的时候腾掉。 */
+    can = false;
+    reason = '眼下正办试吃招呼的店已经很多了，' + String(store.name || '这家店')
+      + '先等一轮到期再办，免得花了钱没人跟进。';
   } else if (active && prog.untilDay - today > _pnearParams.actRenewWindow) {
     can = false;
     reason = String(store.name || '这家店') + '正办着' + _pnearAct(prog.act).name +
@@ -661,6 +687,12 @@ function popNearDo(storeId, actId, opts) {
   _pnearGateCommit(opts);
   var st = _pnearEnsure();
   st.seq++;
+  if (!st.programs[String(q.storeId)]
+      && Object.keys(st.programs).length >= _pnearParams.storeCap) {
+    Object.keys(st.programs).forEach(function (k) {
+      if (st.programs[k].untilDay < q.today) delete st.programs[k];
+    });
+  }
   var prev = st.programs[String(q.storeId)];
   st.programs[String(q.storeId)] = {
     act: q.act,
@@ -686,7 +718,9 @@ function popNearDo(storeId, actId, opts) {
 function popNearTick(day) {
   var out = { programsExpired: 0 };
   if (!_pnearHasState()) return out;
-  var today = (day == null) ? _pnearDay() : Math.round(_pnearNum(day, 0, 100000, _pnearDay()));
+  /* 目标日钳到今天：传未来日子等同今天，不提前到期。 */
+  var today = (day == null) ? _pnearDay()
+    : Math.min(_pnearDay(), Math.round(_pnearNum(day, 0, 100000, _pnearDay())));
   var st = _pnearEnsure();
   if (!st) return out;
   Object.keys(st.programs).forEach(function (k) {
@@ -790,7 +824,10 @@ function popNearCardHTML(selectedId) {
       (r.rough ? '（街坊构成粗估）' : '') + '</small></div>';
     var cards = r.people.map(function (p) {
       return '<div style="flex:1;min-width:230px;max-width:340px;padding:8px 10px;border:1px solid var(--line,rgba(128,128,128,.3));border-radius:10px">' +
-        '<b>' + _pnearEsc(p.name) + '</b> <span class="pill">' + _pnearEsc(p.relation) + '</span> ' +
+        '<b>' + _pnearEsc(p.name) + '</b> <span class="pill' +
+        (p.relation === '熟客' || p.relation === '常客' ? ' gold'
+          : p.relation === '还没进过门' || p.relation === '路过看看' ? ' warn' : '') +
+        '">' + _pnearEsc(p.relation) + '</span> ' +
         '<span class="pill">' + _pnearEsc(p.visitName) + '</span>' +
         '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:2px">' +
         _pnearEsc(p.ageBand) + ' · ' + _pnearEsc(p.job) + ' · ' + _pnearEsc(p.family) + '<br>' +
@@ -811,12 +848,13 @@ function popNearCardHTML(selectedId) {
       var label = '办' + o.name + ' · 花 ' + _pnearMoney(o.cost) +
         ' · 管 7 天 · 来客约多 ' + o.trafficGainPct + '%';
       if (!r.quote.can) {
-        return '<button class="actBtn" disabled aria-pressed="false" style="' + btnStyle + '">✕ ' + _pnearEsc(label) + '</button>';
+        return '<button class="actBtn" disabled style="' + btnStyle + '">✕ ' + _pnearEsc(label) + '</button>';
       }
       var hot = o.act === r.quote.recommended
         ? 'border:2px solid var(--acc,#F5C86B);font-weight:800;' : '';
       return '<button class="actBtn" data-popnear-act="' + _pnearEsc(String(r.storeId)) + '|' + o.act +
-        '" aria-pressed="false" style="' + btnStyle + hot + '">' + _pnearEsc(label) + '</button>';
+        '" style="' + btnStyle + hot + '">' +
+        (o.act === r.quote.recommended ? '★更划算 · ' : '') + _pnearEsc(label) + '</button>';
     }).join('');
     var whyNot = r.quote.can ? ''
       : '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">' + _pnearEsc(r.quote.reason) + '</div>';
@@ -832,7 +870,7 @@ function popNearCardHTML(selectedId) {
     kpi('试吃招呼已花', v.stats.costTotal ? _pnearMoney(v.stats.costTotal) : '还没花过', '只多招一小截，不重复算平日的街坊客') +
     '</div>' +
     '<div class="cpNote" style="margin:6px 0">选一家店，看看门口步行一刻钟圈里住着、忙着的都是谁：多大年纪、做什么营生、家里几口人、爱吃什么、常哪个时段来、跟本店熟不熟，今天又打算怎么过。门口街坊平日本来就在来客里，办一轮试吃或招呼只多招一小截，没办一分不变。</div>' +
-    '<div class="toolRow"><span class="cnt popNearMsg">' + _pnearEsc(msg) + '</span></div>' +
+    '<div class="toolRow"><span class="cnt popNearMsg" role="status" aria-live="polite">' + _pnearEsc(msg) + '</span></div>' +
     (v.stores.length
       ? '<div style="margin-top:4px">' + selBtns + '</div>' + body
       : '<div style="font-size:12px;color:var(--mut);font-weight:700">眼下没有营业中的门店，门口街坊的事等门店开起来再办。</div>') +

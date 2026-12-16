@@ -110,6 +110,14 @@ function _or336StoreById(id) {
   _or336Stores().forEach(function (s) { if (String(s.id) === String(id)) found = s; });
   return found;
 }
+/* 直传门店对象也只认真实名单里那一家：名单上没有的假店
+ * 对象一律当没找到，假店自带的座位营收不算数、不花钱。 */
+function _or336ResolveStore(storeOrId) {
+  if (storeOrId && typeof storeOrId === 'object') {
+    return _or336BadId(storeOrId.id) ? null : _or336StoreById(storeOrId.id);
+  }
+  return _or336StoreById(storeOrId);
+}
 function _or336Open(store) { return !!store && (!store.status || store.status === '营业中'); }
 function _or336Seats(store) {
   return (store && typeof store.seats === 'number' && isFinite(store.seats) && store.seats > 0)
@@ -154,11 +162,14 @@ function _or336Allocate(total, weights) {
  * 按同一把尺折（日营收÷每单约 33 元、座位翻台、压单等待），
  * 不另记账。 */
 function _or336OrdersWait(store, day) {
+  /* 日单量钳到门店量级：每座位一天至多按二十单算，坏账
+   * 塞进天文单量也不把评价条数毒成无穷大。 */
+  var cap = _or336Seats(store) * 20;
   try {
     if (typeof kitchen331View === 'function') {
       var kv = kitchen331View(store, day);
       if (kv && typeof kv.orders === 'number' && isFinite(kv.orders) && kv.orders > 0) {
-        return { orders: Math.round(kv.orders),
+        return { orders: Math.min(cap, Math.round(kv.orders)),
           waitMin: Math.round(_or336Num(kv.waitMin, 0, 120, 8)),
           kitchenQueue: Math.round(_or336Num(kv.kitchenQueue, 0, 1000, 0)) };
       }
@@ -168,7 +179,7 @@ function _or336OrdersWait(store, day) {
     if (typeof storeOrderView === 'function') {
       var ov = storeOrderView(store, day);
       if (ov && typeof ov.orders === 'number' && isFinite(ov.orders) && ov.orders > 0) {
-        return { orders: Math.round(ov.orders),
+        return { orders: Math.min(cap, Math.round(ov.orders)),
           waitMin: Math.round(_or336Num(ov.waitMin, 0, 120, 8)),
           kitchenQueue: Math.round(_or336Num(ov.kitchenQueue, 0, 1000, 0)) };
       }
@@ -185,7 +196,7 @@ function _or336OrdersWait(store, day) {
   var kitchenQueue = Math.max(0, Math.min(Math.round(seats * 0.6), Math.round(orders * 0.045)));
   var cooks = Math.max(2, _or336Staff(store) / 3);
   var waitMin = Math.round(_or336Num(6 + kitchenQueue / cooks * 2.2, 4, 45, 8));
-  return { orders: orders, waitMin: waitMin, kitchenQueue: kitchenQueue };
+  return { orders: Math.min(cap, orders), waitMin: waitMin, kitchenQueue: kitchenQueue };
 }
 /* 备料充足率：先读逐单备料账，读不到按座位备料量与单量比
  * （每座位按约 2.75 单的量备，与备料账同一把尺）。 */
@@ -215,7 +226,6 @@ function _or336Blank(today) {
 }
 function _or336StoreKeyOk(k) {
   if (_or336BadId(k)) return false;
-  if (/^-?\d+$/.test(String(k))) return true;
   return _or336Stores().some(function (x) { return String(x.id) === String(k); });
 }
 /* 坏档清洗：原型键、天文数、重复轮次、同一家店日子重叠、早
@@ -229,7 +239,8 @@ function _or336Clean(st) {
   var seen = Object.create(null), rounds = [];
   (Array.isArray(st.rounds) ? st.rounds : []).forEach(function (r) {
     if (!r || typeof r !== 'object' || Array.isArray(r) || _or336BadId(r.id) || seen[r.id]) return;
-    if (_or336BadId(r.storeId)) return;
+    if (!_or336StoreKeyOk(r.storeId)) return; /* 名单上没有的店，轮次不算数、不占三家名额 */
+    if (!(+r.cost >= P.costBase + P.costPerGuest)) return; /* 没真花过钱的轮次不白给来客好处 */
     if (isFinite(+r.startDay) && +r.startDay < today - 60 - P.days) return; /* 早已过期的轮次清掉 */
     var startDay = Math.round(_or336Num(r.startDay, today - 60, today + 7, today + 1));
     var endDay = startDay + P.days;
@@ -355,7 +366,7 @@ function _or336Score(goodPct, midPct, badPct) {
  * 成、评分约修回多少也一并说清。只看不落键、不动钱。 */
 function orderReview336View(storeOrId, day) {
   var P = ORDERREVIEW336_PARAMS;
-  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _or336StoreById(storeOrId);
+  var store = _or336ResolveStore(storeOrId);
   var today = (day == null) ? _or336Day() : Math.round(_or336Num(day, 0, 100000, _or336Day()));
   var view = { store: store || null, today: today, dateText: _or336Date(today),
     open: false, seats: 0, staff: 0, orders: 0, reviews: 0,
@@ -464,7 +475,7 @@ function orderReview336Worst(day) {
 function orderReview336Bonus(storeOrId, day) {
   var st = _or336Peek();
   if (!st) return 0;
-  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _or336StoreById(storeOrId);
+  var store = _or336ResolveStore(storeOrId);
   if (!store || _or336BadId(store.id) || !_or336Open(store)) return 0;
   var d = (day == null) ? _or336Day() : Math.round(_or336Num(day, 0, 100000, _or336Day()));
   var round = _or336RoundFor(st, store.id, d);
@@ -479,7 +490,7 @@ function orderReview336Bonus(storeOrId, day) {
 function orderReview336TrafficFactor(storeOrId, day) {
   var bonus = orderReview336Bonus(storeOrId, day);
   if (!(bonus > 0)) return 1;
-  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _or336StoreById(storeOrId);
+  var store = _or336ResolveStore(storeOrId);
   var d = (day == null) ? _or336Day() : Math.round(_or336Num(day, 0, 100000, _or336Day()));
   var others = 1;
   try {
@@ -588,7 +599,8 @@ function orderReview336FollowUp(storeId, opts) {
 function orderReview336Tick(day) {
   var st = _or336Peek();
   if (!st) return { ended: 0 };
-  var today = (day == null) ? _or336Day() : Math.round(_or336Num(day, 0, 100000, _or336Day()));
+  var today = (day == null) ? _or336Day()
+    : Math.min(_or336Day(), Math.round(_or336Num(day, 0, 100000, _or336Day())));
   var ended = 0;
   st.rounds.forEach(function (r) {
     if (!r.endedLogged && r.endDay <= today) {
@@ -609,6 +621,14 @@ function _or336ScoreWords(v) {
   if (v.score >= 4.0) return '口碑平平';
   return '口碑吃紧';
 }
+/* 状态签变体：很好金星、不错绿签、平平中性点、吃紧黄三角，
+ * 不只靠颜色分好坏。 */
+function _or336ScorePill(v) {
+  if (v.score >= 4.6) return 'pill gold';
+  if (v.score >= 4.3) return 'pill';
+  if (v.score >= 4.0) return 'pill mid';
+  return 'pill warn';
+}
 function orderReview336CardHTML() {
   orderReview336Tick();
   var stores = _or336Stores().filter(_or336Open);
@@ -617,7 +637,7 @@ function orderReview336CardHTML() {
     '差评客人多半在气什么——等太久、售罄扑空，还是口味不合。差评够多的店，老板可以亲手' +
     '回访差评客人致歉送券管四天，客人气消了、评分修回一截，来客约多一截（至多多 0.6%，' +
     '与打包台、帮厨、补货合起来至多多 2%）。</div>';
-  if (_or336Msg) h += '<div class="or336-msg" role="status">' + _or336Esc(_or336Msg) + '</div>';
+  if (_or336Msg) h += '<div class="or336-msg" role="status" aria-live="polite">' + _or336Esc(_or336Msg) + '</div>';
   if (!stores.length) {
     h += '<div class="or336-note">眼下没有营业中的门店，没客人吃饭，也就没有新评价。</div></div>';
     return h;
@@ -633,8 +653,8 @@ function orderReview336CardHTML() {
   views.forEach(function (v) {
     h += '<div class="or336-row">' +
       '<div class="or336-line"><span>' + _or336Esc(v.store.name) + '（今天约 ' + v.orders +
-      ' 单 · 约 ' + v.reviews + ' 条评价）</span><b>' + _or336ScoreWords(v) +
-      ' · 评分约 ' + v.score + ' 分</b></div>' +
+      ' 单 · 约 ' + v.reviews + ' 条评价）</span><span><span class="' + _or336ScorePill(v) + '">' +
+      _or336ScoreWords(v) + '</span> <b>评分约 ' + v.score + ' 分</b></span></div>' +
       '<div class="or336-bar" aria-hidden="true" style="display:flex;height:14px;border-radius:7px;overflow:hidden">' +
       '<i style="display:block;width:' + v.goodPct + '%;background:#4a7c59"></i>' +
       '<i style="display:block;width:' + v.midPct + '%;background:#d9a441"></i>' +
@@ -655,7 +675,7 @@ function orderReview336CardHTML() {
       '</div>';
   });
   /* 差评最多店的差评细账：三股气各多少条、为什么气 */
-  h += '<div class="or336-detail" role="status">' +
+  h += '<div class="or336-detail">' +
     '<div class="or336-line"><span>' + _or336Esc(worst.store.name) + '差评客人在气什么</span>' +
     '<b>差评约 ' + worst.badCount + ' 条</b></div>';
   worst.causes.forEach(function (c) {

@@ -766,9 +766,13 @@ function popCardHTML() {
       ? '<div style="font-size:11.5px;font-weight:700;line-height:1.7;margin-top:2px">' +
         r.hints.map(function (h) { return '· ' + _popEsc(h); }).join('<br>') + '</div>'
       : '';
+    var _popDeltaPct = Math.round((r.factor - 1) * 100);
+    var _popDeltaTxt = _popDeltaPct > 0 ? '今天街坊来客约多 ' + _popDeltaPct + '%'
+      : _popDeltaPct < 0 ? '今天街坊来客约少 ' + (-_popDeltaPct) + '%'
+      : '今天街坊来客和平时差不多';
     var status = r.adjusting
       ? '<div style="font-size:11.5px;font-weight:700;margin-top:2px">正按街坊口味调整着，管到' +
-        _popEsc(r.adjustUntilTxt) + '，今天来客系数约 ' + r.factor.toFixed(2) + '。</div>'
+        _popEsc(r.adjustUntilTxt) + '，' + _popDeltaTxt + '。</div>'
       : r.surveyPending
         ? '<div style="font-size:11.5px;font-weight:700;margin-top:2px">居民调研正在做，' +
           _popEsc(r.surveyDoneTxt) + '出结果。</div>'
