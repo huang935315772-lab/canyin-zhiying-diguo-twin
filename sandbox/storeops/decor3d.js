@@ -65,6 +65,12 @@
  * 后厨蒸汽与灶火、玻璃幕墙外街道行人车流剪影，全是程序化
  * 摆出来的，不贴实景图；件数有硬上限、只降不升，画面慢了
  * 先减细节再停动作，关界面一并释放，减少动态时静止呈现。
+ * 门店临街外观层：顶栏「店内/店外」切换，店外站到街边看
+ * 临街立面、品牌字加业态的招牌带与侧招灯箱、橱窗陈列、
+ * 外摆位与门口等位区，面宽开间随面积四档、立面雨棚随
+ * 墙面风格与品牌色、招牌随门头招牌样子，Esc 或点「店内」
+ * 回店里接着摆家具。纯呈现不另造账、不扣钱、不进存档，
+ * 默认店内进来与从前一模一样，开局与旧档零变化。
  * 界面文案只写店里世界的事（摆什么、花多少钱、客人走得顺不顺），
  * 不写实现口径。就绪旗 DECOR3D_READY：函数声明会提升、var 初始化不会，
  * 守卫只认它。
@@ -2074,6 +2080,541 @@ function decor3dThumbFrame(size, id) {
   };
 }
 
+/* ================= 门店临街外观层 =================
+ * 站到街边看这家店：临街立面、品牌字加业态的招牌、橱窗
+ * 陈列、外摆位、门口等位区，面宽与开间随面积四档走，立面
+ * 与雨棚颜色随店里选的墙面风格和品牌色走，招牌样子随选的
+ * 门头招牌走。纯呈现：不另造账、不扣钱、不进存档，摆法、
+ * 造价与经营数值一概不动；没进装修界面时什么都不发生，
+ * 开局数字与旧档一模一样。橱窗与外摆的处数还会照老板已
+ * 摆进店里的橱窗外摆件数往上对，店外看着和店里是一回事。
+ * 店内/店外两个视角只记当次打开期间，关掉再进来回到店内。 */
+var DECOR3D_EXTERIOR_TIERS = {
+  small:    { baysPerSide: 1, displays: 1, outdoorSets: 1, queueSlots: 3 },
+  standard: { baysPerSide: 2, displays: 2, outdoorSets: 2, queueSlots: 4 },
+  large:    { baysPerSide: 2, displays: 3, outdoorSets: 3, queueSlots: 5 },
+  flagship: { baysPerSide: 3, displays: 4, outdoorSets: 4, queueSlots: 6 },
+};
+/* 立面配色随墙面风格走：暖白墙配墨绿雨棚、墨绿墙板配黄铜
+ * 线条、原木格栅配原木立面、品牌砖墙配砖红立面，品牌墨绿
+ * 与奶油色四档都在，街上老远认得出是行无疆。 */
+var DECOR3D_FACADE_PALETTES = {
+  warmPlaster: { panel: 0xf3e8d2, panelCss: '#f3e8d2', trim: 0xc9a24b,
+    awningA: 0x1e6b47, awningB: 0xf6efe3, pier: 0xe9dcc0 },
+  greenPanel: { panel: 0x1e5c40, panelCss: '#1e5c40', trim: 0xc9a24b,
+    awningA: 0x174f36, awningB: 0xf6efe3, pier: 0x174a33 },
+  woodSlat: { panel: 0xc79a63, panelCss: '#c79a63', trim: 0x8f5c33,
+    awningA: 0x1e6b47, awningB: 0xf6efe3, pier: 0xb98a58 },
+  brandBrick: { panel: 0xa8503a, panelCss: '#a8503a', trim: 0xf6efe3,
+    awningA: 0x9e3b32, awningB: 0xf6efe3, pier: 0x96452f },
+};
+/* 招牌板面与字色照门头招牌四种样子来，与店里那块同一副。 */
+var DECOR3D_SIGN_FACES = {
+  brandGlow: { board: '#174f36', ink: '#f6efe3', glow: 0.55 },
+  woodCarved: { board: '#b98a58', ink: '#5a3a1e', glow: 0.12 },
+  neonTube: { board: '#221a38', ink: '#ff9ec7', glow: 1.1 },
+  metal3d: { board: '#ddd6c4', ink: '#8a6d2f', glow: 0.25 },
+};
+/* 店名拆品牌字与分店名：「行无疆·广州1店」品牌是行无疆、
+ * 分店是广州1店；没写分店名的就整名当品牌字。业态读这家
+ * 店自己的业态字段，旧店没记业态就不硬编，招牌副字写分店
+ * 名，再没有就写餐饮。坏输入一律清洗成一小段干净字。 */
+function _d3CleanSignText(v, cap) {
+  if (typeof v !== 'string') return '';
+  return v.replace(/[<>&"'`\\]/g, '').trim().slice(0, cap || 12);
+}
+function decor3dSignTextOf(store) {
+  var name = _d3CleanSignText(store && store.name, 24) || '行无疆';
+  var parts = name.split('·');
+  var brand = parts.length > 1 ? (parts[0].trim() || '行无疆')
+    : (name.indexOf('行无疆') === 0 ? '行无疆' : name);
+  var suffix = parts.length > 1 ? parts.slice(1).join('·').trim() : '';
+  var kind = _d3CleanSignText(store && store.kind, 6);
+  var sub = kind
+    ? (suffix ? kind + ' · ' + suffix : kind)
+    : (suffix || '餐饮');
+  return {
+    brand: brand, suffix: suffix, kind: kind, storeName: name,
+    mainText: brand, subText: sub,
+    bandText: kind ? brand + ' · ' + kind : brand + ' · ' + sub,
+  };
+}
+/* 橱窗里摆什么随业态走：烘焙摆面包、茶饮摆杯饮、火锅烧烤
+ * 与其它摆招牌菜，路过的人一眼知道这家卖什么。 */
+function _d3DisplayKindOf(kind) {
+  if (kind === '烘焙') return { id: 'bakery', label: '刚出炉的面包蛋糕' };
+  if (kind === '茶饮' || kind === '咖啡') return { id: 'tea', label: '现做的杯饮' };
+  if (kind === '火锅') return { id: 'hotpot', label: '热气腾腾的锅底与鲜切' };
+  if (kind === '烧烤' || kind === '酒馆') return { id: 'bbq', label: '现烤的串与小菜' };
+  return { id: 'dishes', label: '招牌菜' };
+}
+/* 一家店的临街外观样子：面宽、开间、招牌字、立面配色、
+ * 橱窗陈列位、外摆位、等位区与雨棚位置都从面积分档、墙面
+ * 风格、门头招牌和已摆的橱窗外摆件数派生，只读不写，
+ * 传进来的店与摆法一个字都不改。opts.queuePeople 是门口
+ * 此刻站着等位的人数（高峰时照真实等位人数、平常时照时段
+ * 人气），封顶到等位区站得下的人数。 */
+function decor3dExteriorOf(store, style, sign, items, opts) {
+  var plan = decor3dPlanOf(store);
+  var spec = DECOR3D_EXTERIOR_TIERS[plan.tier] ||
+    DECOR3D_EXTERIOR_TIERS.standard;
+  var st = decor3dStyleOf(style, store);
+  var signId = decor3dSignOf(sign, store);
+  var palette = DECOR3D_FACADE_PALETTES[st.wall] ||
+    DECOR3D_FACADE_PALETTES.warmPlaster;
+  var face = DECOR3D_SIGN_FACES[signId] || DECOR3D_SIGN_FACES.brandGlow;
+  var text = decor3dSignTextOf(store);
+  var displayKind = _d3DisplayKindOf(text.kind);
+  var W = plan.cols, fz = plan.rows / 2, doorHalf = 1;
+  var bayW = (W / 2 - doorHalf) / spec.baysPerSide;
+  var bayCenters = [];
+  [-1, 1].forEach(function (side) {
+    for (var i = 0; i < spec.baysPerSide; i++) {
+      bayCenters.push(_d3R4(side * (doorHalf + bayW * (i + 0.5))));
+    }
+  });
+  bayCenters.sort(function (a, b) { return a - b; });
+  /* 已摆进店里的橱窗与外摆件数：店外处数照着对，摆得多
+   * 店外就热闹些，封顶到临街面摆得下为止。 */
+  var placedWindow = 0, placedOutdoor = 0;
+  (Array.isArray(items) ? items : []).slice(0, 1000).forEach(function (it) {
+    var c = it && _d3ById[it.id];
+    if (!c || c.cat !== 'storefront') return;
+    if (c.zone === 'window') placedWindow += 1;
+    if (c.zone === 'outdoor' && it.id === 'outdoorSet') placedOutdoor += 1;
+  });
+  var displayCount = Math.min(bayCenters.length,
+    Math.max(spec.displays, placedWindow));
+  var displays = [];
+  for (var di = 0; di < displayCount; di++) {
+    /* 从两边往中间挑橱窗位，门口正前方不挡客人进出 */
+    var pick = di % 2 === 0
+      ? bayCenters[Math.floor(di / 2)]
+      : bayCenters[bayCenters.length - 1 - Math.floor(di / 2)];
+    displays.push({
+      x: pick, z: _d3R4(fz + 1.2), kind: displayKind.id,
+      label: displayKind.label,
+    });
+  }
+  displays.sort(function (a, b) { return a.x - b.x; });
+  var outdoorCount = Math.min(6, Math.max(spec.outdoorSets, placedOutdoor));
+  var outdoorX = [-0.24, 0.24, -0.40, 0.40, -0.47, 0.47];
+  var outdoor = [];
+  for (var oi = 0; oi < outdoorCount; oi++) {
+    outdoor.push({
+      x: _d3R4(outdoorX[oi] * W),
+      z: _d3R4(fz + (oi % 2 ? 1.95 : 1.62)),
+      umbrella: oi % 2 === 0,
+    });
+  }
+  var queuePeopleRaw = opts && opts.queuePeople;
+  var queuePeople = (typeof queuePeopleRaw === 'number' &&
+    isFinite(queuePeopleRaw))
+    ? Math.round(_d3Clamp(queuePeopleRaw, 0, spec.queueSlots)) : 2;
+  var queue = { slots: spec.queueSlots, people: queuePeople, posts: [], spots: [] };
+  for (var qi = 0; qi <= spec.queueSlots; qi++) {
+    queue.posts.push({ x: _d3R4(1.55 + qi * 1.02), z: _d3R4(fz + 0.98) });
+  }
+  for (var qp = 0; qp < queuePeople; qp++) {
+    queue.spots.push({ x: _d3R4(1.95 + qp * 0.92), z: _d3R4(fz + 0.68) });
+  }
+  var piers = [-W / 2, W / 2, -doorHalf - 0.05, doorHalf + 0.05];
+  for (var pi = 1; pi < spec.baysPerSide; pi++) {
+    piers.push(_d3R4(-(doorHalf + bayW * pi)));
+    piers.push(_d3R4(doorHalf + bayW * pi));
+  }
+  piers = piers.filter(function (x, i) { return piers.indexOf(x) === i; })
+    .sort(function (a, b) { return a - b; });
+  var awnings = bayCenters.map(function (x) {
+    return { x: x, w: _d3R4(Math.max(1.2, bayW - 0.24)) };
+  });
+  return {
+    tier: plan.tier, tierName: plan.tierName, area: plan.area,
+    cols: W, rows: plan.rows, frontZ: fz,
+    facadeWidthM: W, bays: bayCenters.length, bayWidth: _d3R4(bayW),
+    bayCenters: bayCenters, piers: piers, awnings: awnings,
+    wallStyle: st.wall, signStyle: signId,
+    sign: {
+      brand: text.brand, suffix: text.suffix, kind: text.kind,
+      storeName: text.storeName, mainText: text.mainText,
+      subText: text.subText, bandText: text.bandText,
+      board: face.board, ink: face.ink, glow: face.glow,
+    },
+    palette: {
+      panel: palette.panel, panelCss: palette.panelCss, trim: palette.trim,
+      awningA: palette.awningA, awningB: palette.awningB, pier: palette.pier,
+    },
+    displayKind: displayKind.id, displayLabel: displayKind.label,
+    displays: displays, outdoor: outdoor, queue: queue,
+    placedWindow: placedWindow, placedOutdoor: placedOutdoor,
+    desc: '临街面宽约' + W + '米，' + bayCenters.length +
+      '开间橱窗，招牌写着「' + text.bandText + '」，橱窗里摆着' +
+      displayKind.label + '，门口有' + outdoor.length +
+      '处外摆和能站' + spec.queueSlots + '人的等位区。',
+  };
+}
+/* 店内/店外视角：默认店内（进来与从前一模一样），点店外
+ * 站到街边看临街面，Esc 或点店内回到店里，店里再按 Esc
+ * 才是关界面。只记当次打开期间，不进存档。 */
+function decor3dViewOf(view) {
+  return view === 'exterior' ? 'exterior' : 'interior';
+}
+function decor3dViewNext(current, action) {
+  var cur = decor3dViewOf(current);
+  if (action === 'exterior') return { view: 'exterior', close: false };
+  if (action === 'interior') return { view: 'interior', close: false };
+  if (action === 'toggle') {
+    return { view: cur === 'exterior' ? 'interior' : 'exterior', close: false };
+  }
+  if (action === 'escape') {
+    return cur === 'exterior'
+      ? { view: 'interior', close: false }
+      : { view: 'interior', close: true };
+  }
+  return { view: cur, close: false };
+}
+/* 镜头距离随店面大小走，四档与从前一致。 */
+function _d3CamRadiusOf(cols) {
+  return cols <= 10 ? 16 : cols <= 14 ? 19 : cols <= 18 ? 22.5 : 26;
+}
+/* 两个视角的镜头预设位：店内就是从前的等轴视角一字不改；
+ * 店外站到街对面稍偏一侧，抬头看招牌与整面临街面，面宽
+ * 越大退得越远。拖动旋转、滚轮缩放、右键平移与漫游在
+ * 两个视角都照常能用。 */
+function decor3dViewCamOf(view, storeOrPlan) {
+  var plan = (storeOrPlan && storeOrPlan.isPlan)
+    ? storeOrPlan : decor3dPlanOf(storeOrPlan);
+  if (decor3dViewOf(view) === 'exterior') {
+    return {
+      theta: 0.24, phi: 1.22,
+      radius: plan.cols <= 10 ? 14.5 : plan.cols <= 14 ? 17
+        : plan.cols <= 18 ? 20 : 23,
+      tx: 0, tz: _d3R4(plan.rows / 2 - 0.5), ty: 1.7,
+    };
+  }
+  return {
+    theta: 0.62, phi: 0.92, radius: _d3CamRadiusOf(plan.cols),
+    tx: 0, tz: 0.4, ty: 0,
+  };
+}
+/* 招牌字面：店名与业态现写上去，离线程序画字不贴外部素材；
+ * 写字的地方没有就留一块带色的板，样子还认得出。 */
+function _d3ExteriorTextPlane(THREE, lines, w, h, bg, ink, glow) {
+  var mat = null;
+  try {
+    if (typeof document !== 'undefined' && document.createElement) {
+      var c = document.createElement('canvas');
+      c.width = 1024; c.height = Math.max(128, Math.round(1024 * h / w));
+      var ctx = c.getContext && c.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.fillStyle = ink;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        var n = lines.length;
+        lines.forEach(function (line, i) {
+          var px = n === 1 ? c.height * 0.52
+            : (i === 0 ? c.height * 0.34 : c.height * 0.24);
+          ctx.font = '700 ' + Math.round(px) +
+            'px "PingFang SC","Microsoft YaHei",sans-serif';
+          var tw = ctx.measureText(line).width;
+          if (tw > c.width * 0.92) {
+            px = px * c.width * 0.92 / tw;
+            ctx.font = '700 ' + Math.round(px) +
+              'px "PingFang SC","Microsoft YaHei",sans-serif';
+          }
+          ctx.fillText(line, c.width / 2,
+            n === 1 ? c.height / 2 : c.height * (i === 0 ? 0.34 : 0.72));
+        });
+        var tex = new THREE.CanvasTexture(c);
+        if (THREE.SRGBColorSpace && 'colorSpace' in tex) {
+          tex.colorSpace = THREE.SRGBColorSpace;
+        }
+        mat = new THREE.MeshStandardMaterial({
+          map: tex, emissiveMap: tex, emissive: 0xffffff,
+          emissiveIntensity: glow, roughness: 0.55,
+        });
+      }
+    }
+  } catch (e) { mat = null; }
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(bg), roughness: 0.6,
+      emissive: new THREE.Color(bg), emissiveIntensity: glow * 0.5,
+    });
+  }
+  mat.userData.d3Glow = 'neon';
+  mat.userData.d3GlowBase = glow;
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+}
+/* 把临街外观样子摆成实景：地面层（橱窗陈列台、外摆桌椅、
+ * 等位栏与等位的人、门口菜单牌、窗下花箱）店内店外都看得
+ * 见；立面层（立柱、檐口招牌带、雨棚、侧招灯箱、两侧邻店）
+ * 只在店外视角立起来，免得挡着老板在店里摆家具。全是
+ * 程序化几何与现写的字，不贴实景图。招牌与灯泡挂发光记号，
+ * 亮度随时段氛围走，夜宵最亮。 */
+function _d3BuildExterior(THREE, ext, mood) {
+  var ground = new THREE.Group();
+  ground.name = 'decor3d_exterior_ground';
+  var facade = new THREE.Group();
+  facade.name = 'decor3d_exterior_facade';
+  var W = ext.cols, fz = ext.frontZ, pal = ext.palette;
+  function mat(color, rough, extra) {
+    var m = new THREE.MeshStandardMaterial(Object.assign(
+      { color: color, roughness: rough == null ? 0.85 : rough }, extra || {}));
+    return m;
+  }
+  function box(g, m, w, h, d, x, y, z, ry, rx) {
+    var o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    o.position.set(x, y, z);
+    if (ry) o.rotation.y = ry;
+    if (rx) o.rotation.x = rx;
+    o.castShadow = true; o.receiveShadow = true;
+    g.add(o);
+    return o;
+  }
+  function cyl(g, m, rT, rB, h, x, y, z, seg, rx, rz) {
+    var o = new THREE.Mesh(
+      new THREE.CylinderGeometry(rT, rB, h, seg || 14), m);
+    o.position.set(x, y, z);
+    if (rx) o.rotation.x = rx;
+    if (rz) o.rotation.z = rz;
+    o.castShadow = true; o.receiveShadow = true;
+    g.add(o);
+    return o;
+  }
+  function sph(g, m, r, x, y, z, sy) {
+    var o = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 11), m);
+    o.position.set(x, y, z);
+    if (sy) o.scale.y = sy;
+    o.castShadow = true; o.receiveShadow = true;
+    g.add(o);
+    return o;
+  }
+  var mPanel = mat(pal.panel, 0.9), mPier = mat(pal.pier, 0.9);
+  var mTrim = mat(pal.trim, 0.45, { metalness: 0.35 });
+  var mDark = mat(0x2b2f33, 0.7), mWood = mat(0x9a6a3f, 0.85);
+  var mWoodDark = mat(0x6b4226, 0.85), mCream = mat(0xf6efe3, 0.8);
+  var mGreen = mat(0x1e6b47, 0.85), mLeaf = mat(0x3f9e4d, 0.95);
+  var mLeaf2 = mat(0x63b85a, 0.95);
+  var mGlass = mat(0xbfe3f2, 0.15, { transparent: true, opacity: 0.32 });
+  mGlass.userData.d3GlassBase = 0xbfe3f2;
+  var mBulb = mat(0xffd9a0, 0.4,
+    { emissive: 0xffbe78, emissiveIntensity: 1.1 });
+  mBulb.userData.d3Glow = 'bulb';
+  mBulb.userData.d3GlowBase = 1.1;
+
+  /* ---- 立面层：立柱、檐口、招牌带、侧招、雨棚、邻店 ---- */
+  ext.piers.forEach(function (x) {
+    var corner = Math.abs(Math.abs(x) - W / 2) < 0.01;
+    box(facade, mPier, corner ? 0.44 : 0.3, 3.4, 0.36, x, 1.7, fz + 0.1);
+    box(facade, mTrim, corner ? 0.5 : 0.36, 0.09, 0.42, x, 3.3, fz + 0.1);
+    box(facade, mDark, corner ? 0.5 : 0.36, 0.5, 0.42, x, 0.25, fz + 0.1);
+  });
+  /* 两侧外墙往街边收一截，立面不是一张纸 */
+  [-1, 1].forEach(function (side) {
+    box(facade, mPanel, 0.24, 3.4, 2.2, side * (W / 2 + 0.1), 1.7, fz - 1);
+  });
+  /* 檐口与招牌带：品牌字加业态写在带子上，店名招牌在它下边 */
+  box(facade, mPanel, W + 0.7, 0.62, 0.42, 0, 3.71, fz + 0.08);
+  box(facade, mTrim, W + 0.95, 0.13, 0.58, 0, 4.08, fz + 0.1);
+  var band = _d3ExteriorTextPlane(THREE, [ext.sign.bandText],
+    Math.min(W * 0.74, 11), 0.5, ext.sign.board, ext.sign.ink,
+    ext.sign.glow);
+  band.position.set(0, 3.71, fz + 0.31);
+  band.name = 'decor3d_exterior_band';
+  facade.add(band);
+  /* 侧招灯箱：立在右角朝街面伸出来，品牌字在上、业态在下，
+   * 沿街走过来老远先看见它 */
+  var bladeX = W / 2 - 0.62;
+  cyl(facade, mDark, 0.03, 0.03, 0.85, bladeX, 3.32, fz + 0.42, 8, Math.PI / 2);
+  box(facade, mat(new THREE.Color(ext.sign.board).getHex(), 0.6),
+    0.14, 1.72, 0.98, bladeX, 2.42, fz + 0.82);
+  [-1, 1].forEach(function (side) {
+    var facePlane = _d3ExteriorTextPlane(THREE,
+      [ext.sign.mainText, ext.sign.kind || ext.sign.suffix || '餐饮'],
+      0.9, 1.6, ext.sign.board, ext.sign.ink, ext.sign.glow);
+    facePlane.position.set(bladeX + side * 0.08, 2.42, fz + 0.82);
+    facePlane.rotation.y = side * Math.PI / 2;
+    facePlane.name = 'decor3d_exterior_blade';
+    facade.add(facePlane);
+  });
+  /* 雨棚：每开间一顶，条纹照品牌色与立面色相间，棚下串灯 */
+  var mAwnA = mat(pal.awningA, 0.9), mAwnB = mat(pal.awningB, 0.9);
+  ext.awnings.forEach(function (awn) {
+    var stripes = 8, sw = awn.w / stripes;
+    for (var i = 0; i < stripes; i++) {
+      var slat = box(facade, i % 2 ? mAwnB : mAwnA,
+        sw + 0.01, 0.05, 1.18,
+        awn.x - awn.w / 2 + sw * (i + 0.5), 2.62, fz + 0.56, 0, 0.42);
+      slat.castShadow = false;
+    }
+    [-1, 1].forEach(function (side) {
+      cyl(facade, mDark, 0.02, 0.02, 1.15,
+        awn.x + side * (awn.w / 2 - 0.06), 2.78, fz + 0.55, 6, 1.05);
+    });
+    var bulbN = Math.max(3, Math.floor(awn.w / 0.55));
+    for (var b = 0; b <= bulbN; b++) {
+      var bx = awn.x - awn.w / 2 + awn.w * b / bulbN;
+      var sag = Math.sin(b / bulbN * Math.PI) * 0.12;
+      sph(facade, mBulb, 0.038, bx, 2.34 - sag, fz + 1.08).castShadow = false;
+    }
+  });
+  /* 两侧邻店：明快的浅色楼体与一扇扇窗，衬得自家店在街上 */
+  var neighborCols = [0xd8e2d0, 0xe6dcc8, 0xcddce8, 0xe8d5c8];
+  [-1, 1].forEach(function (side, si) {
+    var nw = 5.8, nh = si === 0 ? 6.4 : 7.8;
+    var nx = side * (W / 2 + nw / 2 + 0.55);
+    var body = box(facade, mat(neighborCols[(si * 2 + W) % 4], 0.95),
+      nw, nh, 6, nx, nh / 2 - 0.05, fz - 2.6);
+    body.castShadow = false;
+    box(facade, mat(0xb9b2a0, 0.9), nw + 0.3, 0.22, 6.3,
+      nx, nh + 0.05, fz - 2.6).castShadow = false;
+    var rowsN = Math.floor(nh / 1.9);
+    for (var r = 0; r < rowsN; r++) {
+      for (var cix = 0; cix < 3; cix++) {
+        var lit = (r * 3 + cix + si) % 3 === 0;
+        var wm = lit
+          ? mat(0xffd9a0, 0.4, { emissive: 0xffbe78, emissiveIntensity: 0.75 })
+          : mat(0x9fc4d8, 0.25);
+        if (lit) {
+          wm.userData.d3Glow = 'glow';
+          wm.userData.d3GlowBase = 0.75;
+        }
+        var win = box(facade, wm, 1.05, 1.25, 0.06,
+          nx - 1.7 + cix * 1.7, 1.35 + r * 1.9, fz + 0.43);
+        win.castShadow = false;
+      }
+    }
+  });
+
+  /* ---- 地面层：橱窗陈列、外摆、等位、菜单牌、花箱 ---- */
+  ext.displays.forEach(function (d) {
+    box(ground, mWoodDark, 1.3, 0.72, 0.56, d.x, 0.31, d.z);
+    box(ground, mTrim, 1.36, 0.06, 0.62, d.x, 0.7, d.z);
+    var dome = box(ground, mGlass, 1.22, 0.58, 0.5, d.x, 1.02, d.z);
+    dome.castShadow = false;
+    var i, ix;
+    if (d.kind === 'bakery') {
+      for (i = 0; i < 6; i++) {
+        ix = d.x - 0.42 + (i % 3) * 0.42;
+        sph(ground, mat(i % 2 ? 0xd9a86c : 0xb97a45, 0.8), 0.15,
+          ix, 0.84 + Math.floor(i / 3) * 0.24, d.z, 0.72);
+      }
+      cyl(ground, mat(0xf2b8c6, 0.7), 0.17, 0.19, 0.2, d.x + 0.42, 1.12, d.z, 16);
+    } else if (d.kind === 'tea') {
+      for (i = 0; i < 5; i++) {
+        ix = d.x - 0.44 + i * 0.22;
+        cyl(ground, mCream, 0.075, 0.06, 0.3, ix, 0.9, d.z, 12);
+        cyl(ground, mat(i % 2 ? 0x7fb069 : 0xe8a13a, 0.6),
+          0.078, 0.078, 0.05, ix, 1.07, d.z, 12);
+        cyl(ground, mat(0xd94f6a, 0.6), 0.014, 0.014, 0.34,
+          ix + 0.03, 1.18, d.z, 6, 0, 0.28).castShadow = false;
+      }
+    } else {
+      for (i = 0; i < 4; i++) {
+        ix = d.x - 0.45 + i * 0.3;
+        cyl(ground, mCream, 0.13, 0.08, 0.11, ix, 0.8, d.z, 14);
+        sph(ground, mat([0xc94f38, 0xe8a13a, 0x7fb069, 0xa8503a][i], 0.75),
+          0.105, ix, 0.87, d.z, 0.55);
+      }
+      cyl(ground, mDark, 0.2, 0.16, 0.16, d.x, 1.08, d.z, 16);
+      sph(ground, mat(0xe86a3a, 0.7), 0.16, d.x, 1.17, d.z, 0.5);
+    }
+  });
+  /* 窗下花箱：每开间一箱，绿意贴着玻璃 */
+  ext.bayCenters.forEach(function (x) {
+    box(ground, mWoodDark, Math.min(1.7, ext.bayWidth - 0.3), 0.34, 0.3,
+      x, 0.12, fz + 0.3);
+    var n = 4;
+    for (var i = 0; i < n; i++) {
+      sph(ground, i % 2 ? mLeaf2 : mLeaf, 0.17,
+        x - 0.55 + i * 0.37, 0.4, fz + 0.3, 0.8).castShadow = false;
+    }
+  });
+  /* 外摆位：圆桌两椅，隔一处撑一把品牌色遮阳伞 */
+  ext.outdoor.forEach(function (o) {
+    cyl(ground, mCream, 0.46, 0.46, 0.06, o.x, 0.72, o.z, 20);
+    cyl(ground, mDark, 0.045, 0.045, 0.72, o.x, 0.36, o.z, 10);
+    cyl(ground, mDark, 0.26, 0.3, 0.05, o.x, 0.02, o.z, 16);
+    sph(ground, mat(0xe8a13a, 0.7), 0.09, o.x + 0.14, 0.8, o.z, 0.6)
+      .castShadow = false;
+    [-1, 1].forEach(function (side) {
+      var cx = o.x + side * 0.68;
+      box(ground, mWood, 0.44, 0.07, 0.44, cx, 0.46, o.z);
+      box(ground, mWood, 0.07, 0.52, 0.44, cx + side * 0.2, 0.74, o.z);
+      [[-0.17, -0.17], [-0.17, 0.17], [0.17, -0.17], [0.17, 0.17]]
+        .forEach(function (leg) {
+          cyl(ground, mDark, 0.024, 0.024, 0.46,
+            cx + leg[0], 0.23, o.z + leg[1], 6).castShadow = false;
+        });
+    });
+    if (o.umbrella) {
+      cyl(ground, mWoodDark, 0.035, 0.035, 2.25, o.x, 1.12, o.z, 8);
+      var canopy = new THREE.Mesh(
+        new THREE.ConeGeometry(1.08, 0.46, 10), mAwnA);
+      canopy.position.set(o.x, 2.28, o.z);
+      canopy.castShadow = true;
+      ground.add(canopy);
+      sph(ground, mTrim, 0.06, o.x, 2.56, o.z).castShadow = false;
+    }
+  });
+  /* 等位区：门口右侧一条等位道，黄铜立柱拉着深红绳，
+   * 地上写着等位区，等位的人照此刻人数站着 */
+  var q = ext.queue;
+  var matW = q.slots * 0.95 + 0.9;
+  var queueMat = box(ground, mat(0x174f36, 0.95), matW, 0.03, 0.95,
+    1.55 + matW / 2 - 0.45, -0.035, fz + 0.72);
+  queueMat.castShadow = false;
+  var queueText = _d3ExteriorTextPlane(THREE, ['等 位 区'],
+    Math.min(2.2, matW - 0.6), 0.42, '#174f36', '#f6efe3', 0.18);
+  queueText.rotation.x = -Math.PI / 2;
+  queueText.position.set(1.55 + matW / 2 - 0.45, -0.015, fz + 0.72);
+  queueText.name = 'decor3d_exterior_queue';
+  ground.add(queueText);
+  q.posts.forEach(function (p) {
+    cyl(ground, mTrim, 0.035, 0.035, 0.88, p.x, 0.42, p.z, 10);
+    sph(ground, mTrim, 0.065, p.x, 0.9, p.z).castShadow = false;
+    cyl(ground, mDark, 0.17, 0.2, 0.05, p.x, 0.0, p.z, 14);
+  });
+  for (var ri = 0; ri + 1 < q.posts.length; ri++) {
+    var rope = cyl(ground, mat(0x9e3b32, 0.9), 0.028, 0.028, 1.04,
+      (q.posts[ri].x + q.posts[ri + 1].x) / 2, 0.8, q.posts[ri].z,
+      8, 0, Math.PI / 2);
+    rope.castShadow = false;
+  }
+  var coatCols = [0xd94f6a, 0x3a7ca5, 0xe8a13a, 0x7fb069, 0x8a6bb8, 0xc94f38];
+  var skinCols = [0xf2c9a0, 0xe8b088, 0xd99a6c, 0xf6d7b8];
+  q.spots.forEach(function (s, i) {
+    var person = new THREE.Group();
+    person.position.set(s.x, -0.05, s.z);
+    person.rotation.y = -Math.PI / 2 + (i % 3 - 1) * 0.22;
+    ground.add(person);
+    cyl(person, mat(coatCols[i % coatCols.length], 0.9),
+      0.17, 0.22, 0.92, 0, 0.78, 0, 12);
+    cyl(person, mat(0x3a4250, 0.9), 0.15, 0.17, 0.42, 0, 0.21, 0, 12);
+    sph(person, mat(skinCols[i % skinCols.length], 0.75), 0.165, 0, 1.46, 0);
+    var hair = sph(person, mat(0x33302c, 0.95), 0.17, 0, 1.52, -0.02, 0.82);
+    hair.castShadow = false;
+    box(person, mat(0xf6efe3, 0.85), 0.1, 0.3, 0.24, 0.24, 0.82, 0);
+  });
+  /* 门口菜单牌：今日推荐写着这家店的招牌 */
+  var boardG = new THREE.Group();
+  boardG.position.set(-1.95, -0.05, fz + 1.18);
+  boardG.rotation.y = 0.32;
+  ground.add(boardG);
+  box(boardG, mWoodDark, 0.72, 1.02, 0.06, 0, 0.52, 0, 0, -0.16);
+  var menu = _d3ExteriorTextPlane(THREE,
+    ['今日推荐', ext.displayLabel], 0.62, 0.88,
+    '#174f36', '#f6efe3', 0.22);
+  menu.position.set(0, 0.55, 0.055);
+  menu.rotation.x = -0.16;
+  menu.name = 'decor3d_exterior_menu';
+  boardG.add(menu);
+  return { ground: ground, facade: facade };
+}
+
 function openDecor3D(store) {
   var real = _d3ResolveStore(store);
   if (!real || _d3Closed(real)) return false;
@@ -2099,6 +2640,7 @@ function openDecor3D(store) {
     snap: true, heat: false, roam: false,
     mood: DECOR3D_DEFAULT_MOOD,   // 时段氛围只记当次打开，不进存档
     peak: false,                  // 营业高峰开关同理，默认关着进来零变化
+    view: 'interior',             // 店内/店外视角同理，默认店内进来零变化
     plan: decor3dPlanOf(store),   // 本店面积分档与店面大小
     undoStack: [], redoStack: [],
     closed: false,
@@ -2198,6 +2740,8 @@ function openDecor3D(store) {
         (S.plan.legacyFit ? ' · 老格局' : '') + '）</span>' +
       '<div class="d3-moods" id="d3Moods"><span class="d3-moodlabel">看看店里这时候的样子</span></div>' +
       '<div class="d3-tools">' +
+        '<button class="d3-btn on" data-act="viewIn" aria-pressed="true">店内</button>' +
+        '<button class="d3-btn" data-act="viewOut" aria-pressed="false">店外</button>' +
         '<button class="d3-btn" data-act="iso">等轴视角</button>' +
         '<button class="d3-btn" data-act="top">俯视动线</button>' +
         '<button class="d3-btn" data-act="heat">客流热力</button>' +
@@ -2223,7 +2767,8 @@ function openDecor3D(store) {
             ? '店里还留着从前的老格局，重新摆一套应用后就回到这家店的真实大小。'
             : '客人进门先在等位区落脚、到收银台点单，取餐的去取餐台，' +
               '堂食的由店员从出品口端菜上桌。') +
-          '门头墨绿招牌、原木桌椅、暖白墙面与黄铜灯具，各家店都是一副样子。</div>' +
+          '门头墨绿招牌、原木桌椅、暖白墙面与黄铜灯具，各家店都是一副样子。' +
+          '点顶上「店外」站到街边看临街面、招牌、橱窗与外摆，按 Esc 回店里。</div>' +
         '<div class="d3-tabs" id="d3Tabs"></div>' +
         '<div class="d3-cards" id="d3Cards"></div>' +
         '<div class="d3-tpl"><h4>已存摆法模板（套用时摆法、墙面地面与门头招牌一起换过来先看）</h4><div id="d3Tpls"></div></div>' +
@@ -2400,6 +2945,8 @@ function openDecor3D(store) {
       b.onclick = function () {
         var id = b.getAttribute('data-id');
         if (S.placingId === id) { cancelPlacing(); return; }
+        /* 在店外挑了家具就先回店里再摆，隔着立面摆不准 */
+        if (S.view === 'exterior') setViewUI('interior');
         S.placingId = id;
         S.placingRot = 0;
         S.selectedUid = null;
@@ -2616,6 +3163,43 @@ function openDecor3D(store) {
     renderCards(); refreshHint();
     if (sceneApi) sceneApi.updateGhost();
   }
+  /* 店内/店外切换：店外站到街边看临街面、招牌、橱窗、外摆
+   * 与等位区，店内回到摆家具的等轴视角。去店外先放下手里
+   * 正摆的家具、取消选中，免得隔着立面误摆；摆法、造价与
+   * 经营数值都不动。镜头还没搬进来时先记下视角，画面到了
+   * 照着落位。 */
+  function refreshViewBtns() {
+    Array.prototype.forEach.call(
+      root.querySelectorAll('[data-act="viewIn"],[data-act="viewOut"]'),
+      function (b) {
+        var on = (b.getAttribute('data-act') === 'viewOut') ===
+          (S.view === 'exterior');
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+  }
+  function setViewUI(next) {
+    var view = decor3dViewOf(next);
+    if (S.view === view && sceneApi) { refreshViewBtns(); return; }
+    S.view = view;
+    if (view === 'exterior') {
+      if (S.placingId) cancelPlacing();
+      if (S.selectedUid) {
+        S.selectedUid = null;
+        refreshSelbar();
+        if (sceneApi) sceneApi.refreshSelection();
+      }
+    }
+    refreshViewBtns();
+    if (sceneApi && sceneApi.setView) sceneApi.setView(view);
+    if (view === 'exterior') {
+      toast('站在街边看这家店：' +
+        decor3dExteriorOf(S.store, S.style, S.sign, S.items).desc +
+        '拖动转视角、滚轮拉近拉远都照常，只是看看，摆法和价钱都不动。');
+    } else {
+      toast('回到店里了，接着摆家具、换墙面地面与门头招牌。');
+    }
+  }
   function rotateSelected() {
     var it = selectedItem();
     if (!it) return;
@@ -2649,6 +3233,8 @@ function openDecor3D(store) {
     b.onclick = function () {
       var act = b.getAttribute('data-act');
       if (act === 'close') closeDecor();
+      else if (act === 'viewIn') setViewUI('interior');
+      else if (act === 'viewOut') setViewUI('exterior');
       else if (act === 'iso') { if (sceneApi) sceneApi.viewIso(); }
       else if (act === 'top') { if (sceneApi) sceneApi.viewTop(); }
       else if (act === 'heat') {
@@ -2722,7 +3308,8 @@ function openDecor3D(store) {
     if (e.key === 'Escape') {
       if (S.placingId) cancelPlacing();
       else if (S.selectedUid) { S.selectedUid = null; refreshSelbar(); if (sceneApi) sceneApi.refreshSelection(); }
-      else closeDecor();
+      else if (decor3dViewNext(S.view, 'escape').close) closeDecor();
+      else setViewUI('interior');
     } else if ((e.key === 'r' || e.key === 'R') && S.placingId) {
       S.placingRot = (S.placingRot + 90) % 360;
       if (sceneApi) sceneApi.updateGhost();
@@ -2775,6 +3362,10 @@ function openDecor3D(store) {
       },
       selbarEl: $('d3Selbar'),
       vignetteEl: $('d3Vignette'),
+      onViewChange: function (view) {
+        S.view = decor3dViewOf(view);
+        refreshViewBtns();
+      },
     });
     var loading = $('d3Loading');
     if (loading) loading.style.display = 'none';
@@ -2798,8 +3389,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   /* 本店平面（v3.04）：房间、家具落点、人物与镜头都按这家
    * 店的真实大小来，标准店与从前一模一样。 */
   var plan = (S && S.plan) ? S.plan : decor3dPlanOf(S && S.store);
-  var camRadius = plan.cols <= 10 ? 16 : plan.cols <= 14 ? 19
-    : plan.cols <= 18 ? 22.5 : 26;
+  var camRadius = _d3CamRadiusOf(plan.cols);
   /* 当前时段氛围（坏值回午市）；切换只调已有灯光与材质亮度。 */
   var mood = decor3dMoodOf(S && S.mood);
   var renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -2854,14 +3444,14 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     }
   } catch (e) { envTex = null; }
 
-  var cam = { theta: 0.62, phi: 0.92, radius: camRadius, tx: 0, tz: 0.4 };
+  var cam = { theta: 0.62, phi: 0.92, radius: camRadius, tx: 0, tz: 0.4, ty: 0 };
   function applyCam() {
     var sp = Math.sin(cam.phi), cp = Math.cos(cam.phi);
     camera.position.set(
       cam.tx + cam.radius * sp * Math.sin(cam.theta),
-      Math.max(1.2, cam.radius * cp),
+      Math.max(1.2, (cam.ty || 0) + cam.radius * cp),
       cam.tz + cam.radius * sp * Math.cos(cam.theta));
-    camera.lookAt(cam.tx, 0, cam.tz);
+    camera.lookAt(cam.tx, cam.ty || 0, cam.tz);
   }
 
   var hemi = new THREE.HemisphereLight(mood.hemiSky, mood.hemiGround, mood.hemiIntensity);
@@ -3061,6 +3651,28 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   scene.add(detailGroup);
   var detailAnim = null;
   var detailScale = 1;
+  /* 临街外观层：地面层（橱窗陈列、外摆、等位）店内店外都
+   * 在，立面层（立柱、檐口招牌带、雨棚、侧招、邻店）只在
+   * 店外视角立起来，不挡店里摆家具。默认店内，进来与从前
+   * 一模一样；纯呈现，不进经营数值。 */
+  var exteriorGroup = new THREE.Group();
+  scene.add(exteriorGroup);
+  var facadeGroup = new THREE.Group();
+  facadeGroup.visible = false;
+  scene.add(facadeGroup);
+  var view = decor3dViewOf(S && S.view);
+  function buildExterior() {
+    clearGroup(exteriorGroup);
+    clearGroup(facadeGroup);
+    var ext = decor3dExteriorOf(S.store, S.style, S.sign, S.items, {
+      queuePeople: S.peak ? scenePeak().waitingPeople
+        : (mood.id === 'morning' ? 1 : mood.id === 'night' ? 3 : 2),
+    });
+    var built = _d3BuildExterior(THREE, ext, mood);
+    exteriorGroup.add(built.ground);
+    facadeGroup.add(built.facade);
+    facadeGroup.visible = view === 'exterior';
+  }
   function scenePeak() {
     return decor3dPeakOf(S.items, S.store, { mood: mood.id });
   }
@@ -3319,7 +3931,8 @@ function _d3BuildScene(THREE, stage, S, hooks) {
    * 倍率全 1、玻璃不混色，样子与从前一模一样。 */
   function applyMoodMaterials() {
     var seen = [];
-    [room, furniture, detailGroup].forEach(function (rootObj) {
+    [room, furniture, detailGroup, exteriorGroup, facadeGroup]
+      .forEach(function (rootObj) {
       if (!rootObj || !rootObj.traverse) return;
       rootObj.traverse(function (n) {
         if (!n.material) return;
@@ -3384,7 +3997,9 @@ function _d3BuildScene(THREE, stage, S, hooks) {
         'radial-gradient(115% 90% at 50% 42%,rgba(0,0,0,0) 58%,rgba(4,14,28,' +
         mood.vignette + ') 100%)';
     }
-    if (!skipPeople) { buildPeople(); buildDetails(); applyMoodMaterials(); }
+    if (!skipPeople) {
+      buildPeople(); buildDetails(); buildExterior(); applyMoodMaterials();
+    }
     requestRender();
     return mood;
   }
@@ -3483,6 +4098,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     });
     buildPeople();
     buildDetails();
+    buildExterior();
     refreshPendantLights();
     applyMoodMaterials();
     refreshSelection();
@@ -3765,7 +4381,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       }
       return;
     }
-    if (S.placingId && !drag) {
+    if (S.placingId && !drag && view === 'interior') {
       var cell = pointerCell(e);
       S.ghostCell = cell;
       S.ghostOk = !!cell && decor3dValidate(S.items.concat([
@@ -3798,6 +4414,8 @@ function _d3BuildScene(THREE, stage, S, hooks) {
     var wasClick = drag.moved < 5 && Date.now() - drag.t < 1000 && drag.button === 0;
     drag = null;
     if (!wasClick) return;
+    /* 店外视角只看不摆：点临街面不隔着立面选家具、放家具 */
+    if (view !== 'interior') return;
     if (S.placingId) {
       var cell = pointerCell(e);
       if (cell) hooks.onPlace(cell);
@@ -3884,7 +4502,29 @@ function _d3BuildScene(THREE, stage, S, hooks) {
   /* 打开前就选好的时段（画面还没搬进来时点的）在这里落上；
    * 午市与现状逐项一致，等于没动。 */
   applyMood(mood.id, true);
+  /* 打开前就点了店外（画面还没搬进来时点的）在这里落位 */
+  if (view === 'exterior') setView('exterior');
   if (!reduceMotion) idleTimer = setTimeout(idleTick, 1000 / idleFps);
+
+  /* 店内/店外切换：立面层只在店外立起来，镜头落到预设位；
+   * keepCam 时只换立面显隐、镜头不动（等轴/俯视自己落位）。
+   * 拖动旋转、滚轮缩放、右键平移、漫游两个视角都照常。 */
+  function setView(next, keepCam) {
+    view = decor3dViewOf(next);
+    if (S) S.view = view;
+    facadeGroup.visible = view === 'exterior';
+    if (!keepCam) {
+      var preset = decor3dViewCamOf(view, plan);
+      cam.theta = preset.theta; cam.phi = preset.phi;
+      cam.radius = preset.radius;
+      cam.tx = preset.tx; cam.tz = preset.tz; cam.ty = preset.ty;
+    }
+    applyCam();
+    positionSelbar();
+    requestRender();
+    if (hooks.onViewChange) hooks.onViewChange(view);
+    return view;
+  }
 
   return {
     rebuild: rebuild,
@@ -3898,6 +4538,8 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       room = tryBuildRoom() || fallbackRoom();
       scene.add(room);
       if (oldRoom) { scene.remove(oldRoom); disposeObj(oldRoom); }
+      /* 立面配色与招牌带跟着墙面风格、门头招牌一起换 */
+      buildExterior();
       applyMoodMaterials();
       requestRender();
     },
@@ -3908,6 +4550,7 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       room = tryBuildRoom() || fallbackRoom();
       scene.add(room);
       if (oldRoom) { scene.remove(oldRoom); disposeObj(oldRoom); }
+      buildExterior();
       applyMoodMaterials();
       requestRender();
     },
@@ -3920,21 +4563,30 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       S.peak = !!on;
       buildPeople();
       buildDetails();
+      /* 高峰时门口等位的人照真实等位人数站，关掉回平常人气 */
+      buildExterior();
       applyMoodMaterials();
       requestRender();
       return scenePeak();
     },
     peakOf: function () { return scenePeak(); },
+    /* 店内/店外切换：见 setView，摆法与经营数值都不动 */
+    setView: function (next) { return setView(next); },
+    viewOf: function () { return view; },
     makeThumbs: makeThumbs,
     refreshSelection: refreshSelection,
     updateGhost: updateGhost,
     positionSelbar: positionSelbar,
     viewIso: function () {
-      cam.theta = 0.62; cam.phi = 0.92; cam.radius = camRadius; cam.tx = 0; cam.tz = 0.4;
+      setView('interior', true);
+      cam.theta = 0.62; cam.phi = 0.92; cam.radius = camRadius;
+      cam.tx = 0; cam.tz = 0.4; cam.ty = 0;
       applyCam(); requestRender();
     },
     viewTop: function () {
-      cam.theta = 0; cam.phi = 0.14; cam.radius = camRadius + 1; cam.tx = 0; cam.tz = 0;
+      setView('interior', true);
+      cam.theta = 0; cam.phi = 0.14; cam.radius = camRadius + 1;
+      cam.tx = 0; cam.tz = 0; cam.ty = 0;
       applyCam(); requestRender();
     },
     setHeat: function (on) {
@@ -3959,6 +4611,8 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       while (pendantLights.children.length) pendantLights.remove(pendantLights.children[0]);
       safeDispose(function () { clearGroup(heatGroup); });
       safeDispose(function () { clearGroup(detailGroup); });
+      safeDispose(function () { clearGroup(exteriorGroup); });
+      safeDispose(function () { clearGroup(facadeGroup); });
       detailAnim = null;
       if (selBox) { scene.remove(selBox); safeDispose(function () { disposeObj(selBox); }); selBox = null; }
       if (ghost) { scene.remove(ghost); safeDispose(function () { disposeObj(ghost); }); ghost = null; }
