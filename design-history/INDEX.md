@@ -86,3 +86,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.57（2026-12-16 上线）
 上线内容：全面深查+UI深优，重点 v3.54-56。快照目录：`v357/`（深查登记 README，无新设计文档）
+
+## v3.58（2026-12-16 上线）
+上线内容：全页面配色再校准（暖象牙奶油底、墨绿骨架、黄铜金、白面积收敛）+行情终端/3D外框/启动界面精修+库存损耗第一步。快照目录：`v358/`（STORE-COST-SYSTEMS-DESIGN.md，与源文件 md5 一致）

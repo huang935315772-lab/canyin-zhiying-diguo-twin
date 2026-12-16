@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.56）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.58）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -37218,6 +37218,8 @@ function secHQ(B, tab) {
       if (typeof unitecon355Mount === 'function') unitecon355Mount(_ue355Box);
       var _sup356Box = document.createElement('div'); _sup356Box.id = 'supply356Box'; B.appendChild(_sup356Box);
       if (typeof supply356Mount === 'function') supply356Mount(_sup356Box);
+      var _inv358Box = document.createElement('div'); _inv358Box.id = 'inv358Box'; B.appendChild(_inv358Box);
+      if (typeof inv358Mount === 'function') inv358Mount(_inv358Box);
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -61403,7 +61405,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.57</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.58</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -89459,6 +89461,1020 @@ function romance356Mount(el, rerender) {
   draw();
   return true;
 }
+/* ================= 门店库存与损耗（sandbox/inv358.js）v3.58 =================
+ * 六套门店运营账的第二套先落到一家店眼前：老板选一家店，
+ * 看这家店在售菜最吃哪几味料、仓里还剩多少、按现在的日耗
+ * 能供几天，再把这味料的批次按先来后到摆开——哪批先进仓、
+ * 保质到哪天、哪批临期或已过期、出库先用哪批——亲手盘点
+ * 一遍对账面与实盘，临期过期的批次亲手报废登记。
+ *
+ * 读数从哪来（只读现账，不另造一本）：
+ *   - 主要食材读在售菜单的配方（与门店采购单同一读法）；
+ *     菜单或配方读不到就明说暂缺，不编食材单。
+ *   - 仓里现有量与日耗读库存账那一行（全公司共用一仓，
+ *     卡上明说账面是仓里现有量）；行情价读 dishInvUnitPrice，
+ *     读不到退回常价表并标明，都读不到就明说暂缺、货值
+ *     先算不了。保质天数与平日损耗率读供应链现行规矩
+ *     （EXPIRY_OPS_PARAMS / SCMOPS_SHRINK 守卫读），读不到
+ *     用同值兜底；表上没有的食材保质期明说暂缺、临期先
+ *     判不了，也不许报废。
+ *   - 批次只认两处真实来历：一是这家店下过的采购单
+ *     （cross.supply356 已到货的单子，单号、到货日子、订
+ *     量、单价都是现账），二是仓里现有这批还没分批登记
+ *     的货（入仓日子暂缺，排在最先出库，临期量照现行规
+ *     矩算：现有量减去保质期内按日耗卖得完的那部分）。
+ *     没有采购单批次时只摆仓里这批，不编批次号和入仓日。
+ *   - 先进先出：批次按入仓日子从早到晚排，仓里未分批的
+ *     排最先；每批按日耗推算轮到它用完是哪天，推算明说
+ *     是按日耗估的。加工损耗率摆平日损耗率现账，另把本
+ *     卡已记的盘亏与报废量摆出来对照，不另造实际损耗。
+ *
+ * 钱只记账、不扣现金，防双计（本卡的钱出口论证）：
+ *   - 食材的钱在采购下单时已经现款付清（门店采购单与中
+ *     央厨房采购同科目），门店日结的食材钱也已有自己的
+ *     出口；盘亏和报废是已经付过钱的货没了，再从公司现
+ *     金扣一遍货值，就是同一批货付两次钱。所以本卡只记
+ *     损耗台账与凭证（单号、来源、依据、日子、量与货
+ *     值），现金一分不动，卡上明说。货值只用来让老板看
+ *     清亏了多少，不进现金账、不进日结。
+ *   - 报废与盘点真动仓里现有量：报废多少就从库存账那一
+ *     行真扣多少（菜品那边同步的那份一并扣，同一批货只
+ *     扣一遍），临期量随之变小，供应链那边同一批货不会
+ *     再被处置一遍；盘点后账面改成实盘数。盘盈只把账面
+ *     改对，不加现金。
+ *   - 拒绝零副作用：假店、没这味料、保质期暂缺、批次不
+ *     临期也不过期、同一批报废过且已无临期量、实盘写负
+ *     数或大得离谱、同一家店同一味料今天已经盘过，一律
+ *     整笔不动——不扣仓、不落键、不留半张凭证。
+ * 状态挂 GAME.state.cross.inv358（随全量克隆进存档，存档
+ * 格式仍为 1），懒种子：只看卡、选店选料都不落键，第一次
+ * 真盘点或真报废才落键；旧档没有这一格照常打开，开局零
+ * 变化。读档清洗只认白名单字段，原型键和多余格子写不进
+ * 来，已报废量按凭证重建。文案只写游戏世界的事，日期一
+ * 律年月日，按钮不小于 44px，状态带字带形不只靠颜色。
+ *
+ * 集成（集成组）接线点：
+ *   - 拼版清单加本文件一块，并同步 twin 仓库 sandbox/
+ *     镜像再拼版；排在 supply356.js 之后最好（采购单批次
+ *     读得到），不在场也守卫降级、只摆仓里这批。
+ *   - 界面：总部总览挂 inv358Mount(el) 一行（自带选店、
+ *     选料、盘点与报废）；或摆 inv358CardHTML(店id) 后
+ *     inv358Bind(box, 重画函数) 绑按钮。只读数据调
+ *     inv358View(店id, 食材名)，盘点调
+ *     inv358Count(店id, 食材名, 实盘量)，报废调
+ *     inv358Scrap(店id, 食材名, 批次id)。
+ *   - 日界：不需要。临期与过期都是看卡时按日子现算。
+ *   - 读档后调 inv358Restore(存档里的 cross.inv358，旧档
+ *     传 undefined 清残留）。
+ * 函数名查重：inv358 / _inv358 前缀在 sandbox 内无重名
+ * （2026-12-16 grep 核过，node_modules 除外）。 */
+var _inv358Params = {
+  topInv: 4,        /* 主要食材摆前这么多味 */
+  entryCap: 80,     /* 损耗台账留最近这么多张凭证 */
+  maxQty: 1000000,  /* 一批货量到顶，坏账不毒读数 */
+};
+/* 保质天数兜底（与供应链现行规矩同值，读得到时以那边为准） */
+var _inv358ShelfFallback = {
+  '青菜（时令）': 2, '五花肉（冷鲜）': 3, '鸡蛋': 14, '冻品虾仁': 90,
+  '食用油（大豆）': 180, '面粉（高筋）': 90, '大米（东北）': 180,
+  '辣椒（干）': 180, '花椒': 180, '鸡精/调味包': 90,
+};
+/* 平日损耗率兜底（与供应链现行规矩同值，读得到时以那边为准） */
+var _inv358ShrinkFallback = {
+  '青菜（时令）': 0.035, '五花肉（冷鲜）': 0.02, '鸡蛋': 0.015,
+  '冻品虾仁': 0.01, '大米（东北）': 0.006, '面粉（高筋）': 0.006,
+  '食用油（大豆）': 0.004, '辣椒（干）': 0.008, '花椒': 0.008,
+  '鸡精/调味包': 0.005,
+};
+var _inv358SelStore = null;  /* 卡上点选的门店，只存页面变量 */
+var _inv358SelInv = '';      /* 卡上点选的食材，只存页面变量 */
+var _inv358Msg = '';
+
+/* ---------- 小工具 ---------- */
+function _inv358Esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _inv358Num(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _inv358Round1(n) { return Math.round((+n || 0) * 10) / 10; }
+function _inv358Round2(n) { return Math.round((+n || 0) * 100) / 100; }
+function _inv358BadId(id) {
+  return id == null || id === '' || id === '__proto__' ||
+    id === 'constructor' || id === 'prototype';
+}
+function _inv358Day() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+  catch (e) { return 214; }
+}
+function _inv358Date(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _inv358Money(yuan) {
+  var n = Math.round(+yuan || 0);
+  return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('zh-CN');
+}
+function _inv358Price(yuan) {
+  return '¥' + _inv358Round2(yuan).toLocaleString('zh-CN',
+    { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function _inv358QtyTxt(q) {
+  var n = _inv358Round1(q);
+  return (n % 1 ? n.toLocaleString('zh-CN') : Math.round(n).toLocaleString('zh-CN'));
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _inv358HasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
+      GAME.state.cross.inv358 &&
+      typeof GAME.state.cross.inv358 === 'object' &&
+      !Array.isArray(GAME.state.cross.inv358));
+  } catch (e) { return false; }
+}
+function _inv358Blank(today) {
+  return { v: 1, seq: 0, engagedDay: today, entries: [] };
+}
+/* 坏档清洗：只认白名单字段，货值按量与单价重算对平，未来
+ * 日子收回今天，原型键和多余格子一律丢掉。只清洗已有状
+ * 态，不给旧档添格。 */
+function _inv358Clean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _inv358Day();
+  var seen = Object.create(null);
+  var entries = [];
+  (Array.isArray(st.entries) ? st.entries : []).slice(0, 400).forEach(function (o) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+    var docNo = String(o.docNo || '').slice(0, 32);
+    var inv = String(o.inv || '').slice(0, 40);
+    var kind = (o.kind === 'count' || o.kind === 'scrap') ? o.kind : '';
+    if (!docNo || !inv || !kind || seen[docNo] || _inv358BadId(o.storeId)) return;
+    seen[docNo] = true;
+    var qty = _inv358Round1(_inv358Num(o.qty, 0, _inv358Params.maxQty, 0));
+    var unit = _inv358Round2(_inv358Num(o.unitPrice, 0, 100000, 0));
+    entries.push({
+      id: String(o.id || docNo).slice(0, 32), docNo: docNo, kind: kind,
+      storeId: o.storeId,
+      storeName: String(o.storeName || '').slice(0, 40),
+      inv: inv,
+      batchId: String(o.batchId || '').slice(0, 80),
+      batchTxt: String(o.batchTxt || '').slice(0, 80),
+      bookQty: _inv358Round1(_inv358Num(o.bookQty, 0, _inv358Params.maxQty, 0)),
+      actualQty: _inv358Round1(_inv358Num(o.actualQty, 0, _inv358Params.maxQty, 0)),
+      qty: qty,
+      diffQty: _inv358Round1(_inv358Num(o.diffQty,
+        -_inv358Params.maxQty, _inv358Params.maxQty, 0)),
+      unitPrice: unit,
+      valueYuan: Math.round(qty * unit),
+      day: Math.min(today, Math.round(_inv358Num(o.day, 0, 100000, 0))),
+      basis: String(o.basis || '').slice(0, 220),
+    });
+  });
+  entries.sort(function (a, b) { return b.day - a.day; });
+  if (entries.length > _inv358Params.entryCap) {
+    entries = entries.slice(0, _inv358Params.entryCap);
+  }
+  var seqSeen = 0;
+  entries.forEach(function (o) {
+    var m = /-(\d+)$/.exec(o.docNo);
+    if (m) seqSeen = Math.max(seqSeen, +m[1]);
+  });
+  return {
+    v: 1,
+    seq: Math.max(seqSeen, Math.round(_inv358Num(st.seq, 0, 1000000, entries.length))),
+    engagedDay: Math.min(today, Math.round(_inv358Num(st.engagedDay, 0, 100000, 0))),
+    entries: entries,
+  };
+}
+function _inv358Peek() {
+  if (!_inv358HasState()) return null;
+  try {
+    var clean = _inv358Clean(GAME.state.cross.inv358);
+    if (clean) GAME.state.cross.inv358 = clean;
+    return clean;
+  } catch (e) { return null; }
+}
+function _inv358Ensure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_inv358HasState()) GAME.state.cross.inv358 = _inv358Blank(_inv358Day());
+  return _inv358Peek();
+}
+/* 读档后以存档为准：传存档里的 inv358，旧档传 undefined
+ * 删掉残留，不串档。 */
+function inv358Restore(saved) {
+  if (arguments.length === 0) return _inv358Peek();
+  _inv358Msg = ''; _inv358SelStore = null; _inv358SelInv = '';
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.inv358 = _inv358Clean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.inv358;
+  }
+  return _inv358Peek();
+}
+
+/* ---------- 读现账（只读，不落键、不改原账） ---------- */
+function _inv358Stores() {
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores)
+      ? GAME.state.stores.list : null;
+    return Array.isArray(list)
+      ? list.filter(function (s) { return s && !_inv358BadId(s.id); }) : [];
+  } catch (e) { return []; }
+}
+function _inv358Store(storeId) {
+  var list = _inv358Stores();
+  if (storeId == null || storeId === '') {
+    var found = null;
+    list.forEach(function (s) {
+      if (String(s.id) === String(_inv358SelStore)) found = s;
+    });
+    return found || list[0] || null;
+  }
+  var hit = null;
+  list.forEach(function (s) { if (String(s.id) === String(storeId)) hit = s; });
+  return hit;
+}
+/* 行情价：先读城里行情账，读不到退回常价表并标明。 */
+function _inv358Spot(inv, today) {
+  try {
+    if (typeof dishInvUnitPrice === 'function') {
+      var p = +dishInvUnitPrice(inv, today);
+      if (isFinite(p) && p > 0) return { price: _inv358Round2(p), src: '行情' };
+    }
+  } catch (e) {}
+  try {
+    if (typeof SCMOPS_PRICE !== 'undefined' && SCMOPS_PRICE &&
+        +SCMOPS_PRICE[inv] > 0) {
+      return { price: _inv358Round2(+SCMOPS_PRICE[inv]), src: '常价' };
+    }
+  } catch (e) {}
+  return { price: 0, src: '' };
+}
+function _inv358Shelf(inv) {
+  try {
+    if (typeof EXPIRY_OPS_PARAMS !== 'undefined' && EXPIRY_OPS_PARAMS &&
+        EXPIRY_OPS_PARAMS.shelfDays && +EXPIRY_OPS_PARAMS.shelfDays[inv] > 0) {
+      return Math.round(+EXPIRY_OPS_PARAMS.shelfDays[inv]);
+    }
+  } catch (e) {}
+  var s = _inv358ShelfFallback[inv];
+  return (isFinite(+s) && +s > 0) ? Math.round(+s) : null;
+}
+function _inv358Shrink(inv) {
+  try {
+    if (typeof SCMOPS_SHRINK !== 'undefined' && SCMOPS_SHRINK &&
+        isFinite(+SCMOPS_SHRINK[inv]) && +SCMOPS_SHRINK[inv] >= 0) {
+      return +SCMOPS_SHRINK[inv];
+    }
+  } catch (e) {}
+  var r = _inv358ShrinkFallback[inv];
+  return (isFinite(+r) && +r >= 0) ? +r : null;
+}
+/* 库存账那一行：[食材名, 现有量, 日耗, 可供天数, 状态]，
+ * 也认对象行。负数是坏账，不摆。 */
+function _inv358StockRow(inv) {
+  try {
+    var items = (typeof GAME !== 'undefined' && GAME.state && GAME.state.inventory)
+      ? GAME.state.inventory.items : null;
+    if (!Array.isArray(items)) return null;
+    for (var i = 0; i < items.length; i++) {
+      var row = items[i];
+      if (Array.isArray(row)) {
+        if (row[0] !== inv) continue;
+        if (/^\s*-/.test(String(row[1] == null ? '' : row[1])) ||
+            /^\s*-/.test(String(row[2] == null ? '' : row[2]))) return null;
+        var qm = String(row[1] == null ? '' : row[1]).match(/[\d,]+(?:\.\d+)?/);
+        var dm = String(row[2] == null ? '' : row[2]).match(/[\d,]+(?:\.\d+)?/);
+        return {
+          qty: qm ? +qm[0].replace(/,/g, '') : null,
+          dailyUse: dm ? +dm[0].replace(/,/g, '') : null,
+          unit: qm ? String(row[1]).replace(/[\d,]+(?:\.\d+)?/, '').trim() : '',
+          status: String(row[4] || ''), row: row,
+        };
+      }
+      if (row && typeof row === 'object' && row.name === inv) {
+        return {
+          qty: isFinite(+row.qty) ? Math.max(0, +row.qty) : null,
+          dailyUse: isFinite(+row.daily) ? Math.max(0, +row.daily) : null,
+          unit: String(row.unit || ''), status: String(row.status || ''),
+          row: row,
+        };
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+/* 主要食材：在售菜配方里用得最凶、占钱最多的几味。 */
+function _inv358MainInv(today) {
+  var out = { list: [], missing: '' };
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.dishes : null; }
+  catch (e) { st = null; }
+  if (!st || !Array.isArray(st.menu) || !Array.isArray(st.library)) {
+    out.missing = '在售菜单和配方还没对上，主要食材暂缺，这家店主要吃哪几味料先看不了；菜单定下来这里就会列出来。';
+    return out;
+  }
+  var byId = Object.create(null);
+  st.library.forEach(function (d) { if (d && d.id != null) byId[d.id] = d; });
+  var agg = Object.create(null);
+  var dishCount = 0;
+  st.menu.forEach(function (id) {
+    var dish = byId[id];
+    if (!dish || !Array.isArray(dish.recipe)) return;
+    dishCount += 1;
+    dish.recipe.forEach(function (r) {
+      if (!r || !r.inv || !(+r.qty > 0)) return;
+      var a = agg[r.inv] || (agg[r.inv] = { inv: String(r.inv), perRoundQty: 0, dishes: 0 });
+      a.perRoundQty = _inv358Round2(a.perRoundQty + (+r.qty));
+      a.dishes += 1;
+    });
+  });
+  if (!dishCount || !Object.keys(agg).length) {
+    out.missing = '在售菜还没配上配方，主要食材暂缺，先不编单子。';
+    return out;
+  }
+  out.list = Object.keys(agg).map(function (k) {
+    var a = agg[k];
+    var spot = _inv358Spot(a.inv, today);
+    var stock = _inv358StockRow(a.inv);
+    return {
+      inv: a.inv, dishes: a.dishes, perRoundQty: a.perRoundQty,
+      price: spot.price > 0 ? spot.price : null, priceSrc: spot.src,
+      stockQty: stock ? stock.qty : null,
+      dailyUse: (stock && stock.dailyUse > 0) ? stock.dailyUse : null,
+      stockStatus: stock ? stock.status : '',
+      weight: a.perRoundQty * (spot.price > 0 ? spot.price : 1),
+    };
+  }).sort(function (x, y) { return y.weight - x.weight; })
+    .slice(0, _inv358Params.topInv);
+  out.list.forEach(function (x) { delete x.weight; });
+  return out;
+}
+/* 临期提醒线：保质越短提醒越早。 */
+function _inv358WarnDays(shelf) {
+  if (!shelf) return 0;
+  return shelf <= 3 ? 1 : shelf <= 14 ? 3 : 7;
+}
+/* 这家店下过、已到货的采购单批次（只窥视现账，不落键）。 */
+function _inv358SupplyBatches(storeId, inv, today) {
+  var out = [];
+  try {
+    var sup = (typeof GAME !== 'undefined' && GAME.state && GAME.state.cross)
+      ? GAME.state.cross.supply356 : null;
+    var orders = (sup && Array.isArray(sup.orders)) ? sup.orders : [];
+    orders.forEach(function (o) {
+      if (!o || String(o.storeId) !== String(storeId) || o.inv !== inv) return;
+      var arrive = Math.round(+o.arriveDay);
+      if (!isFinite(arrive) || arrive > today) return; /* 还没到货不算仓里批次 */
+      if (!(+o.qty > 0)) return;
+      out.push({
+        id: 'sup|' + String(o.docNo || o.id || ''),
+        src: 'supply', docNo: String(o.docNo || ''),
+        supName: String(o.supName || ''),
+        inDay: arrive, qty: Math.min(_inv358Params.maxQty, +o.qty),
+        unitPrice: _inv358Round2(_inv358Num(o.unitPrice, 0, 100000, 0)),
+      });
+    });
+  } catch (e) {}
+  out.sort(function (a, b) { return a.inDay - b.inDay; });
+  return out;
+}
+/* 已报废量按凭证重建：同一批报废过多少，这里扣多少。 */
+function _inv358ScrappedByBatch(st) {
+  var map = Object.create(null);
+  if (!st) return map;
+  st.entries.forEach(function (o) {
+    if (o.kind === 'scrap' && o.batchId) {
+      map[o.batchId] = _inv358Round1((map[o.batchId] || 0) + o.qty);
+    }
+  });
+  return map;
+}
+/* 批次摆法（先进先出）：仓里未分批的排最先，其后采购单批次
+ * 按到货日子从早到晚；每批按日耗推算用完日子与临期量。 */
+function _inv358Batches(store, inv, main, stock, st, today) {
+  var shelf = _inv358Shelf(inv);
+  var daily = (stock && stock.dailyUse > 0) ? stock.dailyUse : null;
+  var spot = _inv358Spot(inv, today);
+  var scrapped = _inv358ScrappedByBatch(st);
+  var raw = [];
+  var supply = _inv358SupplyBatches(store.id, inv, today);
+  if (supply.length) {
+    supply.forEach(function (b) { raw.push(b); });
+  } else if (stock && stock.qty != null) {
+    raw.push({
+      id: 'pool|' + String(store.id) + '|' + inv, src: 'pool',
+      docNo: '', supName: '', inDay: null,
+      qty: Math.min(_inv358Params.maxQty, stock.qty),
+      unitPrice: spot.price,
+    });
+  }
+  var cumBefore = 0;
+  return raw.map(function (b, idx) {
+    var gone = scrapped[b.id] || 0;
+    var remain = Math.max(0, _inv358Round1(b.qty - gone));
+    var expiryDay = (b.inDay != null && shelf) ? b.inDay + shelf : null;
+    var daysLeft = expiryDay != null ? expiryDay - today : null;
+    var finishDay = (daily && remain > 0)
+      ? today + Math.ceil((cumBefore + remain) / daily) : null;
+    var atRisk = 0;
+    if (remain > 0 && shelf) {
+      if (b.src === 'pool') {
+        /* 仓里这批临期量照现行规矩：保质期内卖不完的那部分 */
+        atRisk = daily
+          ? Math.max(0, _inv358Round1(remain - daily * shelf)) : 0;
+      } else if (daysLeft != null && daysLeft < 0) {
+        atRisk = remain; /* 已过期，整批不能用 */
+      } else if (daily && finishDay != null && expiryDay != null &&
+          finishDay > expiryDay) {
+        atRisk = Math.min(remain,
+          _inv358Round1((finishDay - expiryDay) * daily));
+      } else if (!daily && daysLeft != null &&
+          daysLeft <= _inv358WarnDays(shelf)) {
+        atRisk = remain; /* 日耗暂缺，临期这批先按整批提醒 */
+      }
+    }
+    atRisk = Math.min(remain, _inv358Round1(atRisk));
+    var status, statusTxt;
+    if (!shelf) {
+      status = 'unknown';
+      statusTxt = '? 保质期暂缺，临期先判不了';
+    } else if (remain <= 0) {
+      status = 'gone';
+      statusTxt = '● 这批已经处置完';
+    } else if (daysLeft != null && daysLeft < 0) {
+      status = 'expired';
+      statusTxt = '✕ 已过期 ' + (-daysLeft) + ' 天，不能上桌';
+    } else if (atRisk > 0 || (daysLeft != null &&
+        daysLeft <= _inv358WarnDays(shelf))) {
+      status = 'near';
+      statusTxt = '▲ 临期' + (daysLeft != null
+        ? '，还剩 ' + daysLeft + ' 天到期' : '，保质期内卖不完');
+    } else {
+      status = 'ok';
+      statusTxt = '● 还新鲜' + (daysLeft != null ? '，还剩 ' + daysLeft + ' 天' : '');
+    }
+    var out = {
+      id: b.id, src: b.src, fifoOrder: idx + 1,
+      fifoTxt: idx === 0 ? '先出这批' : '第 ' + (idx + 1) + ' 批出',
+      docNo: b.docNo, supName: b.supName,
+      inDay: b.inDay, inTxt: b.inDay != null ? _inv358Date(b.inDay) : '入仓日子暂缺',
+      shelfDays: shelf,
+      expiryDay: expiryDay,
+      expiryTxt: expiryDay != null ? _inv358Date(expiryDay)
+        : (shelf ? '入仓日子暂缺，到期日算不了' : '保质期暂缺'),
+      daysLeft: daysLeft,
+      qty: _inv358Round1(b.qty), scrappedQty: gone, remainQty: remain,
+      atRiskQty: atRisk,
+      unitPrice: b.unitPrice > 0 ? b.unitPrice : (spot.price || null),
+      atRiskValueYuan: (b.unitPrice > 0 || spot.price > 0)
+        ? Math.round(atRisk * (b.unitPrice > 0 ? b.unitPrice : spot.price)) : null,
+      finishTxt: finishDay != null ? _inv358Date(finishDay) : '',
+      status: status, statusTxt: statusTxt,
+      canScrap: atRisk > 0 && (status === 'near' || status === 'expired'),
+    };
+    cumBefore = _inv358Round1(cumBefore + remain);
+    return out;
+  });
+}
+
+/* ---------- 库存视图（只看不落键） ---------- */
+function inv358View(storeId, invName) {
+  var today = _inv358Day();
+  var store = _inv358Store(storeId);
+  var base = {
+    known: false, day: today, dateTxt: _inv358Date(today),
+    store: null, stores: _inv358Stores().map(function (s) {
+      return { id: s.id, name: String(s.name || '没名字的店') };
+    }),
+    mainInv: [], selInv: '', batches: [], entries: [],
+    bookQty: null, dailyUse: null, coverDays: null,
+    shelfDays: null, shrinkRate: null, shrinkTxt: '',
+    price: null, priceSrc: '', lastCount: null,
+    lossQty: 0, lossValueYuan: 0, missing: [], text: '',
+  };
+  if (!store) {
+    base.text = (storeId != null && storeId !== '')
+      ? '没认出这是哪家店，先从门店清单里选一家再看库存。'
+      : '眼下还没有门店，等第一家店开起来再看库存。';
+    base.missing.push(base.text);
+    return base;
+  }
+  base.store = { id: store.id, name: String(store.name || '没名字的店'),
+    city: String(store.city || ''), kind: String(store.kind || '') };
+  var main = _inv358MainInv(today);
+  base.mainInv = main.list;
+  if (main.missing) base.missing.push(main.missing);
+  var sel = null;
+  var wantInv = invName || _inv358SelInv;
+  main.list.forEach(function (m) { if (m.inv === wantInv) sel = m; });
+  if (!sel) sel = main.list[0] || null;
+  var st = _inv358Peek();
+  if (st) {
+    base.entries = st.entries.filter(function (o) {
+      return String(o.storeId) === String(store.id);
+    }).slice(0, 6).map(function (o) {
+      return {
+        docNo: o.docNo, kind: o.kind, inv: o.inv, qty: o.qty,
+        diffQty: o.diffQty, bookQty: o.bookQty, actualQty: o.actualQty,
+        valueYuan: o.valueYuan, day: o.day, dateTxt: _inv358Date(o.day),
+        batchTxt: o.batchTxt, basis: o.basis,
+      };
+    });
+  }
+  if (!sel) {
+    base.text = base.store.name + '的库存先看不了：主要食材暂缺。';
+    return base;
+  }
+  base.known = true;
+  base.selInv = sel.inv;
+  base.price = sel.price;
+  base.priceSrc = sel.priceSrc;
+  var stock = _inv358StockRow(sel.inv);
+  if (!stock || stock.qty == null) {
+    base.missing.push(sel.inv + '在库存账上还没登记，仓里现有量暂缺，先不编数；货进仓登记了这里就会列出来。');
+  } else {
+    base.bookQty = _inv358Round1(stock.qty);
+    base.dailyUse = (stock.dailyUse > 0) ? stock.dailyUse : null;
+    if (base.dailyUse) {
+      base.coverDays = Math.round(stock.qty / base.dailyUse * 10) / 10;
+    } else {
+      base.missing.push(sel.inv + '一天用多少暂缺，能供几天先算不了。');
+    }
+  }
+  base.shelfDays = _inv358Shelf(sel.inv);
+  if (!base.shelfDays) {
+    base.missing.push(sel.inv + '保质多少天暂缺，临期先判不了，也不能报废。');
+  }
+  base.shrinkRate = _inv358Shrink(sel.inv);
+  base.shrinkTxt = base.shrinkRate == null
+    ? '平日加工损耗率暂缺'
+    : '平日切配烹饪损耗大约 ' + _inv358Round2(base.shrinkRate * 100) + '%';
+  if (sel.price == null) {
+    base.missing.push(sel.inv + '今天没行情价，货值先算不了，量照样能盘能报废。');
+  }
+  base.batches = _inv358Batches(store, sel.inv, sel, stock, st, today);
+  if (!base.batches.length && stock && stock.qty != null) {
+    base.missing.push('这味料还没有批次登记，批次暂缺。');
+  }
+  if (st) {
+    st.entries.forEach(function (o) {
+      if (String(o.storeId) !== String(store.id) || o.inv !== sel.inv) return;
+      if (o.kind === 'scrap') {
+        base.lossQty = _inv358Round1(base.lossQty + o.qty);
+        base.lossValueYuan += o.valueYuan;
+      } else if (o.kind === 'count' && o.diffQty < 0) {
+        base.lossQty = _inv358Round1(base.lossQty + (-o.diffQty));
+        base.lossValueYuan += o.valueYuan;
+      }
+      if (o.kind === 'count' && !base.lastCount) {
+        base.lastCount = { docNo: o.docNo, dateTxt: _inv358Date(o.day),
+          bookQty: o.bookQty, actualQty: o.actualQty, diffQty: o.diffQty };
+      }
+    });
+  }
+  var near = base.batches.filter(function (b) { return b.canScrap; });
+  base.text = base.store.name + '这期最吃' + sel.inv + '，仓里账面' +
+    (base.bookQty == null ? '暂缺' : '还剩约 ' + _inv358QtyTxt(base.bookQty) + ' 份量') +
+    (base.coverDays != null ? '，按日耗能供约 ' + base.coverDays + ' 天' : '') +
+    (near.length
+      ? '；▲ 有 ' + near.length + ' 批临期或过期等你处理。'
+      : '；● 眼下没有临期批次。');
+  return base;
+}
+
+/* ---------- 动仓里现有量（报废扣、盘点改对，只动一处） ---------- */
+function _inv358SetStockQty(inv, nextQty) {
+  var stock = _inv358StockRow(inv);
+  if (!stock || stock.qty == null) return false;
+  var next = Math.max(0, _inv358Round1(nextQty));
+  if (Array.isArray(stock.row)) {
+    stock.row[1] = _inv358QtyTxt(next) + (stock.unit ? ' ' + stock.unit : '');
+    if (stock.dailyUse > 0 && typeof stock.row[3] === 'number') {
+      stock.row[3] = Math.max(0.1, Math.round(next / stock.dailyUse * 10) / 10);
+      if (stock.row[4] !== '补货在途') {
+        stock.row[4] = stock.row[3] < 2.0 ? '告急' : stock.row[3] < 4.0 ? '偏低' : '正常';
+      }
+    }
+  } else {
+    stock.row.qty = next;
+  }
+  try {
+    if (typeof DISH_READY !== 'undefined' && DISH_READY &&
+        typeof dishState === 'function') {
+      var ds = dishState();
+      if (ds && ds.stock && ds.stock[inv] && isFinite(+ds.stock[inv].qty)) {
+        ds.stock[inv].qty = next;
+      }
+    }
+  } catch (e) {}
+  return true;
+}
+function _inv358DocNo(prefix, seq, today) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(today); } catch (e) {}
+  var ymd = dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') +
+    String(dt.getDate()).padStart(2, '0');
+  return prefix + '-' + ymd + '-' + String(seq).padStart(3, '0');
+}
+function _inv358Reject(reason, msg, extra) {
+  var r = { ok: false, reason: reason, msg: msg };
+  if (extra) Object.keys(extra).forEach(function (k) { r[k] = extra[k]; });
+  _inv358Msg = msg;
+  return r;
+}
+/* 选店选料先对上主要食材或库存账，假店假料整笔不动。 */
+function _inv358Resolve(storeId, invName) {
+  var store = (storeId == null || storeId === '') ? null : _inv358Store(storeId);
+  if (!store) return { err: _inv358Reject('store',
+    '没认出这是哪家店，先选一家店再办，仓里和账上一分没动。') };
+  var view = inv358View(store.id, invName);
+  var main = null;
+  view.mainInv.forEach(function (m) { if (m.inv === invName) main = m; });
+  if (!main && !_inv358StockRow(String(invName || ''))) {
+    return { err: _inv358Reject('inv',
+      '这家店在售菜里没用上「' + String(invName || '') +
+      '」，库存账上也没有这一味，先从主要食材里选一味，仓里和账上一分没动。') };
+  }
+  return { store: store, view: view, main: main };
+}
+
+/* ---------- 盘点：老板亲手数，账面改成实盘，只记账 ---------- */
+function inv358Count(storeId, invName, actualQty) {
+  var today = _inv358Day();
+  var got = _inv358Resolve(storeId, invName);
+  if (got.err) return got.err;
+  var store = got.store;
+  var stock = _inv358StockRow(invName);
+  if (!stock || stock.qty == null) {
+    return _inv358Reject('stock', invName +
+      '在库存账上还没登记，账面暂缺，这回先盘不了，仓里和账上一分没动。');
+  }
+  var actual = +actualQty;
+  if (!isFinite(actual) || actual < 0) {
+    return _inv358Reject('qty', '实盘数得写个不小于零的数，仓里和账上一分没动。');
+  }
+  actual = _inv358Round1(actual);
+  var book = _inv358Round1(stock.qty);
+  if (actual > Math.max(book * 2, book + 1000)) {
+    return _inv358Reject('qty', '实盘 ' + _inv358QtyTxt(actual) +
+      ' 份量比账面 ' + _inv358QtyTxt(book) +
+      ' 份量多出一大截，像是数错了，再数一遍，仓里和账上一分没动。');
+  }
+  var st0 = _inv358Peek();
+  var countedToday = st0 && st0.entries.some(function (o) {
+    return o.kind === 'count' && o.day === today &&
+      String(o.storeId) === String(store.id) && o.inv === invName;
+  });
+  if (countedToday) {
+    return _inv358Reject('counted', store.name + '的' + invName +
+      '今天已经盘过了，明天再盘，仓里和账上一分没动。');
+  }
+  var spot = _inv358Spot(invName, today);
+  var diff = _inv358Round1(actual - book);
+  var lossQty = diff < 0 ? -diff : 0;
+  var value = spot.price > 0 ? Math.round(lossQty * spot.price) : 0;
+  var seq = (st0 ? st0.seq : 0) + 1;
+  var docNo = _inv358DocNo('PD', seq, today);
+  var diffTxt = diff === 0 ? '账实相符，一份不差'
+    : diff < 0 ? '盘亏 ' + _inv358QtyTxt(-diff) + ' 份量'
+    : '盘盈 ' + _inv358QtyTxt(diff) + ' 份量';
+  var basis = store.name + '盘点' + invName + '：账面 ' + _inv358QtyTxt(book) +
+    ' 份量，实盘 ' + _inv358QtyTxt(actual) + ' 份量，' + diffTxt +
+    (diff < 0 && spot.price > 0
+      ? '，按今天' + spot.src + '价 ' + _inv358Price(spot.price) +
+        ' 一份量算货值 ' + _inv358Money(value)
+      : '') +
+    '。食材的钱采购时已经付清，这回只记损耗台账，现金一分不动。';
+  if (!_inv358SetStockQty(invName, actual)) {
+    return _inv358Reject('settle', '账面没能改过来，这回盘点没办成，仓里和账上一分没动，稍后再试。');
+  }
+  var st = _inv358Ensure();
+  if (st) {
+    st.seq = Math.max(st.seq + 1, seq);
+    st.entries.unshift({
+      id: 'inv358-' + seq, docNo: docNo, kind: 'count',
+      storeId: store.id, storeName: String(store.name || ''),
+      inv: invName, batchId: '', batchTxt: '',
+      bookQty: book, actualQty: actual, qty: lossQty, diffQty: diff,
+      unitPrice: spot.price, valueYuan: value, day: today, basis: basis,
+    });
+    _inv358Peek();
+  }
+  try {
+    if (typeof feedAdd === 'function') {
+      feedAdd('供应链中心', '仓管老周',
+        store.name + '把' + invName + '盘了一遍：账面 ' + _inv358QtyTxt(book) +
+        ' 份量、实盘 ' + _inv358QtyTxt(actual) + ' 份量，' + diffTxt +
+        '（单号 ' + docNo + '），账面已经改成实盘数。', '经营');
+    }
+  } catch (e) {}
+  _inv358Msg = '✓ 盘完了：' + invName + '账面 ' + _inv358QtyTxt(book) +
+    ' 份量、实盘 ' + _inv358QtyTxt(actual) + ' 份量，' + diffTxt +
+    (diff < 0 && spot.price > 0 ? '，货值 ' + _inv358Money(value) : '') +
+    '（单号 ' + docNo + '）。账面已经改成实盘数；食材的钱采购时已经付清，只记损耗台账，现金一分没动。';
+  return {
+    ok: true, docNo: docNo, storeId: store.id, inv: invName,
+    bookQty: book, actualQty: actual, diffQty: diff,
+    lossQty: lossQty, valueYuan: value, basis: basis, msg: _inv358Msg,
+  };
+}
+
+/* ---------- 报废：临期过期批次亲手报废，只记账不扣现金 ---------- */
+function inv358Scrap(storeId, invName, batchId) {
+  var today = _inv358Day();
+  var got = _inv358Resolve(storeId, invName);
+  if (got.err) return got.err;
+  var store = got.store;
+  if (_inv358BadId(batchId)) {
+    return _inv358Reject('batch', '没认出这是哪一批货，先看批次再报废，仓里和账上一分没动。');
+  }
+  var shelf = _inv358Shelf(invName);
+  if (!shelf) {
+    return _inv358Reject('shelf', invName +
+      '保质多少天暂缺，临期判不了，这批先不能报废，仓里和账上一分没动。');
+  }
+  var view = inv358View(store.id, invName);
+  var batch = null;
+  view.batches.forEach(function (b) { if (b.id === String(batchId)) batch = b; });
+  if (!batch) {
+    return _inv358Reject('batch', '没认出这是哪一批货，这批可能已经处置完或还没到货，仓里和账上一分没动。');
+  }
+  if (!batch.canScrap || !(batch.atRiskQty > 0)) {
+    return _inv358Reject('fresh', '这批' + invName + batch.statusTxt +
+      '，还不到报废的时候，先按先进先出用掉，仓里和账上一分没动。');
+  }
+  var stock = _inv358StockRow(invName);
+  var poolQty = (stock && stock.qty != null) ? _inv358Round1(stock.qty) : null;
+  var qty = batch.atRiskQty;
+  var deduct = poolQty == null ? 0 : Math.min(qty, poolQty);
+  var unit = batch.unitPrice || 0;
+  var value = unit > 0 ? Math.round(qty * unit) : 0;
+  var st0 = _inv358Peek();
+  var seq = (st0 ? st0.seq : 0) + 1;
+  var docNo = _inv358DocNo('BS', seq, today);
+  var batchTxt = batch.src === 'pool'
+    ? '仓里还没分批登记的这批'
+    : '采购单 ' + batch.docNo + ' 到货的这批（' + batch.inTxt + '进仓）';
+  var basis = store.name + '报废' + invName + '：' + batchTxt + '，' +
+    batch.statusTxt + '，保质 ' + shelf + ' 天，报废 ' + _inv358QtyTxt(qty) +
+    ' 份量' +
+    (unit > 0 ? '，按 ' + _inv358Price(unit) + ' 一份量算货值 ' +
+      _inv358Money(value) : '，今天没行情价，货值暂缺') +
+    '。食材的钱采购时已经付清，这回只记损耗台账，现金一分不动；' +
+    (deduct > 0 ? '仓里现有量真扣 ' + _inv358QtyTxt(deduct) + ' 份量。'
+      : '仓里现有量暂缺或已扣完，这回只登记批次。');
+  if (deduct > 0 && !_inv358SetStockQty(invName, poolQty - deduct)) {
+    return _inv358Reject('settle', '仓里现有量没能扣下来，这批没报废成，仓里和账上一分没动，稍后再试。');
+  }
+  var st = _inv358Ensure();
+  if (st) {
+    st.seq = Math.max(st.seq + 1, seq);
+    st.entries.unshift({
+      id: 'inv358-' + seq, docNo: docNo, kind: 'scrap',
+      storeId: store.id, storeName: String(store.name || ''),
+      inv: invName, batchId: batch.id, batchTxt: batchTxt,
+      bookQty: poolQty == null ? 0 : poolQty,
+      actualQty: poolQty == null ? 0 : _inv358Round1(poolQty - deduct),
+      qty: qty, diffQty: -qty,
+      unitPrice: unit, valueYuan: value, day: today, basis: basis,
+    });
+    _inv358Peek();
+  }
+  try {
+    if (typeof feedAdd === 'function') {
+      feedAdd('供应链中心', '仓管老周',
+        store.name + '把' + batchTxt + invName + '报废了 ' +
+        _inv358QtyTxt(qty) + ' 份量' +
+        (value > 0 ? '，货值 ' + _inv358Money(value) : '') +
+        '（单号 ' + docNo + '），封存清运，不上桌。', '经营');
+    }
+  } catch (e) {}
+  _inv358Msg = '✓ 报废了：' + batchTxt + invName + ' ' + _inv358QtyTxt(qty) +
+    ' 份量' + (value > 0 ? '，货值 ' + _inv358Money(value) : '') +
+    '（单号 ' + docNo + '）。仓里现有量已经真扣，食材的钱采购时已经付清，只记损耗台账，现金一分没动。';
+  return {
+    ok: true, docNo: docNo, storeId: store.id, inv: invName,
+    batchId: batch.id, qty: qty, deductQty: deduct,
+    unitPrice: unit, valueYuan: value, basis: basis, msg: _inv358Msg,
+  };
+}
+
+/* ---------- 卡片 ---------- */
+function _inv358BtnStyle(active) {
+  return 'min-height:44px;padding:8px 14px;margin:4px 6px 4px 0;' +
+    'border-radius:10px;border:1px solid rgba(128,128,128,.45);' +
+    'background:' + (active ? 'rgba(128,128,128,.32)' : 'rgba(128,128,128,.12)') +
+    ';color:inherit;cursor:pointer' + (active ? ';font-weight:700' : '');
+}
+function _inv358Row(label, amountTxt, note) {
+  return '<div style="display:flex;justify-content:space-between;gap:12px;' +
+    'padding:4px 0;border-top:1px solid rgba(128,128,128,.25)">' +
+    '<span>' + _inv358Esc(label) +
+    (note ? ' <span style="opacity:.75;font-size:12px">' + _inv358Esc(note) + '</span>' : '') +
+    '</span><span style="font-weight:600;white-space:nowrap">' +
+    _inv358Esc(amountTxt) + '</span></div>';
+}
+function inv358CardHTML(storeId) {
+  var view = inv358View(storeId);
+  var html = '<div class="inv358-card">';
+  html += '<div style="opacity:.85;font-size:12px">' +
+    '仓管老周把库存账摆在桌上：这家店在售菜最吃哪几味料、仓里还剩多少、' +
+    '哪批临期，都在下面。仓里是全公司共用一仓，账面是仓里现有量；' +
+    '盘点和报废只记损耗台账，食材的钱采购时已经付清，现金一分不动。' +
+    '</div>';
+  if (_inv358Msg) {
+    html += '<div role="status" style="margin:6px 0">' + _inv358Esc(_inv358Msg) + '</div>';
+  }
+  if (view.stores.length > 1) {
+    html += '<div style="margin:6px 0">';
+    view.stores.forEach(function (s) {
+      var active = !!(view.store && String(view.store.id) === String(s.id));
+      html += '<button type="button" data-inv358-store="' + _inv358Esc(s.id) +
+        '" aria-pressed="' + (active ? 'true' : 'false') + '" style="' +
+        _inv358BtnStyle(active) + '">' + _inv358Esc(s.name) + '</button>';
+    });
+    html += '</div>';
+  }
+  if (!view.store || !view.mainInv.length) {
+    view.missing.forEach(function (m) {
+      html += '<div style="margin:6px 0">' + _inv358Esc(m) + '</div>';
+    });
+    html += '</div>';
+    return html;
+  }
+  html += '<div style="margin:6px 0">' + _inv358Esc(view.text) + '</div>';
+  html += '<div style="font-weight:600;margin-top:8px">这家店主要食材</div>';
+  view.mainInv.forEach(function (m) {
+    var active = m.inv === view.selInv;
+    html += '<div style="padding:4px 0;border-top:1px solid rgba(128,128,128,.25)">' +
+      '<button type="button" data-inv358-inv="' + _inv358Esc(m.inv) +
+      '" aria-pressed="' + (active ? 'true' : 'false') + '" style="' +
+      _inv358BtnStyle(active) + '">' + (active ? '● ' : '') + _inv358Esc(m.inv) +
+      '</button>' +
+      '<span>' + (m.price == null ? '今天没行情价'
+        : _inv358Price(m.price) + ' 一份量') +
+      '；在售 ' + m.dishes + ' 道菜用它' +
+      (m.dailyUse ? '，一天约用 ' + m.dailyUse + ' 份量' : '，日耗暂缺') +
+      (m.stockQty != null ? '，仓里账面还剩约 ' + _inv358QtyTxt(m.stockQty) +
+        ' 份量' + (m.stockStatus ? '（' + _inv358Esc(m.stockStatus) + '）' : '')
+        : '，仓里现有量暂缺') +
+      '</span></div>';
+  });
+  html += '<div style="font-weight:600;margin-top:8px">' +
+    _inv358Esc(view.selInv) + '批次（先进先出）</div>';
+  if (!view.batches.length) {
+    html += '<div style="margin:6px 0">这味料还没有批次登记，批次暂缺，先不编。</div>';
+  }
+  view.batches.forEach(function (b) {
+    html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">';
+    html += '<div style="font-weight:600">' + _inv358Esc(b.fifoTxt) + ' · ' +
+      (b.src === 'pool' ? '仓里还没分批登记的这批'
+        : '采购单 ' + _inv358Esc(b.docNo) +
+          (b.supName ? '（' + _inv358Esc(b.supName) + '）' : '')) +
+      '　' + _inv358Esc(b.statusTxt) + '</div>';
+    html += _inv358Row('进仓与保质',
+      b.shelfDays ? '保质 ' + b.shelfDays + ' 天' : '保质期暂缺',
+      b.inTxt + '进仓，到期 ' + b.expiryTxt);
+    html += _inv358Row('这批还剩', _inv358QtyTxt(b.remainQty) + ' 份量',
+      '原有 ' + _inv358QtyTxt(b.qty) + ' 份量' +
+      (b.scrappedQty > 0 ? '，已报废 ' + _inv358QtyTxt(b.scrappedQty) + ' 份量' : '') +
+      (b.finishTxt ? '，按日耗推算 ' + b.finishTxt + ' 用完' : ''));
+    if (b.atRiskQty > 0) {
+      html += _inv358Row('临期量', _inv358QtyTxt(b.atRiskQty) + ' 份量',
+        (b.atRiskValueYuan != null
+          ? '货值 ' + _inv358Money(b.atRiskValueYuan) + '，' : '货值暂缺，') +
+        '保质期内卖不完或已经过期');
+    }
+    if (b.canScrap) {
+      html += '<div style="margin:4px 0">' +
+        '<button type="button" data-inv358-scrap="' + _inv358Esc(b.id) +
+        '" style="' + _inv358BtnStyle(false) + '">亲手报废这批临期量 ' +
+        _inv358QtyTxt(b.atRiskQty) + ' 份量（只记台账，不扣现金）</button></div>';
+    }
+    html += '</div>';
+  });
+  html += '<div style="font-weight:600;margin-top:8px">盘点与损耗</div>';
+  html += _inv358Row('仓里账面',
+    view.bookQty == null ? '暂缺' : _inv358QtyTxt(view.bookQty) + ' 份量',
+    (view.dailyUse ? '一天约用 ' + view.dailyUse + ' 份量' : '日耗暂缺') +
+    (view.coverDays != null ? '，能供约 ' + view.coverDays + ' 天' : ''));
+  html += _inv358Row('加工损耗', view.shrinkTxt,
+    view.lossQty > 0
+      ? '本卡已记盘亏报废 ' + _inv358QtyTxt(view.lossQty) + ' 份量、货值 ' +
+        _inv358Money(view.lossValueYuan)
+      : '本卡还没记过盘亏报废');
+  if (view.lastCount) {
+    html += _inv358Row('上回盘点', view.lastCount.dateTxt,
+      '账面 ' + _inv358QtyTxt(view.lastCount.bookQty) + '、实盘 ' +
+      _inv358QtyTxt(view.lastCount.actualQty) + ' 份量（单号 ' +
+      view.lastCount.docNo + '）');
+  }
+  if (view.bookQty != null) {
+    html += '<div style="margin:6px 0">' +
+      '<label>实盘数（份量）<input type="number" min="0" step="0.1" ' +
+      'data-inv358-actual="1" value="' + _inv358Esc(view.bookQty) +
+      '" style="min-height:44px;margin:4px 6px;padding:8px 10px;' +
+      'border-radius:10px;border:1px solid rgba(128,128,128,.45);' +
+      'background:rgba(128,128,128,.12);color:inherit"></label>' +
+      '<button type="button" data-inv358-count="1" style="' +
+      _inv358BtnStyle(false) + '">亲手盘点，账面改成实盘</button>' +
+      '<span style="opacity:.75;font-size:12px">数完把实盘填进来，' +
+      '盘亏只记损耗台账，现金一分不动</span></div>';
+  }
+  view.missing.forEach(function (m) {
+    html += '<div style="opacity:.75;font-size:12px;margin:4px 0">' +
+      _inv358Esc(m) + '</div>';
+  });
+  if (view.entries.length) {
+    html += '<div style="font-weight:600;margin-top:8px">这家店的损耗台账</div>';
+    view.entries.forEach(function (o) {
+      html += _inv358Row(o.dateTxt + ' · ' + o.docNo,
+        o.kind === 'scrap'
+          ? '报废 ' + _inv358QtyTxt(o.qty) + ' 份量'
+          : (o.diffQty === 0 ? '盘点相符'
+            : o.diffQty < 0 ? '盘亏 ' + _inv358QtyTxt(-o.diffQty) + ' 份量'
+            : '盘盈 ' + _inv358QtyTxt(o.diffQty) + ' 份量'),
+        o.inv + (o.batchTxt ? ' · ' + o.batchTxt : '') +
+        (o.valueYuan > 0 ? '，货值 ' + _inv358Money(o.valueYuan) : '') +
+        '，只记台账没扣现金');
+    });
+  }
+  html += '</div>';
+  return html;
+}
+function inv358Bind(box, rerender) {
+  if (!box || !box.querySelectorAll) return;
+  var draw = (typeof rerender === 'function') ? rerender
+    : function () {
+        if (box) { box.innerHTML = inv358CardHTML(_inv358SelStore); inv358Bind(box); }
+      };
+  var bindAll = function (sel, fn) {
+    box.querySelectorAll(sel).forEach(function (b) {
+      if (b._inv358Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+      b._inv358Bound = true;
+      b.addEventListener('click', function () { fn(b); });
+    });
+  };
+  bindAll('[data-inv358-store]', function (b) {
+    _inv358SelStore = b.getAttribute('data-inv358-store');
+    draw();
+  });
+  bindAll('[data-inv358-inv]', function (b) {
+    _inv358SelInv = b.getAttribute('data-inv358-inv');
+    draw();
+  });
+  bindAll('[data-inv358-scrap]', function (b) {
+    var view = inv358View(_inv358SelStore, _inv358SelInv);
+    if (view.store) {
+      inv358Scrap(view.store.id, view.selInv, b.getAttribute('data-inv358-scrap'));
+    }
+    draw();
+  });
+  bindAll('[data-inv358-count]', function () {
+    var view = inv358View(_inv358SelStore, _inv358SelInv);
+    var input = box.querySelector ? box.querySelector('[data-inv358-actual]') : null;
+    if (view.store) {
+      inv358Count(view.store.id, view.selInv, input ? input.value : '');
+    }
+    draw();
+  });
+}
+/* 总部总览挂载：整张卡摆到眼前，点选盘点报废后重画。 */
+function inv358Mount(el, storeId, rerender) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return false;
+  if (storeId != null && storeId !== '') _inv358SelStore = storeId;
+  var card = document.createElement('div');
+  card.className = 'miniCard glass';
+  card.style.marginBottom = '12px';
+  card.innerHTML = '<h4>门店库存与损耗</h4><div id="inv358Box"></div>';
+  el.appendChild(card);
+  var box = card.querySelector ? card.querySelector('#inv358Box') : null;
+  if (!box) return false;
+  var draw = function () {
+    box.innerHTML = inv358CardHTML(_inv358SelStore);
+    inv358Bind(box, typeof rerender === 'function' ? rerender : draw);
+  };
+  draw();
+  return true;
+}
+/* ================= 门店库存与损耗结束 v3.58 ================= */
 /* ================= 创始人巡店（sandbox/patrol-ops.js）v3.26 =================
  * 老板亲手选一家门店、亲自跑一趟：把宏观的帝国账落到一家店的
  * 现场——门口排没排队、客人给几分、后厨设备转得顺不顺、排班
@@ -116106,6 +117122,508 @@ function ui357Install() {
 }
 ui357Install();
 /* ================= 界面深优结束 v3.57 ================= */
+/* ================= 界面精修 v3.58（sandbox/ui-deep-v358.js） ================= */
+/* ================= 界面精修 v3.58（sandbox/ui-deep-v358.js） =================
+ * 承 v3.57 明亮体系（暖白/浅绿/品牌金），精修剩余三处：
+ * 行情终端保留专业深色但提亮分层、3D 场景外框明亮玻璃、
+ * 启动界面暖光仪式感。第二轮全页面配色再校准（文件后部第四节）：
+ * 用户看 v3.57 原话「不是太暗沉，就是太白」，改暖象牙奶油底+
+ * 深墨绿骨架+黄铜金，卡片三档明度，白面积明显收敛。
+ * 只动样式，不改逻辑数值存档，不新增文案。
+ * 选择器依据（grep 核对）：
+ *  行情：capital/capital.js 的 #capSectorBar327/#capKlineBox327，
+ *    kline-terminal-ui.js 的 #kltCanvas/#kltReadout/[data-kltperiod]
+ *    与内联色 #0b1626/#f0433a/#2ebd85/#8fa3bf，sector-index-ops.js
+ *    的 .sectorIndexBar；
+ *  3D：storeops/decor3d.js 的 #decor3dRoot/.d3-* 与
+ *    #hqDecorRoot/.hq3-*，founder/home3d.js 的 #homeDecorRoot/.hd3-*；
+ *  启动：startscreen.js 的 #twin-start-screen/.ss-* 与
+ *    #twin-start-cover/.ss-cover-*。 */
+var UI358_3D = [['#decor3dRoot', 'd3'], ['#hqDecorRoot', 'hq3'],
+  ['#homeDecorRoot', 'hd3']];
+function _ui3583d(suffix) {
+  return UI358_3D.map(function (r) {
+    return 'body ' + r[0] + ' .' + r[1] + suffix;
+  }).join(',');
+}
+var UI358_CSS = [
+  /* ========== 一、行情终端：深色专业、高级不暗沉 ========== */
+  /* 外框：深海蓝绿渐变+金色描边+顶部柔光，与明亮页形成对照层次 */
+  '#capKlineBox327>div{background:radial-gradient(900px 420px at 85% -10%,rgba(255,196,86,.20),transparent 55%),' +
+    'radial-gradient(760px 520px at 0% 110%,rgba(46,189,133,.16),transparent 55%),' +
+    'linear-gradient(165deg,#10263F,#0A1B30 55%,#0C2233)!important;' +
+    'border:1px solid rgba(240,190,110,.45)!important;border-radius:18px!important;' +
+    'box-shadow:0 22px 48px rgba(23,50,74,.35),inset 0 1px 0 rgba(255,244,214,.28)}',
+  /* 先把整屏字色收回终端浅色（压过明亮页的深字），再逐色还原涨跌 */
+  '#capKlineBox327,#capKlineBox327 *,#sheet #capKlineBox327,#sheet #capKlineBox327 *{color:#EAF2FB!important}',
+  '#capKlineBox327 [style*="color:#f0433a"],#sheet #capKlineBox327 [style*="color:#f0433a"]{color:#FF6B5E!important}',
+  '#capKlineBox327 [style*="color:#2ebd85"],#sheet #capKlineBox327 [style*="color:#2ebd85"]{color:#35D99A!important}',
+  '#capKlineBox327 [style*="color:#8fa3bf"],#sheet #capKlineBox327 [style*="color:#8fa3bf"]{color:#A9BCD4!important}',
+  '#capKlineBox327 [style*="color:#f5c542"],#sheet #capKlineBox327 [style*="color:#f5c542"]{color:#FFC94D!important}',
+  '#capKlineBox327 [style*="color:#e05fd0"],#sheet #capKlineBox327 [style*="color:#e05fd0"]{color:#F08AE0!important}',
+  '#capKlineBox327 [style*="color:#fff"],#sheet #capKlineBox327 [style*="color:#fff"]{color:#FFFFFF!important}',
+  /* 面板分层：上亮下深、细金边、内高光，指数条/盘口/三栏同语言 */
+  '#capKlineBox327 [style*="background:#0b1626"]{background:linear-gradient(170deg,rgba(38,74,110,.85),rgba(16,38,63,.92) 55%,rgba(12,34,51,.95))!important;' +
+    'border:1px solid rgba(240,190,110,.28)!important;border-radius:14px!important;' +
+    'box-shadow:inset 0 1px 0 rgba(255,244,214,.18),0 10px 26px rgba(3,12,24,.35)}',
+  /* 数字对齐：等宽数字贯穿指数、最新价、盘口与三栏 */
+  '#capKlineBox327{font-variant-numeric:tabular-nums lining-nums}',
+  '#capKlineBox327 [style*="font-size:20px"]{font-size:22px!important;letter-spacing:.5px;' +
+    'font-variant-numeric:tabular-nums lining-nums;text-shadow:0 2px 12px rgba(0,0,0,.35)}',
+  '#capKlineBox327 [style*="font-size:34px"]{font-size:38px!important;letter-spacing:.5px;' +
+    'font-variant-numeric:tabular-nums lining-nums;text-shadow:0 3px 16px rgba(0,0,0,.4)}',
+  /* 五档盘口与行情键值行：细分隔、悬停亮起、量价右对齐不跳动 */
+  '#capKlineBox327 [style*="line-height:1.9"],#capKlineBox327 [style*="line-height:2"]{' +
+    'font-variant-numeric:tabular-nums lining-nums;padding:1px 6px;border-radius:6px;' +
+    'border-bottom:1px solid rgba(169,188,212,.10);transition:background .15s ease}',
+  '#capKlineBox327 [style*="line-height:1.9"]:hover,#capKlineBox327 [style*="line-height:2"]:hover{' +
+    'background:rgba(255,196,86,.10)}',
+  '#capKlineBox327 [style*="line-height:1.75"]{border-bottom-color:rgba(169,188,212,.14)!important}',
+  /* 左导航选中项：墨绿渐变+金脊，字仍白 */
+  '#capKlineBox327 [style*="linear-gradient(180deg,#1d4e89"]{' +
+    'background:linear-gradient(180deg,#14707E,#0E4A5E)!important;' +
+    'box-shadow:inset 3px 0 0 #F0BE6E,inset 0 1px 0 rgba(255,244,214,.25)}',
+  /* 周期切换：药丸钮，选中品牌金、未选描边玻璃，够得着 */
+  '#capKlineBox327 [data-kltperiod]{min-height:40px;padding:6px 16px!important;border-radius:999px!important;' +
+    'border:1px solid rgba(169,188,212,.35)!important;background:rgba(255,255,255,.06)!important;' +
+    'color:#C9D8EA!important;transition:transform .15s ease,box-shadow .15s ease,background .15s ease}',
+  '#capKlineBox327 [data-kltperiod]:hover{transform:translateY(-1px);border-color:rgba(240,190,110,.7)!important}',
+  '#capKlineBox327 [data-kltperiod][aria-pressed="true"]{' +
+    'background:linear-gradient(160deg,#FFC456,#F09A1F)!important;color:#3A2703!important;' +
+    'border-color:#FFD98A!important;font-weight:900;box-shadow:0 8px 20px rgba(240,154,31,.35)}',
+  '#capKlineBox327 [data-kltperiod]:focus-visible{outline:2px solid #FFC94D;outline-offset:2px}',
+  /* 图面与读数条：金边圆角，蜡烛提亮一档，读数成条 */
+  '#kltCanvas{border:1px solid rgba(240,190,110,.30);border-radius:12px;' +
+    'box-shadow:inset 0 0 0 1px rgba(255,244,214,.08),0 12px 28px rgba(3,12,24,.4);' +
+    'filter:saturate(1.16) brightness(1.07)}',
+  '#kltReadout{font-variant-numeric:tabular-nums lining-nums;color:#D8E6F5!important;' +
+    'background:rgba(255,196,86,.10);border-left:3px solid #F0BE6E;border-radius:8px;' +
+    'padding:5px 10px;min-height:30px!important;box-sizing:border-box}',
+  /* 终端上方七行业指数条：同款深色条，红涨绿跌带箭头不只靠色 */
+  '#capSectorBar327 .sectorIndexBar{background:linear-gradient(90deg,#10263F,#0C2233)!important;' +
+    'border:1px solid rgba(240,190,110,.40);border-radius:14px;padding:10px 14px!important;' +
+    'margin-bottom:10px;box-shadow:inset 0 1px 0 rgba(255,244,214,.20),0 12px 28px rgba(23,50,74,.28);' +
+    'font-variant-numeric:tabular-nums lining-nums}',
+  '#capSectorBar327 .sectorIndexBar,#capSectorBar327 .sectorIndexBar *,' +
+    '#sheet #capSectorBar327 .sectorIndexBar,#sheet #capSectorBar327 .sectorIndexBar *{color:#EAF2FB!important}',
+  '#capSectorBar327 [style*="color:var(--mut)"],#sheet #capSectorBar327 [style*="color:var(--mut)"]{color:#A9BCD4!important}',
+  '#capSectorBar327 [style*="color:#d33"],#sheet #capSectorBar327 [style*="color:#d33"]{color:#FF6B5E!important}',
+  '#capSectorBar327 [style*="color:#1a9e54"],#sheet #capSectorBar327 [style*="color:#1a9e54"]{color:#35D99A!important}',
+
+  /* ========== 二、3D 场景外框：明亮玻璃+品牌金绿 ========== */
+  'body #decor3dRoot,body #hqDecorRoot,body #homeDecorRoot{color:#17324A!important;' +
+    'background:radial-gradient(1100px 640px at 80% -10%,rgba(255,214,150,.8),transparent 60%),' +
+    'radial-gradient(900px 620px at 0% 110%,rgba(150,225,205,.7),transparent 55%),' +
+    'linear-gradient(160deg,#FDF6E9,#EFF7F2 55%,#E8F1F7)!important}',
+  _ui3583d('-top') + ',' + _ui3583d('-bottom') + '{background:linear-gradient(165deg,rgba(255,253,248,.94),rgba(242,248,243,.90))!important;' +
+    'backdrop-filter:blur(14px) saturate(1.25);-webkit-backdrop-filter:blur(14px) saturate(1.25);' +
+    'box-shadow:0 10px 28px rgba(80,110,90,.18),inset 0 1px 0 rgba(255,255,255,.9)}',
+  _ui3583d('-top') + '{border-bottom:2px solid rgba(240,154,31,.45)!important}',
+  _ui3583d('-bottom') + '{border-top:2px solid rgba(240,154,31,.40)!important}',
+  _ui3583d('-title') + '{color:#8A5A10!important;letter-spacing:1.5px;font-weight:900;' +
+    'text-shadow:0 2px 12px rgba(240,154,31,.30)}',
+  _ui3583d('-store') + '{color:#0E5A66!important;background:linear-gradient(160deg,rgba(150,225,205,.45),rgba(255,255,255,.9));' +
+    'border:1px solid rgba(14,124,134,.35)!important;border-radius:999px!important;font-weight:700}',
+  /* 工具条按钮三档：常态白玻璃、悬停浮起、选中品牌金 */
+  _ui3583d('-btn') + '{background:rgba(255,255,255,.88)!important;color:#33506A!important;' +
+    'border:1px solid rgba(232,137,12,.38)!important;border-radius:11px!important;' +
+    'min-height:40px;padding:7px 14px!important;font-weight:700;' +
+    'box-shadow:0 4px 12px rgba(80,110,90,.14),inset 0 1px 0 rgba(255,255,255,.9);' +
+    'transition:transform .15s ease,box-shadow .15s ease,background .15s ease}',
+  _ui3583d('-btn:hover') + '{transform:translateY(-1px);border-color:rgba(232,137,12,.75)!important;' +
+    'box-shadow:0 8px 20px rgba(240,154,31,.25)}',
+  _ui3583d('-btn.on') + '{background:linear-gradient(160deg,#FFC456,#F09A1F)!important;color:#3A2703!important;' +
+    'border-color:#FFD98A!important;font-weight:900;box-shadow:0 8px 20px rgba(240,154,31,.35)}',
+  _ui3583d('-btn:focus-visible') + '{outline:2px solid #E8890C;outline-offset:2px}',
+  _ui3583d('-btn:disabled') + '{opacity:1!important;color:#5B7186!important;border-style:dashed!important;cursor:not-allowed}',
+  /* 舞台外框：场景照常，框线金绿、内阴影收边 */
+  _ui3583d('-stage') + '{background:radial-gradient(120% 100% at 50% 0%,#F7ECD2 0%,#DCEFE6 62%,#CFE4EE 100%)!important;' +
+    'box-shadow:inset 0 0 0 1px rgba(240,190,110,.35),inset 0 18px 36px rgba(255,214,150,.25),inset 0 -22px 44px rgba(23,90,80,.18)}',
+  _ui3583d('-loading') + '{color:#5B7186!important;font-weight:700;letter-spacing:1px}',
+  /* 浮层（提示/选中条/回执）：明亮玻璃浮在场景上 */
+  _ui3583d('-hint') + ',' + _ui3583d('-selbar') + ',' + _ui3583d('-toast') +
+    '{background:linear-gradient(165deg,rgba(255,253,248,.95),rgba(242,248,243,.92))!important;' +
+    'color:#17324A!important;border:1px solid rgba(232,137,12,.45)!important;border-radius:14px!important;' +
+    'backdrop-filter:blur(12px) saturate(1.2);-webkit-backdrop-filter:blur(12px) saturate(1.2);' +
+    'box-shadow:0 16px 36px rgba(80,110,90,.28),inset 0 1px 0 rgba(255,255,255,.9)}',
+  /* 侧栏详情面板：暖白玻璃、标题金、说明墨绿灰 */
+  _ui3583d('-side') + '{background:linear-gradient(170deg,rgba(255,253,248,.96),rgba(240,248,243,.94))!important;' +
+    'border-left:2px solid rgba(240,154,31,.40)!important;color:#17324A!important;' +
+    'box-shadow:-14px 0 34px rgba(80,110,90,.16)}',
+  'body #decor3dRoot .d3-side h3,body #hqDecorRoot .hq3-side h3,body #homeDecorRoot .hd3-side h3' +
+    '{color:#8A5A10!important;letter-spacing:1.5px}',
+  _ui3583d('-plan') + '{background:linear-gradient(160deg,rgba(255,196,86,.28),rgba(255,255,255,.92))!important;' +
+    'border:1px solid rgba(232,137,12,.35)!important;border-radius:12px!important;color:#41586C!important}',
+  _ui3583d('-plan b') + '{color:#A86A12!important}',
+  _ui3583d('-tab') + '{color:#5B7186!important;border-radius:10px 10px 0 0;min-height:40px;' +
+    'transition:color .15s ease,background .15s ease}',
+  _ui3583d('-tab:hover') + '{color:#8A5A10!important;background:rgba(255,196,86,.18)}',
+  _ui3583d('-tab.on') + '{color:#7A4D08!important;border-bottom:3px solid #F09A1F!important;font-weight:900}',
+  _ui3583d('-card') + '{background:linear-gradient(165deg,rgba(255,255,255,.96),rgba(246,250,246,.92))!important;' +
+    'border:1px solid rgba(23,90,80,.16)!important;border-radius:14px!important;color:#17324A!important;' +
+    'box-shadow:0 6px 16px rgba(80,110,90,.12);transition:transform .16s ease,box-shadow .16s ease}',
+  _ui3583d('-card:hover') + '{transform:translateY(-2px);border-color:rgba(232,137,12,.6)!important;' +
+    'box-shadow:0 14px 30px rgba(80,110,90,.22)}',
+  _ui3583d('-card.on') + '{background:linear-gradient(165deg,rgba(255,214,150,.55),rgba(255,253,248,.96))!important;' +
+    'border-color:#E8890C!important;box-shadow:0 0 0 2px rgba(240,154,31,.45),0 14px 30px rgba(240,154,31,.22)!important}',
+  _ui3583d('-card .nm') + '{color:#17324A!important}',
+  _ui3583d('-card .ds') + '{color:#5B7186!important}',
+  _ui3583d('-card .pr') + '{color:#A86A12!important;font-weight:800}',
+  _ui3583d('-tpl') + '{border-top:1px solid rgba(232,137,12,.30)!important}',
+  'body #decor3dRoot .d3-tpl h4,body #hqDecorRoot .hq3-tpl h4,body #homeDecorRoot .hd3-tpl h4{color:#8A5A10!important}',
+  _ui3583d('-tplrow') + '{background:rgba(255,255,255,.88)!important;border:1px solid rgba(23,90,80,.16)!important;' +
+    'border-radius:12px!important;color:#33506A!important}',
+  /* 底栏数字与主动作：数字等宽、应用金、保存墨绿 */
+  _ui3583d('-stats') + '{color:#5B7186!important;font-variant-numeric:tabular-nums lining-nums}',
+  _ui3583d('-stats b') + '{color:#17324A!important}',
+  _ui3583d('-stats .gold') + '{color:#A86A12!important}',
+  _ui3583d('-apply') + '{background:linear-gradient(160deg,#FFC456,#F09A1F)!important;color:#3A2703!important;' +
+    'border-radius:11px!important;min-height:44px;padding:9px 20px!important;font-weight:900;' +
+    'box-shadow:0 10px 24px rgba(240,154,31,.38),inset 0 1px 0 rgba(255,248,226,.8);' +
+    'transition:transform .15s ease,box-shadow .15s ease}',
+  _ui3583d('-apply:hover') + '{transform:translateY(-1px);box-shadow:0 14px 30px rgba(240,154,31,.45)}',
+  _ui3583d('-save') + '{background:linear-gradient(160deg,#15917B,#0E6D5C)!important;color:#FFFFFF!important;' +
+    'border:1px solid rgba(21,145,123,.6)!important;border-radius:11px!important;min-height:44px;' +
+    'padding:9px 16px!important;font-weight:800;box-shadow:0 8px 20px rgba(14,109,92,.30);' +
+    'transition:transform .15s ease,box-shadow .15s ease}',
+  _ui3583d('-save:hover') + '{transform:translateY(-1px)}',
+  _ui3583d('-apply:focus-visible') + ',' + _ui3583d('-save:focus-visible') +
+    '{outline:2px solid #E8890C;outline-offset:2px}',
+  /* 门店高峰卡 / 总部部门与楼层 / 房产时段签：同款明亮玻璃 */
+  'body #decor3dRoot .d3-peakcard{background:linear-gradient(165deg,rgba(255,253,248,.96),rgba(240,248,243,.94))!important;' +
+    'border:1px solid rgba(232,137,12,.45)!important;color:#17324A!important;' +
+    'box-shadow:0 18px 40px rgba(80,110,90,.30)}',
+  'body #decor3dRoot .d3-peakcard h4{color:#8A5A10!important}',
+  'body #decor3dRoot .d3-peakcall{color:#0E7C5B!important;font-variant-numeric:tabular-nums}',
+  'body #decor3dRoot .d3-peakrow{color:#41586C!important;font-variant-numeric:tabular-nums}',
+  'body #decor3dRoot .d3-peakrow b{color:#17324A!important}',
+  'body #decor3dRoot .d3-peakwhy{color:#7A4D08!important;border-top-color:rgba(232,137,12,.35)!important}',
+  'body #decor3dRoot .d3-moodlabel,body #hqDecorRoot .hq3-shiftlabel,body #homeDecorRoot .hd3-timelabel' +
+    '{color:#0E5A66!important;font-weight:700}',
+  'body #hqDecorRoot .hq3-floorinfo,body #hqDecorRoot .hq3-depts' +
+    '{background:linear-gradient(160deg,rgba(255,196,86,.24),rgba(255,255,255,.92))!important;' +
+    'border:1px solid rgba(232,137,12,.38)!important;border-radius:12px!important;color:#41586C!important}',
+  'body #hqDecorRoot .hq3-floorinfo h4,body #hqDecorRoot .hq3-depts h4{color:#8A5A10!important}',
+  'body #hqDecorRoot .hq3-dept{background:rgba(255,255,255,.88)!important;' +
+    'border:1px solid rgba(23,90,80,.16)!important;border-left:3px solid #F09A1F!important;color:#41586C!important}',
+  'body #hqDecorRoot .hq3-dept .nm{color:#17324A!important}',
+  'body #hqDecorRoot .hq3-dept .sub{color:#5B7186!important}',
+  'body #hqDecorRoot .hq3-ops{background:linear-gradient(165deg,rgba(255,253,248,.94),rgba(242,248,243,.90))!important;' +
+    'border-top:1px solid rgba(240,154,31,.40)!important;color:#5B7186!important;' +
+    'font-variant-numeric:tabular-nums lining-nums}',
+  'body #hqDecorRoot .hq3-ops b{color:#8A5A10!important}',
+
+  /* ========== 三、启动界面：暖光仪式感，与明亮体系统一 ========== */
+  /* 街景提亮、暗角收轻，昼夜氛围保留但不暗沉 */
+  'body #twin-start-screen canvas.ss-night{filter:brightness(1.13) saturate(1.16) contrast(1.02)}',
+  'body #twin-start-screen .ss-veil{background:radial-gradient(900px 560px at 82% 0%,rgba(255,214,150,.34),transparent 58%),' +
+    'linear-gradient(90deg,rgba(16,38,58,.46) 0%,rgba(16,38,58,.22) 32%,rgba(16,38,58,0) 54%),' +
+    'linear-gradient(180deg,rgba(255,214,150,.14) 0%,rgba(16,38,58,0) 26%,rgba(16,38,58,0) 68%,rgba(16,38,58,.34) 100%)}',
+  'body #twin-start-screen[data-phase="day"] .ss-veil,body #twin-start-screen[data-phase="dawn"] .ss-veil{' +
+    'background:radial-gradient(900px 560px at 82% 0%,rgba(255,214,150,.42),transparent 58%),' +
+    'linear-gradient(90deg,rgba(253,246,233,.58) 0%,rgba(253,246,233,.24) 34%,rgba(253,246,233,0) 56%),' +
+    'linear-gradient(180deg,rgba(255,255,255,.20) 0%,rgba(255,255,255,0) 26%,rgba(16,38,58,0) 70%,rgba(16,38,58,.26) 100%)}',
+  /* 品牌金字更亮、公司名与开场白暖白带光 */
+  'body #twin-start-screen .ss-company{color:#FFF3D6;text-shadow:0 2px 16px rgba(16,38,58,.75),0 0 22px rgba(255,196,86,.35)}',
+  'body #twin-start-screen .ss-line{color:#FFF8E8;text-shadow:0 2px 16px rgba(16,38,58,.8),0 0 18px rgba(255,196,86,.28)}',
+  'body #twin-start-screen .ss-eyebrow{color:#FFD98A;text-shadow:0 2px 14px rgba(16,38,58,.8)}',
+  'body #twin-start-screen .ss-rule{height:2px;border-radius:2px;' +
+    'background:linear-gradient(90deg,#FFC456,#35D0A5 58%,transparent);box-shadow:0 2px 12px rgba(255,196,86,.45)}',
+  /* 时刻签、账本、提示、确认：明亮玻璃卡，深字读得清 */
+  'body #twin-start-screen .ss-moment{background:linear-gradient(160deg,rgba(255,253,248,.92),rgba(255,243,214,.88));' +
+    'border:1px solid rgba(232,137,12,.5);border-radius:999px;color:#7A4D08;text-shadow:none;' +
+    'box-shadow:0 8px 22px rgba(80,60,20,.25);backdrop-filter:blur(10px) saturate(1.2)}',
+  'body #twin-start-screen .ss-ledger{background-image:repeating-linear-gradient(93deg,rgba(168,106,18,.05) 0 1px,rgba(168,106,18,0) 1px 5px),' +
+    'linear-gradient(165deg,rgba(255,253,248,.96),rgba(240,248,243,.94));' +
+    'border:1px solid rgba(232,137,12,.45);border-left:4px solid #15917B;border-radius:14px;' +
+    'box-shadow:0 20px 44px rgba(80,60,20,.30),inset 0 1px 0 rgba(255,255,255,.95);' +
+    'backdrop-filter:blur(12px) saturate(1.2)}',
+  'body #twin-start-screen .ss-ledger-head{color:#8A5A10}',
+  'body #twin-start-screen .ss-saveinfo{color:#17324A}',
+  'body #twin-start-screen .ss-saveinfo b{color:#A86A12}',
+  'body #twin-start-screen .ss-saveinfo .ss-savedat{color:#5B7186}',
+  'body #twin-start-screen .ss-glance{color:#41586C;border-top-color:rgba(232,137,12,.35)}',
+  'body #twin-start-screen .ss-notice{background:linear-gradient(165deg,rgba(255,253,248,.94),rgba(255,243,214,.90));' +
+    'border:1px dashed rgba(232,137,12,.6);border-radius:14px;color:#7A4D08;' +
+    'box-shadow:0 14px 32px rgba(80,60,20,.24);backdrop-filter:blur(10px) saturate(1.2)}',
+  'body #twin-start-screen .ss-confirm{background:linear-gradient(165deg,rgba(255,253,248,.97),rgba(240,248,243,.95));' +
+    'border:1px solid rgba(232,137,12,.5);border-left:4px solid #C24534;border-radius:14px;' +
+    'box-shadow:0 24px 52px rgba(80,60,20,.34);backdrop-filter:blur(12px) saturate(1.2)}',
+  'body #twin-start-screen .ss-confirm p{color:#17324A}',
+  /* 菜单按钮：主钮品牌金、次钮明亮玻璃，悬停探出带光 */
+  'body #twin-start-screen button.ss-btn{border-radius:14px}',
+  'body #twin-start-screen button.ss-primary{background:linear-gradient(160deg,#FFD98A,#FFC456 52%,#F09A1F);' +
+    'border:1px solid #FFE9BC;color:#3A2703;' +
+    'box-shadow:inset 4px 0 0 #A86A12,inset 0 1px 0 rgba(255,248,226,.9),0 18px 42px rgba(240,154,31,.45)}',
+  'body #twin-start-screen button.ss-primary:hover{filter:brightness(1.05);' +
+    'box-shadow:inset 4px 0 0 #A86A12,inset 0 1px 0 rgba(255,248,226,.95),0 22px 50px rgba(240,154,31,.55)}',
+  'body #twin-start-screen button.ss-ghost{background:linear-gradient(165deg,rgba(255,253,248,.94),rgba(240,248,243,.90));' +
+    'border:1px solid rgba(232,137,12,.5);color:#17324A;' +
+    'box-shadow:inset 4px 0 0 rgba(21,145,123,.65),0 14px 34px rgba(80,60,20,.26);' +
+    'backdrop-filter:blur(12px) saturate(1.2)}',
+  'body #twin-start-screen button.ss-ghost .ss-btn-sub{color:#5B7186}',
+  'body #twin-start-screen button.ss-ghost:hover{background:linear-gradient(165deg,rgba(255,243,214,.97),rgba(255,253,248,.94));' +
+    'box-shadow:inset 4px 0 0 #F09A1F,0 18px 40px rgba(240,154,31,.35)}',
+  'body #twin-start-screen button.ss-btn:focus-visible{outline:2px solid #FFC456;outline-offset:3px;' +
+    'box-shadow:0 0 0 6px rgba(255,196,86,.35),0 18px 42px rgba(80,60,20,.35)}',
+  'body #twin-start-screen .ss-skip{color:#FFF3D6;text-shadow:0 1px 10px rgba(16,38,58,.8)}',
+  'body #twin-start-screen .ss-foot{color:#E8EEF7;text-shadow:0 1px 10px rgba(16,38,58,.8)}',
+  'body #twin-start-screen .ss-foot .ss-ver{color:#FFD98A}',
+  /* 街景时段牌：明亮玻璃，选中金底粗字 */
+  'body #twin-start-screen .ss-phase-dock{background:linear-gradient(165deg,rgba(255,253,248,.94),rgba(240,248,243,.90));' +
+    'border:1px solid rgba(232,137,12,.5);border-radius:14px;' +
+    'box-shadow:0 16px 36px rgba(80,60,20,.28);backdrop-filter:blur(12px) saturate(1.2)}',
+  'body #twin-start-screen .ss-phase-label{color:#8A5A10}',
+  'body #twin-start-screen button.ss-phase-btn{color:#33506A;border-radius:10px}',
+  'body #twin-start-screen button.ss-phase-btn:hover{background:rgba(255,196,86,.28)}',
+  'body #twin-start-screen button.ss-phase-btn[aria-pressed="true"]{color:#3A2703;font-weight:900;' +
+    'background:linear-gradient(160deg,#FFC456,#F09A1F);border-color:#FFD98A;' +
+    'box-shadow:inset 0 -3px 0 #A86A12,0 8px 20px rgba(240,154,31,.38)}',
+  'body #twin-start-screen button.ss-phase-btn:focus-visible{outline:2px solid #E8890C;outline-offset:2px}',
+  /* 首帧遮罩：暖光晕更盛，金字与灯点更亮 */
+  'body #twin-start-cover .ss-cover-halo{background:radial-gradient(circle,rgba(255,214,150,.38) 0%,rgba(255,196,86,.16) 38%,rgba(255,196,86,0) 68%)}',
+  'body #twin-start-cover .ss-cover-company{color:#FFF3D6;text-shadow:0 2px 16px rgba(16,38,58,.75)}',
+  'body #twin-start-cover .ss-cover-line{color:#FFF8E8;text-shadow:0 2px 16px rgba(16,38,58,.8)}',
+  'body #twin-start-cover .ss-cover-dots i{background:#FFC456;box-shadow:0 0 18px rgba(255,196,86,.95)}',
+  /* ========== 四、全页面配色再校准：暖象牙奶油+墨绿骨架+黄铜金 ==========
+   * 用户看 v3.57 原话「不是太暗沉，就是太白」：本层排在最后，
+   * 覆盖 v3.57 的 #FFFDF8/#FFFFFF 大面积白与本文件前部的近白玻璃，
+   * 找中间高级感——底有色温、卡分三档、顶栏左导航墨绿锚点。 */
+  ':root{--ink:#1E332A;--mut:#5C6E5E;--line:rgba(30,77,62,.30);--gold:#C99A3C;--gold2:#8A5A10;--cyan:#3E7A5E}',
+  'body{color:#1E332A!important}',
+  /* 底：暖象牙/奶油渐变带鼠尾草尾色，非纯白有色温 */
+  'body{background:radial-gradient(1200px 700px at 75% -10%,rgba(201,154,60,.34),transparent 60%),' +
+    'radial-gradient(900px 650px at 5% 110%,rgba(168,191,165,.55),transparent 55%),' +
+    'linear-gradient(160deg,#F3EAD8,#EFE6D2 52%,#E3E2C6)!important}',
+  /* 地图：色彩更浓郁有城市气息，暖色罩收边 */
+  '#center canvas{filter:saturate(1.38) contrast(1.08) brightness(1.02) sepia(.12)}',
+  '#center{background:transparent;box-shadow:inset 0 0 110px rgba(201,154,60,.30),inset 0 0 0 1px rgba(201,154,60,.35)}',
+  /* 玻璃：奶油鼠尾草分层，收敛近白 */
+  '.glass{background:linear-gradient(165deg,rgba(247,238,219,.93),rgba(240,233,210,.90) 60%,rgba(220,229,208,.90))!important;color:#1E332A;' +
+    'border:1px solid rgba(201,154,60,.45)!important;' +
+    'box-shadow:0 14px 34px rgba(90,74,40,.24),inset 0 1px 0 rgba(252,242,216,.85)}',
+  /* 顶栏：深墨绿品牌锚点，黄铜金字边，不沉闷 */
+  '#top{background:linear-gradient(160deg,#1E4D3E,#173F33 55%,#12352B)!important;color:#F3EAD8;' +
+    'border-bottom:2px solid rgba(201,154,60,.65)!important;' +
+    'box-shadow:0 12px 30px rgba(18,53,43,.38),inset 0 1px 0 rgba(233,196,106,.28)}',
+  '#top .brand .bt{color:#E9C46A;text-shadow:0 2px 14px rgba(201,154,60,.55)}',
+  '#top .tstat{background:linear-gradient(160deg,rgba(243,234,216,.16),rgba(168,191,165,.10));' +
+    'border:1px solid rgba(201,154,60,.45);box-shadow:inset 0 1px 0 rgba(252,242,216,.22)}',
+  '#top .tstat .v{color:#FCF2D8}',
+  '#top .tchip,#top .tchip *{color:#C9D6BE!important}',
+  '.tbtn,.tkBtn,.spd button{background:linear-gradient(160deg,#F3EAD8,#E7E0C4)!important;color:#1E4D3E!important;' +
+    'border:1px solid rgba(201,154,60,.50)!important}',
+  '#top .tbtn{background:linear-gradient(160deg,rgba(243,234,216,.18),rgba(168,191,165,.12))!important;' +
+    'color:#F3EAD8!important;border:1px solid rgba(201,154,60,.55)!important}',
+  '#top .tbtn:hover{box-shadow:0 6px 16px rgba(201,154,60,.40)}',
+  '.spd button.on{background:linear-gradient(160deg,#E3B95C,#C99A3C)!important;color:#2E2003!important}',
+  /* 左导航：同款墨绿骨架，选中黄铜金脊 */
+  '#rail{background:linear-gradient(175deg,#1E4D3E,#173F33 55%,#12352B)!important;' +
+    'border:1px solid rgba(201,154,60,.45)!important;' +
+    'box-shadow:0 16px 36px rgba(18,53,43,.36),inset 0 1px 0 rgba(233,196,106,.24)}',
+  '#rail button{color:#DCE5D0}',
+  '#rail button:hover{background:rgba(168,191,165,.20);color:#FCF2D8}',
+  '#rail button.on{background:linear-gradient(90deg,rgba(201,154,60,.42),rgba(168,191,165,.18))!important;' +
+    'color:#FFE9BC!important;box-shadow:inset 3px 0 0 #E9C46A,0 6px 18px rgba(18,53,43,.40)}',
+  /* 底栏行情条：墨绿收尾，与顶栏呼应 */
+  '#ticker{background:linear-gradient(90deg,#173F33,#1E4D3E 55%,#173F33)!important;color:#EFE6D2;' +
+    'border-top:1px solid rgba(201,154,60,.55)}',
+  /* 抽屉页（总部/财务/组织/营销/供应链/私人生活等）：奶油底、墨绿页眉 */
+  '#sheet{background:linear-gradient(170deg,#F1E7D0,#E7E0C4)!important;color:#1E332A;' +
+    'border-left:2px solid rgba(201,154,60,.60);box-shadow:-18px 0 42px rgba(90,74,40,.28)}',
+  '#sheet .sh{background:linear-gradient(120deg,#1E4D3E,#173F33 60%,#2A5A47)!important;' +
+    'border-bottom:2px solid rgba(201,154,60,.65)}',
+  '#sheet .sh .st{color:#E9C46A!important}',
+  '#sheet .sh .ss{color:#DCE5D0!important}',
+  '#sheetTabs button{background:linear-gradient(160deg,#E7E0C4,#DCE5D0);color:#33503F;' +
+    'border:1px solid rgba(30,77,62,.28)}',
+  '#sheetTabs button:hover{color:#8A5A10;border-color:rgba(201,154,60,.65)}',
+  '#sheetTabs button.on{background:linear-gradient(160deg,#1E4D3E,#173F33);color:#FFE9BC;' +
+    'box-shadow:inset 0 2px 0 #E9C46A}',
+  /* 卡片三档明度：底 #EFE6D2 < 卡 #F9F1DE < 重点卡 #FCF2D8，金绿细边不发飘 */
+  '.miniCard,.revCard,.kpiS,.kpi3,.bcard,.dept,.camp,.kbCard,' +
+    '.personal355-card,.supply356-card,.romance356-card{' +
+    'background:linear-gradient(165deg,#F9F1DE,#F0E5CC)!important;color:#1E332A;' +
+    'border:1px solid rgba(138,90,16,.30)!important;' +
+    'box-shadow:0 8px 20px rgba(90,74,40,.18),inset 0 1px 0 rgba(252,242,216,.80)}',
+  '.miniCard:hover,.revCard:hover,.dept:hover,.camp:hover,.kbCard:hover{' +
+    'box-shadow:0 16px 34px rgba(90,74,40,.26),0 0 0 1px rgba(201,154,60,.50)}',
+  '.kpiRow .kpiS:first-child{background:linear-gradient(160deg,#FCF2D8,#F2DFAE)!important;' +
+    'border:1px solid rgba(201,154,60,.70)!important;' +
+    'box-shadow:0 12px 28px rgba(201,154,60,.32),inset 0 1px 0 rgba(252,242,216,.90)}',
+  '.miniCard h4{color:#8A5A10;border-bottom:1px solid rgba(201,154,60,.45)}',
+  '.kpiS .v,.kpi3 .v{color:#1E332A;text-shadow:0 2px 10px rgba(201,154,60,.35)}',
+  '#cityPanel,#evPanel{background:linear-gradient(165deg,rgba(247,238,219,.95),rgba(231,224,196,.93))!important;' +
+    'color:#1E332A;border:1px solid rgba(201,154,60,.50)!important;' +
+    'box-shadow:0 16px 38px rgba(90,74,40,.28)}',
+  '#evPanel .ev:hover{background:rgba(201,154,60,.14)}',
+  /* 数据区对比：深墨绿字、鼠尾草表头、金色悬停 */
+  '#cityPanel,#cityPanel *,#sheet,#sheet *,.bcard,.bcard *{color:#2E4238!important}',
+  '#cityPanel h3,#sheet h2,#sheet h3,.bcard h3,#cityPanel .cn{color:#7A5510!important}',
+  '#cityPanel .v,.bcard .v,#sheet .v{color:#1E332A!important}',
+  '#sheet .sh .st{color:#E9C46A!important}#sheet .sh .ss{color:#DCE5D0!important}',
+  '.kvR{color:#33503F;border-bottom-color:rgba(30,77,62,.20)}',
+  'table.tbl th{color:#173F33;background:linear-gradient(160deg,#DCE5D0,#C9D6BE);' +
+    'border-bottom:2px solid rgba(201,154,60,.60)}',
+  'table.tbl td{color:#2E4238}',
+  'table.tbl tr:nth-child(even) td{background:rgba(168,191,165,.20)}',
+  'table.tbl tr:hover td{background:rgba(201,154,60,.16)}',
+  '.pill{background:linear-gradient(160deg,#DCE5D0,#C9D6BE);color:#173F33;' +
+    'border:1px solid rgba(30,77,62,.32)}',
+  '.todoRow:hover{background:rgba(201,154,60,.16)}',
+  /* 按钮：奶油鼠尾草分层，不再白底 */
+  '.actBtn,#sheet .actBtn{color:#6E4A08!important;' +
+    'background:linear-gradient(160deg,#F2DFAE,#EFE6D2)!important;' +
+    'border:1px solid rgba(201,154,60,.60)!important;' +
+    'box-shadow:0 4px 12px rgba(90,74,40,.18)}',
+  '.actBtn.blue,#sheet .actBtn.blue{color:#173F33!important;' +
+    'background:linear-gradient(160deg,#C9D6BE,#EFE6D2)!important;border-color:rgba(30,77,62,.40)!important}',
+  '.actBtn.red,#sheet .actBtn.red{color:#8A2A18!important;' +
+    'background:linear-gradient(160deg,#EFC4A8,#EFE6D2)!important;border-color:rgba(160,70,40,.45)!important}',
+  '.actBtn:hover{box-shadow:0 8px 20px rgba(201,154,60,.36)}',
+  '.wbNav button{background:linear-gradient(160deg,#F3EAD8,#E7E0C4);color:#33503F;' +
+    'border:1px solid rgba(30,77,62,.26)}',
+  '.wbNav button:hover{background:rgba(168,191,165,.35);color:#173F33}',
+  '.wbNav button.on{background:linear-gradient(90deg,#1E4D3E,#2A5A47);color:#FFE9BC;' +
+    'box-shadow:inset 3px 0 0 #E9C46A}',
+  /* 地图控件：奶油钮、墨绿选中 */
+  '#districts button,#mapTools button{background:linear-gradient(160deg,#F7EEDB,#EFE6D2)!important;' +
+    'color:#1E4D3E!important;border:1px solid rgba(201,154,60,.55)!important;' +
+    'box-shadow:0 6px 16px rgba(90,74,40,.22)}',
+  '#districts button:hover,#mapTools button:hover{border-color:#C99A3C;color:#8A5A10!important}',
+  '#districts button.on,#mapTools button.on{background:linear-gradient(160deg,#1E4D3E,#173F33)!important;' +
+    'color:#FFE9BC!important;border-color:rgba(201,154,60,.70)!important}',
+  '#mapTools{background:linear-gradient(165deg,rgba(247,238,219,.93),rgba(220,229,208,.90))!important;' +
+    'border:1px solid rgba(201,154,60,.45)}',
+  '#toast{background:linear-gradient(160deg,#1E4D3E,#173F33)!important;color:#F3EAD8;' +
+    'border:1px solid rgba(201,154,60,.65)}',
+  '::-webkit-scrollbar-thumb{background:linear-gradient(180deg,rgba(201,154,60,.75),rgba(62,122,94,.65));border-radius:99px}',
+  '::-webkit-scrollbar-track{background:#E7E0C4}',
+  /* 行情终端：深色保留，与墨绿金统一（覆盖前部深海蓝） */
+  '#capKlineBox327>div{background:radial-gradient(900px 420px at 85% -10%,rgba(233,196,106,.22),transparent 55%),' +
+    'radial-gradient(760px 520px at 0% 110%,rgba(62,122,94,.30),transparent 55%),' +
+    'linear-gradient(165deg,#1E4D3E,#14342B 55%,#12352B)!important;' +
+    'border:1px solid rgba(201,154,60,.60)!important;' +
+    'box-shadow:0 22px 48px rgba(18,53,43,.42),inset 0 1px 0 rgba(252,242,216,.26)}',
+  '#capKlineBox327 [style*="background:#0b1626"]{' +
+    'background:linear-gradient(170deg,rgba(42,90,71,.88),rgba(23,63,51,.93) 55%,rgba(18,53,43,.96))!important;' +
+    'border:1px solid rgba(201,154,60,.38)!important}',
+  '#capSectorBar327 .sectorIndexBar{background:linear-gradient(90deg,#1E4D3E,#14342B)!important;' +
+    'border:1px solid rgba(201,154,60,.55)}',
+  /* 3D 外框跟上：奶油鼠尾草底、墨绿顶栏、奶油卡 */
+  'body #decor3dRoot,body #hqDecorRoot,body #homeDecorRoot{color:#1E332A!important;' +
+    'background:radial-gradient(1100px 640px at 80% -10%,rgba(201,154,60,.38),transparent 60%),' +
+    'radial-gradient(900px 620px at 0% 110%,rgba(168,191,165,.60),transparent 55%),' +
+    'linear-gradient(160deg,#F3EAD8,#EFE6D2 55%,#E3E2C6)!important}',
+  _ui3583d('-top') + '{background:linear-gradient(160deg,#1E4D3E,#173F33 60%,#12352B)!important;' +
+    'border-bottom:2px solid rgba(201,154,60,.65)!important;' +
+    'box-shadow:0 10px 28px rgba(18,53,43,.36),inset 0 1px 0 rgba(233,196,106,.26)}',
+  'body #decor3dRoot .d3-top *,body #hqDecorRoot .hq3-top *,body #homeDecorRoot .hd3-top *{color:#F3EAD8!important}',
+  _ui3583d('-title') + '{color:#E9C46A!important;text-shadow:0 2px 12px rgba(201,154,60,.55)}',
+  _ui3583d('-store') + '{color:#DCE5D0!important;background:linear-gradient(160deg,rgba(168,191,165,.30),rgba(243,234,216,.14));' +
+    'border:1px solid rgba(201,154,60,.55)!important}',
+  _ui3583d('-bottom') + '{background:linear-gradient(165deg,rgba(247,238,219,.95),rgba(231,224,196,.93))!important;' +
+    'border-top:2px solid rgba(201,154,60,.55)!important;' +
+    'box-shadow:0 -10px 28px rgba(90,74,40,.22),inset 0 1px 0 rgba(252,242,216,.85)}',
+  _ui3583d('-btn') + '{background:linear-gradient(160deg,#F7EEDB,#EFE6D2)!important;color:#1E4D3E!important;' +
+    'border:1px solid rgba(201,154,60,.55)!important;' +
+    'box-shadow:0 4px 12px rgba(90,74,40,.18),inset 0 1px 0 rgba(252,242,216,.85)}',
+  _ui3583d('-btn.on') + '{background:linear-gradient(160deg,#E3B95C,#C99A3C)!important;color:#2E2003!important;' +
+    'border-color:#E9C46A!important;box-shadow:0 8px 20px rgba(201,154,60,.42)}',
+  _ui3583d('-stage') + '{background:radial-gradient(120% 100% at 50% 0%,#F3EAD8 0%,#DCE5D0 62%,#C9D6BE 100%)!important;' +
+    'box-shadow:inset 0 0 0 1px rgba(201,154,60,.45),inset 0 18px 36px rgba(201,154,60,.28),inset 0 -22px 44px rgba(23,63,51,.22)}',
+  _ui3583d('-hint') + ',' + _ui3583d('-selbar') + ',' + _ui3583d('-toast') +
+    '{background:linear-gradient(165deg,rgba(247,238,219,.96),rgba(231,224,196,.94))!important;' +
+    'color:#1E332A!important;border:1px solid rgba(201,154,60,.55)!important;' +
+    'box-shadow:0 16px 36px rgba(90,74,40,.30),inset 0 1px 0 rgba(252,242,216,.85)}',
+  _ui3583d('-side') + '{background:linear-gradient(170deg,#F1E7D0,#E7E0C4)!important;' +
+    'border-left:2px solid rgba(201,154,60,.55)!important;color:#1E332A!important;' +
+    'box-shadow:-14px 0 34px rgba(90,74,40,.22)}',
+  _ui3583d('-plan') + '{background:linear-gradient(160deg,rgba(201,154,60,.30),#F3EAD8)!important;' +
+    'border:1px solid rgba(201,154,60,.50)!important;color:#33503F!important}',
+  _ui3583d('-card') + '{background:linear-gradient(165deg,#F9F1DE,#F0E5CC)!important;' +
+    'border:1px solid rgba(138,90,16,.30)!important;color:#1E332A!important;' +
+    'box-shadow:0 6px 16px rgba(90,74,40,.18)}',
+  _ui3583d('-card.on') + '{background:linear-gradient(165deg,#FCF2D8,#F2DFAE)!important;' +
+    'border-color:#C99A3C!important;box-shadow:0 0 0 2px rgba(201,154,60,.50),0 14px 30px rgba(201,154,60,.28)!important}',
+  _ui3583d('-card .nm') + '{color:#1E332A!important}',
+  _ui3583d('-card .ds') + '{color:#5C6E5E!important}',
+  _ui3583d('-tplrow') + '{background:linear-gradient(160deg,#F7EEDB,#EFE6D2)!important;' +
+    'border:1px solid rgba(138,90,16,.30)!important;color:#33503F!important}',
+  _ui3583d('-stats') + '{color:#5C6E5E!important}',
+  _ui3583d('-stats b') + '{color:#1E332A!important}',
+  _ui3583d('-apply') + '{background:linear-gradient(160deg,#E3B95C,#C99A3C)!important;color:#2E2003!important;' +
+    'box-shadow:0 10px 24px rgba(201,154,60,.45),inset 0 1px 0 rgba(252,242,216,.85)}',
+  _ui3583d('-save') + '{background:linear-gradient(160deg,#2A5A47,#173F33)!important;color:#F3EAD8!important;' +
+    'border:1px solid rgba(201,154,60,.55)!important;box-shadow:0 8px 20px rgba(18,53,43,.36)}',
+  'body #decor3dRoot .d3-peakcard{background:linear-gradient(165deg,#F9F1DE,#F0E5CC)!important;' +
+    'border:1px solid rgba(201,154,60,.55)!important;color:#1E332A!important;' +
+    'box-shadow:0 18px 40px rgba(90,74,40,.32)}',
+  'body #hqDecorRoot .hq3-floorinfo,body #hqDecorRoot .hq3-depts' +
+    '{background:linear-gradient(160deg,rgba(201,154,60,.28),#F3EAD8)!important;' +
+    'border:1px solid rgba(201,154,60,.50)!important;color:#33503F!important}',
+  'body #hqDecorRoot .hq3-dept{background:linear-gradient(160deg,#F7EEDB,#EFE6D2)!important;' +
+    'border:1px solid rgba(138,90,16,.30)!important;border-left:3px solid #C99A3C!important;color:#33503F!important}',
+  'body #hqDecorRoot .hq3-ops{background:linear-gradient(165deg,rgba(247,238,219,.95),rgba(231,224,196,.93))!important;' +
+    'border-top:1px solid rgba(201,154,60,.55)!important;color:#5C6E5E!important}',
+  /* 启动界面：奶油墨绿金，玻璃卡收敛近白 */
+  'body #twin-start-screen .ss-veil{background:radial-gradient(900px 560px at 82% 0%,rgba(233,196,106,.36),transparent 58%),' +
+    'linear-gradient(90deg,rgba(18,53,43,.52) 0%,rgba(18,53,43,.26) 32%,rgba(18,53,43,0) 54%),' +
+    'linear-gradient(180deg,rgba(233,196,106,.16) 0%,rgba(18,53,43,0) 26%,rgba(18,53,43,0) 68%,rgba(18,53,43,.38) 100%)}',
+  'body #twin-start-screen[data-phase="day"] .ss-veil,body #twin-start-screen[data-phase="dawn"] .ss-veil{' +
+    'background:radial-gradient(900px 560px at 82% 0%,rgba(233,196,106,.44),transparent 58%),' +
+    'linear-gradient(90deg,rgba(243,234,216,.62) 0%,rgba(243,234,216,.28) 34%,rgba(243,234,216,0) 56%),' +
+    'linear-gradient(180deg,rgba(252,242,216,.22) 0%,rgba(252,242,216,0) 26%,rgba(18,53,43,0) 70%,rgba(18,53,43,.30) 100%)}',
+  'body #twin-start-screen .ss-rule{background:linear-gradient(90deg,#E3B95C,#A8BFA5 58%,transparent);' +
+    'box-shadow:0 2px 12px rgba(201,154,60,.50)}',
+  'body #twin-start-screen .ss-moment{background:linear-gradient(160deg,rgba(247,238,219,.94),rgba(242,223,174,.90));' +
+    'border:1px solid rgba(201,154,60,.65);color:#6E4A08;box-shadow:0 8px 22px rgba(90,74,40,.30)}',
+  'body #twin-start-screen .ss-ledger{background-image:repeating-linear-gradient(93deg,rgba(138,90,16,.06) 0 1px,rgba(138,90,16,0) 1px 5px),' +
+    'linear-gradient(165deg,rgba(249,241,222,.97),rgba(231,224,196,.95));' +
+    'border:1px solid rgba(201,154,60,.60);border-left:4px solid #1E4D3E;' +
+    'box-shadow:0 20px 44px rgba(90,74,40,.34),inset 0 1px 0 rgba(252,242,216,.90)}',
+  'body #twin-start-screen .ss-saveinfo{color:#1E332A}',
+  'body #twin-start-screen .ss-glance{color:#33503F;border-top-color:rgba(201,154,60,.50)}',
+  'body #twin-start-screen .ss-notice{background:linear-gradient(165deg,rgba(247,238,219,.95),rgba(242,223,174,.92));' +
+    'border:1px dashed rgba(201,154,60,.70);color:#6E4A08;box-shadow:0 14px 32px rgba(90,74,40,.28)}',
+  'body #twin-start-screen .ss-confirm{background:linear-gradient(165deg,rgba(249,241,222,.97),rgba(231,224,196,.95));' +
+    'border:1px solid rgba(201,154,60,.60);box-shadow:0 24px 52px rgba(90,74,40,.36)}',
+  'body #twin-start-screen .ss-confirm p{color:#1E332A}',
+  'body #twin-start-screen button.ss-primary{background:linear-gradient(160deg,#E9C46A,#E3B95C 52%,#C99A3C);' +
+    'border:1px solid #F2DFAE;color:#2E2003;' +
+    'box-shadow:inset 4px 0 0 #8A5A10,inset 0 1px 0 rgba(252,242,216,.90),0 18px 42px rgba(201,154,60,.48)}',
+  'body #twin-start-screen button.ss-ghost{background:linear-gradient(165deg,rgba(247,238,219,.95),rgba(220,229,208,.92));' +
+    'border:1px solid rgba(201,154,60,.60);color:#1E332A;' +
+    'box-shadow:inset 4px 0 0 rgba(30,77,62,.70),0 14px 34px rgba(90,74,40,.30)}',
+  'body #twin-start-screen button.ss-ghost .ss-btn-sub{color:#5C6E5E}',
+  'body #twin-start-screen button.ss-ghost:hover{background:linear-gradient(165deg,rgba(242,223,174,.97),rgba(247,238,219,.95));' +
+    'box-shadow:inset 4px 0 0 #C99A3C,0 18px 40px rgba(201,154,60,.38)}',
+  'body #twin-start-screen .ss-phase-dock{background:linear-gradient(165deg,rgba(247,238,219,.95),rgba(220,229,208,.92));' +
+    'border:1px solid rgba(201,154,60,.60);box-shadow:0 16px 36px rgba(90,74,40,.30)}',
+  'body #twin-start-screen button.ss-phase-btn{color:#33503F}',
+  'body #twin-start-screen button.ss-phase-btn:hover{background:rgba(201,154,60,.30)}',
+  'body #twin-start-screen button.ss-phase-btn[aria-pressed="true"]{color:#2E2003;' +
+    'background:linear-gradient(160deg,#E3B95C,#C99A3C);border-color:#E9C46A;' +
+    'box-shadow:inset 0 -3px 0 #8A5A10,0 8px 20px rgba(201,154,60,.42)}',
+  '@media (prefers-reduced-motion: reduce){#capKlineBox327 [data-kltperiod],' +
+    '#decor3dRoot .d3-btn,#hqDecorRoot .hq3-btn,#homeDecorRoot .hd3-btn,' +
+    '#decor3dRoot .d3-card,#hqDecorRoot .hq3-card,#homeDecorRoot .hd3-card,' +
+    '#twin-start-screen button.ss-btn,#twin-start-screen button.ss-phase-btn' +
+    '{transition:none!important;transform:none!important}}',
+].join('\n');
+function ui358Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    if (document.getElementById && document.getElementById('ui358-style')) return true;
+    var el = document.createElement('style');
+    el.id = 'ui358-style';
+    el.textContent = UI358_CSS;
+    document.head.appendChild(el);
+    return true;
+  } catch (e) { return false; }
+}
+ui358Install();
+/* ================= 界面精修结束 v3.58 ================= */
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -127148,7 +128666,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.57';
+var TWIN_GAME_VERSION = 'v3.58';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -128854,6 +130372,8 @@ function twinSaveRestorePayload(payload, opts) {
   /* v3.56 门店采购单与恋爱台账以存档为准强制覆盖，旧档无键清残留。 */
   try { if (typeof supply356Restore === 'function') supply356Restore(g && g.cross ? _saveClone(g.cross.supply356) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'supply356'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof romance356Restore === 'function') romance356Restore(g && g.cross ? _saveClone(g.cross.romance356) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'romance356'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.58 门店库存损耗台账以存档为准强制覆盖，旧档无键清残留。 */
+  try { if (typeof inv358Restore === 'function') inv358Restore(g && g.cross ? _saveClone(g.cross.inv358) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'inv358'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会
