@@ -1464,6 +1464,8 @@ function storeOpsTrafficFactor(storeOrId, day) {
     else if (typeof popSocialCombinedTrafficFactor === 'function') _popF = popSocialCombinedTrafficFactor(store, d);
     else if (typeof popEnvCombinedFactor === 'function') _popF = popEnvCombinedFactor(store, d);
     else if (typeof popTrafficFactor === 'function') _popF = popTrafficFactor(store, d);
+    /* v3.35 街坊试吃/熟客招呼只补差额，与街坊/结伴/人流共用 0.94–1.06 总封顶。 */
+    if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0 && typeof popNearTrafficClaim === 'function') { var _pnC = +popNearTrafficClaim(store, d); if (isFinite(_pnC) && _pnC > 0) _popF = Math.max(0.94, Math.min(1.06, _popF + _pnC)); }
     if (typeof _popF === 'number' && isFinite(_popF) && _popF > 0) f *= _popF;
   } catch (e) {}
   /* v3.27 宏观形势：消费信心与居民收入决定街坊下馆子的劲头，

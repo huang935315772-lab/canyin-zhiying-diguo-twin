@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.34';
+var TWIN_GAME_VERSION = 'v3.35';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1755,6 +1755,10 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof orderBookRestore === 'function') orderBookRestore(g && g.cross ? _saveClone(g.cross.orderbook334) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'orderbook334'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof couponRestore === 'function') couponRestore(g && g.cross ? _saveClone(g.cross.coupon334) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'coupon334'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof orderInvRestore === 'function') orderInvRestore(g && g.cross ? _saveClone(g.cross.orderinv334) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'orderinv334'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.35 基金机构/街坊册/总部编制以存档为准强制覆盖，旧档无键清残留。 */
+  try { if (typeof fundRestore === 'function') fundRestore(g && g.cross ? _saveClone(g.cross.fund335) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'fund335'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof popNearRestore === 'function') popNearRestore(g && g.cross ? _saveClone(g.cross.popnear335) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'popnear335'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof orgStaffRestore === 'function') orgStaffRestore(g && g.cross ? _saveClone(g.cross.orgstaff335) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'orgstaff335'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* ④b 补跑基线跨度封顶：各域 _day/_tickDay 与今天差超 370 天
    * 对齐今天，不让下一次日推进逐日重放远古跨度挂死。 */
