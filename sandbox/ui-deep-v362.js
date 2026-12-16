@@ -172,7 +172,7 @@ var V362_CSS = [
 
   /* ========== 五、浮层只落地图区，不压底卡/右面板/胶囊 ========== */
   /* 提示条：居中于地图列（94px 导航列与 302px 右列之间）、底卡上方 */
-  '#toast{top:auto;bottom:302px;left:calc(94px + (100vw - 396px) / 2);' +
+  '#toast{top:auto;bottom:238px;left:calc(94px + (100vw - 396px) / 2);' +
     'width:min(560px,calc(100vw - 460px));max-width:calc(100vw - 460px);' +
     'max-height:calc(100dvh - 320px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;' +
     'transform:translate(-50%,16px)}',
@@ -185,7 +185,7 @@ var V362_CSS = [
   '#crSheet{max-width:calc(100vw - 460px)!important;max-height:calc(100dvh - 320px);' +
     'overflow-y:auto;overflow-x:hidden;box-sizing:border-box}',
   /* 金额小提示：从右下角（压底卡与动态条）挪到地图区左下、工具条上方 */
-  '#ui329AmtHint{left:110px;right:auto;bottom:388px;max-width:calc(100vw - 460px);' +
+  '#ui329AmtHint{left:110px;right:auto;bottom:302px;max-width:calc(100vw - 460px);' +
     'box-sizing:border-box;flex-wrap:wrap}',
   '#ui329AmtHint button{flex:0 0 auto;white-space:nowrap}',
 

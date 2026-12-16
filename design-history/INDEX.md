@@ -101,3 +101,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.62（2026-12-17 上线）
 上线内容：员工运营第一步+天气因果第二链+地图纵深绿化街道+全边缘零重叠修复。快照目录：`v362/`（TAX-DESIGN.md、MARKET-REGULATION-DESIGN.md、ACCEPTANCE-STANDARDS.md、STORE-COST-SYSTEMS-DESIGN.md、CITY-CAUSAL-DESIGN.md）。设计文档历史永久保留不删除（用户定）。
+
+## v3.63（2026-12-17 上线）
+上线内容：资金结算第一步（六套第六套）+集团税务台账第一步+因果第三链街坊收入+地图光影纵深与零重叠加固。快照目录：`v363/`（TAX-DESIGN.md、MARKET-REGULATION-DESIGN.md、STORE-COST-SYSTEMS-DESIGN.md、CITY-CAUSAL-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
