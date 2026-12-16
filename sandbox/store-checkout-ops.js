@@ -177,7 +177,7 @@ function _sco343Flow(store, today) {
       var v = storeOrderView(store, today);
       if (v && typeof v.orders === 'number' && v.orders > 0) {
         return {
-          orders: Math.round(_sco343Num(v.orders, 0, 100000, 0)),
+          orders: Math.max(1, Math.round(_sco343Num(v.orders, 0, 100000, 0))),
           dinePct: Math.round(_sco343Num(v.dinePct, 0, 100, 0)),
           pickupPct: Math.round(_sco343Num(v.pickupPct, 0, 100, 0)),
           deliveryPct: Math.round(_sco343Num(v.deliveryPct, 0, 100, 0)),
@@ -283,7 +283,11 @@ function _sco343Blank(today) {
 }
 function _sco343StoreKeyOk(k) {
   if (_sco343BadId(k)) return false;
-  return _sco343Stores().some(function (x) { return String(x.id) === String(k); });
+  var list = _sco343Stores();
+  /* 名单还没载入（空名单）时不按假店删，免得读档顺序误伤
+   * 真轮次；好处那边仍逐店核真实名单，名单空着一分不给。 */
+  if (!list.length) return true;
+  return list.some(function (x) { return String(x.id) === String(k); });
 }
 /* 坏档清洗：原型键、天文数、假动作、重复轮次、同一家店日
  * 子重叠、早已过期的轮次收回界内。好处只认本文件真扣钱记
@@ -308,10 +312,13 @@ function _sco343Clean(st) {
     if (!isFinite(+r.startDay)) return;
     var startDay = Math.round(+r.startDay);
     if (startDay > today + 1) return; /* 真办的轮次明天就开，排更远的是自报的 */
-    if (startDay < today - 60 - kp.days) return; /* 早办完的轮次不复活 */
+    /* 早办完且已补记过的轮次不复活；还没补记的先留九十
+     * 天，快进跳过几十天也要把办完那笔补上，记完再走。 */
+    if (startDay < today - 60 - kp.days &&
+        (r.endedLogged || startDay + kp.days < today - 90)) return;
     if (Math.round(_sco343Num(r.day, -1, 100000, -1)) !== startDay - 1) return;
     var endDay = startDay + kp.days;
-    if (endDay < today - 60) return;
+    if (endDay < today - 60 && (r.endedLogged || endDay < today - 90)) return;
     var overlap = rounds.some(function (x) {
       return String(x.storeId) === String(r.storeId) && startDay < x.endDay && x.startDay < endDay;
     });
@@ -343,9 +350,18 @@ function _sco343Clean(st) {
     if (concurrent < P.maxStores) keptRounds.push(r);
   });
   while (keptRounds.length > P.roundCap) {
+    /* 先腾已补记完的最早一轮，未补记的尽量留给日界补记；
+     * 还超才腾未补记的最早一轮，在办与待办的永不挤掉。 */
     var endedIx = -1;
     for (var ri = 0; ri < keptRounds.length; ri++) {
-      if (keptRounds[ri].endDay <= today) { endedIx = ri; break; }
+      if (keptRounds[ri].endDay <= today && keptRounds[ri].endedLogged &&
+          (endedIx < 0 || keptRounds[ri].endDay < keptRounds[endedIx].endDay)) endedIx = ri;
+    }
+    if (endedIx < 0) {
+      for (var rj = 0; rj < keptRounds.length; rj++) {
+        if (keptRounds[rj].endDay <= today &&
+            (endedIx < 0 || keptRounds[rj].endDay < keptRounds[endedIx].endDay)) endedIx = rj;
+      }
     }
     if (endedIx < 0) break;
     keptRounds.splice(endedIx, 1);
@@ -357,13 +373,21 @@ function _sco343Clean(st) {
   });
   var cooldowns = {};
   var rawC = (st.cooldowns && typeof st.cooldowns === 'object' && !Array.isArray(st.cooldowns)) ? st.cooldowns : {};
-  Object.keys(rawC).slice(0, 200).forEach(function (k) {
+  Object.keys(rawC).forEach(function (k) { /* 假格子再多也不挤真冷却 */
     if (!_sco343StoreKeyOk(k)) return;
     var raw = (rawC[k] && typeof rawC[k] === 'object' && !Array.isArray(rawC[k])) ? rawC[k] : {};
     cooldowns[k] = {
       cashier: Math.round(_sco343Num(raw.cashier, 0, today + P.cashier.days + P.cashier.cooldownDays + 7, 0)),
       self: Math.round(_sco343Num(raw.self, 0, today + P.self.days + P.self.cooldownDays + 7, 0)),
     };
+  });
+  /* 冷却从轮次本身派生：坏档把冷却格子抹掉，也绕不过
+   * 办完歇一阵——轮次还在，歇到哪天就还认哪天。 */
+  st.rounds.forEach(function (r) {
+    var key = String(r.storeId);
+    if (!cooldowns[key]) cooldowns[key] = { cashier: 0, self: 0 };
+    var until = r.endDay + P[r.kind].cooldownDays;
+    if (until > cooldowns[key][r.kind]) cooldowns[key][r.kind] = until;
   });
   st.cooldowns = cooldowns;
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
@@ -373,9 +397,9 @@ function _sco343Clean(st) {
     spent: Math.round(_sco343Num(stats.spent, 0, 100000000, 0)),
   };
   st.log = (Array.isArray(st.log) ? st.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
-    .slice(0, P.logCap).map(function (x) {
-      return { day: Math.round(_sco343Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) };
-    });
+    .map(function (x) {
+      return { day: Math.min(today, Math.round(_sco343Num(x.day, 0, 100000, 0))), text: String(x.text).slice(0, 420) };
+    }).sort(function (a, b) { return b.day - a.day; }).slice(0, P.logCap);
   Object.keys(st).forEach(function (k) {
     if (['v', 'seq', 'lastTickDay', 'rounds', 'cooldowns', 'stats', 'log'].indexOf(k) < 0) delete st[k];
   });
@@ -383,7 +407,9 @@ function _sco343Clean(st) {
 }
 function _sco343Peek() {
   if (!_sco343HasState()) return null;
-  try { return _sco343Clean(GAME.state.cross.storecheckout343); } catch (e) { return null; }
+  /* 只看不改原账：清洗的是副本，原账一个字不动。 */
+  try { return _sco343Clean(JSON.parse(JSON.stringify(GAME.state.cross.storecheckout343))); }
+  catch (e) { return null; }
 }
 function _sco343Ensure() {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
@@ -467,7 +493,7 @@ function storeCheckout343View(storeOrId, day) {
   view.open = _sco343Open(store);
   view.seats = _sco343Seats(store);
   view.revenue = (typeof store.revenue === 'number' && isFinite(store.revenue))
-    ? Math.max(0, Math.round(store.revenue)) : null;
+    ? Math.round(_sco343Num(store.revenue, 0, 100000000, 0)) : null;
   view.idle = view.revenue != null && view.revenue < P.idleRevenue;
   if (!view.open) {
     view.why = '这家店眼下没在营业，收银台没单可结，等开起来再看。';
@@ -760,7 +786,8 @@ function storeCheckout343SelfCheckout(storeId, opts) { return storeCheckout343Ar
 /* 日界：把办完的轮次补记一笔。没办过不建状态、不落键；重
  * 复调、跳天调都只记一次。 */
 function storeCheckout343Tick(day) {
-  var st = _sco343Peek();
+  if (!_sco343HasState()) return { ended: 0 };
+  var st = _sco343Ensure();
   if (!st) return { ended: 0 };
   var today = (day == null) ? _sco343Day()
     : Math.min(_sco343Day(), Math.round(_sco343Num(day, 0, 100000, _sco343Day())));

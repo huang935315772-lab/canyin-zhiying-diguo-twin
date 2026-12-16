@@ -109,7 +109,7 @@ function _fl342Date(day) {
 }
 function _fl342Money(n) {
   if (n == null || !isFinite(+n)) return '暂缺';
-  var v = Math.round(+n);
+  var v = Math.round(_fl342Num(n, -10000000000000, 10000000000000, 0));
   return (v < 0 ? '-¥' : '¥') + Math.abs(v).toLocaleString('zh-CN');
 }
 function _fl342Esc(s) {
@@ -129,7 +129,8 @@ function _fl342Domain(key) {
 }
 function _fl342Cash() {
   var st = _fl342State();
-  return (st && st.money && isFinite(+st.money.cash)) ? Math.round(+st.money.cash) : null;
+  return (st && st.money && isFinite(+st.money.cash))
+    ? Math.round(_fl342Num(st.money.cash, -1000000000000, 1000000000000, 0)) : null;
 }
 /* 读一本现账的汇总：那本账不在场或读坏了就返回 null，
  * 对应行明说暂缺，绝不拿零冒充、绝不替它落键。 */
@@ -248,7 +249,7 @@ function _fl342DebtDirect(today) {
   if (bank && Array.isArray(bank.bankLoans)) {
     bank.bankLoans.forEach(function (ln) {
       if (!ln || ['active', 'overdue', 'closed'].indexOf(ln.status) < 0) return;
-      var bal = Math.max(0, +ln.balance || 0);
+      var bal = Math.round(_fl342Num(ln.balance, 0, 1000000000000, 0));
       if (!(bal > 0)) return; /* 写成已结清却还欠着钱的合同照样算欠款 */
       bankLoans += bal;
       if (ln.status === 'overdue') overdue += bal;
@@ -259,7 +260,7 @@ function _fl342DebtDirect(today) {
   if (deep && Array.isArray(deep.bonds)) {
     deep.bonds.forEach(function (b) {
       if (!b || ['active', 'overdue', 'closed'].indexOf(b.status) < 0) return;
-      var bal = Math.max(0, +b.balance || 0);
+      var bal = Math.round(_fl342Num(b.balance, 0, 1000000000000, 0));
       if (!(bal > 0)) return;
       deepBonds += bal;
       if (b.status === 'overdue') overdue += bal;
@@ -268,7 +269,7 @@ function _fl342DebtDirect(today) {
   var op385 = 0;
   if (st && st.money && Array.isArray(st.money.loans)) {
     st.money.loans.forEach(function (ln) {
-      if (ln && ln.kind === 'op385' && +ln.balance > 0) op385 += +ln.balance;
+      if (ln && ln.kind === 'op385' && +ln.balance > 0) op385 += Math.round(_fl342Num(ln.balance, 0, 1000000000000, 0));
     });
   }
   var fin3Bonds = 0, hasFin3 = false;
@@ -278,13 +279,13 @@ function _fl342DebtDirect(today) {
     hasFin3 = true;
     (Array.isArray(own.bonds) ? own.bonds : []).forEach(function (b) {
       if (!b || (b.status !== 'active' && b.status !== 'overdue')) return;
-      var bal = Math.max(0, +b.balance || 0);
+      var bal = Math.round(_fl342Num(b.balance, 0, 1000000000000, 0));
       if (!(bal > 0)) return;
       fin3Bonds += bal;
       if (b.status === 'overdue') overdue += bal;
     });
   }
-  var loanTotal = (st && st.money && isFinite(+st.money.loan)) ? Math.round(+st.money.loan) : null;
+  var loanTotal = (st && st.money && isFinite(+st.money.loan)) ? Math.round(_fl342Num(st.money.loan, -1000000000000, 1000000000000, 0)) : null;
   var known = Math.round(bankLoans + deepBonds + op385 + fin3Bonds);
   return {
     loanTotal: loanTotal, known: known,
@@ -306,9 +307,9 @@ function _fl342Books(today) {
     if (bank && Array.isArray(bank.deposits)) {
       var sum = 0;
       bank.deposits.forEach(function (d) {
-        if (d && d.status === 'active') sum += Math.max(0, +d.principal || 0);
+        if (d && d.status === 'active') sum += Math.round(_fl342Num(d.principal, 0, 1000000000000, 0));
       });
-      deposits = Math.round(sum);
+      deposits = Math.min(1000000000000, Math.round(sum));
     }
   }
   var sector = _fl342Read(typeof sectorInvSummary === 'function' ? sectorInvSummary : null, 'corp');
@@ -326,19 +327,19 @@ function _fl342Books(today) {
     ['availC', 'frozenC', 'unsettledC'].forEach(function (k) {
       if (isFinite(+a.sec[k])) { s += Math.round(+a.sec[k]); seen = true; }
     });
-    return seen ? Math.round(s / 100) : null;
+    return seen ? Math.round(_fl342Num(s / 100, -1000000000000, 1000000000000, 0)) : null;
   };
   var corpSecCash = secCashOf('corp');
   if (corpSecCash == null && sector) {
     var sv = _fl342Read(typeof sectorInvView === 'function' ? sectorInvView : null, 'corp');
     if (sv && sv.accountOpen && isFinite(+sv.secAvailC)) {
-      corpSecCash = Math.round(((+sv.secAvailC || 0) + (+sv.secFrozenC || 0)
-        + (+sv.secUnsettledC || 0)) / 100);
+      corpSecCash = Math.round(_fl342Num(((+sv.secAvailC || 0) + (+sv.secFrozenC || 0)
+        + (+sv.secUnsettledC || 0)) / 100, -1000000000000, 1000000000000, 0));
     }
   }
   var fAcct = cap && cap.accounts && cap.accounts.founder
     && typeof cap.accounts.founder === 'object' ? cap.accounts.founder : null;
-  var personalBank = fAcct && isFinite(+fAcct.bankC) ? Math.round(+fAcct.bankC / 100) : null;
+  var personalBank = fAcct && isFinite(+fAcct.bankC) ? Math.round(_fl342Num(+fAcct.bankC / 100, -1000000000000, 1000000000000, 0)) : null;
   var personalSec = secCashOf('founder');
   var personal = personalBank == null && personalSec == null ? null
     : (personalBank || 0) + (personalSec || 0);
@@ -358,11 +359,11 @@ function _fl342BondRows() {
   var out = [];
   var push = function (b, where) {
     if (!b || (b.status !== 'active' && b.status !== 'overdue')) return;
-    var bal = Math.max(0, +b.balance || 0);
+    var bal = Math.round(_fl342Num(b.balance, 0, 1000000000000, 0));
     if (!(bal > 0)) return;
     out.push({
       where: where, balance: Math.round(bal),
-      principal: Math.round(Math.max(0, +b.principal || bal)),
+      principal: Math.round(_fl342Num(b.principal, 0, 1000000000000, bal)),
       couponRate: isFinite(+b.couponRate) ? _fl342Num(b.couponRate, 0, 0.5, 0) : null,
       nextCouponDay: isFinite(+b.nextCouponDay) && +b.nextCouponDay > 0
         ? Math.round(+b.nextCouponDay) : null,
@@ -383,7 +384,7 @@ function _fl342LoanRows() {
   if (bank && Array.isArray(bank.bankLoans)) {
     bank.bankLoans.forEach(function (ln) {
       if (!ln || ['active', 'overdue', 'closed'].indexOf(ln.status) < 0) return;
-      var bal = Math.max(0, +ln.balance || 0);
+      var bal = Math.round(_fl342Num(ln.balance, 0, 1000000000000, 0));
       if (!(bal > 0)) return;
       out.push({ balance: Math.round(bal), status: ln.status,
         dueDay: isFinite(+ln.dueDay) && +ln.dueDay > 0 ? Math.round(+ln.dueDay) : null });
@@ -419,11 +420,11 @@ function finLedger342View() {
       '可用、挂单冻着与待交收的都在里面，与下面的股票市值分开摆、不重复。'),
     row('sector', '集团持有的同业股票', sectorAmt, '同业投资账里集团账户那截',
       books.sector && +books.sector.holdingsCount > 0
-        ? '持有 ' + Math.round(+books.sector.holdingsCount) + ' 家，按眼下股价算市值；股价涨了只是市值好看，不给集团加现金，卖掉落袋才算数。'
+        ? '持有 ' + Math.min(100000, Math.max(0, Math.round(+books.sector.holdingsCount) || 0)) + ' 家，按眼下股价算市值；股价涨了只是市值好看，不给集团加现金，卖掉落袋才算数。'
         : '眼下集团账户还没持有同业股票。'),
     row('takeover', '举牌增持的股票', takeoverAmt, '大宗与要约那截',
       books.takeover && +books.takeover.holdingsCount > 0
-        ? '持有 ' + Math.round(+books.takeover.holdingsCount) + ' 家大宗与要约股，与上面小额同业持仓分开记、相加不重复；涨了不给集团加现金。'
+        ? '持有 ' + Math.min(100000, Math.max(0, Math.round(+books.takeover.holdingsCount) || 0)) + ' 家大宗与要约股，与上面小额同业持仓分开记、相加不重复；涨了不给集团加现金。'
         : '眼下还没有大宗与要约增持的股票。'),
     row('marginStock', '信用账户股票与现金', marginStockAmt, '信用账户那本账',
       books.margin && +books.margin.posValue > 0
@@ -432,7 +433,7 @@ function finLedger342View() {
         : '眼下信用账户没有股票。'),
     row('fund', '基金份额', fundAmt, '基金账里按眼下净值算的',
       books.fund && +books.fund.holdingsCount > 0
-        ? '持有 ' + Math.round(+books.fund.holdingsCount) + ' 只，按眼下净值算；净值涨了只是账面好看，赎回到账才算数。'
+        ? '持有 ' + Math.min(100000, Math.max(0, Math.round(+books.fund.holdingsCount) || 0)) + ' 只，按眼下净值算；净值涨了只是账面好看，赎回到账才算数。'
         : '眼下集团还没有持有基金份额。'),
     row('fundPending', '基金赎回在途', fundPendingAmt, '基金账里申请了还没到账的',
       books.fund && +books.fund.pendingCount > 0
@@ -501,24 +502,31 @@ function finLedger342View() {
         + (coupon != null ? '，这一期利息约 ' + _fl342Money(coupon) : '')
         + '，先把现金留出来。');
     }
-    if (b.dueDay != null && b.dueDay - today <= _fl342Params.dueSoonDays && b.dueDay >= today) {
+    if (b.dueDay != null && b.dueDay < today) {
+      alert('bad', '公司债（' + b.where + '）到期还本的日子 ' + _fl342Date(b.dueDay)
+        + ' 已经过了，还欠 ' + _fl342Money(b.balance) + ' 没还清，先把这笔本金摆平。');
+    } else if (b.dueDay != null && b.dueDay - today <= _fl342Params.dueSoonDays) {
       alert('warn', '公司债（' + b.where + '）' + _fl342Date(b.dueDay) + ' 到期还本 '
         + _fl342Money(b.balance) + '，还有 ' + (b.dueDay - today) + ' 天，还款的钱要提前备好。');
     }
   });
   _fl342LoanRows().forEach(function (ln) {
     if (ln.status === 'overdue') return; /* 逾期已在上面整笔摆明 */
-    if (ln.dueDay != null && ln.dueDay - today <= _fl342Params.dueSoonDays && ln.dueDay >= today) {
+    if (ln.dueDay != null && ln.dueDay < today) {
+      alert('bad', '一笔银行贷款 ' + _fl342Money(ln.balance) + ' 到期的日子 '
+        + _fl342Date(ln.dueDay) + ' 已经过了还没还清，先定好还还是续，别拖成逾期。');
+    } else if (ln.dueDay != null && ln.dueDay - today <= _fl342Params.dueSoonDays) {
       alert('warn', '一笔银行贷款 ' + _fl342Money(ln.balance) + ' 在 ' + _fl342Date(ln.dueDay)
         + ' 到期，还有 ' + (ln.dueDay - today) + ' 天，先定好还还是续。');
     }
   });
   if (books.margin && marginDebtAmt > 0) {
-    var ratio = isFinite(+books.margin.ratioPct) ? +books.margin.ratioPct : null;
+    var ratio = isFinite(+books.margin.ratioPct)
+      ? Math.round(_fl342Num(books.margin.ratioPct, 0, 10000, 0)) : null;
     var warnLine = books.marginFull && isFinite(+books.marginFull.warnRatioPct)
-      ? +books.marginFull.warnRatioPct : 150;
+      ? Math.round(_fl342Num(books.marginFull.warnRatioPct, 0, 10000, 150)) : 150;
     var liqLine = books.marginFull && isFinite(+books.marginFull.liqRatioPct)
-      ? +books.marginFull.liqRatioPct : 130;
+      ? Math.round(_fl342Num(books.marginFull.liqRatioPct, 0, 10000, 130)) : 130;
     var status = String(books.margin.status || '');
     if (status === 'debtOnly') {
       alert('bad', '信用账户股票已卖光，还欠融资款 ' + _fl342Money(marginDebtAmt)
@@ -664,6 +672,9 @@ function finLedger342SpeedFactor(deptId) {
 /* 差额认领：集成若保留原调用，只加这一笔差额即得合并后的
  * 快慢。换出口与加差额二选一，不要两条路都走。 */
 function finLedger342SpeedClaim(deptId) {
+  /* 没对过账这一截恒为零：既有那几截已超合并线时，也不
+   * 借差额之名倒扣回去。 */
+  if (!(finLedger342Delta() > 0)) return 0;
   var base = _fl342BaseFactor(deptId);
   return Math.round((finLedger342SpeedFactor(deptId) - base) * 10000) / 10000;
 }
@@ -829,7 +840,7 @@ function finLedger342CardHTML() {
     + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
     + _fl342Esc(v.dateTxt) + '的现账：钱在哪、欠谁的、净家底还剩多少，一屏摆明；'
     + '哪本账暂缺就明说、没算进净家底。股价涨了不给集团加现金，卖掉落袋才算数。</div>'
-    + (msg ? '<div style="margin-top:8px;font-size:12px;font-weight:700;line-height:1.7">'
+    + (msg ? '<div role="status" aria-live="polite" style="margin-top:8px;font-size:12px;font-weight:700;line-height:1.7">'
       + _fl342Esc(msg) + '</div>' : '')
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'
     + kpi('净家底（这一屏）', _fl342Money(v.net),

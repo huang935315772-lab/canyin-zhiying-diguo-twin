@@ -103,7 +103,11 @@ function _me343Date(day) {
   var dt = new Date(2026, 4, 4 + (d - 1));
   return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
-function _me343Money(n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); }
+function _me343Money(n) {
+  return '¥' + Math.round(_me343Num(n, -10000000000000, 10000000000000, 0)).toLocaleString('zh-CN');
+}
+/* 一笔账面数收回界内：天文数不进结论、不摆无穷大。 */
+function _me343CapAmt(v) { return Math.round(_me343Num(v, -1000000000, 1000000000, 0)); }
 function _me343Esc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -127,8 +131,9 @@ function _me343StoreById(id) {
   return found;
 }
 function _me343Open(s) {
-  return !!s && s.status !== '已关店' && s.status !== '停业整顿' && s.status !== '装修中'
-    && s.status !== 'closed' && s.status !== '停业';
+  /* 白名单：只有营业中算开门（缺失状态按旧档兼容）；筹备
+   * 中、停业、装修等一律不认领招客。 */
+  return !!s && (!s.status || s.status === '营业中');
 }
 function _me343Pct(x, digits) {
   return _me343Round((x || 0) * 100, digits == null ? 1 : digits) + '%';
@@ -155,8 +160,9 @@ function _me343Clean(st) {
   var r = (st.research && typeof st.research === 'object' && !Array.isArray(st.research))
     ? st.research : null;
   if (r && +r.cost >= _me343Params.cost) {
-    var commissioned = Math.round(_me343Num(r.commissionedDay, 0, today, 0));
-    if (commissioned >= 1) {
+    /* 委托日子排到明天以后整轮不认，不钳回今天复活。 */
+    var commissioned = isFinite(+r.commissionedDay) ? Math.round(+r.commissionedDay) : 0;
+    if (commissioned >= 1 && commissioned <= today) {
       var verdicts = {};
       var rawV = (r.verdicts && typeof r.verdicts === 'object' && !Array.isArray(r.verdicts))
         ? r.verdicts : {};
@@ -187,10 +193,12 @@ function _me343Clean(st) {
     commissions: Math.round(_me343Num(stats.commissions, 0, 100000, 0)),
     spent: Math.round(_me343Num(stats.spent, 0, 100000000, 0)),
   };
+  out.seq = Math.max(out.seq, out.stats.commissions);
   out.log = (Array.isArray(st.log) ? st.log : [])
     .filter(function (x) { return x && typeof x === 'object' && x.text; })
-    .slice(0, _me343Params.logCap)
-    .map(function (x) { return { day: Math.round(_me343Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) }; });
+    .map(function (x) { return { day: Math.min(today, Math.round(_me343Num(x.day, 0, 100000, 0))), text: String(x.text).slice(0, 420) }; })
+    .sort(function (a, b) { return b.day - a.day; })
+    .slice(0, _me343Params.logCap);
   return out;
 }
 /* 只看不落键：清洗的是副本，原账一个字不动。 */
@@ -250,8 +258,8 @@ function _me343BestGroup(reviewed, keyOf, order) {
     if (k == null || k === '') return;
     if (!sums[k]) sums[k] = { key: k, count: 0, incremental: 0, invested: 0 };
     sums[k].count++;
-    sums[k].incremental += Math.round(+c.attribution.incremental || 0);
-    sums[k].invested += Math.round(+c.attribution.totalCost || 0);
+    sums[k].incremental += _me343CapAmt(c.attribution.incremental);
+    sums[k].invested += Math.max(0, _me343CapAmt(c.attribution.totalCost));
   });
   var best = null;
   Object.keys(sums).forEach(function (k) {
@@ -287,9 +295,9 @@ function _me343TopicTrend(ledger) {
   }
   var invested = 0, incremental = 0, newCustomers = 0;
   reviewed.forEach(function (c) {
-    invested += Math.round(+c.attribution.totalCost || 0);
-    incremental += Math.round(+c.attribution.incremental || 0);
-    newCustomers += Math.round(+c.attribution.newCustomers || 0);
+    invested += Math.max(0, _me343CapAmt(c.attribution.totalCost));
+    incremental += _me343CapAmt(c.attribution.incremental);
+    newCustomers += Math.max(0, _me343CapAmt(c.attribution.newCustomers));
   });
   var roi = invested > 0 ? _me343Round(incremental / invested, 4) : null;
   var bestType = _me343BestGroup(reviewed, function (c) { return c.type; }, _me343TypeOrder);
@@ -304,7 +312,7 @@ function _me343TopicTrend(ledger) {
     var half = Math.floor(sorted.length / 2);
     var earlier = sorted.slice(0, half), later = sorted.slice(half);
     var avg = function (list) {
-      return list.reduce(function (s, c) { return s + (+c.attribution.incremental || 0); }, 0) / list.length;
+      return list.reduce(function (s, c) { return s + _me343CapAmt(c.attribution.incremental); }, 0) / list.length;
     };
     var eAvg = avg(earlier), lAvg = avg(later);
     if (Math.abs(eAvg) >= 1) trendPct = _me343Round((lAvg - eAvg) / Math.abs(eAvg), 4);
@@ -352,8 +360,8 @@ function _me343TopicRival() {
     base.facts = {};
     return base;
   }
-  var active = Array.isArray(v.active) ? v.active : [];
-  var drag = Math.max(0, +v.drag || 0);
+  var active = Array.isArray(v.active) ? v.active.slice(0, 1000) : [];
+  var drag = _me343Num(v.drag, 0, 1, 0);
   var s = (v.sentiment && typeof v.sentiment === 'object') ? v.sentiment : {};
   base.present = true;
   base.headline = active.length ? '对手有 ' + active.length + ' 招在跟进' : '对手没新招';
@@ -367,13 +375,16 @@ function _me343TopicRival() {
     : '对手眼下没新招，我们没大动作，他们也没跟进；下一场活动先出手，客人先认我们。')
     + (s.heat == null
       ? '舆情热度暂缺，逐单评价还没记上数。'
-      : '舆情热度 ' + s.heat + '（' + String(s.heatLabel || '') + '），口碑走向'
+      : '舆情热度 ' + Math.round(_me343Num(s.heat, 0, 1000, 0)) + '（'
+        + String(s.heatLabel || '') + '），口碑走向'
         + String(s.trend || '暂缺')
-        + (s.score == null ? '。' : '，评价约 ' + s.score + ' 分。'));
+        + (s.score == null ? '。'
+          : '，评价约 ' + _me343Round(_me343Num(s.score, 0, 100, 0), 1) + ' 分。'));
   base.facts = {
     activeCount: active.length, drag: _me343Round(drag, 4),
-    heat: (s.heat == null ? null : s.heat),
-    trend: s.trend || null, score: (s.score == null ? null : s.score),
+    heat: (s.heat == null ? null : Math.round(_me343Num(s.heat, 0, 1000, 0))),
+    trend: s.trend || null,
+    score: (s.score == null ? null : _me343Round(_me343Num(s.score, 0, 100, 0), 1)),
   };
   return base;
 }
@@ -394,16 +405,16 @@ function _me343TopicGuests() {
     base.facts = {};
     return base;
   }
-  var avg = function (key) {
+  var avg = function (key, lo, hi) {
     var sum = 0, n = 0;
-    rows.forEach(function (r) {
-      if (isFinite(+r[key])) { sum += +r[key]; n++; }
+    rows.slice(0, 10000).forEach(function (r) {
+      if (isFinite(+r[key])) { sum += _me343Num(r[key], lo, hi, 0); n++; }
     });
     return n ? sum / n : 0;
   };
-  var office = avg('office'), family = avg('family'), youth = avg('youth');
-  var priceSens = avg('priceSens'), takeout = avg('takeout'), night = avg('night');
-  var avgSpend = Math.round(avg('avgSpend'));
+  var office = avg('office', 0, 1), family = avg('family', 0, 1), youth = avg('youth', 0, 1);
+  var priceSens = avg('priceSens', 0, 1), takeout = avg('takeout', 0, 1), night = avg('night', 0, 1);
+  var avgSpend = Math.round(avg('avgSpend', 0, 100000));
   var dominant = office >= family ? '上班族' : '家庭住户';
   var kindCount = {};
   rows.forEach(function (r) {
@@ -461,14 +472,14 @@ function _me343BrandVoice(today) {
     (Array.isArray(brand[k]) ? brand[k] : []).forEach(function (x) {
       if (!x || typeof x !== 'object') return;
       seenAny = true;
-      spent += Math.max(0, Math.round(+x.cost || 0));
+      spent += Math.max(0, _me343CapAmt(x.cost));
       var running = x.status === '进行中'
         && (x.startDay == null || today >= +x.startDay)
         && (x.endDay == null || today <= +x.endDay);
       if (running) active++;
     });
   });
-  return { active: active, spent: spent, seenAny: seenAny, pausedAll: !!brand.pausedAll };
+  return { active: Math.min(100000, active), spent: Math.min(10000000000, spent), seenAny: seenAny, pausedAll: !!brand.pausedAll };
 }
 function _me343RevenueTrend() {
   var hist = null;
@@ -478,7 +489,7 @@ function _me343RevenueTrend() {
   } catch (e) { hist = null; }
   if (!hist) return null;
   var revs = hist.filter(function (x) { return x && isFinite(+x.rev); })
-    .map(function (x) { return +x.rev; });
+    .map(function (x) { return _me343CapAmt(x.rev); });
   if (revs.length < 4) return null;
   var recent = revs.slice(-7);
   var before = revs.slice(-14, -7);
@@ -501,8 +512,8 @@ function mktExpect343MarketView() {
   var reviewed = _me343Reviewed(ledger);
   var invested = 0, incremental = 0;
   reviewed.forEach(function (c) {
-    invested += Math.round(+c.attribution.totalCost || 0);
-    incremental += Math.round(+c.attribution.incremental || 0);
+    invested += Math.max(0, _me343CapAmt(c.attribution.totalCost));
+    incremental += _me343CapAmt(c.attribution.incremental);
   });
   var roi = invested > 0 ? _me343Round(incremental / invested, 4) : null;
   var voice = _me343BrandVoice(today);
@@ -656,6 +667,9 @@ function mktExpect343Quote() {
     can = false; reason = 'missing';
     why = '商圈消费趋势、竞品打法、客群变化三题眼下都暂缺，一题都查不到，'
       + '这笔钱先不收；把活动账、竞品舆情、街坊构成接上再委托。';
+  } else if (!_me343Stores().some(_me343Open)) {
+    can = false; reason = 'state';
+    why = '眼下没有营业中的门店，研究结论没处用，这笔钱先不收；等门店开起来再委托。';
   }
   var startDay = today + 1;
   var untilDay = today + _me343Params.days;
@@ -768,7 +782,9 @@ function mktExpect343Commission(opts) {
 function mktExpect343Tick(day) {
   var out = { researchExpired: 0 };
   if (!_me343HasState()) return out;
-  var today = (day == null) ? _me343Day() : Math.round(_me343Num(day, 0, 100000, _me343Day()));
+  /* 目标日钳到今天：传未来日子等同今天，不提前到期。 */
+  var today = (day == null) ? _me343Day()
+    : Math.min(_me343Day(), Math.round(_me343Num(day, 0, 100000, _me343Day())));
   var st = _me343Ensure();
   if (!st || !st.research) return out;
   if (today > st.research.untilDay && !st.research.expiredNotified) {
@@ -793,7 +809,9 @@ function mktExpect343TrafficClaim(storeOrId, day) {
   if (!st || !st.research) return 0;
   var d = (day == null) ? _me343Day() : Math.round(_me343Num(day, 0, 100000, _me343Day()));
   if (d < st.research.startDay || d > st.research.untilDay) return 0;
-  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _me343StoreById(storeOrId);
+  /* 直传门店对象也只认真实名单里那一家，假店不认领。 */
+  var store = _me343StoreById(
+    (storeOrId && typeof storeOrId === 'object') ? storeOrId.id : storeOrId);
   if (!store || _me343BadId(store.id) || !_me343Open(store)) return 0;
   var winner = null;
   try {
@@ -814,7 +832,7 @@ function mktExpect343TrafficClaim(storeOrId, day) {
  * 加上研究这一截。集成组在 mktLedgerTrafficBonus 末尾调这
  * 一处，不要在别处另加。 */
 function mktExpect343MergeBonus(ledgerBonus, storeOrId, day) {
-  var base = isFinite(+ledgerBonus) ? +ledgerBonus : 0;
+  var base = _me343Num(ledgerBonus, -1, 1, 0);
   return _me343Round(base + mktExpect343TrafficClaim(storeOrId, day), 4);
 }
 

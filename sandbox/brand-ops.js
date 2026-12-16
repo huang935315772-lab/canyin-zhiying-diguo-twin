@@ -103,8 +103,8 @@ function _br344Date(day) {
   var dt = new Date(2026, 4, 4 + (d - 1));
   return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
-function _br344Money(n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); }
-function _br344People(n) { return Math.round(n || 0).toLocaleString('zh-CN'); }
+function _br344Money(n) { return '¥' + Math.round(_br344Num(n, -1000000000000, 1000000000000, 0)).toLocaleString('zh-CN'); }
+function _br344People(n) { return Math.round(_br344Num(n, 0, 1000000000000, 0)).toLocaleString('zh-CN'); }
 function _br344Esc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -131,8 +131,9 @@ function _br344StoreById(id) {
   return found;
 }
 function _br344Open(s) {
-  return !!s && s.status !== '已关店' && s.status !== '停业整顿' && s.status !== '装修中'
-    && s.status !== 'closed' && s.status !== '停业';
+  /* 白名单：只有营业中算开门（缺失状态按旧档兼容），筹备中、
+   * 停业、装修等一律不招客，与生活圈/班组同一口径。 */
+  return !!s && (!s.status || s.status === '营业中');
 }
 function _br344Pct(x, digits) {
   return _br344Round((x || 0) * 100, digits == null ? 1 : digits) + '%';
@@ -154,14 +155,21 @@ function _br344Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _br344Day();
   var out = _br344Blank(0);
-  out.seq = Math.round(_br344Num(st.seq, 0, 1000000, 0));
+  out.seq = Math.round(_br344Num(st.seq, 0, 1000000000000, 0)); /* 上限远大于真办次数，免序号撞号 */
   out.engagedDay = Math.min(today, Math.round(_br344Num(st.engagedDay, 0, 100000, 0)));
   var p = (st.program && typeof st.program === 'object' && !Array.isArray(st.program))
     ? st.program : null;
   var kind = p ? _br344Kind(p.kind) : null;
-  if (p && kind && +p.cost >= _br344Params.kinds[kind].cost) {
-    var arranged = Math.round(_br344Num(p.arrangedDay, 0, today, 0));
-    if (arranged >= 1) {
+  var rawStats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
+  var statsOk = kind && Math.round(_br344Num(rawStats.runs, 0, 100000, 0)) >= 1
+    && Math.round(_br344Num(rawStats.spent, 0, 100000000, 0)) >= _br344Params.kinds[kind].cost
+    && Math.round(_br344Num(kind === 'refresh' ? rawStats.refreshRuns : rawStats.careRuns, 0, 100000, 0)) >= 1;
+  if (p && kind && statsOk && +p.cost >= _br344Params.kinds[kind].cost) {
+    /* 安排日排到未来的自报轮次不认（不钳回今天冒充刚办的）；
+     * 轮次还须与总账对得上，总账一分没记的不白招客。 */
+    var arranged = (typeof p.arrangedDay === 'number' && isFinite(p.arrangedDay))
+      ? Math.round(p.arrangedDay) : 0;
+    if (arranged >= 1 && arranged <= today) {
       var snapshot = {};
       var rawS = (p.snapshot && typeof p.snapshot === 'object' && !Array.isArray(p.snapshot))
         ? p.snapshot : {};
@@ -171,7 +179,7 @@ function _br344Clean(st) {
       var sources = Math.round(_br344Num(p.sourcesPresent, 0, 4, 0));
       if (sources >= 1) {
         out.program = {
-          id: (typeof p.id === 'string' && /^br344-\d{1,7}$/.test(p.id)) ? p.id : 'br344-1',
+          id: (typeof p.id === 'string' && /^br344-\d{1,12}$/.test(p.id)) ? p.id : 'br344-1',
           kind: kind, arrangedDay: arranged,
           startDay: arranged + 1,
           untilDay: arranged + _br344Params.kinds[kind].days,
@@ -192,7 +200,7 @@ function _br344Clean(st) {
     refreshRuns: Math.round(_br344Num(stats.refreshRuns, 0, 100000, 0)),
     careRuns: Math.round(_br344Num(stats.careRuns, 0, 100000, 0)),
   };
-  out.log = (Array.isArray(st.log) ? st.log : [])
+  out.log = (Array.isArray(st.log) ? st.log.slice(0, 400) : [])
     .filter(function (x) { return x && typeof x === 'object' && x.text; })
     .slice(0, _br344Params.logCap)
     .map(function (x) { return { day: Math.round(_br344Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) }; });
@@ -247,11 +255,11 @@ function _br344LedgerBook() {
   campaigns.forEach(function (c) {
     if (!c || c.status !== '复盘' || !c.attribution || typeof c.attribution !== 'object') return;
     book.reviewedCount++;
-    book.invested += Math.round(+c.attribution.totalCost || 0);
-    book.incremental += Math.round(+c.attribution.incremental || 0);
-    book.newCustomers += Math.round(+c.attribution.newCustomers || 0);
+    book.invested += Math.round(_br344Num(c.attribution.totalCost, 0, 1000000000, 0));
+    book.incremental += Math.round(_br344Num(c.attribution.incremental, -1000000000, 1000000000, 0));
+    book.newCustomers += Math.round(_br344Num(c.attribution.newCustomers, 0, 100000000, 0));
   });
-  book.runningCount = Array.isArray(v.running) ? v.running.length : 0;
+  book.runningCount = Array.isArray(v.running) ? Math.min(10000, v.running.length) : 0;
   if (book.invested > 0) book.roi = _br344Round(book.incremental / book.invested, 4);
   book.present = book.reviewedCount > 0 || book.runningCount > 0;
   return book;
@@ -264,9 +272,9 @@ function _br344MemberBook() {
   } catch (e) { v = null; }
   var b = (v && v.book && typeof v.book === 'object') ? v.book : null;
   if (!b) return book;
-  if (isFinite(+b.total) && +b.total > 0) book.total = Math.round(+b.total);
-  if (isFinite(+b.activeTotal) && b.activeTotal != null) book.activeTotal = Math.round(+b.activeTotal);
-  if (isFinite(+b.sleepTotal) && b.sleepTotal != null) book.sleepTotal = Math.round(+b.sleepTotal);
+  if (isFinite(+b.total) && +b.total > 0) book.total = Math.round(_br344Num(b.total, 0, 1000000000, 0));
+  if (isFinite(+b.activeTotal) && b.activeTotal != null) book.activeTotal = Math.round(_br344Num(b.activeTotal, 0, 1000000000, 0));
+  if (isFinite(+b.sleepTotal) && b.sleepTotal != null) book.sleepTotal = Math.round(_br344Num(b.sleepTotal, 0, 1000000000, 0));
   if (book.total && book.activeTotal != null) {
     book.activeRatio = _br344Round(Math.max(0, Math.min(1, book.activeTotal / book.total)), 4);
   }
@@ -283,13 +291,14 @@ function _br344ReviewBook(today) {
   var scoreSum = 0;
   rows.forEach(function (r) {
     if (!r || !(+r.reviews > 0)) return;
-    book.reviews += Math.round(+r.reviews);
-    book.goodCount += Math.round(+r.goodCount || 0);
-    book.badCount += Math.round(+r.badCount || 0);
-    scoreSum += (+r.score || 0) * (+r.reviews);
+    var rv = Math.round(_br344Num(r.reviews, 0, 100000000, 0));
+    book.reviews += rv;
+    book.goodCount += Math.round(_br344Num(r.goodCount, 0, 100000000, 0));
+    book.badCount += Math.round(_br344Num(r.badCount, 0, 100000000, 0));
+    scoreSum += _br344Num(r.score, 0, 5, 0) * rv;
   });
   if (book.reviews > 0) {
-    book.badPct = _br344Round(book.badCount / book.reviews * 100, 1);
+    book.badPct = _br344Round(Math.min(100, book.badCount / book.reviews * 100), 1);
     book.score = _br344Round(scoreSum / book.reviews, 2);
     book.present = true;
   }
@@ -303,15 +312,15 @@ function _br344RivalBook() {
     if (typeof rivalSent338View === 'function') v = rivalSent338View();
   } catch (e) { v = null; }
   if (!v || typeof v !== 'object') return book;
-  book.activeCount = Array.isArray(v.active) ? v.active.length : 0;
-  book.drag = Math.max(0, +v.drag || 0);
+  book.activeCount = Array.isArray(v.active) ? Math.min(10000, v.active.length) : 0;
+  book.drag = _br344Num(v.drag, 0, 1, 0);
   var s = (v.sentiment && typeof v.sentiment === 'object') ? v.sentiment : {};
-  if (s.heat != null && isFinite(+s.heat)) book.heat = Math.round(+s.heat);
+  if (s.heat != null && isFinite(+s.heat)) book.heat = Math.round(_br344Num(s.heat, 0, 999, 0));
   if (typeof s.heatLabel === 'string' && s.heatLabel && s.heatLabel !== '暂缺') book.heatLabel = s.heatLabel;
   if (typeof s.trend === 'string' && s.trend && s.trend !== '暂缺') book.trend = s.trend;
   if (typeof s.trendMark === 'string' && s.trendMark) book.trendMark = s.trendMark;
-  if (s.score != null && isFinite(+s.score)) book.score = +s.score;
-  if (s.badPct != null && isFinite(+s.badPct)) book.badPct = +s.badPct;
+  if (s.score != null && isFinite(+s.score)) book.score = _br344Num(s.score, 0, 5, 0);
+  if (s.badPct != null && isFinite(+s.badPct)) book.badPct = _br344Num(s.badPct, 0, 100, 0);
   book.present = book.heat != null || book.trend != null || book.activeCount > 0;
   return book;
 }
@@ -611,7 +620,16 @@ function _br344GateCommit(opts) {
 }
 
 /* ---------- 老板亲手办：先算清，真扣钱，冷却，拒绝零副作用 ---------- */
+var _br344Busy = false;
 function brand344Act(kind, opts) {
+  if (_br344Busy) {
+    return { ok: false, reason: 'busy', msg: '上一轮品牌的事还在办，先等它办完再安排，钱一分没动。' };
+  }
+  _br344Busy = true;
+  try { return _br344ActInner(kind, opts); }
+  finally { _br344Busy = false; }
+}
+function _br344ActInner(kind, opts) {
   if (kind && typeof kind === 'object' && !Array.isArray(kind)) {
     opts = kind; kind = opts.kind;
   }
@@ -684,7 +702,8 @@ function brand344Care(opts) { return brand344Act('care', opts); }
 function brand344Tick(day) {
   var out = { programExpired: 0 };
   if (!_br344HasState()) return out;
-  var today = (day == null) ? _br344Day() : Math.round(_br344Num(day, 0, 100000, _br344Day()));
+  var today = (day == null) ? _br344Day()
+    : Math.min(_br344Day(), Math.round(_br344Num(day, 0, 100000, _br344Day()))); /* 传未来日子不提前过期 */
   var st = _br344Ensure();
   if (!st || !st.program) return out;
   if (today > st.program.untilDay && !st.program.expiredNotified) {
@@ -711,7 +730,7 @@ function brand344TrafficClaim(storeOrId, day) {
   if (!st || !st.program) return 0;
   var d = (day == null) ? _br344Day() : Math.round(_br344Num(day, 0, 100000, _br344Day()));
   if (d < st.program.startDay || d > st.program.untilDay) return 0;
-  var store = (storeOrId && typeof storeOrId === 'object') ? storeOrId : _br344StoreById(storeOrId);
+  var store = _br344StoreById((storeOrId && typeof storeOrId === 'object') ? storeOrId.id : storeOrId); /* 直传对象只认真实名单那一家，冒充营业不算 */
   if (!store || _br344BadId(store.id) || !_br344Open(store)) return 0;
   var winner = null;
   try {

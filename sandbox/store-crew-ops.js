@@ -132,7 +132,7 @@ function _scw344Date(day) {
   var dt = new Date(2026, 4, 4 + (Math.round(day) - 1)); /* 开业那天是 2026年5月4日 */
   return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
-function _scw344Money(n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); }
+function _scw344Money(n) { return '¥' + Math.round(_scw344Num(n, -1000000000000, 1000000000000, 0)).toLocaleString('zh-CN'); }
 function _scw344Esc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -266,7 +266,7 @@ function _scw344Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var P = STORECREW344_PARAMS, today = _scw344Day();
   st.v = 1;
-  st.seq = Math.round(_scw344Num(st.seq, 0, 1000000, 0));
+  st.seq = Math.round(_scw344Num(st.seq, 0, 1000000000000, 0)); /* 上限远大于真办次数，免序号撞号指纹不变 */
   st.lastTickDay = Math.min(today, Math.round(_scw344Num(st.lastTickDay, 0, 100000, today)));
   var seen = Object.create(null), rounds = [];
   (Array.isArray(st.rounds) ? st.rounds : []).forEach(function (r) {
@@ -305,8 +305,11 @@ function _scw344Clean(st) {
    * 后只留三家，多的丢掉，不绕过上限刷来客。 */
   var keptRounds = [];
   rounds.forEach(function (r) {
+    var rStore = _scw344StoreById(r.storeId);
+    if (!rStore || !_scw344Open(rStore)) { keptRounds.push(r); return; }
     var concurrent = keptRounds.filter(function (x) {
-      return r.startDay < x.endDay && x.startDay < r.endDay;
+      var xs = _scw344StoreById(x.storeId);
+      return xs && _scw344Open(xs) && r.startDay < x.endDay && x.startDay < r.endDay;
     }).length;
     if (concurrent < P.maxStores) keptRounds.push(r);
   });
@@ -318,6 +321,27 @@ function _scw344Clean(st) {
     if (endedIx < 0) break;
     keptRounds.splice(endedIx, 1);
   }
+  /* 轮次须与总账对得上：真办一轮 stats 同步记一笔，条数/
+   * 花费超过总账的是自报的。按轮次号从新到旧认，假台账
+   * 塞在前面也挤不掉真轮次。 */
+  var rawStats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
+  var budget = {
+    borrow: Math.round(_scw344Num(rawStats.borrow, 0, 100000, 0)),
+    relief: Math.round(_scw344Num(rawStats.relief, 0, 100000, 0)),
+    spent: Math.round(_scw344Num(rawStats.spent, 0, 100000000, 0)),
+  };
+  var byNew = keptRounds.slice().sort(function (a, b) {
+    return (+String(b.id).slice(7) || 0) - (+String(a.id).slice(7) || 0);
+  });
+  var recognized = Object.create(null), usedKind = { borrow: 0, relief: 0 }, usedSpent = 0;
+  byNew.forEach(function (r) {
+    if (usedKind[r.kind] >= budget[r.kind]) return;
+    if (usedSpent + r.cost > budget.spent) return;
+    recognized[r.id] = 1;
+    usedKind[r.kind]++;
+    usedSpent += r.cost;
+  });
+  keptRounds = keptRounds.filter(function (r) { return recognized[r.id]; });
   st.rounds = keptRounds;
   st.rounds.forEach(function (r) {
     var m = String(r.id).match(/^scw344-(\d+)$/);
@@ -333,6 +357,14 @@ function _scw344Clean(st) {
       relief: Math.round(_scw344Num(raw.relief, 0, today + P.relief.days + P.relief.cooldownDays + 7, 0)),
     };
   });
+  /* 冷却以轮次本身为准：冷却表被自报清零也绕不过，办完
+   * 的轮次照样歇满。轮次被台账挤出后冷却表仍在，两处取大。 */
+  st.rounds.forEach(function (r) {
+    var key = String(r.storeId);
+    if (!cooldowns[key]) cooldowns[key] = { borrow: 0, relief: 0 };
+    var until = r.endDay + P[r.kind].cooldownDays;
+    if (until > cooldowns[key][r.kind]) cooldowns[key][r.kind] = until;
+  });
   st.cooldowns = cooldowns;
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
   st.stats = {
@@ -340,7 +372,7 @@ function _scw344Clean(st) {
     relief: Math.round(_scw344Num(stats.relief, 0, 100000, 0)),
     spent: Math.round(_scw344Num(stats.spent, 0, 100000000, 0)),
   };
-  st.log = (Array.isArray(st.log) ? st.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
+  st.log = (Array.isArray(st.log) ? st.log.slice(0, 400) : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
     .slice(0, P.logCap).map(function (x) {
       return { day: Math.round(_scw344Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) };
     });
@@ -430,7 +462,7 @@ function storeCrew344View(storeOrId, day) {
   view.open = _scw344Open(store);
   view.kindText = String(store.kind || '');
   view.revenue = (typeof store.revenue === 'number' && isFinite(store.revenue))
-    ? Math.max(0, Math.round(store.revenue)) : null;
+    ? Math.round(_scw344Num(store.revenue, 0, 100000000, 0)) : null;
   view.revenueKnown = view.revenue != null;
   view.idle = view.revenueKnown && view.revenue < P.idleRevenue;
   if (!view.open) {
@@ -487,7 +519,9 @@ function storeCrew344View(storeOrId, day) {
     a.cooldownUntil = (st && st.cooldowns[String(store.id)])
       ? Math.round(_scw344Num(st.cooldowns[String(store.id)][k.key], 0, 100000, 0)) : 0;
     if (st) st.rounds.forEach(function (r) {
-      if (a.startDay < r.endDay && r.startDay < a.endDay) a.concurrent++;
+      if (!(a.startDay < r.endDay && r.startDay < a.endDay)) return;
+      var rs = _scw344StoreById(r.storeId);
+      if (rs && _scw344Open(rs)) a.concurrent++; /* 停业店不占三家名额 */
     });
     a.cost = Math.min(kp.costCap, kp.costBase + view.seats * kp.costPerSeat);
     if (view.known) {
@@ -635,7 +669,16 @@ function _scw344Opts(opts) {
 }
 /* 老板亲手安排一轮：先核够不够格与重复，全过了才真扣钱、
  * 才落键；拒绝时一分不动。明天起管用，管四到五天。 */
+var _scw344Busy = false;
 function storeCrew344Arrange(storeId, kind, opts) {
+  if (_scw344Busy) {
+    return { ok: false, reason: 'busy', msg: '上一轮借调替班的事还在办，先等它办完再安排，钱一分没动。' };
+  }
+  _scw344Busy = true;
+  try { return _scw344ArrangeInner(storeId, kind, opts); }
+  finally { _scw344Busy = false; }
+}
+function _scw344ArrangeInner(storeId, kind, opts) {
   opts = _scw344Opts(opts);
   if (!_scw344KindOk(kind)) {
     return { ok: false, reason: 'none', msg: '没找着这种办法，先看各店哪岗缺人再安排。' };

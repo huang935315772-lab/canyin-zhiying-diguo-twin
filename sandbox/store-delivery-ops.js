@@ -211,7 +211,7 @@ function _dv342RealOrders(store, today) {
       return r && typeof r === 'object' && String(r.storeId) === String(store.id);
     });
     if (mine.length) {
-      out.riders = mine.length;
+      out.riders = Math.min(10000, mine.length);
       out.ridersIdle = mine.filter(function (r) { return r.status === 'idle'; }).length;
     }
   }
@@ -221,7 +221,7 @@ function _dv342RealOrders(store, today) {
       out.radiusKm = Math.round(Math.min(15, z.radiusKm) * 10) / 10;
     }
   });
-  out.paidComp = Math.round(out.paidComp);
+  out.paidComp = Math.min(1000000, Math.round(out.paidComp));
   return out;
 }
 /* 订单流/厨房压单现账：读得到才用，读不到返回 null 明说。 */
@@ -234,8 +234,10 @@ function _dv342Flow(store, today) {
         flow = { deliveryPct: Math.round(_dv342Num(v.deliveryPct, 0, 100, 0)),
           deliveryOrders: Math.max(0, Math.round(_dv342Num(v.deliveryOrders, 0, 100000, 0))),
           orders: Math.max(0, Math.round(_dv342Num(v.orders, 0, 100000, 0))),
-          kitchenQueue: (typeof v.kitchenQueue === 'number') ? Math.round(v.kitchenQueue) : null,
-          waitMin: (typeof v.waitMin === 'number') ? Math.round(v.waitMin) : null };
+          kitchenQueue: (typeof v.kitchenQueue === 'number')
+            ? Math.round(_dv342Num(v.kitchenQueue, 0, 1000, 0)) : null,
+          waitMin: (typeof v.waitMin === 'number')
+            ? Math.round(_dv342Num(v.waitMin, 0, 120, 0)) : null };
       }
     }
   } catch (e) { flow = null; }
@@ -277,7 +279,11 @@ function _dv342Blank(today) {
 }
 function _dv342StoreKeyOk(k) {
   if (_dv342BadId(k)) return false;
-  return _dv342Stores().some(function (x) { return String(x.id) === String(k); });
+  var list = _dv342Stores();
+  /* 名单还没载入（空名单）时不按假店删，免得读档顺序误伤
+   * 真轮次；好处那边仍逐店核真实名单，名单空着一分不给。 */
+  if (!list.length) return true;
+  return list.some(function (x) { return String(x.id) === String(k); });
 }
 /* 坏档清洗：原型键、天文数、假动作、重复轮次、同一家店日
  * 子重叠、早已过期的轮次收回界内。好处只认本文件真扣钱记
@@ -302,10 +308,13 @@ function _dv342Clean(st) {
     if (!isFinite(+r.startDay)) return;
     var startDay = Math.round(+r.startDay);
     if (startDay > today + 1) return; /* 真办的轮次明天就开，排更远的是自报的 */
-    if (startDay < today - 60 - kp.days) return; /* 早办完的轮次不复活 */
+    /* 早办完且已补记过的轮次不复活；还没补记的先留九十
+     * 天，快进跳过几十天也要把办完那笔补上，记完再走。 */
+    if (startDay < today - 60 - kp.days &&
+        (r.endedLogged || startDay + kp.days < today - 90)) return;
     if (Math.round(_dv342Num(r.day, -1, 100000, -1)) !== startDay - 1) return;
     var endDay = startDay + kp.days;
-    if (endDay < today - 60) return;
+    if (endDay < today - 60 && (r.endedLogged || endDay < today - 90)) return;
     var overlap = rounds.some(function (x) {
       return String(x.storeId) === String(r.storeId) && startDay < x.endDay && x.startDay < endDay;
     });
@@ -335,9 +344,18 @@ function _dv342Clean(st) {
     if (concurrent < P.maxStores) keptRounds.push(r);
   });
   while (keptRounds.length > P.roundCap) {
+    /* 先腾已补记完的最早一轮，未补记的尽量留给日界补记；
+     * 还超才腾未补记的最早一轮，在办与待办的永不挤掉。 */
     var endedIx = -1;
     for (var ri = 0; ri < keptRounds.length; ri++) {
-      if (keptRounds[ri].endDay <= today) { endedIx = ri; break; }
+      if (keptRounds[ri].endDay <= today && keptRounds[ri].endedLogged &&
+          (endedIx < 0 || keptRounds[ri].endDay < keptRounds[endedIx].endDay)) endedIx = ri;
+    }
+    if (endedIx < 0) {
+      for (var rj = 0; rj < keptRounds.length; rj++) {
+        if (keptRounds[rj].endDay <= today &&
+            (endedIx < 0 || keptRounds[rj].endDay < keptRounds[endedIx].endDay)) endedIx = rj;
+      }
     }
     if (endedIx < 0) break;
     keptRounds.splice(endedIx, 1);
@@ -349,13 +367,21 @@ function _dv342Clean(st) {
   });
   var cooldowns = {};
   var rawC = (st.cooldowns && typeof st.cooldowns === 'object' && !Array.isArray(st.cooldowns)) ? st.cooldowns : {};
-  Object.keys(rawC).slice(0, 200).forEach(function (k) {
+  Object.keys(rawC).forEach(function (k) { /* 假格子再多也不挤真冷却 */
     if (!_dv342StoreKeyOk(k)) return;
     var raw = (rawC[k] && typeof rawC[k] === 'object' && !Array.isArray(rawC[k])) ? rawC[k] : {};
     cooldowns[k] = {
       peak: Math.round(_dv342Num(raw.peak, 0, today + P.peak.days + P.peak.cooldownDays + 7, 0)),
       dedicated: Math.round(_dv342Num(raw.dedicated, 0, today + P.dedicated.days + P.dedicated.cooldownDays + 7, 0)),
     };
+  });
+  /* 冷却从轮次本身派生：坏档把冷却格子抹掉，也绕不过
+   * 办完歇一阵——轮次还在，歇到哪天就还认哪天。 */
+  st.rounds.forEach(function (r) {
+    var key = String(r.storeId);
+    if (!cooldowns[key]) cooldowns[key] = { peak: 0, dedicated: 0 };
+    var until = r.endDay + P[r.kind].cooldownDays;
+    if (until > cooldowns[key][r.kind]) cooldowns[key][r.kind] = until;
   });
   st.cooldowns = cooldowns;
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
@@ -365,9 +391,9 @@ function _dv342Clean(st) {
     spent: Math.round(_dv342Num(stats.spent, 0, 100000000, 0)),
   };
   st.log = (Array.isArray(st.log) ? st.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
-    .slice(0, P.logCap).map(function (x) {
-      return { day: Math.round(_dv342Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) };
-    });
+    .map(function (x) {
+      return { day: Math.min(today, Math.round(_dv342Num(x.day, 0, 100000, 0))), text: String(x.text).slice(0, 420) };
+    }).sort(function (a, b) { return b.day - a.day; }).slice(0, P.logCap);
   Object.keys(st).forEach(function (k) {
     if (['v', 'seq', 'lastTickDay', 'rounds', 'cooldowns', 'stats', 'log'].indexOf(k) < 0) delete st[k];
   });
@@ -375,7 +401,9 @@ function _dv342Clean(st) {
 }
 function _dv342Peek() {
   if (!_dv342HasState()) return null;
-  try { return _dv342Clean(GAME.state.cross.delivery342); } catch (e) { return null; }
+  /* 只看不改原账：清洗的是副本，原账一个字不动。 */
+  try { return _dv342Clean(JSON.parse(JSON.stringify(GAME.state.cross.delivery342))); }
+  catch (e) { return null; }
 }
 function _dv342Ensure() {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
@@ -460,7 +488,7 @@ function delivery342View(storeOrId, day) {
   view.open = _dv342Open(store);
   view.seats = _dv342Seats(store);
   view.revenue = (typeof store.revenue === 'number' && isFinite(store.revenue))
-    ? Math.max(0, Math.round(store.revenue)) : null;
+    ? Math.round(_dv342Num(store.revenue, 0, 100000000, 0)) : null;
   view.idle = view.revenue != null && view.revenue < P.idleRevenue;
   if (!view.open) {
     view.why = '这家店眼下没在营业，外卖没单可送，等开起来再看。';
@@ -522,7 +550,7 @@ function delivery342View(storeOrId, day) {
     view.sourceText = '按这家店已送到的 ' + real.signed + ' 单外卖算，单还少、只作参考';
   }
   if (view.known) {
-    view.expectedComp = view.lateOrders * P.latePayPerOrder;
+    view.expectedComp = Math.min(100000, view.lateOrders) * P.latePayPerOrder;
     view.slowScore = Math.round(_dv342Num(
       (100 - view.onTimePct) * 1.2 + Math.max(0, view.avgMin - 32) * 1.5 +
       Math.min(20, view.lateOrders), 0, 100, 0));
@@ -749,7 +777,8 @@ function delivery342DedicatedTeam(storeId, opts) { return delivery342Arrange(sto
 /* 日界：把办完的轮次补记一笔。没办过不建状态、不落键；重
  * 复调、跳天调都只记一次。 */
 function delivery342Tick(day) {
-  var st = _dv342Peek();
+  if (!_dv342HasState()) return { ended: 0 };
+  var st = _dv342Ensure();
   if (!st) return { ended: 0 };
   var today = (day == null) ? _dv342Day()
     : Math.min(_dv342Day(), Math.round(_dv342Num(day, 0, 100000, _dv342Day())));

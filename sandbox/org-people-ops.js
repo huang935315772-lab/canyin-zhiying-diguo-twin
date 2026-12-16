@@ -166,38 +166,57 @@ function _op343Clean(st) {
   var out = _op343Blank();
   out.lastCoordDay = _op343DayOrNull(st.lastCoordDay, today);
   out.lastTrainDay = _op343DayOrNull(st.lastTrainDay, today);
-  var cleanRec = function (raw, days) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    var day = Math.min(today, Math.round(_op343Num(raw.day, 0, 100000, 0)));
-    if (!(day >= 1)) return null;
-    if (raw.untilDay == null || !isFinite(+raw.untilDay)) return null;
-    var until = Math.round(_op343Num(raw.untilDay, 0, today + days - 1, 0));
-    until = Math.min(until, day + days - 1);
-    return { day: day, untilDay: until, notified: raw.notified ? 1 : 0 };
-  };
-  var co = cleanRec(st.coord, ORG_PEOPLE_PARAMS.coordDays);
-  if (co && _op343Center(st.coord.pairA) && _op343Center(st.coord.pairB) &&
-      st.coord.pairA !== st.coord.pairB) {
-    out.coord = { pairA: st.coord.pairA, pairB: st.coord.pairB,
-      day: co.day, untilDay: co.untilDay, notified: co.notified };
-  }
-  var tr = cleanRec(st.train, ORG_PEOPLE_PARAMS.trainDays);
-  if (tr) {
-    out.train = { day: tr.day, untilDay: tr.untilDay,
-      reserve: Math.round(_op343Num(st.train.reserve, 0, 100000, 0)),
-      core: Math.round(_op343Num(st.train.core, 0, 100000, 0)),
-      notified: tr.notified };
-  }
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
   out.stats = {
     coords: Math.round(_op343Num(stats.coords, 0, 100000, 0)),
     trains: Math.round(_op343Num(stats.trains, 0, 100000, 0)),
     spentTotal: Math.round(_op343Num(stats.spentTotal, 0, 100000000, 0)),
   };
+  /* 好处只认真花过钱的那轮：记录里记着花费且够这一轮的
+   * 价才算数，自报一轮零成本不白给办事好处。旧记录没记
+   * 花费格的，日子与上次日子对得上、次数与花销统计也对
+   * 得上，才按真办过认，免得误伤真花过钱的那轮。日子排
+   * 到明天以后的整轮不认，不钳回今天复活。 */
+  var cleanRec = function (raw, days, fee, lastDay, count) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (!isFinite(+raw.day)) return null;
+    var day = Math.round(+raw.day);
+    if (day < 1 || day > today) return null;
+    if (raw.untilDay == null || !isFinite(+raw.untilDay)) return null;
+    var paid = +raw.cost >= fee;
+    var legacy = raw.cost == null && lastDay === day && count >= 1 &&
+      out.stats.spentTotal >= fee;
+    /* 整轮早已过完的旧记录留着摆数、不给好处也不挡人，
+     * 不必再验花费；还没过完的必须真花过钱。 */
+    var longDone = day + days - 1 < today;
+    if (!paid && !legacy && !longDone) return null;
+    var until = Math.round(_op343Num(raw.untilDay, 0, today + days - 1, 0));
+    until = Math.min(until, day + days - 1);
+    return { day: day, untilDay: until, cost: fee, notified: raw.notified ? 1 : 0 };
+  };
+  var co = cleanRec(st.coord, ORG_PEOPLE_PARAMS.coordDays,
+    ORG_PEOPLE_PARAMS.coordCost, out.lastCoordDay, out.stats.coords);
+  if (co && _op343Center(st.coord.pairA) && _op343Center(st.coord.pairB) &&
+      st.coord.pairA !== st.coord.pairB) {
+    out.coord = { pairA: st.coord.pairA, pairB: st.coord.pairB,
+      day: co.day, untilDay: co.untilDay, cost: co.cost, notified: co.notified };
+    /* 冷却从记录本身派生：上次日子被抹掉也绕不过间隔。 */
+    if (out.lastCoordDay == null || out.lastCoordDay < co.day) out.lastCoordDay = co.day;
+  }
+  var tr = cleanRec(st.train, ORG_PEOPLE_PARAMS.trainDays,
+    ORG_PEOPLE_PARAMS.trainCost, out.lastTrainDay, out.stats.trains);
+  if (tr) {
+    out.train = { day: tr.day, untilDay: tr.untilDay, cost: tr.cost,
+      reserve: Math.round(_op343Num(st.train.reserve, 0, 100000, 0)),
+      core: Math.round(_op343Num(st.train.core, 0, 100000, 0)),
+      notified: tr.notified };
+    if (out.lastTrainDay == null || out.lastTrainDay < tr.day) out.lastTrainDay = tr.day;
+  }
   out.log = (Array.isArray(st.log) ? st.log : [])
     .filter(function (x) { return x && typeof x === 'object' && x.text; })
-    .slice(0, ORG_PEOPLE_PARAMS.logCap)
-    .map(function (x) { return { day: Math.round(_op343Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) }; });
+    .map(function (x) { return { day: Math.min(today, Math.round(_op343Num(x.day, 0, 100000, 0))), text: String(x.text).slice(0, 420) }; })
+    .sort(function (a, b) { return b.day - a.day; })
+    .slice(0, ORG_PEOPLE_PARAMS.logCap);
   return out;
 }
 /* 只看不落键：清洗的是副本，原账一个字不动。 */
@@ -467,7 +486,7 @@ function orgPeopleView() {
   var st = _op343Peek();
   var friction = _op343Friction();
   var bench = _op343Bench();
-  var coord = (st && st.coord && today <= st.coord.untilDay) ? {
+  var coord = (st && st.coord && today >= st.coord.day && today <= st.coord.untilDay) ? {
     pairA: st.coord.pairA, pairB: st.coord.pairB,
     aName: _op343Center(st.coord.pairA).name,
     bName: _op343Center(st.coord.pairB).name,
@@ -478,7 +497,7 @@ function orgPeopleView() {
       _op343Center(st.coord.pairB).name +
       '请到一张桌上谈妥了，默契管到' + _op343Date(st.coord.untilDay) + '。',
   } : null;
-  var train = (st && st.train && today <= st.train.untilDay) ? {
+  var train = (st && st.train && today >= st.train.day && today <= st.train.untilDay) ? {
     day: st.train.day, untilDay: st.train.untilDay,
     untilTxt: _op343Date(st.train.untilDay),
     reserve: st.train.reserve, core: st.train.core,
@@ -536,8 +555,8 @@ function orgPeopleDelta() {
   if (!st) return 0;
   var today = _op343Day();
   var d = 0;
-  if (st.coord && today <= st.coord.untilDay) d += ORG_PEOPLE_PARAMS.coordGain;
-  if (st.train && today <= st.train.untilDay) d += ORG_PEOPLE_PARAMS.trainGain;
+  if (st.coord && today >= st.coord.day && today <= st.coord.untilDay) d += ORG_PEOPLE_PARAMS.coordGain;
+  if (st.train && today >= st.train.day && today <= st.train.untilDay) d += ORG_PEOPLE_PARAMS.trainGain;
   d = Math.max(ORG_PEOPLE_PARAMS.deltaFloor, Math.min(ORG_PEOPLE_PARAMS.deltaCap, d));
   return Math.round(d * 10000) / 10000;
 }
@@ -577,6 +596,9 @@ function orgPeopleSpeedFactor(deptId) {
 /* 差额认领：集成若保留原调用，只加这一笔差额即得合并
  * 后的快慢。换出口与加差额二选一，不要两条路都走。 */
 function orgPeopleSpeedClaim(deptId) {
+  /* 没办过这一截恒为零：既有那几截已超合并线时，也不借
+   * 差额之名倒扣回去。 */
+  if (!(orgPeopleDelta() > 0)) return 0;
   var base = _op343BaseFactor(deptId);
   return Math.round((orgPeopleSpeedFactor(deptId) - base) * 10000) / 10000;
 }
@@ -674,7 +696,7 @@ function orgPeopleCoordinate(opts) {
     '召集协调会：请' + pair.aName + '与' + pair.bName + '坐下来谈，会务与工时', opts,
     function (state) {
       state.coord = { pairA: pair.a, pairB: pair.b, day: pre.today,
-        untilDay: untilDay, notified: 0 };
+        untilDay: untilDay, cost: cost, notified: 0 };
       return { pairA: pair.a, pairB: pair.b, score: pair.score,
         untilTxt: _op343Date(untilDay),
         text: '老板' + _op343Date(pre.today) + '召集协调会，把' + pair.aName +
@@ -705,7 +727,7 @@ function orgPeopleTrain(opts) {
   return _op343Commit('train', pre, cost, what,
     '办培养计划：储备店长与中心骨干带教轮岗', opts,
     function (state) {
-      state.train = { day: pre.today, untilDay: untilDay,
+      state.train = { day: pre.today, untilDay: untilDay, cost: cost,
         reserve: bench.reserve, core: bench.core, notified: 0 };
       return { reserve: bench.reserve, core: bench.core,
         rating: bench.rating.id, untilTxt: _op343Date(untilDay),

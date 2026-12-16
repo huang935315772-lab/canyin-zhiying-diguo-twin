@@ -236,7 +236,7 @@ function _pr342Clean(st) {
   storeList.forEach(function (s) { known[String(s.id)] = 1; });
   var raw = (st.programs && typeof st.programs === 'object' && !Array.isArray(st.programs)) ? st.programs : {};
   var cleaned = [];
-  Object.keys(raw).slice(0, 400).forEach(function (k) {
+  Object.keys(raw).forEach(function (k) { /* 假格子再多也不挤真轮次 */
     if (_pr342BadId(k)) return;
     if (storeList.length && !known[k]) return; /* 假店不留 */
     var r = raw[k];
@@ -262,7 +262,8 @@ function _pr342Clean(st) {
   var programs = {}, runningKept = 0;
   cleaned.forEach(function (x) {
     if (Object.keys(programs).length >= _pr342Params.storeCap) return;
-    if (x.prog.untilDay >= today) {
+    if (x.prog.untilDay >= today && x.prog.cost >= _pr342Params.minPaid) {
+      /* 没真花够钱的记录留着摆数，但不占三家名额。 */
       if (runningKept >= _pr342Params.maxRunning) return;
       runningKept++;
     }
@@ -274,8 +275,12 @@ function _pr342Clean(st) {
     launches: Math.round(_pr342Num(stats.launches, 0, 100000, 0)),
     costTotal: Math.round(_pr342Num(stats.costTotal, 0, 100000000, 0)),
   };
+  /* 序号跟着办过次数走：坏档把序号抹回零，下一轮也不会
+   * 撞上旧号、当天来客读数不会吃旧样子。 */
+  st.seq = Math.max(st.seq, st.stats.launches);
   st.log = (Array.isArray(st.log) ? st.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
-    .slice(0, _pr342Params.logCap).map(function (x) { return { day: Math.round(_pr342Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 320) }; });
+    .map(function (x) { return { day: Math.min(today, Math.round(_pr342Num(x.day, 0, 100000, 0))), text: String(x.text).slice(0, 320) }; })
+    .sort(function (a, b) { return b.day - a.day; }).slice(0, _pr342Params.logCap);
   Object.keys(st).forEach(function (k) {
     if (['v', 'seq', 'engagedDay', 'programs', 'stats', 'log'].indexOf(k) < 0) delete st[k];
   });
@@ -283,7 +288,9 @@ function _pr342Clean(st) {
 }
 function _pr342Peek() {
   if (!_pr342HasState()) return null;
-  try { return _pr342Clean(GAME.state.cross.poproute342); } catch (e) { return null; }
+  /* 只看不改原账：清洗的是副本，原账一个字不动。 */
+  try { return _pr342Clean(JSON.parse(JSON.stringify(GAME.state.cross.poproute342))); }
+  catch (e) { return null; }
 }
 function _pr342Ensure() {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
@@ -474,7 +481,8 @@ function _pr342ActiveProg(storeId, day) {
   var st = _pr342Peek();
   if (!st) return null;
   var prog = st.programs[String(storeId)];
-  if (!prog || day < prog.startDay || day > prog.untilDay) return null;
+  if (!prog || !(prog.cost >= _pr342Params.minPaid) ||
+      day < prog.startDay || day > prog.untilDay) return null;
   return prog;
 }
 function _pr342RunningCount(day) {
@@ -482,7 +490,7 @@ function _pr342RunningCount(day) {
   if (!st) return 0;
   return Object.keys(st.programs).filter(function (k) {
     var p = st.programs[k];
-    return day >= p.startDay && day <= p.untilDay;
+    return p.cost >= _pr342Params.minPaid && day >= p.startDay && day <= p.untilDay;
   }).length;
 }
 /* 一家店今天的出行路线（只读，不落键不动账）：三条主要来路
@@ -665,8 +673,8 @@ function popRoute342Quote(storeId) {
   }
   var st = _pr342Peek();
   var prog = st ? st.programs[String(store.id)] : null;
-  var active = !!(prog && today >= prog.startDay && today <= prog.untilDay);
-  var cooling = !!(prog && !active && today > prog.untilDay
+  var active = !!(prog && prog.cost >= _pr342Params.minPaid && today >= prog.startDay && today <= prog.untilDay);
+  var cooling = !!(prog && prog.cost >= _pr342Params.minPaid && !active && today > prog.untilDay
     && today <= prog.untilDay + _pr342Params.cooldownDays);
   var runningCount = _pr342RunningCount(today);
   var untilDay = today + _pr342Params.actDays - 1;
@@ -756,7 +764,7 @@ function popRoute342Tick(day) {
   if (!st) return out;
   Object.keys(st.programs).forEach(function (k) {
     var prog = st.programs[k];
-    if (today > prog.untilDay && !prog.expiredNotified) {
+    if (prog.cost >= _pr342Params.minPaid && today > prog.untilDay && !prog.expiredNotified) {
       prog.expiredNotified = 1;
       out.programsExpired++;
       var store = _pr342StoreById(k);

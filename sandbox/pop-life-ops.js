@@ -120,7 +120,7 @@ function _pl344Date(day) {
   var dt = _pl344DateObj(day);
   return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
-function _pl344Money(n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); }
+function _pl344Money(n) { return '¥' + Math.round(_pl344Num(n, -1000000000000, 1000000000000, 0)).toLocaleString('zh-CN'); }
 function _pl344Esc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -213,7 +213,7 @@ function _pl344Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var P = POPLIFE344_PARAMS, today = _pl344Day();
   st.v = 1;
-  st.seq = Math.round(_pl344Num(st.seq, 0, 1000000, 0));
+  st.seq = Math.round(_pl344Num(st.seq, 0, 1000000000000, 0)); /* 上限须远大于真办次数：钳回旧值会让下一次安排序号撞号、同日来客指纹不变 */
   st.engagedDay = Math.min(today, Math.round(_pl344Num(st.engagedDay, 0, 100000, 0)));
   var known = {};
   var storeList = _pl344Stores();
@@ -244,22 +244,29 @@ function _pl344Clean(st) {
     if (bb !== aa) return bb - aa;
     return b.prog.startDay - a.prog.startDay;
   });
-  var programs = {}, runningKept = 0;
-  cleaned.forEach(function (x) {
-    if (Object.keys(programs).length >= P.storeCap) return;
-    if (x.prog.untilDay >= today) {
-      if (runningKept >= P.maxRunning) return;
-      runningKept++;
-    }
-    programs[x.key] = x.prog;
-  });
-  st.programs = programs;
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
   st.stats = {
     launches: Math.round(_pl344Num(stats.launches, 0, 100000, 0)),
     costTotal: Math.round(_pl344Num(stats.costTotal, 0, 100000000, 0)),
   };
-  st.log = (Array.isArray(st.log) ? st.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
+  /* 轮次须与总账对得上：真办一轮 launches 与 costTotal 同步
+   * 记一笔，轮次条数/花费合计超过总账的是自报的，不认——
+   * 免得只写一条花了钱的记录就白招客。 */
+  var programs = {}, runningKept = 0, keptCount = 0, keptCost = 0;
+  cleaned.forEach(function (x) {
+    if (Object.keys(programs).length >= P.storeCap) return;
+    if (keptCount >= st.stats.launches) return;
+    if (keptCost + x.prog.cost > st.stats.costTotal) return;
+    if (x.prog.untilDay >= today) {
+      if (runningKept >= P.maxRunning) return;
+      runningKept++;
+    }
+    programs[x.key] = x.prog;
+    keptCount++;
+    keptCost += x.prog.cost;
+  });
+  st.programs = programs;
+  st.log = (Array.isArray(st.log) ? st.log.slice(0, 400) : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
     .slice(0, P.logCap).map(function (x) {
       return { day: Math.round(_pl344Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) };
     });
@@ -344,7 +351,9 @@ function _pl344RunningCount(day) {
   if (!st) return 0;
   return Object.keys(st.programs).filter(function (k) {
     var p = st.programs[k];
-    return day >= p.startDay && day <= p.untilDay;
+    if (!(day >= p.startDay && day <= p.untilDay)) return false;
+    var s = _pl344StoreById(k);
+    return !!s && _pl344Open(s); /* 停业店的轮次招不到客，也不占三家名额 */
   }).length;
 }
 
@@ -403,7 +412,7 @@ function _pl344MixOf(store, day) {
       takeout: _pl344Clamp01(p.takeout), night: _pl344Clamp01(p.night),
       walk: _pl344Clamp01(p.walk), car: _pl344Clamp01(p.car),
       metro: _pl344Clamp01(p.metro), bus: _pl344Clamp01(p.bus),
-      avgSpend: (typeof p.avgSpend === 'number' && isFinite(p.avgSpend)) ? Math.round(p.avgSpend) : null,
+      avgSpend: (typeof p.avgSpend === 'number' && isFinite(p.avgSpend)) ? Math.round(_pl344Num(p.avgSpend, 0, 100000, 0)) : null,
     } };
   }
   return { rough: true, profile: null, mix: _pl344DeriveMix(store) };
@@ -538,7 +547,7 @@ function popLife344Of(storeOrId, day) {
   var top = segments.slice().sort(function (a, b) { return b.strength - a.strength; })[0];
   var prog = _pl344ActiveProg(store.id, d);
   var revenue = (typeof store.revenue === 'number' && isFinite(store.revenue))
-    ? Math.max(0, Math.round(store.revenue)) : null;
+    ? Math.round(_pl344Num(store.revenue, 0, 100000000, 0)) : null;
   return {
     storeId: store.id, storeName: String(store.name || '未命名门店'),
     city: String(store.city || ''), zone: String(store.zone || ''),
@@ -697,7 +706,18 @@ function popLife344Quote(storeId) {
     rough: life ? life.rough : true,
   };
 }
+var _pl344Busy = false;
 function popLife344Arrange(storeId, opts) {
+  /* 扣钱/核对回调里重入安排：内层一律拒，免得同日并发绕过
+   * 同时三家与冷却、重复扣钱。 */
+  if (_pl344Busy) {
+    return { ok: false, reason: 'busy', msg: '上一件社区便民日的事还在办，先等它办完再安排，钱一分没动。' };
+  }
+  _pl344Busy = true;
+  try { return _pl344ArrangeInner(storeId, opts); }
+  finally { _pl344Busy = false; }
+}
+function _pl344ArrangeInner(storeId, opts) {
   opts = _pl344Opts(opts);
   var q = popLife344Quote(storeId);
   if (!q.ok) return q;
