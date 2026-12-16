@@ -1497,6 +1497,7 @@ SIM._onDayBoundary = function (day) {
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案
    * （月快照/跨年汇总）同挂日界；两者按月份键与 dueDay 防重，重复调用
    * 不重复入账。 */
+  try { if (typeof personal355Tick === 'function') personal355Tick(day); } catch (e) {}
   try { if (typeof fdrTick === 'function') fdrTick(day); } catch (e) {}
   try { if (typeof histTick === 'function') histTick(day); } catch (e) {}
   /* v2.37 城里的动静：事件抽查/阶段流转/每日影响结算同挂日界，

@@ -69,5 +69,9 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 上线内容：门店公共事业费用第一步（三表计量出账、差额对账防双计、各店账单汇总卡）+门店成本结构卡（六套独立运营系统第一步骨架，只读现账四截对账）。测试 5386 项全过。
 快照目录：`v354/`（UTILITY-BILLING-DESIGN.md、STORE-COST-SYSTEMS-DESIGN.md，与源文件 md5 一致）
 
+## v3.55（2026-12-16 上线）
+上线内容：单位经济模型八指标「一单的账」（单店细账+全店对比，读现账缺数暂缺）+个人月度账单第一步（收入持有成本净现金流四数，到期真扣个人账户两套账簿）。测试 5405 项全过。
+快照目录：`v355/`（STORE-COST-SYSTEMS-DESIGN.md、PERSONAL-FINANCE-DESIGN.md，与源文件 md5 一致）
+
 ## 后续版本登记
 （每版上线在此追加：版本、日期、上线内容、快照文档清单；无变动注明）

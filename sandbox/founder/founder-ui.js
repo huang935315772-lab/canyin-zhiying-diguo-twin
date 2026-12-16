@@ -711,6 +711,12 @@ function _fdrTabLife(B, tab) {
     B.appendChild(_social351Box);
     social351Mount(_social351Box, function () { fdrHome(B, tab); });
   }
+  /* v3.55 个人月度账单卡紧挨公共场所之后；模块未拼入时页面照常。 */
+  if (typeof personal355Mount === 'function') {
+    var _personal355Box = document.createElement('div');
+    B.appendChild(_personal355Box);
+    personal355Mount(_personal355Box, function () { fdrHome(B, tab); });
+  }
 }
 
 /* ================= 页签五：私人团队 ================= */
