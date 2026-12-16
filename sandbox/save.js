@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.66';
+var TWIN_GAME_VERSION = 'v3.67';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1827,6 +1827,10 @@ function twinSaveRestorePayload(payload, opts) {
   /* v3.66 建设因果/市监巡查台账以存档为准强制覆盖，旧档无键清残留。 */
   try { if (typeof causal366Restore === 'function') causal366Restore(g && g.cross ? _saveClone(g.cross.causal366) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'causal366'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof reg366Restore === 'function') reg366Restore(g && g.cross ? _saveClone(g.cross.reg366) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'reg366'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.67 食安因果/申报对账/一起过日子台账以存档为准强制覆盖，旧档无键清残留。 */
+  try { if (typeof causal367Restore === 'function') causal367Restore(g && g.cross ? _saveClone(g.cross.causal367) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'causal367'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof tax367Restore === 'function') tax367Restore(g && g.cross ? _saveClone(g.cross.tax367) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'tax367'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof family367Restore === 'function') family367Restore(g && g.cross ? _saveClone(g.cross.family367) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'family367'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会

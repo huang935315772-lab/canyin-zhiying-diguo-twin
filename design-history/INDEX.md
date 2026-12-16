@@ -113,3 +113,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.66（2026-12-17 上线）
 上线内容：因果第五链建设商圈+市监自主巡查+地图纵深与内部层零重叠。快照目录：`v366/`（MARKET-REGULATION-DESIGN.md、CITY-CAUSAL-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
+
+## v3.67（2026-12-17 上线）
+上线内容：因果第六链食安监管媒体金融+税务申报对账深化+社交家庭一起过日子+地图纵深弹层零重叠。快照目录：`v367/`（MARKET-REGULATION-DESIGN.md、CITY-CAUSAL-DESIGN.md、TAX-DESIGN.md、SOCIAL-LIFE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
