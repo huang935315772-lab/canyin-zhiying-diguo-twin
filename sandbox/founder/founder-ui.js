@@ -698,6 +698,13 @@ function _fdrTabLife(B, tab) {
   }
 
   B.innerHTML = h;
+
+  /* v3.50 社交卡挂在私人生活页末尾；模块未拼入时页面照常。 */
+  if (typeof social350Mount === 'function') {
+    var _socialBox = document.createElement('div');
+    B.appendChild(_socialBox);
+    social350Mount(_socialBox, function () { fdrHome(B, tab); });
+  }
 }
 
 /* ================= 页签五：私人团队 ================= */
