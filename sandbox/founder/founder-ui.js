@@ -729,6 +729,12 @@ function _fdrTabLife(B, tab) {
     B.appendChild(_romance356Box);
     romance356Mount(_romance356Box, function () { fdrHome(B, tab); });
   }
+  /* v3.64 成家这一步卡紧挨心里有个人之后；模块未拼入时页面照常。 */
+  if (typeof marry364Mount === 'function') {
+    var _marry364Box = document.createElement('div');
+    B.appendChild(_marry364Box);
+    marry364Mount(_marry364Box, function () { fdrHome(B, tab); });
+  }
 }
 
 /* ================= 页签五：私人团队 ================= */

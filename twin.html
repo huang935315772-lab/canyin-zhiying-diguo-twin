@@ -37236,6 +37236,10 @@ function secHQ(B, tab) {
       if (typeof tax363Mount === 'function') tax363Mount(_tax363Box);
       var _causal363Box = document.createElement('div'); _causal363Box.id = 'causal363Box'; B.appendChild(_causal363Box);
       if (typeof causal363Mount === 'function') causal363Mount(_causal363Box);
+      var _reg364Box = document.createElement('div'); _reg364Box.id = 'reg364Box'; B.appendChild(_reg364Box);
+      if (typeof reg364Mount === 'function') reg364Mount(_reg364Box);
+      var _causal364Box = document.createElement('div'); _causal364Box.id = 'causal364Box'; B.appendChild(_causal364Box);
+      if (typeof causal364Mount === 'function') causal364Mount(_causal364Box);
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -99604,6 +99608,3560 @@ function causal363Mount(el, storeId, rerender) {
   return true;
 }
 /* ================= 街坊的钱怎么传到店里结束 v3.63 ================= */
+/* ================= 合规与食品安全中心（sandbox/reg364.js）v3.64 =================
+ * 市场监督管理第一步深化：老板选一家店，先看清这家店归
+ * 市、区、基层所哪三级市场监管管，再翻这家店的食品安
+ * 全档案——食品经营许可证、员工健康证、供应商进货追
+ * 溯、自查整改、冷藏留样临期各挂着什么事；监管那边有
+ * 线索或案件的，把线索、核查、立案、调查、告知、决定
+ * 六步走到哪一步、可能有哪几种结果摆在眼前。机构按自
+ * 己的计划办事，企业只能配合检查、提交材料、安排整改，
+ * 卡上没有指挥机构的入口。
+ *
+ * 读数从哪来（只读现账，不另造一本）：
+ *   - 三级辖区按门店账上的城市、所在区、商圈归属派生：
+ *     市级是所在城市的市场监督管理局，区级是所在区的市
+ *     场监督管理局，基层所落到门店所在的区与商圈一带。
+ *     门店账上没记城市、没记所在区，就逐级明说暂缺，不
+ *     编区名、不编所名。商圈名里带区名的（如天河区珠江
+ *     新城）照账面认区，只有商圈名没区名的，区级暂缺、
+ *     基层所只说在哪个商圈一带。
+ *   - 食安档案读门店合规现账 compliance360View：许可证
+ *     与健康证到期、食安事项、整体风险、监管提示与在办
+ *     案件都照原账摆；健康证在证照与食安两边是同一张
+ *     证，只算一回。供应商追溯另窥采购单现账
+ *     cross.supply356 里这家店最近一笔进货（向谁进、进
+ *     的什么、哪天、单号多少），没有进货单就明说追溯账
+ *     暂缺，不编供应商。合规现账不在场，档案逐项暂缺。
+ *   - 风险分级低 / 中 / 高照合规现账的整体一档翻译（平
+ *     稳与留意为低、挂着事为中、要紧为高），不另算分、
+ *     不加权。分级只决定监管盯得紧不紧——巡查排多密、
+ *     抽检先查谁，不是处罚依据；罚不罚、罚多少，只看
+ *     查实认定的事实。账缺判不了就明说暂缺，不把没记上
+ *     的事当低风险。
+ *   - 投诉不等于违法：顾客投诉只是线索，监管核查后可能
+ *     未发现违法、不予立案，也可能查实问题责令整改、依
+ *     法处罚。案件六步与多结果照监管现账 cross.gov352
+ *     原账摆（只读原账，不替监管结案、不改认定）；本卡
+ *     不下认定、不改健康分与顾客评分。
+ *
+ * 亲手动作两件（经现有出口，单一出口防双计）：
+ *   - 安排内部巡检：就是门店合规那边的食安检测，复用
+ *     compliance360FoodTest 一处出口真扣公司现金、带凭
+ *     证、挂店号、同店冷却防刷，本卡不另扣一遍、不另造
+ *     价钱。合规现账不在场就明说办不了，钱一分不动。
+ *   - 提交整改材料：把这家店眼下挂着的事（在办案件、证
+ *     照食安问题）整理成一份材料交上去，留凭证、记日
+ *     子，同店七天内只交一回，交材料本身不花钱。材料交
+ *     上去只是配合，认定、复查、结案仍由监管那边按程
+ *     序办，本卡不改案件状态、不替机构作决定。眼下没挂
+ *     着事的店不白交材料。
+ *   - 拒绝零副作用：假店、店没营业、依据暂缺、没挂着
+ *     事、冷却没到、现金不够，一律整笔不动——不扣钱、
+ *     不落键、不留半张凭证。
+ * 状态挂 GAME.state.cross.reg364（随全量克隆进存档，存
+ * 档格式仍为 1），懒种子：只看卡、选店、内部巡检都不
+ * 落本卡的键，第一次真提交整改材料才落键；旧档没有这
+ * 一格照常打开，开局零变化。读档清洗只认白名单字段，
+ * 原型键和多余格子写不进来，未来的日子收回，凭证封顶。
+ * 文案只写游戏世界的事，日期一律年月日，按钮不小于
+ * 44px，状态带字带形不只靠颜色，卡面深玻璃、暖象牙、
+ * 墨绿、黄铜金自带样式。
+ *
+ * 集成（集成组）接线点：
+ *   - 拼版清单加本文件一块，并同步 twin 仓库 sandbox/
+ *     镜像再拼版；排在 compliance360.js 与 gov352.js 之
+ *     后（档案与案件读那两本现账），不在场也守卫降级、
+ *     明说暂缺。采购单现账只窥视已有账，无顺序要求。
+ *   - 界面：总部总览或法务合规中心挂 reg364Mount(el) 一
+ *     行（自带选店与两项动作，第二个参数可给店id、第三
+ *     个给整页重画回调）；或摆 reg364CardHTML(店id) 后
+ *     reg364Bind(box, 重画函数) 绑按钮。只读数据调
+ *     reg364View(店id)，动作调 reg364Act('inspect' /
+ *     'submit', 店id, opts)，或 reg364Inspect(店id, opts)
+ *     / reg364Submit(店id, opts)。
+ *   - 日界：不需要。到期、冷却、案件步数都是看卡时按日
+ *     子与原账现算。
+ *   - 读档后调 reg364Restore(存档里的 cross.reg364，旧
+ *     档传 undefined 清残留)。
+ * 函数名查重：reg364 / _reg364 前缀在 sandbox 内无重名
+ * （2026-12-17 grep 核过，node_modules 除外）。 */
+var _reg364Params = {
+  submitCoolDays: 7,     /* 同店提交整改材料冷却 */
+  entryCap: 80,          /* 本卡台账留最近这么多张凭证 */
+  storeCap: 2000,
+  summaryCap: 300,       /* 全店风险汇总最多数这么多家 */
+};
+var _reg364Stages = ['线索', '核查', '立案', '调查', '告知', '决定'];
+var _reg364KindNames = {
+  food: '食品安全', complaint: '消费者投诉', fire: '消防隐患',
+};
+var _reg364SelStore = null; /* 卡上点选的门店，只存页面变量 */
+var _reg364Msg = '';
+
+/* ---------- 小工具 ---------- */
+function _reg364Esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>\"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _reg364Num(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _reg364BadId(id) {
+  return id == null || id === '' || id === '__proto__' ||
+    id === 'constructor' || id === 'prototype';
+}
+function _reg364OkStoreId(id) {
+  if (typeof id === 'number') return isFinite(id);
+  return typeof id === 'string' && id.length > 0 && id.length <= 64 &&
+    !_reg364BadId(id);
+}
+function _reg364Day() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+  catch (e) { return 214; }
+}
+function _reg364Date(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _reg364Money(yuan) {
+  var n = Math.round(+yuan || 0);
+  return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('zh-CN');
+}
+function _reg364Cash() {
+  try {
+    var c = GAME.state.money.cash;
+    return (typeof c === 'number' && isFinite(c)) ? Math.round(c) : null;
+  } catch (e) { return null; }
+}
+function _reg364Opts(opts) {
+  return (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+}
+function _reg364LevelTxt(level) {
+  if (level == null) return '? 暂缺';
+  return ['● 平稳', '▲ 留意', '▲ 挂着事', '✕ 要紧'][level] || '? 暂缺';
+}
+function _reg364Str(v, cap) {
+  return (typeof v === 'string') ? v.trim().slice(0, cap || 40) : '';
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _reg364HasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
+      GAME.state.cross.reg364 &&
+      typeof GAME.state.cross.reg364 === 'object' &&
+      !Array.isArray(GAME.state.cross.reg364));
+  } catch (e) { return false; }
+}
+function _reg364Blank(today) {
+  return { v: 1, seq: 0, engagedDay: today, stores: {}, entries: [] };
+}
+/* 坏档清洗：只认白名单字段，日子收回今天之前，原型键和多
+ * 余格子一律丢掉，凭证去重封顶。只清洗已有状态，不给旧
+ * 档添格。 */
+function _reg364Clean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _reg364Day();
+  var dayOr0 = function (v) {
+    var n = Math.round(_reg364Num(v, 0, 100000, 0));
+    return n > today ? 0 : n;
+  };
+  var stores = {};
+  var rawS = (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores))
+    ? st.stores : {};
+  Object.keys(rawS).slice(0, 4000).forEach(function (k) {
+    if (Object.keys(stores).length >= _reg364Params.storeCap) return;
+    var o = rawS[k];
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+    if (!_reg364OkStoreId(o.storeId)) return;
+    var key = String(o.storeId);
+    if (stores[key]) return;
+    stores[key] = {
+      storeId: o.storeId,
+      lastSubmitDay: dayOr0(o.lastSubmitDay),
+      submitCount: Math.round(_reg364Num(o.submitCount, 0, 10000, 0)),
+    };
+  });
+  var seen = Object.create(null);
+  var entries = [];
+  (Array.isArray(st.entries) ? st.entries : []).slice(0, 400).forEach(function (o) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+    var docNo = String(o.docNo || '').slice(0, 32);
+    if (!docNo || o.kind !== 'submit' || seen[docNo] ||
+        !_reg364OkStoreId(o.storeId)) return;
+    seen[docNo] = true;
+    entries.push({
+      id: String(o.id || docNo).slice(0, 32), docNo: docNo, kind: 'submit',
+      storeId: o.storeId,
+      storeName: String(o.storeName || '').slice(0, 40),
+      day: Math.min(today, Math.round(_reg364Num(o.day, 0, 100000, 0))),
+      basis: String(o.basis || '').slice(0, 300),
+    });
+  });
+  entries.sort(function (a, b) { return b.day - a.day; });
+  if (entries.length > _reg364Params.entryCap) {
+    entries = entries.slice(0, _reg364Params.entryCap);
+  }
+  var seqSeen = 0;
+  entries.forEach(function (o) {
+    var m = /-(\d+)$/.exec(o.docNo);
+    if (m) seqSeen = Math.max(seqSeen, +m[1]);
+  });
+  return {
+    v: 1,
+    seq: Math.max(seqSeen,
+      Math.round(_reg364Num(st.seq, 0, 1000000, entries.length))),
+    engagedDay: Math.min(today,
+      Math.round(_reg364Num(st.engagedDay, 0, 100000, 0))),
+    stores: stores, entries: entries,
+  };
+}
+function _reg364Peek() {
+  if (!_reg364HasState()) return null;
+  try {
+    var clean = _reg364Clean(GAME.state.cross.reg364);
+    if (clean) GAME.state.cross.reg364 = clean;
+    return clean;
+  } catch (e) { return null; }
+}
+function _reg364Ensure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_reg364HasState()) {
+    GAME.state.cross.reg364 = _reg364Blank(_reg364Day());
+  }
+  return _reg364Peek();
+}
+/* 读档后以存档为准：传存档里的 reg364，旧档传 undefined
+ * 删掉残留，不串档。 */
+function reg364Restore(saved) {
+  if (arguments.length === 0) return _reg364Peek();
+  _reg364Msg = ''; _reg364SelStore = null;
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.reg364 =
+      _reg364Clean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.reg364;
+  }
+  return _reg364Peek();
+}
+
+/* ---------- 读现账（只读，不落键、不改原账） ---------- */
+function _reg364Stores() {
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores)
+      ? GAME.state.stores.list : null;
+    return Array.isArray(list)
+      ? list.filter(function (s) { return s && !_reg364BadId(s.id); }) : [];
+  } catch (e) { return []; }
+}
+function _reg364Store(storeId) {
+  var list = _reg364Stores();
+  if (storeId == null || storeId === '') {
+    var found = null;
+    list.forEach(function (s) {
+      if (String(s.id) === String(_reg364SelStore)) found = s;
+    });
+    return found || list[0] || null;
+  }
+  var hit = null;
+  list.forEach(function (s) { if (String(s.id) === String(storeId)) hit = s; });
+  return hit;
+}
+/* 合规现账：读 compliance360View，读不到返回 null 明说暂缺。
+ * 它本身只看不落键，本卡不替它办事。 */
+function _reg364ComplianceView(store) {
+  try {
+    if (typeof compliance360View !== 'function') return null;
+    var v = compliance360View(store.id);
+    return (v && v.store && Array.isArray(v.licenses)) ? v : null;
+  } catch (e) { return null; }
+}
+/* 供应商追溯：只窥采购单现账原账，不调会补种子的入口，
+ * 不改那本账；这家店最近一笔进货就是追溯的凭据。 */
+function _reg364SupplierTrace(store, today) {
+  var item = {
+    key: 'supplier', name: '供应商追溯', known: false,
+    level: null, levelTxt: _reg364LevelTxt(null),
+    supName: '', inv: '', docNo: '', day: null, dateTxt: '暂缺',
+    text: '这家店供应商进货的账暂缺，进货台账与索证索票还没记进来，' +
+      '先不编供应商，等采购单记进来再看。',
+  };
+  var raw = null;
+  try {
+    raw = (typeof GAME !== 'undefined' && GAME.state && GAME.state.cross)
+      ? GAME.state.cross.supply356 : null;
+  } catch (e) { raw = null; }
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.orders)) return item;
+  var best = null;
+  raw.orders.slice(0, 1000).forEach(function (o) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+    if (String(o.storeId) !== String(store.id)) return;
+    var day = Math.round(_reg364Num(o.day, 0, 100000, 0));
+    var supName = _reg364Str(o.supName, 40);
+    var inv = _reg364Str(o.inv, 40);
+    if (!supName || !inv || day < 1 || day > today) return;
+    if (!best || day > best.day) {
+      best = { supName: supName, inv: inv, day: day,
+        docNo: String(o.docNo || '').slice(0, 32) };
+    }
+  });
+  if (!best) return item;
+  item.known = true;
+  item.supName = best.supName;
+  item.inv = best.inv;
+  item.docNo = best.docNo;
+  item.day = best.day;
+  item.dateTxt = _reg364Date(best.day);
+  item.text = '最近一笔进货是' + item.dateTxt + '向' + best.supName +
+    '进的' + best.inv +
+    (best.docNo ? '（采购单 ' + best.docNo + '）' : '') +
+    '，索证索票与进货台账以这张单为准，查追溯先对这张单。';
+  return item;
+}
+/* 监管案件原账：只读 cross.gov352，不调 gov352View，免得
+ * 看卡顺手替监管复查结案、退罚款、改健康分。 */
+function _reg364RawCases(store) {
+  var raw = null;
+  try {
+    raw = (typeof GAME !== 'undefined' && GAME.state && GAME.state.cross)
+      ? GAME.state.cross.gov352 : null;
+  } catch (e) { raw = null; }
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.cases)) return null;
+  var today = _reg364Day();
+  var out = [];
+  raw.cases.slice(0, 500).forEach(function (c) {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return;
+    if (String(c.storeId) !== String(store.id)) return;
+    if (!_reg364KindNames[c.kind]) return;
+    if (['ordered', 'rectifying', 'closed'].indexOf(c.status) < 0) return;
+    var dayOr0 = function (v) {
+      var n = Math.round(_reg364Num(v, 0, 100000, 0));
+      return n > today ? 0 : n;
+    };
+    out.push({
+      id: String(c.id || '').slice(0, 32), kind: c.kind,
+      status: c.status,
+      severity: c.severity === 'serious' ? 'serious' : 'general',
+      fineYuan: Math.round(_reg364Num(c.fine, 0, 5000000, 0)),
+      orderedDay: dayOr0(c.orderedDay),
+      rectifyDay: dayOr0(c.rectifyDay),
+      reviewDay: Math.round(_reg364Num(c.reviewDay, 0, 100000, 0)),
+      closedDay: dayOr0(c.closedDay),
+      appealed: !!c.appealed, appealWon: !!c.appealWon,
+      refundYuan: Math.round(_reg364Num(c.refund, 0, 5000000, 0)),
+    });
+  });
+  return out;
+}
+
+/* ---------- 三级辖区（按城市、所在区、商圈归属） ---------- */
+function _reg364CityOf(store) {
+  return _reg364Str(store.city, 20).replace(/市$/, '');
+}
+function _reg364DistrictOf(store) {
+  var raw = _reg364Str(store.district, 20) ||
+    _reg364Str(store.districtName, 20);
+  if (raw) {
+    var m = /^(.+?[区县])/.exec(raw);
+    return m ? m[1] : raw;
+  }
+  var zone = _reg364Str(store.zone, 40);
+  var zm = /^(.+?区)/.exec(zone);
+  return zm ? zm[1] : '';
+}
+function _reg364ZoneOf(store) {
+  var zone = _reg364Str(store.zone, 40);
+  if (!zone || zone === _reg364CityOf(store) ||
+      zone === _reg364CityOf(store) + '市') return '';
+  return zone;
+}
+function _reg364Jurisdiction(store) {
+  var city = _reg364CityOf(store);
+  var district = _reg364DistrictOf(store);
+  var zone = _reg364ZoneOf(store);
+  var storeName = String(store.name || '这家店');
+  var tiers = [];
+  if (city) {
+    tiers.push({
+      level: '市级', known: true,
+      name: city + '市市场监督管理局',
+      text: '管' + city + '市全市的食品安全、价格、广告和消费者权益，' +
+        '抽检计划与投诉核查由市局统筹，餐饮门店是日常盯着的重点。',
+    });
+  } else {
+    tiers.push({
+      level: '市级', known: false, name: '市市场监督管理局（归属暂缺）',
+      text: storeName + '账上没记所在城市，归哪个市局管暂缺，先不编。',
+    });
+  }
+  if (city && district) {
+    tiers.push({
+      level: '区级', known: true,
+      name: city + '市' + district + '市场监督管理局',
+      text: '管' + district + '辖区里的餐饮门店，许可证核发、日常检查' +
+        '与投诉处理多半先到区局，' + storeName + '在它的辖区里。',
+    });
+  } else {
+    tiers.push({
+      level: '区级', known: false, name: '区市场监督管理局（归属暂缺）',
+      text: storeName + '账上没记所在区' +
+        (zone ? '（只记了商圈「' + zone + '」）' : '') +
+        '，归哪个区局管暂缺，先不编区名，把门店所在区记进来再看。',
+    });
+  }
+  if (city && district) {
+    var zoneCore = zone.replace(/^.+?区/, '').replace(/商圈$/, '');
+    var baseCore = zoneCore || district.replace(/[区县]$/, '');
+    tiers.push({
+      level: '基层所', known: true,
+      name: city + '市' + district + '市场监督管理局' + baseCore + '监管所',
+      text: '管' + district + (zone ? '「' + zone + '」' : '') +
+        '一带门店的日常巡查，健康证、进货台账与后厨卫生逐项看，' +
+        '食品安全的小事先到它这儿，查实了再往区局报。',
+    });
+  } else if (zone) {
+    tiers.push({
+      level: '基层所', known: false,
+      name: '基层监管所（' + zone + '一带）',
+      text: storeName + '在「' + zone + '」商圈，日常巡查归这一带的' +
+        '基层监管所；所在区还没记上，正式所名暂缺，先不编。',
+    });
+  } else {
+    tiers.push({
+      level: '基层所', known: false, name: '基层监管所（归属暂缺）',
+      text: storeName + '账上没记所在区与商圈，归哪个基层所巡查暂缺，先不编。',
+    });
+  }
+  var knownCount = tiers.filter(function (t) { return t.known; }).length;
+  return {
+    city: city, district: district, zone: zone, tiers: tiers,
+    knownCount: knownCount,
+    text: storeName + '的三级辖区：' +
+      tiers.map(function (t) {
+        return t.level + (t.known ? t.name : '暂缺');
+      }).join('、') + '。' +
+      (knownCount < 3
+        ? '账上没记全的逐级标了暂缺，不编区名所名。'
+        : '日常巡查先到基层所，投诉核查与抽检由区局、市局统筹。'),
+  };
+}
+/* 全店辖区汇总：按城市、所在区、商圈归组数店，不编归属。 */
+function _reg364Jurisdictions() {
+  var groups = Object.create(null), order = [];
+  _reg364Stores().slice(0, 1000).forEach(function (s) {
+    var city = _reg364CityOf(s), district = _reg364DistrictOf(s);
+    var zone = _reg364ZoneOf(s);
+    var key = city + '|' + district + '|' + zone;
+    if (!groups[key]) {
+      groups[key] = { city: city, district: district, zone: zone,
+        storeCount: 0, storeNames: [] };
+      order.push(key);
+    }
+    groups[key].storeCount++;
+    if (groups[key].storeNames.length < 6) {
+      groups[key].storeNames.push(String(s.name || '没名字的店'));
+    }
+  });
+  var out = order.map(function (k) {
+    var g = groups[k];
+    g.text = (g.city ? g.city + '市' : '城市暂缺') +
+      (g.district ? g.district : '所在区暂缺') +
+      (g.zone ? '·' + g.zone : '') + '：' + g.storeCount + ' 家店';
+    return g;
+  });
+  out.sort(function (a, b) {
+    return b.storeCount - a.storeCount ||
+      (a.text < b.text ? -1 : a.text > b.text ? 1 : 0);
+  });
+  return out.slice(0, 50);
+}
+
+/* ---------- 食安档案与风险分级 ---------- */
+function _reg364Archive(store, cv, today) {
+  var items = [];
+  var licOf = function (key) {
+    var hit = null;
+    if (cv) cv.licenses.forEach(function (l) { if (l.key === key) hit = l; });
+    return hit;
+  };
+  var licItem = function (srcKey, key, name, extra) {
+    var lic = licOf(srcKey);
+    if (!lic) {
+      return { key: key, name: name, known: false, level: null,
+        levelTxt: _reg364LevelTxt(null), expiryTxt: '暂缺',
+        text: '这家店' + name + '的账暂缺，先不编到期日，等证照记进来再看。' };
+    }
+    return { key: key, name: name, known: !!lic.known,
+      level: lic.level, levelTxt: lic.levelTxt,
+      expiryTxt: lic.expiryTxt, statusTxt: lic.statusTxt,
+      daysLeft: lic.daysLeft, fineDueYuan: lic.fineDueYuan,
+      text: lic.text + (extra || '') };
+  };
+  items.push(licItem('food', 'license', '食品经营许可证'));
+  items.push(licItem('health', 'health', '员工健康证',
+    '这张证与食安事项里的人员健康证是同一张，只算一回。'));
+  items.push(_reg364SupplierTrace(store, today));
+  /* 自查整改：上回食安检测办没办、下回哪天到期，照合规现账。 */
+  var self = { key: 'selfcheck', name: '自查整改', known: false,
+    level: null, levelTxt: _reg364LevelTxt(null),
+    text: '这家店自查整改的账暂缺，先不编办没办过，等合规那边的事记进来再看。' };
+  if (cv && cv.actions && cv.actions.foodTest) {
+    var ft = cv.actions.foodTest;
+    var hanging = (cv.foodRisks || []).filter(function (r) {
+      return r.known && r.level >= 2 && r.key !== 'cert';
+    }).map(function (r) { return r.name; });
+    self.known = cv.riskScore != null || !!ft.lastDay;
+    self.lastTxt = ft.lastTxt;
+    self.nextTxt = ft.nextTxt;
+    self.text = self.known
+      ? '上回食安检测' + (ft.lastDay
+          ? ft.lastTxt + '办的，下回' + ft.nextTxt + '到期'
+          : '还没办过') +
+        (hanging.length
+          ? '；眼下挂着事的是' + hanging.join('、') + '，自查先盯这几项，改完留好记录。'
+          : '；食安事项眼下没挂要紧事，日常自查照常做、记录留好。')
+      : '这家店食安风险的账暂缺，自查整改先判不了，等巡检与证照记进来再看。';
+  }
+  items.push(self);
+  /* 冷藏、留样、临期：照食安事项原账摆，健康证不在这里重复。 */
+  var dailyRisks = cv ? (cv.foodRisks || []).filter(function (r) {
+    return r.key !== 'cert';
+  }) : [];
+  var dailyKnown = dailyRisks.filter(function (r) { return r.known; });
+  var dailyLevel = dailyKnown.length
+    ? Math.max.apply(null, dailyKnown.map(function (r) { return r.level; }))
+    : null;
+  items.push({
+    key: 'daily', name: '冷藏留样与临期食材',
+    known: dailyKnown.length > 0, level: dailyLevel,
+    levelTxt: _reg364LevelTxt(dailyLevel),
+    text: dailyRisks.length
+      ? dailyRisks.map(function (r) { return r.name + '：' + r.text; }).join('')
+      : '这家店冷藏温度、食品留样、临期食材的账暂缺，先判不了，不编风险。',
+  });
+  return items;
+}
+function _reg364GradeOf(cv) {
+  if (!cv || cv.overallLevel == null) return null;
+  return cv.overallLevel >= 3 ? '高' : cv.overallLevel >= 2 ? '中' : '低';
+}
+function _reg364Risk(store, cv) {
+  var grade = _reg364GradeOf(cv);
+  var disclaimer = '风险分级只决定监管盯得紧不紧——巡查排多密、抽检先查谁，' +
+    '不是处罚依据；罚不罚、罚多少，只看查实认定的事实。';
+  if (!grade) {
+    return { grade: null, gradeTxt: '? 暂缺', known: false,
+      basisTxt: '这家店证照与食安的账暂缺，风险分级先判不了，不把没记上的事当低风险。',
+      disclaimer: disclaimer,
+      text: '风险分级暂缺。' + disclaimer };
+  }
+  var basis = '照合规现账整体一档定的：整体' + cv.overallTxt +
+    (cv.expiredCount ? '，有 ' + cv.expiredCount + ' 张证已经过期' : '') +
+    (cv.due30Count ? '，有 ' + cv.due30Count + ' 张证三十天内到期' : '') +
+    '，食安风险' + (cv.riskScore == null ? '暂缺'
+      : '约 ' + cv.riskScore + '（' + cv.riskLevelName + '）') +
+    (cv.worstRisk && cv.worstRisk.level > 0
+      ? '，最要紧的是' + cv.worstRisk.name : '') + '。';
+  var watch = grade === '高'
+    ? '这一档监管盯得最紧，巡查与抽检多半先到这家店，先把挂着的事改完。'
+    : grade === '中'
+      ? '这一档巡查会排得密一些，挂着的事别拖，改完留好记录。'
+      : '这一档照常巡查，把卫生、证照与进货台账的日常做扎实就是。';
+  return { grade: grade,
+    gradeTxt: (grade === '高' ? '✕ ' : grade === '中' ? '▲ ' : '● ') +
+      grade + '风险',
+    known: true, basisTxt: basis, disclaimer: disclaimer,
+    text: '风险分级' + grade + '。' + basis + watch + disclaimer };
+}
+function _reg364RiskSummary() {
+  var sum = { low: 0, mid: 0, high: 0, unknown: 0, total: 0, text: '' };
+  var list = _reg364Stores().slice(0, _reg364Params.summaryCap);
+  list.forEach(function (s) {
+    sum.total++;
+    var grade = _reg364GradeOf(_reg364ComplianceView(s));
+    if (grade === '高') sum.high++;
+    else if (grade === '中') sum.mid++;
+    else if (grade === '低') sum.low++;
+    else sum.unknown++;
+  });
+  sum.text = sum.total
+    ? '全店风险分级：低 ' + sum.low + ' 家、中 ' + sum.mid + ' 家、高 ' +
+      sum.high + ' 家' +
+      (sum.unknown ? '，还有 ' + sum.unknown + ' 家账暂缺判不了' : '') +
+      '。分级只排监管盯的先后，不是处罚依据。'
+    : '眼下还没有门店，风险分级等第一家店开起来再看。';
+  return sum;
+}
+
+/* ---------- 案件六步与多结果 ---------- */
+function _reg364StageList(currentIx, doneThrough) {
+  return _reg364Stages.map(function (name, i) {
+    return { name: name,
+      state: i <= doneThrough ? 'done' : i === currentIx ? 'current' : 'todo',
+      stateTxt: i <= doneThrough ? '✓ 已走完'
+        : i === currentIx ? '● 眼下这步' : '○ 还没到' };
+  });
+}
+function _reg364ClueViews(cv) {
+  if (!cv || !cv.gov || !Array.isArray(cv.gov.clues)) return [];
+  return cv.gov.clues.slice(0, 20).map(function (c) {
+    var kindName = _reg364KindNames[c.kind] || String(c.kindName || '监管');
+    var outcomes = c.kind === 'complaint'
+      ? ['核查后未发现违法，不予立案', '查实一般问题，责令整改',
+         '查实违法行为，依法警告或罚款', '问题严重，停业整顿']
+      : ['核查后未发现违法，不予立案', '查实一般问题，责令整改',
+         '查实违法行为，依法警告或罚款', '问题严重，停业整顿'];
+    return {
+      id: '', kind: c.kind, kindName: kindName, isClue: true,
+      status: 'clue', statusName: '线索，待核查',
+      stageIx: 0, stageTxt: '线索',
+      stages: _reg364StageList(0, -1),
+      outcomes: outcomes,
+      resultTxt: '还没核查认定，结果未定',
+      text: String(c.text || '') +
+        (c.kind === 'complaint'
+          ? '投诉不等于违法，核查属实才谈得上立案与处理。'
+          : '线索不等于认定，核查属实才谈得上立案与处理。') +
+        '可能的结果：' + outcomes.join('；') + '。',
+    };
+  });
+}
+function _reg364CaseViews(rawCases) {
+  if (!rawCases) return [];
+  return rawCases.slice(0, 20).map(function (c) {
+    var kindName = _reg364KindNames[c.kind];
+    var statusName = c.status === 'ordered' ? '已作出决定，责令整改'
+      : c.status === 'rectifying' ? '决定后整改中，等复查' : '已结案';
+    var resultTxt, outcomes;
+    if (c.status === 'ordered') {
+      resultTxt = '决定：认定' +
+        (c.severity === 'serious' ? '严重问题' : '一般问题') + '，责令整改' +
+        (c.fineYuan > 0 ? '，并处罚款 ' + _reg364Money(c.fineYuan) : '') +
+        (c.orderedDay ? '（' + _reg364Date(c.orderedDay) + '作出）' : '');
+      outcomes = ['安排整改，改完等复查',
+        c.fineYuan > 0 && !c.appealed
+          ? '对罚款不服，可申请行政复议' : '配合复查，整改到位结案'];
+    } else if (c.status === 'rectifying') {
+      resultTxt = '决定已作出，整改中' +
+        (c.reviewDay ? '，' + _reg364Date(c.reviewDay) + '前后复查' : '，等复查');
+      outcomes = ['复查通过，案件结案', '复查没过，继续整改再复查'];
+    } else {
+      resultTxt = '已结案' +
+        (c.closedDay ? '（' + _reg364Date(c.closedDay) + '）' : '') +
+        (c.appealed
+          ? (c.appealWon
+              ? '，复议减半，已退回罚款 ' + _reg364Money(c.refundYuan)
+              : '，复议维持原处理')
+          : '，整改到位');
+      outcomes = ['结案后同一件事短期内不再重复查，日常照常盯紧'];
+    }
+    return {
+      id: c.id, kind: c.kind, kindName: kindName, isClue: false,
+      status: c.status, statusName: statusName,
+      severity: c.severity, fineYuan: c.fineYuan,
+      stageIx: 5, stageTxt: '决定',
+      stages: _reg364StageList(-1, 5),
+      outcomes: outcomes, resultTxt: resultTxt,
+      text: kindName + '的事，六步已走到决定：' + resultTxt + '。' +
+        '接下来可能：' + outcomes.join('；') + '。' +
+        (c.kind === 'fire'
+          ? '这件归消防那边管，不在市场监管辖区里，整改照样要做完。'
+          : '认定与复查由监管那边按程序办，企业配合整改、提交材料。'),
+    };
+  });
+}
+
+/* ---------- 合规与食品安全视图（只看不落键） ---------- */
+function reg364View(storeId) {
+  var today = _reg364Day();
+  var store = _reg364Store(storeId);
+  var base = {
+    known: false, day: today, dateTxt: _reg364Date(today),
+    store: null,
+    stores: _reg364Stores().map(function (s) {
+      return { id: s.id, name: String(s.name || '没名字的店') };
+    }),
+    cashYuan: _reg364Cash(),
+    jurisdiction: null, jurisdictions: _reg364Jurisdictions(),
+    archive: [], risk: null, riskSummary: _reg364RiskSummary(),
+    complaint: null, clues: [], cases: [],
+    flow: { stages: _reg364Stages.slice(),
+      outcomes: ['核查后未发现违法，不予立案', '查实一般问题，责令整改',
+        '查实违法行为，依法警告或罚款', '问题严重，停业整顿'],
+      text: '一件监管的事从线索起步，依次核查、立案、调查、告知，' +
+        '最后才作出决定；走到哪一步、结果是哪一种，看查实的事实，' +
+        '投诉与线索都不等于违法。' },
+    actions: null, entries: [], missing: [], text: '',
+  };
+  if (!store) {
+    base.text = (storeId != null && storeId !== '')
+      ? '没认出这是哪家店，先从门店清单里选一家再看辖区与食安档案。'
+      : '眼下还没有门店，等第一家店开起来再看辖区与食安档案。';
+    base.missing.push(base.text);
+    base.risk = _reg364Risk(null, null);
+    base.complaint = { known: false, rating: null, clueCount: 0,
+      text: '投诉的账暂缺。投诉不等于违法，核查属实才谈得上处理。' };
+    return base;
+  }
+  var operating = !store.status || store.status === '营业中';
+  base.store = {
+    id: store.id, name: String(store.name || '没名字的店'),
+    city: _reg364CityOf(store), district: _reg364DistrictOf(store),
+    zone: _reg364ZoneOf(store), kind: String(store.kind || ''),
+    status: String(store.status || ''), operating: operating,
+  };
+  base.jurisdiction = _reg364Jurisdiction(store);
+  base.jurisdiction.tiers.forEach(function (t) {
+    if (!t.known) base.missing.push(t.level + '辖区暂缺：' + t.text);
+  });
+  var cv = _reg364ComplianceView(store);
+  if (!cv) {
+    base.missing.push(base.store.name +
+      '合规与食安的账暂缺，许可证、健康证、自查整改先判不了，不编档案。');
+  }
+  base.archive = _reg364Archive(store, cv, today);
+  base.archive.forEach(function (a) {
+    if (!a.known) base.missing.push(a.name + '暂缺：' + a.text);
+  });
+  base.risk = _reg364Risk(store, cv);
+  base.clues = _reg364ClueViews(cv);
+  var rawCases = _reg364RawCases(store);
+  if (rawCases == null && cv && cv.gov && !cv.gov.known) {
+    base.missing.push('监管案件的账暂缺，这家店有没有在办案件先判不了，不编。');
+  }
+  base.cases = _reg364CaseViews(rawCases);
+  var rating = cv ? cv.rating
+    : (store.rating != null && isFinite(+store.rating)
+        ? Math.round(_reg364Num(store.rating, 0, 5, 0) * 10) / 10 : null);
+  var complaintClues = base.clues.filter(function (c) {
+    return c.kind === 'complaint';
+  }).length;
+  var complaintCases = base.cases.filter(function (c) {
+    return c.kind === 'complaint' && c.status !== 'closed';
+  }).length;
+  base.complaint = {
+    known: rating != null, rating: rating,
+    clueCount: complaintClues, openCaseCount: complaintCases,
+    text: '投诉不等于违法：' +
+      (rating == null
+        ? '这家店顾客评分的账暂缺，投诉多不多先判不了。'
+        : '这家店顾客评分 ' + rating.toFixed(1) + ' 分') +
+      (complaintClues
+        ? '，眼下有消费者投诉线索待核查，核查后可能未发现违法、不予立案，' +
+          '也可能查实问题责令整改，结果看事实。'
+        : complaintCases
+          ? '，眼下有消费者投诉案件在办，按六步走到哪一步看下面。'
+          : '，眼下没有消费者投诉线索，把顾客评价的日常做好就是。'),
+  };
+  base.known = base.jurisdiction.knownCount > 0 || !!(cv && cv.known);
+  /* 两件亲手动作能不能办 */
+  var st = _reg364Peek();
+  var rec = st ? st.stores[String(store.id)] : null;
+  var lastSubmit = rec ? rec.lastSubmitDay : 0;
+  var openCases = base.cases.filter(function (c) {
+    return c.status === 'ordered' || c.status === 'rectifying';
+  });
+  var hanging = !!(cv && cv.overallLevel != null && cv.overallLevel >= 2);
+  var inspect = { kind: 'inspect', name: '内部巡检', can: false, why: '',
+    cost: null, lastTxt: '还没办过', nextTxt: '办完再定' };
+  if (!operating) {
+    inspect.why = base.store.name + '眼下没在营业，等开起来再安排内部巡检。';
+  } else if (!cv || !cv.actions || !cv.actions.foodTest) {
+    inspect.why = '这家店合规与食安的账暂缺，先把证照与巡检记进来，' +
+      '再看要不要安排内部巡检，不凭空花钱。';
+  } else {
+    var ft = cv.actions.foodTest;
+    inspect.cost = ft.cost;
+    inspect.lastTxt = ft.lastTxt;
+    inspect.nextTxt = ft.nextTxt;
+    inspect.can = !!ft.can;
+    inspect.why = ft.can
+      ? '请检测的人查食材、冷藏温度、食品留样与后厨卫生，报告留档；' +
+        '与门店合规那边的食安检测是同一件事，不会重复扣钱。'
+      : ft.why;
+  }
+  var submit = { kind: 'submit', name: '提交整改材料', can: false, why: '',
+    cost: 0, lastDay: lastSubmit || null,
+    lastTxt: lastSubmit ? _reg364Date(lastSubmit) : '还没交过',
+    coolUntilDay: lastSubmit ? lastSubmit + _reg364Params.submitCoolDays : null,
+    basisCount: openCases.length + (hanging ? 1 : 0) };
+  if (!operating) {
+    submit.why = base.store.name + '眼下没在营业，等开起来再提交整改材料。';
+  } else if (!cv && !openCases.length) {
+    submit.why = '这家店合规与监管的账暂缺，先把证照、巡检与案件记进来，' +
+      '再看要不要提交整改材料，不白交一份空材料。';
+  } else if (!openCases.length && !hanging) {
+    submit.why = '这家店眼下没挂着要整改的事，不用白交材料；' +
+      '等真有案件或食安问题挂上，再整理材料交上去。';
+  } else if (lastSubmit &&
+      lastSubmit + _reg364Params.submitCoolDays > today) {
+    submit.why = '这家店' + _reg364Date(lastSubmit) +
+      '刚交过整改材料，先等监管那边看，' +
+      _reg364Date(lastSubmit + _reg364Params.submitCoolDays) +
+      '之后再看要不要补交。';
+    submit.cooldown = true;
+  } else {
+    submit.can = true;
+    submit.why = '把眼下挂着的事整理成材料交上去留档，交材料不花钱；' +
+      '认定、复查、结案仍由监管那边按程序办。';
+  }
+  base.actions = { inspect: inspect, submit: submit };
+  if (st) {
+    base.entries = st.entries.filter(function (o) {
+      return String(o.storeId) === String(store.id);
+    }).slice(0, 6).map(function (o) {
+      return { docNo: o.docNo, kind: o.kind, day: o.day,
+        dateTxt: _reg364Date(o.day), basis: o.basis };
+    });
+  }
+  base.text = base.jurisdiction.text + base.risk.text +
+    base.complaint.text +
+    (base.cases.length
+      ? '监管那边有 ' + base.cases.length + ' 件这家店的事，六步走到哪一步看下面。'
+      : base.clues.length
+        ? '眼下有 ' + base.clues.length + ' 条线索待核查，还没认定。'
+        : '眼下没有监管线索与案件，照常把卫生、证照和进货台账盯紧。');
+  return base;
+}
+
+/* ---------- 亲手动作 ---------- */
+function _reg364Reject(reason, msg, extra) {
+  var r = { ok: false, reason: reason, msg: msg };
+  if (extra) Object.keys(extra).forEach(function (k) { r[k] = extra[k]; });
+  _reg364Msg = msg;
+  return r;
+}
+function _reg364DocNo(seq, today) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(today); } catch (e) {}
+  var ymd = dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') +
+    String(dt.getDate()).padStart(2, '0');
+  return 'ZG-' + ymd + '-' + String(seq).padStart(3, '0');
+}
+/* 内部巡检复用门店合规食安检测一处出口：钱、凭证、冷却
+ * 都在那本账里，本卡不另扣、不落键。 */
+function reg364Inspect(storeId, opts) {
+  opts = _reg364Opts(opts);
+  if (_reg364BadId(storeId) || !_reg364Store(storeId)) {
+    return _reg364Reject('store',
+      '没认出这是哪家店，先选一家店再安排内部巡检，钱一分没动。');
+  }
+  if (typeof compliance360FoodTest !== 'function') {
+    return _reg364Reject('missing',
+      '这家店合规与食安的账暂缺，内部巡检先办不了，钱一分没动。');
+  }
+  var r = null;
+  try { r = compliance360FoodTest(storeId, opts); } catch (e) { r = null; }
+  if (!r || typeof r !== 'object') {
+    return _reg364Reject('settle',
+      '内部巡检没能办成，钱一分没动，稍后再试。');
+  }
+  _reg364Msg = r.msg || '';
+  var out = {};
+  Object.keys(r).forEach(function (k) { out[k] = r[k]; });
+  out.action = 'inspect';
+  return out;
+}
+/* 提交整改材料：留凭证、记日子、同店冷却；不花钱，不改
+ * 案件状态，认定复查结案仍由监管那边办。 */
+function reg364Submit(storeId, opts) {
+  opts = _reg364Opts(opts);
+  if (_reg364BadId(storeId)) {
+    return _reg364Reject('store',
+      '没认出这是哪家店，先选一家店再提交整改材料，什么都没动。');
+  }
+  var store = _reg364Store(storeId);
+  if (!store) {
+    return _reg364Reject('store',
+      '没认出这是哪家店，先选一家店再提交整改材料，什么都没动。');
+  }
+  var view = reg364View(store.id);
+  var action = view.actions.submit;
+  if (!action.can) {
+    var reason = !view.store.operating ? 'closed'
+      : action.cooldown ? 'cooldown'
+      : action.basisCount ? 'missing' : 'nothing';
+    /* 账暂缺与没挂着事分开报，方便老板知道下一步 */
+    if (reason === 'nothing' &&
+        view.missing.some(function (m) { return m.indexOf('合规与食安的账暂缺') >= 0; }) &&
+        !view.cases.length) reason = 'missing';
+    return _reg364Reject(reason, action.why + '什么都没动。');
+  }
+  var today = _reg364Day();
+  var st0 = _reg364Peek();
+  var seq = (st0 ? st0.seq : 0) + 1;
+  var docNo = _reg364DocNo(seq, today);
+  var openTxt = view.cases.filter(function (c) {
+    return c.status === 'ordered' || c.status === 'rectifying';
+  }).map(function (c) { return c.kindName + '（' + c.statusName + '）'; });
+  var hangingNames = view.archive.filter(function (a) {
+    return a.known && a.level != null && a.level >= 2;
+  }).map(function (a) { return a.name; });
+  var basis = view.store.name + '提交整改材料：' +
+    (openTxt.length ? '在办案件' + openTxt.join('、') + '；' : '') +
+    (hangingNames.length ? '档案里挂着事的是' + hangingNames.join('、') + '；' : '') +
+    '辖区' + view.jurisdiction.tiers.map(function (t) {
+      return t.known ? t.name : t.level + '暂缺';
+    }).join('、') +
+    '。材料' + view.dateTxt + '交上去留档（单号 ' + docNo +
+    '），交材料不花钱；认定、复查、结案仍由监管那边按程序办，' +
+    '这份材料不替机构作决定。';
+  var st = _reg364Ensure();
+  if (!st) {
+    return _reg364Reject('settle',
+      '整改材料没能记上，这回没交成，什么都没动，稍后再试。');
+  }
+  st.seq = Math.max(st.seq + 1, seq);
+  var key = String(store.id);
+  var rec = st.stores[key] || {
+    storeId: store.id, lastSubmitDay: 0, submitCount: 0,
+  };
+  rec.lastSubmitDay = today;
+  rec.submitCount++;
+  st.stores[key] = rec;
+  st.entries.unshift({
+    id: 'reg364-' + seq, docNo: docNo, kind: 'submit',
+    storeId: store.id, storeName: String(store.name || ''),
+    day: today, basis: basis,
+  });
+  _reg364Peek();
+  try {
+    if (typeof feedAdd === 'function') {
+      feedAdd('法务合规中心', '吴律师',
+        view.store.name + '整改材料交上去了（单号 ' + docNo +
+        '），等监管那边复查，认定与结案按程序办。', '法务');
+    }
+  } catch (e) {}
+  _reg364Msg = '✓ 整改材料交上去了：' + view.store.name +
+    '（单号 ' + docNo + '），交材料没花钱；认定、复查、结案' +
+    '仍由监管那边按程序办。';
+  return { ok: true, action: 'submit', docNo: docNo,
+    storeId: store.id, kind: 'submit', cost: 0,
+    basis: basis, msg: _reg364Msg };
+}
+function reg364Act(action, storeId, opts) {
+  if (action === 'inspect') return reg364Inspect(storeId, opts);
+  if (action === 'submit') return reg364Submit(storeId, opts);
+  return _reg364Reject('action',
+    '没认出这是要办哪件事，先选内部巡检或提交整改材料，什么都没动。');
+}
+
+/* ---------- 卡片（深玻璃、暖象牙、墨绿、黄铜金） ---------- */
+function _reg364BtnStyle(active) {
+  return 'min-height:44px;padding:8px 14px;margin:4px 6px 4px 0;' +
+    'border-radius:10px;border:1px solid #b08d3e;cursor:pointer;' +
+    (active
+      ? 'background:#14532d;color:#fbf6ea;font-weight:700'
+      : 'background:#fbf6ea;color:#17352b');
+}
+function _reg364Row(label, valueTxt, note) {
+  return '<div style="display:flex;justify-content:space-between;gap:12px;' +
+    'padding:5px 0;border-top:1px solid rgba(176,141,62,.35)">' +
+    '<span>' + _reg364Esc(label) +
+    (note ? ' <span style="opacity:.78;font-size:12px">' +
+      _reg364Esc(note) + '</span>' : '') +
+    '</span><span style="font-weight:600;white-space:nowrap;color:#f3d98b">' +
+    _reg364Esc(valueTxt) + '</span></div>';
+}
+function _reg364StageTxt(stages) {
+  return stages.map(function (s) {
+    return (s.state === 'done' ? '✓' : s.state === 'current' ? '●' : '○') +
+      s.name;
+  }).join(' → ');
+}
+function reg364CardHTML(storeId) {
+  var view = reg364View(storeId);
+  var html = '<div class="reg364-card" style="' +
+    'background:linear-gradient(180deg,rgba(16,37,30,.96),rgba(20,83,45,.88));' +
+    'color:#fbf6ea;border:1px solid #b08d3e;border-radius:14px;' +
+    'padding:14px 16px;box-shadow:0 10px 28px rgba(0,0,0,.28)">';
+  html += '<div style="opacity:.88;font-size:12px">' +
+    '吴律师把这家店归哪一级市场监管管、食安档案里挂着什么事摆在桌上。' +
+    '账上没记上的就写暂缺，不编区名所名；机构按自己的计划办事，' +
+    '咱们能做的是配合检查、提交材料、安排整改。' +
+    '</div>';
+  if (_reg364Msg) {
+    html += '<div role="status" style="margin:6px 0">' +
+      _reg364Esc(_reg364Msg) + '</div>';
+  }
+  if (view.stores.length > 1) {
+    html += '<div style="margin:6px 0">';
+    view.stores.forEach(function (s) {
+      var active = !!(view.store && String(view.store.id) === String(s.id));
+      html += '<button type="button" data-reg364-store="' +
+        _reg364Esc(s.id) + '" aria-pressed="' +
+        (active ? 'true' : 'false') + '" style="' +
+        _reg364BtnStyle(active) + '">' +
+        _reg364Esc(s.name) + '</button>';
+    });
+    html += '</div>';
+  }
+  if (!view.store) {
+    view.missing.forEach(function (m) {
+      html += '<div style="margin:6px 0">' + _reg364Esc(m) + '</div>';
+    });
+    html += '<div style="margin:6px 0">' +
+      _reg364Esc(view.riskSummary.text) + '</div>';
+    html += '</div>';
+    return html;
+  }
+  html += '<div style="margin:6px 0">' + _reg364Esc(view.text) +
+    (view.cashYuan == null ? ''
+      : '公司现金眼下 ' + _reg364Money(view.cashYuan) + '。') +
+    '</div>';
+  html += '<div style="font-weight:700;color:#f3d98b;margin-top:8px">' +
+    _reg364Esc(view.store.name) + '三级辖区</div>';
+  view.jurisdiction.tiers.forEach(function (t) {
+    html += _reg364Row(t.level + '　' + (t.known ? '● 已认清' : '? 暂缺'),
+      t.name, t.text);
+  });
+  if (view.jurisdictions.length > 1) {
+    html += '<div style="opacity:.85;font-size:12px;margin:4px 0">各店辖区：' +
+      _reg364Esc(view.jurisdictions.map(function (g) {
+        return g.text;
+      }).join('；')) + '。</div>';
+  }
+  html += '<div style="font-weight:700;color:#f3d98b;margin-top:8px">' +
+    '食品安全档案（风险分级 ' + _reg364Esc(view.risk.gradeTxt) + '）</div>';
+  view.archive.forEach(function (a) {
+    html += _reg364Row(a.name + '　' + a.levelTxt,
+      a.known ? (a.expiryTxt && a.key !== 'supplier' && a.key !== 'daily' &&
+          a.key !== 'selfcheck' ? a.expiryTxt + '到期' : '有账')
+        : '暂缺',
+      a.text);
+  });
+  html += '<div style="opacity:.85;font-size:12px;margin:4px 0">' +
+    _reg364Esc(view.risk.text) + '</div>';
+  html += '<div style="opacity:.85;font-size:12px;margin:4px 0">' +
+    _reg364Esc(view.riskSummary.text) + '</div>';
+  html += '<div style="font-weight:700;color:#f3d98b;margin-top:8px">' +
+    '监管案件走到哪一步</div>';
+  html += '<div style="opacity:.85;font-size:12px;margin:4px 0">' +
+    _reg364Esc(view.flow.text + '可能的结果：' +
+      view.flow.outcomes.join('；') + '。') + '</div>';
+  html += '<div style="margin:4px 0">' +
+    _reg364Esc(view.complaint.text) + '</div>';
+  view.clues.forEach(function (c) {
+    html += '<div style="margin:4px 0">▲ ' +
+      _reg364Esc(c.kindName + '线索 · ' + _reg364StageTxt(c.stages)) +
+      '<div style="opacity:.85;font-size:12px">' +
+      _reg364Esc(c.text) + '</div></div>';
+  });
+  view.cases.forEach(function (c) {
+    html += '<div style="margin:4px 0">▲ ' +
+      _reg364Esc(c.kindName + ' · ' + c.statusName + ' · ' +
+        _reg364StageTxt(c.stages)) +
+      '<div style="opacity:.85;font-size:12px">' +
+      _reg364Esc(c.text) + '</div></div>';
+  });
+  if (!view.clues.length && !view.cases.length) {
+    html += '<div style="margin:4px 0">● 眼下没有监管线索与案件，' +
+      '巡查来了配合检查就是。</div>';
+  }
+  var acts = [view.actions.inspect, view.actions.submit];
+  html += '<div style="margin:6px 0">';
+  acts.forEach(function (a) {
+    if (a.can) {
+      html += '<button type="button" data-reg364-' + a.kind + '="' +
+        _reg364Esc(view.store.id) + '" style="' +
+        _reg364BtnStyle(false) + '">' +
+        (a.kind === 'inspect'
+          ? '安排内部巡检 · ' + _reg364Money(a.cost)
+          : '提交整改材料') + '</button>';
+    }
+  });
+  html += '</div>';
+  acts.forEach(function (a) {
+    html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
+      _reg364Esc(a.name + '：上回' + a.lastTxt +
+        (a.kind === 'inspect' && a.cost != null
+          ? '，下回' + a.nextTxt + '到期' : '') +
+        '。' + a.why) + '</div>';
+  });
+  view.missing.forEach(function (m) {
+    html += '<div style="opacity:.78;font-size:12px;margin:4px 0">' +
+      _reg364Esc(m) + '</div>';
+  });
+  if (view.entries.length) {
+    html += '<div style="font-weight:700;color:#f3d98b;margin-top:8px">' +
+      '这家店提交过的整改材料</div>';
+    view.entries.forEach(function (o) {
+      html += _reg364Row(o.dateTxt + ' · ' + o.docNo,
+        '整改材料已交', '等监管那边复查');
+    });
+  }
+  html += '</div>';
+  return html;
+}
+function reg364Bind(box, rerender) {
+  if (!box || !box.querySelectorAll) return;
+  var draw = (typeof rerender === 'function') ? rerender
+    : function () {
+        if (box) {
+          box.innerHTML = reg364CardHTML(_reg364SelStore);
+          reg364Bind(box);
+        }
+      };
+  var bindAll = function (sel, fn) {
+    box.querySelectorAll(sel).forEach(function (b) {
+      if (b._reg364Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+      b._reg364Bound = true;
+      b.addEventListener('click', function () { fn(b); });
+    });
+  };
+  bindAll('[data-reg364-store]', function (b) {
+    _reg364SelStore = b.getAttribute('data-reg364-store');
+    draw();
+  });
+  var act = function (attr, fn) {
+    bindAll('[' + attr + ']', function (b) {
+      var sid = b.getAttribute(attr);
+      if (sid != null && sid !== '') _reg364SelStore = sid;
+      var view = reg364View(_reg364SelStore);
+      if (view.store) fn(view.store.id);
+      draw();
+    });
+  };
+  act('data-reg364-inspect', function (sid) { reg364Inspect(sid); });
+  act('data-reg364-submit', function (sid) { reg364Submit(sid); });
+}
+/* 总部总览挂载：整张卡摆到眼前，选店办事后重画。 */
+function reg364Mount(el, storeId, rerender) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return false;
+  if (storeId != null && storeId !== '') _reg364SelStore = storeId;
+  var card = document.createElement('div');
+  card.className = 'miniCard glass';
+  card.style.marginBottom = '12px';
+  card.innerHTML = '<h4>合规与食品安全中心</h4><div id="reg364Box"></div>';
+  el.appendChild(card);
+  var box = card.querySelector ? card.querySelector('#reg364Box') : null;
+  if (!box) return false;
+  var draw = function () {
+    box.innerHTML = reg364CardHTML(_reg364SelStore);
+    reg364Bind(box, typeof rerender === 'function' ? rerender : draw);
+  };
+  draw();
+  return true;
+}
+/* ================= 合规与食品安全中心结束 v3.64 ================= */
+/* ================= 扩张怎么传回店里（sandbox/causal364.js）v3.64 =================
+ * 因果第四链，接着食材、天气、街坊收入往下走：这一回
+ * 摆的是开店扩张。新店一家家立项、筹开，先要招人，招
+ * 人抢手工资账跟着紧；店多了食材采购量跟着涨；装修押
+ * 金货款工资一笔笔占住现金；最后落到眼前这家店的账
+ * 上，人工食材占营收几成、利润还剩多少。本卡把五步摆
+ * 清：源头开店扩张 → 传到用工与工资 → 传到采购量 →
+ * 现金占用落到这家店的账 → 你能插手。只摆这一条链，
+ * 其余逐版轮动，不假装做完。
+ *
+ * 读数从哪来（只读现账，不另造一本、不另造系数）：
+ *   - 扩张只认现账：全链门店数读门店总数账，眼前逐家
+ *     摆出来的店读门店名单，两处不相加免得同一家店算
+ *     两遍；在跑的扩张计划读计划账（几家、总投资、已
+ *     花、还剩多少照账上加减），一家一家筹开的读筹开
+ *     台账（几家在筹、已花多少、计划哪天开业）。哪本
+ *     账不在场就明说暂缺，不编新店数、不编投资额。
+ *   - 用工与工资读员工现账（employee362View：这家店
+ *     多少人、五岗缺几人、本月人工工资）与总部编制现
+ *     账（orgStaffView：门店这么多总部应有多少人、缺
+ *     不缺、组织成本多少），都在场才读。外面同行抢人
+ *     把工资抬到什么价，眼下没有一本账记着，卡上明说
+ *     暂缺，只摆自家缺口与工资账，不编涨幅。人工占营
+ *     收几成、每人摊多少工资，全是现账数字的加减乘除。
+ *   - 采购量读采购现账（supply356View：主要食材、日
+ *     耗、一周建议订多少、几家报价、中央仓在途别重复
+ *     订）与总账流水本月食材钱。新店还没开业、菜单与
+ *     库存还没对上之前，每家新店要多订多少料算不出来，
+ *     明说暂缺，不拿老店的量硬摊到新店头上。
+ *   - 现金占用读公司现金、资金现账（funds363View：
+ *     应付几笔共多少、逾期多少、七天内到期多少；全公
+ *     司共用账不硬摊到店）与银行账上已记的贷款余额
+ *     （只窥视已有那一格，不调会补种子的入口；账不在
+ *     场明说暂缺，不摆零冒充没贷款）。计划还剩多少投
+ *     资没花、应付到期多少、贷款还欠多少是三笔不同的
+ *     钱，卡上分开摆，不加成一个数吓人。
+ *   - 这家店的账读单店一单账（unitecon355StoreView，
+ *     在场才读）：本月营收、估算单量、食材人工租金水
+ *     电、经营利润、每卖一百块剩多少、一天卖多少单才
+ *     不亏。读不到明说暂缺，不编利润。
+ *   - 区域各算各：每座城的店数、人数、缺口、本月工
+ *     资与食材钱按那座城自己的店算，广州缺人不会让上
+ *     海的店跟着缺；给一家店招替补只动这家店，别的店
+ *     人数缺口一分不变。提前结清应付动的是全公司现金，
+ *     卡上明说，别的店的账不跟着改。
+ *   - 防双计：招替补的钱、结清应付的钱只在办的那一
+ *     次从公司现金出、记在各自原账上，本卡只记一笔追
+ *     踪台账对照，不再扣第二遍、不把新店的量加进老店
+ *     采购、不把计划投资与应付贷款加成一笔。
+ *
+ * 老板亲手干预经现成的两处出口：这家店缺人，先亲手替
+ * 补招募（employee362Recruit，招几人花多少照员工账，
+ * 预计到岗日回来对）；应付压着现金，亲手提前结清一笔
+ * 应付（funds363Settle，付清后原账销掉、到期不再扣第
+ * 二遍）。采购下单与贷款申请不在这张卡上代办——选哪
+ * 家供应商订多少、向哪家银行借多少得老板在各自那张卡
+ * 上定，这里只把量与占用摆清，不替老板拍板。办成后本
+ * 卡记一笔追踪台账：哪天插的手、哪家店、当时全链几家
+ * 店在扩几家、这家店缺几人、工资食材现金应付多少、花
+ * 了多少、哪天回看。回看只对照：招募的看缺口与工资账
+ * 跟插手那天比怎么样，结清的看应付与现金怎么样，明说
+ * 日子不一样、只对照不把涨跌全算在这一次头上，不另结
+ * 一笔钱。拒绝零副作用（本卡台账与现金而言）：假店、
+ * 没认出的动作、员工账或资金账不在场、五岗已齐、没有
+ * 可结清的应付、冷却没到、现金不够、大额没亲手确认，
+ * 一律整笔不动，台账不记。
+ *
+ * 状态挂 GAME.state.cross.causal364（随全量克隆进存档，
+ * 存档格式仍为 1），懒种子：只看卡、选店都不落键，第
+ * 一次真招募或真结清办成才落键；旧档没有这一格照常打
+ * 开，开局零变化。看卡时员工、采购、资金、编制那几本
+ * 账顺手清洗的懒种子，本卡看完原样放回，只看一眼不改
+ * 账。读档清洗只认白名单字段，原型键和多余格子写不进
+ * 来，未来的日子收回。文案只写游戏世界的事，日期一律
+ * 年月日，按钮不小于 44px，涨跌与结果带字带形不只靠
+ * 颜色，卡面深玻璃、暖象牙、墨绿、黄铜金自带样式。
+ *
+ * 集成（集成组）接线点：
+ *   - 拼版清单加本文件一块，并同步 twin 仓库 sandbox/
+ *     镜像再拼版；排在 employee362.js、supply356.js、
+ *     funds363.js、org-staff-ops.js、unitecon355.js 之
+ *     后最好（缺口工资、采购量、应付、总部编制、本月
+ *     利润都读得到），任一不在场也守卫降级、明说暂缺；
+ *     员工账不在场不能招募，资金账不在场不能结清。
+ *   - 界面：总部总览、单店详情或运营管理中心挂
+ *     causal364Mount(el, 店id) 一行（自带选店、五步追
+ *     踪、各城对照、招募与结清按钮与结果回看，第三个
+ *     参数可给整页重画回调）；或摆
+ *     causal364CardHTML(店id) 后 causal364Bind(box,
+ *     重画函数) 绑按钮。只读数据调 causal364View(店
+ *     id)，干预调 causal364Act(店id,
+ *     'recruit'|'settle', opts)，opts 原样透传给招募与
+ *     结清那两处（大额确认等）。
+ *   - 日界：不需要。回看时按日子读现账现算，不靠日推
+ *     进扣钱。
+ *   - 读档后调 causal364Restore(存档里的
+ *     cross.causal364，旧档传 undefined 清残留）。
+ * 函数名查重：causal364 / _causal364 前缀在 sandbox 内
+ * 无重名（2026-12-17 grep 核过，node_modules 除外）。 */
+var _causal364Params = {
+  entryCap: 60,      /* 追踪台账留最近这么多笔 */
+  reviewDays: 7,     /* 提前结清后一周回来对照 */
+};
+var _causal364SelStore = null;  /* 卡上点选的门店，只存页面变量 */
+var _causal364Msg = '';
+
+/* ---------- 小工具 ---------- */
+function _causal364Esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>\"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _causal364Num(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _causal364Day() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+  catch (e) { return 214; }
+}
+function _causal364Date(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _causal364Money(yuan) {
+  var n = Math.round(+yuan || 0);
+  return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('zh-CN');
+}
+function _causal364DocNo364(seq, today) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(today); } catch (e) {}
+  var ymd = dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') +
+    String(dt.getDate()).padStart(2, '0');
+  return 'KZ-' + ymd + '-' + String(seq).padStart(3, '0');
+}
+function _causal364BadId364(id) {
+  return id == null || id === '' || id === '__proto__' ||
+    id === 'constructor' || id === 'prototype';
+}
+function _causal364Ym364(day) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(day); } catch (e) {}
+  return dt.getFullYear() * 100 + dt.getMonth() + 1;
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _causal364HasState364() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
+      GAME.state.cross.causal364 &&
+      typeof GAME.state.cross.causal364 === 'object' &&
+      !Array.isArray(GAME.state.cross.causal364));
+  } catch (e) { return false; }
+}
+function _causal364Blank364(today) {
+  return { v: 1, seq: 0, engagedDay: today, entries: [] };
+}
+/* 坏档清洗：只认白名单字段，未来的日子收回今天，回看日
+ * 收在插手后四十天内，原型键和多余格子一律丢掉。清洗的
+ * 是副本，原账一个字不动。 */
+function _causal364Clean364(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _causal364Day();
+  var seen = {};
+  var entries = [];
+  (Array.isArray(st.entries) ? st.entries : []).slice(0, 300).forEach(function (o) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+    var docNo = String(o.docNo || '').slice(0, 32);
+    if (!/^KZ-\d{8}-\d{3,}$/.test(docNo) || seen[docNo]) return;
+    if (o.kind !== 'recruit' && o.kind !== 'settle') return;
+    if (_causal364BadId364(o.storeId)) return;
+    if (!(typeof o.storeId === 'number' && isFinite(o.storeId)) &&
+        !(typeof o.storeId === 'string' && o.storeId.length <= 64)) return;
+    var cost = Math.round(_causal364Num(o.cost, 1, 100000000, 0));
+    if (!(cost > 0)) return;
+    seen[docNo] = true;
+    var day = Math.min(today, Math.round(_causal364Num(o.day, 0, 100000, 0)));
+    var reviewDay = Math.round(_causal364Num(o.reviewDay, day, day + 40,
+      day + _causal364Params.reviewDays));
+    var baseNum = function (v, hi) {
+      return (typeof v === 'number' && isFinite(v) && v >= 0)
+        ? Math.round(Math.min(hi, v)) : null;
+    };
+    entries.push({
+      id: String(o.id || docNo).slice(0, 32), docNo: docNo, kind: o.kind,
+      storeId: o.storeId,
+      storeName: String(o.storeName || '').slice(0, 40),
+      city: String(o.city || '').slice(0, 12),
+      actionName: String(o.actionName || '').slice(0, 20),
+      cost: cost,
+      totalStores: baseNum(o.totalStores, 100000),
+      expandingStores: baseNum(o.expandingStores, 100000),
+      staff: baseNum(o.staff, 100000),
+      gap: baseNum(o.gap, 100000),
+      laborYuan: baseNum(o.laborYuan, 100000000),
+      foodYuan: baseNum(o.foodYuan, 100000000),
+      cashYuan: baseNum(o.cashYuan, 1000000000),
+      payableYuan: baseNum(o.payableYuan, 100000000),
+      profitYuan: (typeof o.profitYuan === 'number' && isFinite(o.profitYuan))
+        ? Math.round(_causal364Num(o.profitYuan, -100000000, 100000000, 0)) : null,
+      day: day, reviewDay: reviewDay,
+      basis: String(o.basis || '').slice(0, 300),
+    });
+  });
+  entries.sort(function (a, b) { return b.day - a.day; });
+  if (entries.length > _causal364Params.entryCap) {
+    entries = entries.slice(0, _causal364Params.entryCap);
+  }
+  var seqSeen = 0;
+  entries.forEach(function (o) {
+    var m = /-(\d+)$/.exec(o.docNo);
+    if (m) seqSeen = Math.max(seqSeen, +m[1]);
+  });
+  return {
+    v: 1,
+    seq: Math.max(seqSeen,
+      Math.round(_causal364Num(st.seq, 0, 1000000, entries.length))),
+    engagedDay: Math.min(today,
+      Math.round(_causal364Num(st.engagedDay, 0, 100000, 0))),
+    entries: entries,
+  };
+}
+function _causal364Peek364() {
+  if (!_causal364HasState364()) return null;
+  try {
+    return _causal364Clean364(
+      JSON.parse(JSON.stringify(GAME.state.cross.causal364)));
+  } catch (e) { return null; }
+}
+function _causal364Ensure364() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_causal364HasState364()) {
+    GAME.state.cross.causal364 = _causal364Blank364(_causal364Day());
+  }
+  var clean = _causal364Peek364();
+  if (clean) GAME.state.cross.causal364 = clean;
+  return GAME.state.cross.causal364;
+}
+/* 读档后以存档为准：传存档里的 causal364，旧档传
+ * undefined 删掉残留，不串档。 */
+function causal364Restore(saved) {
+  if (arguments.length === 0) return _causal364Peek364();
+  _causal364Msg = '';
+  _causal364SelStore = null;
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.causal364 =
+      _causal364Clean364(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.causal364;
+  }
+  return _causal364Peek364();
+}
+
+/* ---------- 读现账（只读，不落键、不改原账） ---------- */
+function _causal364Stores364() {
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores)
+      ? GAME.state.stores.list : null;
+    return Array.isArray(list)
+      ? list.filter(function (s) { return s && !_causal364BadId364(s.id); }) : [];
+  } catch (e) { return []; }
+}
+function _causal364Store364(storeId) {
+  var hit = null;
+  _causal364Stores364().forEach(function (s) {
+    if (String(s.id) === String(storeId)) hit = s;
+  });
+  return hit;
+}
+function _causal364Open364(store) {
+  return !!store && store.status !== '停业整顿' && store.status !== '已关闭' &&
+    store.status !== '已关店' && store.status !== '装修中' &&
+    store.status !== 'closed';
+}
+function _causal364StaffOf364(store) {
+  return (store && typeof store.staff === 'number' && isFinite(store.staff) &&
+    store.staff > 0) ? Math.min(1000, Math.floor(store.staff)) : null;
+}
+function _causal364Cash364() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME.state && GAME.state.money &&
+        isFinite(+GAME.state.money.cash)) {
+      return Math.round(+GAME.state.money.cash);
+    }
+  } catch (e) {}
+  return null;
+}
+/* 看卡时那几本账顺手清洗自己那一格，只看卡不该改账：读
+ * 之前把 cross 原样记下，读完放回去。同步读数，中间没
+ * 有别的事插进来，放回是安全的。真招募真结清
+ * （causal364Act）不走这里，钱和安排真落账。 */
+function _causal364ReadOnly364(fn) {
+  var state = null;
+  try { state = (typeof GAME !== 'undefined' && GAME) ? GAME.state : null; }
+  catch (e) { state = null; }
+  if (!state || typeof state !== 'object') return fn();
+  var hadCross = !!(state.cross && typeof state.cross === 'object' &&
+    !Array.isArray(state.cross));
+  var copy = null;
+  if (hadCross) {
+    try { copy = JSON.stringify(state.cross); } catch (e) { copy = null; }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      if (!hadCross) delete state.cross;
+      else if (copy != null) state.cross = JSON.parse(copy);
+    } catch (e) {}
+  }
+}
+/* 本月流水按科目挂店号认：没认到就是暂缺，不摆零。 */
+function _causal364Journal364(today) {
+  var journal = null;
+  try {
+    journal = (typeof GAME !== 'undefined' && GAME.state && GAME.state.money)
+      ? GAME.state.money.journal : null;
+  } catch (e) { journal = null; }
+  if (!Array.isArray(journal)) return null;
+  var ym = _causal364Ym364(today);
+  var byStore = {};
+  journal.slice(0, 30000).forEach(function (e) {
+    if (!e || typeof e !== 'object' || !e.bizRef || e.bizRef.id == null) return;
+    if (typeof e.day !== 'number' || !isFinite(e.day) ||
+        _causal364Ym364(e.day) !== ym) return;
+    if (e.acct !== 'labor' && e.acct !== 'food') return;
+    var amtC = isFinite(+e.amountC)
+      ? Math.max(-1000000000, Math.min(1000000000, Math.round(+e.amountC))) : 0;
+    if (amtC >= 0) return;
+    var key = String(e.bizRef.id);
+    if (!byStore[key]) {
+      byStore[key] = { laborC: 0, laborCount: 0, foodC: 0, foodCount: 0 };
+    }
+    if (e.acct === 'labor') {
+      byStore[key].laborC += -amtC; byStore[key].laborCount++;
+    } else {
+      byStore[key].foodC += -amtC; byStore[key].foodCount++;
+    }
+  });
+  return byStore;
+}
+function _causal364JournalYuan364(byStore, storeId, acct) {
+  if (!byStore) return null;
+  var row = byStore[String(storeId)];
+  if (!row || !(row[acct + 'Count'] > 0)) return null;
+  return Math.round(row[acct + 'C'] / 100);
+}
+/* 扩张现账：全链总数、计划、筹开，三处分开读不相加。 */
+function _causal364Expansion364(today) {
+  var totalStores = null;
+  try {
+    var t = GAME.state.stores.total;
+    if (typeof t === 'number' && isFinite(t) && t >= 0) {
+      totalStores = Math.min(100000, Math.floor(t));
+    }
+  } catch (e) { totalStores = null; }
+  var plans = null;
+  try {
+    var raw = (typeof GAME !== 'undefined' && GAME.state)
+      ? GAME.state.plans : null;
+    if (Array.isArray(raw)) {
+      plans = { count: 0, stores: 0, costYuan: 0, spentYuan: 0,
+        remainYuan: 0, cities: [] };
+      raw.slice(0, 500).forEach(function (p) {
+        if (!p || typeof p !== 'object' || p.status !== 'active') return;
+        var n = (typeof p.count === 'number' && isFinite(p.count))
+          ? Math.max(0, Math.min(10000, Math.floor(p.count))) : 0;
+        var cost = (typeof p.cost === 'number' && isFinite(p.cost))
+          ? Math.max(0, Math.round(p.cost)) : 0;
+        var spent = (typeof p.spent === 'number' && isFinite(p.spent))
+          ? Math.max(0, Math.min(cost, Math.round(p.spent))) : 0;
+        plans.count++; plans.stores += n;
+        plans.costYuan += cost; plans.spentYuan += spent;
+        plans.remainYuan += cost - spent;
+        var city = String(p.city || '').slice(0, 12);
+        if (city && plans.cities.indexOf(city) < 0) plans.cities.push(city);
+      });
+    }
+  } catch (e) { plans = null; }
+  var prep = null;
+  try {
+    var cross = (typeof GAME !== 'undefined' && GAME.state)
+      ? GAME.state.cross : null;
+    var ep = (cross && cross.expPrep && typeof cross.expPrep === 'object' &&
+      !Array.isArray(cross.expPrep) && Array.isArray(cross.expPrep.projects))
+      ? cross.expPrep : null;
+    if (ep) {
+      prep = { count: 0, spentYuan: 0, nextOpenDay: null, cities: [] };
+      ep.projects.slice(0, 500).forEach(function (p) {
+        if (!p || typeof p !== 'object') return;
+        if (p.stage === '已放弃' || p.stage === '已复盘') return;
+        prep.count++;
+        if (typeof p.spent === 'number' && isFinite(p.spent)) {
+          prep.spentYuan += Math.max(0, Math.round(p.spent));
+        }
+        if (typeof p.plannedOpenDay === 'number' &&
+            isFinite(p.plannedOpenDay) && p.plannedOpenDay >= today &&
+            (prep.nextOpenDay == null ||
+             p.plannedOpenDay < prep.nextOpenDay)) {
+          prep.nextOpenDay = Math.floor(p.plannedOpenDay);
+        }
+        var city = String(p.city || '').slice(0, 12);
+        if (city && prep.cities.indexOf(city) < 0) prep.cities.push(city);
+      });
+    }
+  } catch (e) { prep = null; }
+  var expanding = (plans || prep)
+    ? (plans ? plans.stores : 0) + (prep ? prep.count : 0) : null;
+  return { totalStores: totalStores, plans: plans, prep: prep,
+    expandingStores: expanding };
+}
+/* 贷款余额只窥视银行账已有那一格，不调会补种子的入口。 */
+function _causal364Loan364() {
+  try {
+    var bank = (typeof GAME !== 'undefined' && GAME.state)
+      ? GAME.state.bank : null;
+    if (!bank || typeof bank !== 'object' || !Array.isArray(bank.bankLoans)) {
+      return null;
+    }
+    var total = 0, count = 0;
+    bank.bankLoans.slice(0, 1000).forEach(function (ln) {
+      if (!ln || typeof ln !== 'object') return;
+      if (ln.status !== 'active' && ln.status !== 'overdue') return;
+      if (typeof ln.balance === 'number' && isFinite(ln.balance)) {
+        total += Math.max(0, Math.round(ln.balance)); count++;
+      }
+    });
+    return { count: count, balanceYuan: total };
+  } catch (e) { return null; }
+}
+function _causal364GapOf364(store) {
+  try {
+    if (typeof storeCrew344View !== 'function') return null;
+    var v = storeCrew344View(store.id);
+    return (v && v.known && typeof v.gapTotal === 'number' &&
+      isFinite(v.gapTotal)) ? Math.round(v.gapTotal) : null;
+  } catch (e) { return null; }
+}
+/* 一笔插手到今天的结果：回看日到了就拿现账对照，只对照
+ * 不另结钱；还没到就明说哪天回来对。 */
+function _causal364Outcome364(entry, today) {
+  if (today < entry.reviewDay) {
+    return { done: false,
+      text: '● 已经办好，' + _causal364Date(entry.reviewDay) +
+        '回来对结果，先不编涨跌。' };
+  }
+  return _causal364ReadOnly364(function () {
+    var store = _causal364Store364(entry.storeId);
+    if (!store) {
+      return { done: true,
+        text: '● 回看的日子到了，这家店找不着了，结果先对不了，不编数。' };
+    }
+    var byStore = _causal364Journal364(today);
+    var labor = _causal364JournalYuan364(byStore, store.id, 'labor');
+    var cash = _causal364Cash364();
+    var payYuan = null;
+    try {
+      if (typeof funds363View === 'function') {
+        var fv = funds363View(store.id);
+        if (fv && fv.payable) payYuan = fv.payable.totalYuan;
+      }
+    } catch (e) { payYuan = null; }
+    if (entry.kind === 'recruit') {
+      var gap = _causal364GapOf364(store);
+      return { done: true,
+        text: '✓ ' + _causal364Date(entry.reviewDay) + '回看：' +
+          entry.storeName +
+          (entry.gap != null && gap != null
+            ? '当班缺口从插手那天缺 ' + entry.gap + ' 人到今天缺 ' + gap + ' 人'
+            : '当班缺口暂缺，先不对人数') +
+          (entry.laborYuan != null && labor != null
+            ? '，本月人工工资从约 ' + _causal364Money(entry.laborYuan) +
+              ' 到约 ' + _causal364Money(labor)
+            : '，本月人工工资暂缺') +
+          '。招来的人真到岗后人数走门店与人事原账，这里只对照给你看，' +
+          '日子不一样、扩张进度也不同，不把变化全算在这一回招募头上，' +
+          '也不另结一笔钱。' };
+    }
+    return { done: true,
+      text: '✓ ' + _causal364Date(entry.reviewDay) + '回看：' +
+        entry.storeName + '那回提前结清之后，全公司应付' +
+        (entry.payableYuan != null && payYuan != null
+          ? '从约 ' + _causal364Money(entry.payableYuan) + ' 到今天约 ' +
+            _causal364Money(payYuan)
+          : '暂缺，先不对数') +
+        (entry.cashYuan != null && cash != null
+          ? '，公司现金从约 ' + _causal364Money(entry.cashYuan) +
+            ' 到约 ' + _causal364Money(cash)
+          : '，公司现金暂缺') +
+        '。日子不一样、新货款也会挂上账，只对照给你看，' +
+        '不把变化全算在这一回结清头上，也不另结一笔钱。' };
+  });
+}
+
+/* ---------- 追踪视图（只看不落键） ---------- */
+function causal364View(storeId) {
+  var today = _causal364Day();
+  var base = {
+    known: false, day: today, dateTxt: _causal364Date(today),
+    store: null,
+    stores: _causal364Stores364().map(function (s) {
+      return { id: s.id, name: String(s.name || '没名字的店'),
+        city: String(s.city || ''), zone: String(s.zone || '') };
+    }),
+    expansion: null, labor: null, supply: null, cash: null,
+    impact: null, regions: [], chain: [],
+    actions: [], canAct: false, whyNot: '',
+    entries: [], missing: [], text: '',
+  };
+  var st = _causal364Peek364();
+  if (st) {
+    base.entries = st.entries.map(function (o) {
+      var oc = _causal364Outcome364(o, today);
+      return {
+        docNo: o.docNo, kind: o.kind, storeId: o.storeId,
+        storeName: o.storeName, city: o.city,
+        actionName: o.actionName, cost: o.cost,
+        totalStores: o.totalStores, expandingStores: o.expandingStores,
+        staff: o.staff, gap: o.gap, laborYuan: o.laborYuan,
+        foodYuan: o.foodYuan, cashYuan: o.cashYuan,
+        payableYuan: o.payableYuan, profitYuan: o.profitYuan,
+        day: o.day, dateTxt: _causal364Date(o.day),
+        reviewDay: o.reviewDay, reviewTxt: _causal364Date(o.reviewDay),
+        basis: o.basis, outcomeTxt: oc.text, outcomeDone: oc.done,
+      };
+    });
+  }
+  var wantStore = (storeId != null && storeId !== '')
+    ? storeId : _causal364SelStore;
+  var store = (wantStore != null && wantStore !== '')
+    ? _causal364Store364(wantStore) : (_causal364Stores364()[0] || null);
+  if (!store) {
+    base.text = (wantStore != null && wantStore !== '')
+      ? '没认出这是哪家店，先从门店清单里选一家再看扩张怎么传回店里。'
+      : '眼下还没有门店，等第一家店开起来再看扩张怎么传回店里。';
+    base.missing.push(base.text);
+    base.whyNot = base.text;
+    return base;
+  }
+  base.store = { id: store.id, name: String(store.name || '没名字的店'),
+    city: String(store.city || ''), zone: String(store.zone || ''),
+    kind: String(store.kind || ''), staff: _causal364StaffOf364(store),
+    open: _causal364Open364(store) };
+  return _causal364ReadOnly364(function () {
+    return _causal364Build364(base, store, today);
+  });
+}
+function _causal364Build364(base, store, today) {
+  var openStores = _causal364Stores364().filter(_causal364Open364);
+  var byStore = _causal364Journal364(today);
+  var exp = _causal364Expansion364(today);
+  exp.listedOpen = openStores.length;
+  base.expansion = exp;
+  if (exp.totalStores == null) {
+    base.missing.push('全链一共几家店的总数账暂缺，只摆眼前逐家列出来的店，不编总数。');
+  }
+  if (!exp.plans) base.missing.push('扩张计划的账暂缺，在跑几家先不编数。');
+  if (!exp.prep) base.missing.push('一家一家筹开的台账暂缺，筹开几家先不编数。');
+
+  /* 用工：员工现账 + 总部编制现账 + 各店人数缺口工资 */
+  var emp = null;
+  try {
+    if (typeof employee362View === 'function') emp = employee362View(store.id);
+  } catch (e) { emp = null; }
+  var org = null;
+  try {
+    if (typeof orgStaffView === 'function') org = orgStaffView();
+  } catch (e) { org = null; }
+  var listedStaff = 0, staffMissing = 0, listedGap = 0, gapKnown = 0;
+  openStores.forEach(function (s) {
+    var n = _causal364StaffOf364(s);
+    if (n == null) staffMissing++; else listedStaff += n;
+    var g = _causal364GapOf364(s);
+    if (g != null) { listedGap += g; gapKnown++; }
+  });
+  var laborYuan = (emp && emp.costs && emp.costs.laborKnown)
+    ? emp.costs.laborYuan
+    : _causal364JournalYuan364(byStore, store.id, 'labor');
+  var staff = (emp && emp.staff != null) ? emp.staff : base.store.staff;
+  base.labor = {
+    staff: staff,
+    onDuty: emp ? emp.onDuty : null,
+    needTotal: emp ? emp.needTotal : null,
+    gap: emp ? emp.gapTotal : _causal364GapOf364(store),
+    worstRole: (emp && emp.worstRole) ? emp.worstRole.name : '',
+    levelTxt: emp ? emp.levelTxt : '',
+    laborYuan: laborYuan,
+    laborPerStaffYuan: (laborYuan != null && staff > 0)
+      ? Math.round(laborYuan / staff) : null,
+    listedStaff: listedStaff, staffMissing: staffMissing,
+    listedGap: gapKnown ? listedGap : null, gapKnownStores: gapKnown,
+    hq: org ? {
+      stores: org.stores,
+      bandLow: org.band ? org.band.low : null,
+      bandHigh: org.band ? org.band.high : null,
+      effective: org.effective, gap: org.gap, status: org.status,
+      costYuan: org.cost ? org.cost.total : null,
+    } : null,
+  };
+  if (!emp) {
+    base.missing.push(base.store.name +
+      '员工的账暂缺，五岗缺几人、本月工资先不编数，也先不能在这张卡上招募。');
+  } else if (laborYuan == null) {
+    base.missing.push(base.store.name + '本月人工工资的流水暂缺，先不编数。');
+  }
+  if (!org) base.missing.push('总部编制的账暂缺，总部应有多少人先不编数。');
+  base.missing.push('外面同行抢人把工资抬到什么价，眼下没有一本账记着，暂缺不编涨幅；' +
+    '这里只摆自家缺口与工资账。');
+
+  /* 采购量：采购现账 + 本月食材钱 */
+  var sup = null;
+  try {
+    if (typeof supply356View === 'function') sup = supply356View(store.id);
+  } catch (e) { sup = null; }
+  var foodYuan = _causal364JournalYuan364(byStore, store.id, 'food');
+  var listedFood = null;
+  openStores.forEach(function (s) {
+    var f = _causal364JournalYuan364(byStore, s.id, 'food');
+    if (f != null) listedFood = (listedFood || 0) + f;
+  });
+  var topInv = (sup && sup.mainInv && sup.mainInv[0]) ? sup.mainInv[0] : null;
+  base.supply = {
+    known: !!(sup && sup.known),
+    selInv: sup ? sup.selInv : '',
+    topInv: topInv ? {
+      inv: topInv.inv, price: topInv.price, changeTxt: topInv.changeTxt,
+      dailyUse: topInv.dailyUse, stockQty: topInv.stockQty,
+    } : null,
+    mainInvCount: sup ? sup.mainInv.length : 0,
+    suggestedQty: sup ? sup.suggestedQty : null,
+    quoteCount: sup ? sup.quotes.length : 0,
+    centralNote: sup ? sup.centralNote : '',
+    foodYuan: foodYuan, listedFoodYuan: listedFood,
+  };
+  if (!sup) {
+    base.missing.push('采购的账暂缺，主要食材与一周订多少先不编数。');
+  } else if (!sup.known) {
+    base.missing.push(base.store.name +
+      '主要食材暂缺，一周订多少先算不了，不编采购量。');
+  }
+  if (foodYuan == null) {
+    base.missing.push(base.store.name + '本月食材钱的流水暂缺，先不编数。');
+  }
+
+  /* 现金占用：现金 + 应付 + 贷款 + 计划未花，分开摆 */
+  var funds = null;
+  try {
+    if (typeof funds363View === 'function') funds = funds363View(store.id);
+  } catch (e) { funds = null; }
+  var cashYuan = _causal364Cash364();
+  var loan = _causal364Loan364();
+  base.cash = {
+    cashYuan: cashYuan,
+    payable: (funds && funds.payable) ? {
+      count: funds.payable.count, totalYuan: funds.payable.totalYuan,
+      overdueYuan: funds.payable.overdueYuan,
+      overdueCount: funds.payable.overdueCount,
+      due7Yuan: funds.payable.due7Yuan,
+      due7Count: funds.payable.due7Count,
+      earliestSup: funds.payable.earliest
+        ? funds.payable.earliest.supName : '',
+      earliestDueTxt: funds.payable.earliest
+        ? funds.payable.earliest.dueTxt : '',
+    } : null,
+    loan: loan,
+    planRemainYuan: exp.plans ? exp.plans.remainYuan : null,
+  };
+  if (!funds || !funds.payable) {
+    base.missing.push('日常货款应付的账暂缺，欠哪家、哪天到期先不编数，也先不能在这张卡上结清。');
+  }
+  if (!loan) base.missing.push('银行贷款的账暂缺，还欠多少先不编数，不摆零冒充没贷款。');
+
+  /* 这家店的账：单店一单账 */
+  var ue = null;
+  try {
+    if (typeof unitecon355StoreView === 'function') {
+      var raw = unitecon355StoreView(store.id);
+      if (raw && typeof raw === 'object' && raw.store &&
+          String(raw.store.id) === String(store.id)) ue = raw;
+    }
+  } catch (e) { ue = null; }
+  var cent = function (c) {
+    return (typeof c === 'number' && isFinite(c)) ? Math.round(c / 100) : null;
+  };
+  var metric = function (key) {
+    if (!ue || !Array.isArray(ue.metrics)) return null;
+    var hit = null;
+    ue.metrics.forEach(function (m) { if (m && m.key === key) hit = m; });
+    return hit;
+  };
+  var contrib = metric('contribPct');
+  var breakEven = metric('breakEvenOrders');
+  var month = ue ? {
+    ymTxt: String(ue.ymTxt || ''), days: ue.days || 0,
+    revenueYuan: cent(ue.revC), orders: ue.orders || null,
+    profitYuan: cent(ue.profitC),
+    foodYuan: ue.costs ? cent(ue.costs.foodC) : null,
+    laborYuan: ue.costs ? cent(ue.costs.laborC) : null,
+    rentYuan: ue.costs ? cent(ue.costs.rentC) : null,
+    utilYuan: ue.costs ? cent(ue.costs.utilC) : null,
+    contribPct: (contrib && typeof contrib.value === 'number')
+      ? contrib.value : null,
+    breakEvenOrders: (breakEven && typeof breakEven.value === 'number')
+      ? breakEven.value : null,
+  } : null;
+  var share = function (part) {
+    return (part != null && month && month.revenueYuan > 0)
+      ? Math.round(part / month.revenueYuan * 1000) / 10 : null;
+  };
+  base.impact = {
+    month: month,
+    laborSharePct: share(month ? month.laborYuan : laborYuan),
+    foodSharePct: share(month ? month.foodYuan : foodYuan),
+    text: '',
+  };
+  if (month && month.revenueYuan != null) {
+    base.impact.text = month.ymTxt + '至今这家店营收 ' +
+      _causal364Money(month.revenueYuan) +
+      (month.orders ? '、约 ' + month.orders.toLocaleString('zh-CN') + ' 单' : '') +
+      '，食材 ' + (month.foodYuan != null ? _causal364Money(month.foodYuan) : '暂缺') +
+      (base.impact.foodSharePct != null
+        ? '（占营收约 ' + base.impact.foodSharePct + '%）' : '') +
+      '、人工 ' + (month.laborYuan != null ? _causal364Money(month.laborYuan) : '暂缺') +
+      (base.impact.laborSharePct != null
+        ? '（占营收约 ' + base.impact.laborSharePct + '%）' : '') +
+      '、租金 ' + (month.rentYuan != null ? _causal364Money(month.rentYuan) : '暂缺') +
+      '、水电燃气 ' + (month.utilYuan != null ? _causal364Money(month.utilYuan) : '暂缺') +
+      '，经营利润 ' + (month.profitYuan != null
+        ? (month.profitYuan >= 0 ? '▲ ' : '▼ ') + _causal364Money(month.profitYuan)
+        : '暂缺（账没记全，算不出来）') +
+      (month.contribPct != null
+        ? '；每卖一百块钱扣掉食材、水电、退款还剩约 ' + month.contribPct + ' 元'
+        : '') +
+      (month.breakEvenOrders != null
+        ? '，一天卖满约 ' + month.breakEvenOrders + ' 单才够付租金人工'
+        : '') + '。扩张的钱不在这家店账上重复扣，' +
+      '新店装修押金记在计划与筹开账上，这里只看老店自己赚不赚钱。';
+  } else {
+    base.impact.text = '这家店本月营收、成本与利润暂缺，先不编数；' +
+      '账记上了这里就会拆开摆。';
+    base.missing.push(base.store.name + '本月营收、成本与利润暂缺，先不编数。');
+  }
+
+  /* 各城各算各 */
+  var byCity = {};
+  openStores.forEach(function (s) {
+    var city = String(s.city || '没登记城市');
+    if (!byCity[city]) {
+      byCity[city] = { city: city, stores: 0, staff: 0, staffMissing: 0,
+        gap: 0, gapKnown: 0, laborYuan: null, foodYuan: null,
+        isSelfCity: city === base.store.city };
+    }
+    var r = byCity[city];
+    r.stores++;
+    var n = _causal364StaffOf364(s);
+    if (n == null) r.staffMissing++; else r.staff += n;
+    var g = _causal364GapOf364(s);
+    if (g != null) { r.gap += g; r.gapKnown++; }
+    var lw = _causal364JournalYuan364(byStore, s.id, 'labor');
+    if (lw != null) r.laborYuan = (r.laborYuan || 0) + lw;
+    var fw = _causal364JournalYuan364(byStore, s.id, 'food');
+    if (fw != null) r.foodYuan = (r.foodYuan || 0) + fw;
+  });
+  base.regions = Object.keys(byCity).map(function (k) {
+    var r = byCity[k];
+    if (!r.gapKnown) r.gap = null;
+    return r;
+  }).sort(function (a, b) { return b.stores - a.stores; });
+
+  /* 能插手的两件事：报价读现账，办不办得成账上说了算 */
+  var mkAction = function (key, name, src, note) {
+    if (!src) {
+      return { key: key, name: name, costYuan: null, can: false,
+        why: '这本账暂缺，先办不了', note: note };
+    }
+    var cost = (typeof src.cost === 'number' && isFinite(src.cost))
+      ? Math.round(src.cost) : null;
+    var can = !!(src.can && cost != null && cost > 0 &&
+      (cashYuan == null || cashYuan >= cost));
+    return {
+      key: key, name: name, costYuan: cost, can: can,
+      why: can ? '' : (!src.can ? String(src.why || '眼下办不了')
+        : '现金不够，办这一项要 ' + _causal364Money(cost) +
+          '，眼下只有 ' + _causal364Money(cashYuan)),
+      note: note, heads: src.heads || null,
+      costBasis: String(src.costBasis || ''),
+    };
+  };
+  base.actions = [
+    mkAction('recruit', '替补招募',
+      (emp && emp.actions) ? emp.actions.recruit : null,
+      '只动这家店，招来的人到岗后人数走门店与人事原账'),
+    mkAction('settle', '提前结清一笔应付',
+      (funds && funds.actions) ? funds.actions.settle : null,
+      '动的是全公司现金，付清后原账销掉、到期不再扣第二遍'),
+  ];
+  base.canAct = base.actions.some(function (a) { return a.can; });
+  base.whyNot = base.canAct ? ''
+    : base.actions.map(function (a) { return a.why; })
+        .filter(Boolean)[0] || '眼下先不用插手。';
+
+  /* 一步一步摆清：扩张 → 用工工资 → 采购量 → 现金与账 → 插手处 */
+  var chain = [];
+  var expTxt = base.dateTxt + '，' +
+    (exp.totalStores != null
+      ? '全链共 ' + exp.totalStores + ' 家店，眼前逐家列出来营业中的 ' +
+        exp.listedOpen + ' 家（两处不相加，同一家店不算两遍）'
+      : '眼前逐家列出来营业中的 ' + exp.listedOpen + ' 家，全链总数暂缺') +
+    '。' +
+    (exp.plans
+      ? (exp.plans.count
+        ? '在跑的扩张计划 ' + exp.plans.count + ' 批、共 ' + exp.plans.stores +
+          ' 家新店' + (exp.plans.cities.length
+            ? '（' + exp.plans.cities.join('、') + '）' : '') +
+          '，总投资 ' + _causal364Money(exp.plans.costYuan) +
+          '，已花 ' + _causal364Money(exp.plans.spentYuan) +
+          '，还剩 ' + _causal364Money(exp.plans.remainYuan) + ' 没花。'
+        : '眼下没有在跑的扩张计划。')
+      : '扩张计划的账暂缺，在跑几家先不编数。') +
+    (exp.prep
+      ? (exp.prep.count
+        ? '一家一家筹开的有 ' + exp.prep.count + ' 家' +
+          (exp.prep.cities.length ? '（' + exp.prep.cities.join('、') + '）' : '') +
+          '，已花 ' + _causal364Money(exp.prep.spentYuan) +
+          (exp.prep.nextOpenDay != null
+            ? '，最近一家计划' + _causal364Date(exp.prep.nextOpenDay) + '开业'
+            : '') + '。'
+        : '眼下没有在筹开的店。')
+      : '筹开台账暂缺，筹开几家先不编数。') +
+    (exp.expandingStores > 0
+      ? '这 ' + exp.expandingStores + ' 家新店还没开业，先要招人、备料、占现金，' +
+        '下面一步一步看它怎么传回老店。'
+      : '没有新店在路上，这条链就看老店自己的人、料、钱紧不紧。');
+  chain.push({
+    step: '源头开店扩张',
+    levelTxt: exp.expandingStores > 0 ? '▲ 新店在路上' : '● 没有新店在路上',
+    text: expTxt,
+  });
+  var laborTxt = base.store.name +
+    (staff != null ? '店员 ' + staff + ' 人' : '店员人数暂缺') +
+    (base.labor.gap != null
+      ? (base.labor.gap > 0
+        ? '，当班缺 ' + base.labor.gap + ' 人' +
+          (base.labor.worstRole ? '、最缺' + base.labor.worstRole : '')
+        : '，五岗都齐了')
+      : '，岗位缺口暂缺') +
+    '；眼前列出来的店一共 ' + listedStaff + ' 人' +
+    (staffMissing ? '（另有 ' + staffMissing + ' 家人数暂缺）' : '') +
+    (base.labor.listedGap != null
+      ? '，当班一共缺 ' + base.labor.listedGap + ' 人' : '，总缺口暂缺') +
+    '。本月这家店人工工资' +
+    (laborYuan != null
+      ? ' ' + _causal364Money(laborYuan) +
+        (base.labor.laborPerStaffYuan != null
+          ? '，摊到每人约 ' + _causal364Money(base.labor.laborPerStaffYuan)
+          : '')
+      : '暂缺') + '。' +
+    (base.labor.hq && base.labor.hq.bandLow != null
+      ? '总部那边：门店这么多应有 ' + base.labor.hq.bandLow + ' 至 ' +
+        base.labor.hq.bandHigh + ' 人，眼下 ' +
+        (base.labor.hq.effective != null ? base.labor.hq.effective : '暂缺') +
+        ' 人，编制' + base.labor.hq.status +
+        (base.labor.hq.costYuan != null
+          ? '，组织成本约 ' + _causal364Money(base.labor.hq.costYuan) + ' 一个月'
+          : '') + '。'
+      : '总部编制暂缺。') +
+    '新店开一家就要一班人，老店缺的人也得补，招人抢手时工资账先紧起来；' +
+    '外面同行出价多少没有账记着、暂缺不编，这里只认自家缺口与工资账。' +
+    '各城各算各，一座城缺人不会让另一座城的店跟着缺。';
+  chain.push({
+    step: '传到用工与工资',
+    levelTxt: base.labor.gap > 0 ? '▲ 人手吃紧'
+      : base.labor.gap === 0 ? '● 五岗齐整' : '● 缺口暂缺',
+    text: laborTxt,
+  });
+  var supplyTxt = (base.supply.known && topInv
+    ? base.store.name + '主要食材 ' + base.supply.mainInvCount + ' 味排在前面，' +
+      '最吃' + topInv.inv +
+      (topInv.price != null ? '，今天约 ¥' + topInv.price + ' 一份量' : '，今天没行情价') +
+      (topInv.changeTxt ? '，' + topInv.changeTxt : '') +
+      (topInv.dailyUse != null
+        ? '，一天约用 ' + topInv.dailyUse + ' 份量，一周建议订约 ' +
+          base.supply.suggestedQty + ' 份量'
+        : '，日耗暂缺，一周订多少只按起订量档位') +
+      '，有 ' + base.supply.quoteCount + ' 家报价可比。' +
+      (base.supply.centralNote ? base.supply.centralNote + '。' : '')
+    : base.store.name + '主要食材与一周采购量暂缺，先不编量。') +
+    '本月这家店食材钱' +
+    (foodYuan != null ? ' ' + _causal364Money(foodYuan) : '暂缺') +
+    (listedFood != null
+      ? '，眼前列出来的店一共 ' + _causal364Money(listedFood) : '') +
+    '。店开得越多，要订的料越多、供应商那头越忙；' +
+    '新店菜单与库存还没对上之前，每家新店多订多少算不出来、暂缺不硬摊，' +
+    '订哪家订多少在采购单上亲手定，这里不代办、不重复订中央仓那批。';
+  chain.push({
+    step: '传到采购量',
+    levelTxt: base.supply.known ? '● 采购量有账' : '● 采购量暂缺',
+    text: supplyTxt,
+  });
+  var cashTxt = '公司现金' +
+    (cashYuan != null ? ' ' + _causal364Money(cashYuan) : '暂缺') + '。' +
+    (base.cash.payable
+      ? (base.cash.payable.count
+        ? '挂着 ' + base.cash.payable.count + ' 笔应付货款共 ' +
+          _causal364Money(base.cash.payable.totalYuan) +
+          (base.cash.payable.overdueCount
+            ? '，其中逾期 ' + base.cash.payable.overdueCount + ' 笔 ' +
+              _causal364Money(base.cash.payable.overdueYuan)
+            : '，最近一笔' + base.cash.payable.earliestDueTxt + '到期') +
+          (base.cash.payable.due7Yuan > 0
+            ? '，七天内要付 ' + _causal364Money(base.cash.payable.due7Yuan)
+            : '') + '（全公司共用账，不硬摊到这家店头上）。'
+        : '眼下没有没付清的货款。')
+      : '应付账款暂缺，不编欠款。') +
+    (loan
+      ? '银行贷款还欠 ' + _causal364Money(loan.balanceYuan) +
+        '（' + loan.count + ' 笔）。'
+      : '银行贷款暂缺，不摆零。') +
+    (exp.plans && exp.plans.remainYuan > 0
+      ? '扩张计划还剩 ' + _causal364Money(exp.plans.remainYuan) +
+        ' 投资没花，往后还要一笔笔占现金。'
+      : '') +
+    '这三笔是不同的钱，分开摆、不加成一个数。落到这家店账上：' +
+    base.impact.text;
+  chain.push({
+    step: '现金占用落到这家店的账',
+    levelTxt: base.cash.payable && base.cash.payable.overdueCount > 0
+      ? '▼ 有货款逾期'
+      : month && month.profitYuan != null
+        ? (month.profitYuan >= 0 ? '▲ 本月还赚钱' : '▼ 本月在亏钱')
+        : '● 本月利润暂缺',
+    text: cashTxt,
+  });
+  chain.push({
+    step: '你能插手',
+    levelTxt: base.canAct ? '● 可以亲手办' : '● 先不用插手',
+    text: base.canAct
+      ? '你可以亲手' + base.actions.filter(function (a) { return a.can; })
+          .map(function (a) {
+            return a.name + '，花 ' + _causal364Money(a.costYuan) +
+              (a.key === 'recruit' && a.heads ? '，招 ' + a.heads + ' 人' : '');
+          }).join('；') +
+        '。钱从公司现金真出，办完记在下面台账里，到日子回来对结果。' +
+        base.actions.filter(function (a) { return !a.can && a.why; })
+          .map(function (a) { return a.name + '眼下办不了：' + a.why; })
+          .join('')
+      : base.whyNot,
+  });
+  base.chain = chain;
+  base.known = true;
+  base.text = base.dateTxt +
+    (exp.totalStores != null ? '全链 ' + exp.totalStores + ' 家店' : '门店总数暂缺') +
+    (exp.expandingStores != null
+      ? '，新店在路上 ' + exp.expandingStores + ' 家' : '') +
+    '；' + base.store.name +
+    (base.labor.gap != null
+      ? (base.labor.gap > 0 ? '当班缺 ' + base.labor.gap + ' 人' : '五岗齐整')
+      : '缺口暂缺') +
+    '，本月人工' + (laborYuan != null ? ' ' + _causal364Money(laborYuan) : '暂缺') +
+    '、食材' + (foodYuan != null ? ' ' + _causal364Money(foodYuan) : '暂缺') +
+    '，公司现金' + (cashYuan != null ? ' ' + _causal364Money(cashYuan) : '暂缺') +
+    (month && month.profitYuan != null
+      ? '，这家店本月经营利润' + (month.profitYuan >= 0 ? '▲ ' : '▼ ') +
+        _causal364Money(month.profitYuan)
+      : '，这家店本月利润暂缺') + '。';
+  return base;
+}
+
+/* ---------- 干预：替补招募 / 提前结清，经现有出口真办 ---------- */
+function causal364Act(storeId, action, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var today = _causal364Day();
+  var reject = function (reason, msg, extra) {
+    var r = { ok: false, reason: reason, msg: msg };
+    if (extra) Object.keys(extra).forEach(function (k) { r[k] = extra[k]; });
+    _causal364Msg = msg;
+    return r;
+  };
+  var store = _causal364BadId364(storeId) ? null : _causal364Store364(storeId);
+  if (!store) {
+    return reject('store', '没认出这是哪家店，先选一家店再办，钱一分没动。');
+  }
+  if (action !== 'recruit' && action !== 'settle') {
+    return reject('action', '没认出这是哪一件事，先看卡上的两项再选，钱一分没动。');
+  }
+  var doFn = action === 'recruit'
+    ? (typeof employee362Recruit === 'function' ? employee362Recruit : null)
+    : (typeof funds363Settle === 'function' ? funds363Settle : null);
+  if (!doFn) {
+    return reject('missing',
+      (action === 'recruit' ? '员工的账暂缺' : '资金的账暂缺') +
+      '，先不能办，钱一分没动。');
+  }
+  /* 先只读核一遍够不够格：核不过整笔不动、台账不记。 */
+  var view = causal364View(store.id);
+  var act = null;
+  view.actions.forEach(function (a) { if (a.key === action) act = a; });
+  if (!act || !act.can) {
+    return reject('blocked',
+      (act && act.why) ? act.why + '钱一分没动。'
+        : '眼下办不了，钱一分没动。',
+      { cost: act ? act.costYuan : null });
+  }
+  /* 真动作只经原账那一处：它拒绝就整笔不动，本卡台账也
+   * 不记；它办成，钱与安排都在原账上。 */
+  var r = null;
+  try { r = doFn(store.id, opts); } catch (e) { r = null; }
+  if (!r || !r.ok) {
+    return reject((r && r.reason) || 'settle',
+      (r && r.msg) ? r.msg : '这件事没能办成，钱一分没动，稍后再试。',
+      { cost: (r && r.cost) || null,
+        needFounderConfirm: !!(r && r.needFounderConfirm) });
+  }
+  var actionName = action === 'recruit' ? '替补招募' : '提前结清一笔应付';
+  var reviewDay = action === 'recruit'
+    ? (r.nextDay || today + 14)
+    : today + _causal364Params.reviewDays;
+  var basis = _causal364Date(today) +
+    (view.expansion.totalStores != null
+      ? '全链 ' + view.expansion.totalStores + ' 家店' : '门店总数暂缺') +
+    (view.expansion.expandingStores != null
+      ? '、新店在路上 ' + view.expansion.expandingStores + ' 家' : '') +
+    '，' + view.store.name +
+    (view.labor.gap != null ? '当班缺 ' + view.labor.gap + ' 人' : '缺口暂缺') +
+    '，本月人工' + (view.labor.laborYuan != null
+      ? ' ' + _causal364Money(view.labor.laborYuan) : '暂缺') +
+    '、食材' + (view.supply.foodYuan != null
+      ? ' ' + _causal364Money(view.supply.foodYuan) : '暂缺') +
+    '，公司现金' + (view.cash.cashYuan != null
+      ? ' ' + _causal364Money(view.cash.cashYuan) : '暂缺') +
+    '。老板亲手' + actionName + '，花了 ' + _causal364Money(r.cost) +
+    '，' + _causal364Date(reviewDay) + '回来对结果。';
+  var st = _causal364Ensure364();
+  var docNo = '';
+  if (st) {
+    var seq = st.seq + 1;
+    docNo = _causal364DocNo364(seq, today);
+    st.seq = seq;
+    st.entries.unshift({
+      id: 'causal364-' + seq, docNo: docNo, kind: action,
+      storeId: store.id, storeName: String(store.name || ''),
+      city: view.store.city,
+      actionName: actionName, cost: r.cost,
+      totalStores: view.expansion.totalStores,
+      expandingStores: view.expansion.expandingStores,
+      staff: view.labor.staff, gap: view.labor.gap,
+      laborYuan: view.labor.laborYuan, foodYuan: view.supply.foodYuan,
+      cashYuan: view.cash.cashYuan,
+      payableYuan: view.cash.payable ? view.cash.payable.totalYuan : null,
+      profitYuan: (view.impact.month && view.impact.month.profitYuan != null)
+        ? view.impact.month.profitYuan : null,
+      day: today, reviewDay: reviewDay, basis: basis,
+    });
+    var clean = _causal364Peek364();
+    if (clean) GAME.state.cross.causal364 = clean;
+  }
+  _causal364Msg = '✓ ' + actionName + '办完了：' +
+    String(store.name || '这家店') + '花了 ' + _causal364Money(r.cost) +
+    '，从公司现金出。这件事的来龙去脉记在下面台账里' +
+    (docNo ? '（' + docNo + '）' : '') + '，' +
+    _causal364Date(reviewDay) + '回来对结果。';
+  return {
+    ok: true, docNo: docNo, storeId: store.id, kind: action,
+    actionName: actionName, cost: r.cost,
+    heads: r.heads || null,
+    day: today, dateTxt: _causal364Date(today),
+    reviewDay: reviewDay, reviewTxt: _causal364Date(reviewDay),
+    basis: basis, msg: _causal364Msg,
+  };
+}
+
+/* ---------- 卡片（深玻璃、暖象牙、墨绿、黄铜金） ---------- */
+function _causal364BtnStyle364(active) {
+  return 'min-height:44px;padding:8px 14px;margin:4px 6px 4px 0;' +
+    'border-radius:10px;border:1px solid #b08d3e;cursor:pointer;' +
+    (active
+      ? 'background:#14532d;color:#fbf6ea;font-weight:700'
+      : 'background:#fbf6ea;color:#17352b');
+}
+function _causal364Row364(label, valueTxt, note) {
+  return '<div style="display:flex;justify-content:space-between;gap:12px;' +
+    'padding:5px 0;border-top:1px solid rgba(176,141,62,.35)">' +
+    '<span>' + _causal364Esc(label) +
+    (note ? ' <span style="opacity:.78;font-size:12px">' +
+      _causal364Esc(note) + '</span>' : '') +
+    '</span><span style="font-weight:600;white-space:nowrap;color:#f3d98b">' +
+    _causal364Esc(valueTxt) + '</span></div>';
+}
+function causal364CardHTML(storeId) {
+  var view = causal364View(storeId);
+  var html = '<div class="causal364-card" style="' +
+    'background:linear-gradient(180deg,rgba(16,37,30,.96),rgba(20,83,45,.88));' +
+    'color:#fbf6ea;border:1px solid #b08d3e;border-radius:14px;' +
+    'padding:14px 16px;box-shadow:0 10px 28px rgba(0,0,0,.28)">';
+  html += '<div style="opacity:.88;font-size:12px">' +
+    '拓展总监把新店的进度和老店的账摆在桌上：几家新店在路上、先要招多少人、' +
+    '采购量跟着涨多少、现金被占住多少、最后落到这家店利润剩多少，' +
+    '都一步一步写在下面。账上没记上的就写暂缺，不编数。' +
+    '缺人可以先亲手替补招募，应付压着现金可以亲手提前结清一笔，钱从公司现金真出。' +
+    '</div>';
+  if (_causal364Msg) {
+    html += '<div role="status" style="margin:6px 0">' +
+      _causal364Esc(_causal364Msg) + '</div>';
+  }
+  if (view.stores.length > 1) {
+    html += '<div style="margin:6px 0">';
+    view.stores.forEach(function (s) {
+      var active = !!(view.store && String(view.store.id) === String(s.id));
+      html += '<button type="button" data-causal364-store="' +
+        _causal364Esc(s.id) + '" aria-pressed="' +
+        (active ? 'true' : 'false') + '" style="' +
+        _causal364BtnStyle364(active) + '">' +
+        _causal364Esc(s.name) + '</button>';
+    });
+    html += '</div>';
+  }
+  if (!view.store || !view.chain.length) {
+    view.missing.forEach(function (m) {
+      html += '<div style="margin:6px 0">' + _causal364Esc(m) + '</div>';
+    });
+    html += '</div>';
+    return html;
+  }
+  html += '<div style="margin:6px 0">' + _causal364Esc(view.text) + '</div>';
+  html += '<div style="font-weight:700;color:#f3d98b;margin-top:8px">' +
+    _causal364Esc(view.store.name) + ' · 扩张怎么传回店里</div>';
+  view.chain.forEach(function (c, i) {
+    html += '<div style="padding:5px 0;border-top:1px solid rgba(176,141,62,.35)">' +
+      '<span style="font-weight:700;color:#f3d98b">' + (i + 1) + '. ' +
+      _causal364Esc(c.step) + '</span> ' +
+      '<span style="opacity:.85;font-size:12px">' +
+      _causal364Esc(c.levelTxt) + '</span>' +
+      '<div>' + _causal364Esc(c.text) + '</div></div>';
+  });
+  if (view.regions.length > 1) {
+    html += '<div style="font-weight:700;color:#f3d98b;margin-top:8px">' +
+      '各座城各算各的</div>';
+    view.regions.forEach(function (r) {
+      html += _causal364Row364(
+        r.city + ' · ' + r.stores + ' 家店 · ' + r.staff + ' 人',
+        (r.gap != null ? '当班缺 ' + r.gap + ' 人' : '缺口暂缺') +
+          ' · 本月人工 ' + (r.laborYuan != null
+            ? _causal364Money(r.laborYuan) : '暂缺'),
+        r.isSelfCity ? '就是这家店所在的城' : '没跟着别座城一起变');
+    });
+  }
+  if (view.canAct) {
+    html += '<div style="margin:6px 0">';
+    view.actions.forEach(function (a) {
+      if (!a.can) return;
+      html += '<button type="button" data-causal364-action="' +
+        _causal364Esc(a.key) + '" style="' + _causal364BtnStyle364(true) +
+        '">亲手' + _causal364Esc(a.name) + '：花 ' +
+        _causal364Money(a.costYuan) +
+        (a.key === 'recruit' && a.heads ? '，招 ' + a.heads + ' 人' : '') +
+        '</button>';
+    });
+    html += '<div style="opacity:.78;font-size:12px">' +
+      '钱从公司现金真出；招募只动这一家店，结清动的是全公司现金，' +
+      '别的店的人数缺口与账不跟着改，也不会重复收一遍。</div></div>';
+  }
+  view.missing.forEach(function (m) {
+    html += '<div style="opacity:.78;font-size:12px;margin:4px 0">' +
+      _causal364Esc(m) + '</div>';
+  });
+  var mine = view.entries.filter(function (o) {
+    return String(o.storeId) === String(view.store.id);
+  });
+  if (mine.length) {
+    html += '<div style="font-weight:700;color:#f3d98b;margin-top:8px">' +
+      '这家店插过手的事</div>';
+    mine.slice(0, 6).forEach(function (o) {
+      html += _causal364Row364(o.dateTxt + ' · ' + o.docNo,
+        o.actionName + ' ' + _causal364Money(o.cost),
+        o.reviewTxt + '回来对结果');
+      html += '<div style="opacity:.88;font-size:12px;margin:2px 0">' +
+        _causal364Esc(o.outcomeTxt) + '</div>';
+    });
+  }
+  html += '</div>';
+  return html;
+}
+function causal364Bind(box, rerender) {
+  if (!box || !box.querySelectorAll) return;
+  var draw = (typeof rerender === 'function') ? rerender
+    : function () {
+        if (box) {
+          box.innerHTML = causal364CardHTML(_causal364SelStore);
+          causal364Bind(box);
+        }
+      };
+  var bindAll = function (sel, fn) {
+    box.querySelectorAll(sel).forEach(function (b) {
+      if (b._causal364Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+      b._causal364Bound = true;
+      b.addEventListener('click', function () { fn(b); });
+    });
+  };
+  bindAll('[data-causal364-store]', function (b) {
+    _causal364SelStore = b.getAttribute('data-causal364-store');
+    draw();
+  });
+  bindAll('[data-causal364-action]', function (b) {
+    var view = causal364View(_causal364SelStore);
+    if (!view.store) { draw(); return; }
+    causal364Act(view.store.id, b.getAttribute('data-causal364-action'), {});
+    draw();
+  });
+}
+/* 总部总览、单店详情或运营管理中心挂载：整张卡摆到眼
+ * 前，点选门店、亲手招募结清后重画。 */
+function causal364Mount(el, storeId, rerender) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return false;
+  if (storeId != null && storeId !== '') _causal364SelStore = storeId;
+  var card = document.createElement('div');
+  card.className = 'miniCard glass';
+  card.style.marginBottom = '12px';
+  card.innerHTML = '<h4>扩张怎么传回店里</h4><div id="causal364Box"></div>';
+  el.appendChild(card);
+  var box = card.querySelector ? card.querySelector('#causal364Box') : null;
+  if (!box) return false;
+  var draw = function () {
+    box.innerHTML = causal364CardHTML(_causal364SelStore);
+    causal364Bind(box, typeof rerender === 'function' ? rerender : draw);
+  };
+  draw();
+  return true;
+}
+/* ================= 扩张怎么传回店里结束 v3.64 ================= */
+/* ================= 成家这一步（sandbox/marry364.js）v3.64 =================
+ * 社交婚姻第一步（辅线）：和心里那个人在一起处稳了，可以
+ * 亲手求婚——对方按自己的性子与你们的交情答应、婉拒，或
+ * 说再等等。答应了去领证，领了证可以办婚礼，往后共同生
+ * 活的支出怎么分担，两个人说好、记下来回看。走不走这条
+ * 线全凭老板自己：不求婚，店照样开、生意照样做；处不下
+ * 去也可以和平分开，先问一句、再确认，不吵不闹。
+ *   ① 人只认恋爱那本账（romance356 的伴侣）与认识的人
+ *      （social350People 的关系五维与性子），读不到就明说
+ *      还没认全，绝不编人。没在一起、还没成年、对方家里
+ *      已有伴儿、在一起日子还短、交情还没到那一步，一律
+ *      说清缘由、什么都不记、什么都不扣；
+ *   ② 家里那本账（创始人家庭）若已经记着一位具名的家人
+ *      且不是眼前这个人，这张卡不另造第二位家人：求婚领
+ *      证都停下，只回看共同生活支出怎么分担，并在卡上明
+ *      说。家里记的是没留名字的那位、或还没记家人时，领
+ *      证就把名字记成眼前这个人，家庭每月开销仍走原来每
+ *      月一笔的出口，不另开一笔、不算两遍；
+ *   ③ 求婚的戒指与婚礼都真扣老板个人账户，只走一处出
+ *      口（_mar364Pay），个人流水留凭证，绝不动公司现
+ *      金；钱不够明说差多少、什么都不扣。婉拒与再等等
+ *      不花钱、不添芥蒂，过些日子再提，不天天追问；
+ *   ④ 共同生活支出分担只记两个人说好的担法（各担一半、
+ *      你多担一些、对方多担一些），每月家庭开销照旧从个
+ *      人账户出，这里不另扣一笔，免得同一笔家用算两遍；
+ *      改担法隔些日子再改，不朝令夕改。
+ * 状态挂 GAME.state.cross.marry364（随全量克隆进存档，格
+ * 式仍为 1），懒种子：只看卡、看现状都不落键，第一次真
+ * 求婚（或真分开）才落键；旧档没有这一格照常打开。开局
+ * 零变化：不改任何经营账，来客与营收一分不受影响。文案
+ * 只写游戏世界里的事，日期一律年月日，按钮不小于 44px、
+ * 带字带形。
+ * 集成（集成组）：
+ *   - 拼入顺序：排在 romance356.js 之后（伴侣、关系账、
+ *      个人账户、家庭账都守卫读取，未拼入也不报错：人认
+ *      不全明说，花钱的动作会被婉拒、零副作用）；拼版清
+ *      单加本文件一块，并同步 twin 仓库 sandbox/ 镜像再
+ *      拼版；
+ *   - 挂载：创始人私人生活页 romance356Mount 之后加
+ *      marry364Mount(el, rerender) 一行（rerender 为整页
+ *      重画回调，不给则卡内自重画）；或 marry364CardHTML()
+ *      摆卡 + marry364Bind(root, rerender) 绑按钮。已领证
+ *      后恋爱卡上的和平分手与本卡分开是同一件事，集成时
+ *      二选一摆出即可，本卡分开会把恋爱那本账一并收尾；
+ *   - 读档后调 marry364Restore(存档里的 cross.marry364，
+ *      旧档传 undefined 清残留），与 romance356Restore 同
+ *      处调用；只读看现状调 marry364View()。动作入口：
+ *      marry364Propose() 求婚、marry364Register() 领证、
+ *      marry364Wedding(tierId) 办婚礼、
+ *      marry364Share(modeId) 定共同生活支出担法、
+ *      marry364Separate(true) 和平分开（不带确认只问一句）。
+ * 函数名查重：marry364 / _mar364 前缀在 sandbox 内无重名
+ * （2026-12-17 grep 核过）。 */
+var _mar364Params = {
+  togetherMinDays: 30,  /* 在一起满这么久，才谈得上求婚 */
+  datesMin: 3,          /* 一起出去过这么多回，才谈得上求婚 */
+  likeMin: 65,          /* 好感够到这份上，才谈得上求婚 */
+  intimateMin: 55,      /* 亲密够到这份上，才谈得上求婚 */
+  trustMin: 60,         /* 信任够到这份上，才谈得上求婚 */
+  conflictMax: 30,      /* 芥蒂到这个份上，先把话说开再谈别的 */
+  acceptScore: 72,      /* 对方点头的心意线（界面不说数） */
+  waitScore: 60,        /* 对方说再等等的心意线 */
+  ringYuan: 12800,      /* 求婚戒指，答应了才买，个人账户出 */
+  declineCooldownDays: 90, /* 被婉拒后过这么久再提，不天天追问 */
+  waitCooldownDays: 30,    /* 再等等，过这么久再提 */
+  separateCooldownDays: 180, /* 分开后过这么久，才再对同一人提成家 */
+  shareCooldownDays: 30,   /* 共同生活担法改过之后，隔这么久再改 */
+  deltaCap: 8,          /* 单次任一维至多动八分 */
+  memCap: 8,            /* 关系账里每人留最近八条共同经历 */
+  histCap: 16,          /* 成家这些事留最近十六条 */
+  cooldownCap: 32,      /* 过些日子再提至多记这么多人 */
+};
+var _mar364Weddings = [
+  { id: 'small', name: '家人小聚', mark: '⌂', costYuan: 18800,
+    when: '只请最亲的家人朋友，吃顿热乎饭' },
+  { id: 'warm', name: '温馨婚宴', mark: '♥', costYuan: 58800,
+    when: '摆几桌酒席，亲朋好友都来热闹热闹' },
+  { id: 'grand', name: '盛大婚礼', mark: '✦', costYuan: 128800,
+    when: '大办一场，城里有头有脸的都请到' },
+];
+var _mar364Shares = [
+  { id: 'half', name: '各担一半', mark: '⚖', yourPct: 50,
+    when: '家里的开销，两个人一人一半' },
+  { id: 'meMore', name: '你多担一些', mark: '♥', yourPct: 70,
+    when: '你挣得多些，家里的开销你多担' },
+  { id: 'partnerMore', name: '对方多担一些', mark: '♡', yourPct: 30,
+    when: '对方心疼你忙，家里的开销对方多担' },
+];
+/* 家里已有伴侣的街坊：不打扰人家过日子 */
+var _mar364PartneredFamilies = ['小两口', '三口之家', '四口之家', '老两口'];
+var _mar364Msg = '';
+var _mar364ConfirmSeparate = false; /* 分开先问一句，只记在眼前 */
+
+/* ---------- 小工具 ---------- */
+function _mar364Esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _mar364Num(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _mar364BadId(id) {
+  return id == null || id === '' || id === '__proto__' ||
+    id === 'constructor' || id === 'prototype';
+}
+function _mar364PidOk(id) {
+  return typeof id === 'string' && /^soc[0-9a-f]{8}$/.test(id);
+}
+function _mar364Hash(str) {
+  var h = 2166136261;
+  str = String(str == null ? '' : str);
+  for (var i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+function _mar364Day() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+  catch (e) { return 214; }
+}
+function _mar364Date(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _mar364Money(yuan) {
+  return '¥' + Math.round(yuan || 0).toLocaleString('zh-CN');
+}
+function _mar364WeddingOf(tierId) {
+  var found = null;
+  _mar364Weddings.forEach(function (w) { if (w.id === tierId) found = w; });
+  return found;
+}
+function _mar364ShareOf(modeId) {
+  var found = null;
+  _mar364Shares.forEach(function (s) { if (s.id === modeId) found = s; });
+  return found;
+}
+/* 成没成年看名册上的年岁段：认不出年岁就不谈这个 */
+function _mar364AdultOf(person) {
+  var m = /(\d+)\s*[–—-]\s*(\d+)\s*岁/.exec(String((person && person.ageBand) || ''));
+  if (m) return +m[1] >= 18;
+  m = /(\d+)\s*岁以上/.exec(String((person && person.ageBand) || ''));
+  if (m) return +m[1] >= 18;
+  return false;
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _mar364HasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
+      GAME.state.cross.marry364 && typeof GAME.state.cross.marry364 === 'object' &&
+      !Array.isArray(GAME.state.cross.marry364));
+  } catch (e) { return false; }
+}
+function _mar364Blank(today) {
+  return { v: 1, seq: 0, startedDay: today, stage: 'none', spouse: null,
+    cooldowns: {}, history: [],
+    stats: { proposals: 0, accepted: 0, declined: 0, waited: 0,
+      registrations: 0, weddings: 0, separations: 0, costTotal: 0 } };
+}
+var _mar364HistKinds = ['propose-accept', 'propose-wait', 'propose-decline',
+  'register', 'wedding', 'share', 'separate'];
+/* 坏档清洗：原型键、认不出的人、未来日子、天文数、多余格
+ * 子一律收回界内。只清洗已有状态，不给旧档添格。 */
+function _mar364Clean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _mar364Day();
+  var clampDay = function (v) {
+    return Math.min(today, Math.round(_mar364Num(v, 0, 100000, 0)));
+  };
+  st.v = 1;
+  st.seq = Math.round(_mar364Num(st.seq, 0, 1000000, 0));
+  st.startedDay = clampDay(st.startedDay);
+  var sp = st.spouse;
+  if (sp && typeof sp === 'object' && !Array.isArray(sp) &&
+      _mar364PidOk(sp.personId) && typeof sp.name === 'string' && sp.name &&
+      (st.stage === 'engaged' || st.stage === 'married')) {
+    st.spouse = {
+      personId: sp.personId, name: String(sp.name).slice(0, 40),
+      proposedDay: clampDay(sp.proposedDay),
+      registeredDay: st.stage === 'married' ? clampDay(sp.registeredDay) : 0,
+      weddingDay: clampDay(sp.weddingDay),
+      weddingTier: _mar364WeddingOf(sp.weddingTier) ? sp.weddingTier : '',
+      weddingCostYuan: Math.round(_mar364Num(sp.weddingCostYuan, 0, 1000000, 0)),
+      shareMode: _mar364ShareOf(sp.shareMode) ? sp.shareMode : '',
+      shareSetDay: clampDay(sp.shareSetDay),
+    };
+    if (!st.spouse.weddingDay || !st.spouse.weddingTier) {
+      st.spouse.weddingDay = 0; st.spouse.weddingTier = '';
+      st.spouse.weddingCostYuan = 0;
+    }
+    if (st.stage === 'engaged') {
+      st.spouse.weddingDay = 0; st.spouse.weddingTier = '';
+      st.spouse.weddingCostYuan = 0; st.spouse.shareMode = ''; st.spouse.shareSetDay = 0;
+    }
+  } else {
+    st.stage = 'none';
+    st.spouse = null;
+  }
+  var cd = {};
+  var rawCd = (st.cooldowns && typeof st.cooldowns === 'object' &&
+    !Array.isArray(st.cooldowns)) ? st.cooldowns : {};
+  Object.keys(rawCd).slice(0, 1200).forEach(function (k) {
+    if (_mar364BadId(k) || !_mar364PidOk(k)) return;
+    if (st.spouse && st.spouse.personId === k) return; /* 在一起的人不记这个 */
+    /* 可以记到往后，但不许记到天边去 */
+    var until = Math.round(_mar364Num(rawCd[k], 0, today + 365, 0));
+    if (until > today) cd[k] = until;
+  });
+  var cdKeys = Object.keys(cd).sort(function (a, b) { return cd[b] - cd[a]; });
+  var cdTrim = {};
+  cdKeys.slice(0, _mar364Params.cooldownCap).forEach(function (k) { cdTrim[k] = cd[k]; });
+  st.cooldowns = cdTrim;
+  st.history = (Array.isArray(st.history) ? st.history : [])
+    .filter(function (x) {
+      return x && typeof x === 'object' && x.text &&
+        _mar364HistKinds.indexOf(x.kind) >= 0;
+    })
+    .slice(0, _mar364Params.histCap)
+    .map(function (x) {
+      return { day: clampDay(x.day),
+        personId: _mar364PidOk(x.personId) ? x.personId : '',
+        name: String(x.name || '').slice(0, 40),
+        kind: x.kind, text: String(x.text).slice(0, 300),
+        costYuan: Math.round(_mar364Num(x.costYuan, 0, 1000000, 0)) };
+    });
+  var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats))
+    ? st.stats : {};
+  st.stats = {
+    proposals: Math.round(_mar364Num(stats.proposals, 0, 100000, 0)),
+    accepted: Math.round(_mar364Num(stats.accepted, 0, 100000, 0)),
+    declined: Math.round(_mar364Num(stats.declined, 0, 100000, 0)),
+    waited: Math.round(_mar364Num(stats.waited, 0, 100000, 0)),
+    registrations: Math.round(_mar364Num(stats.registrations, 0, 100000, 0)),
+    weddings: Math.round(_mar364Num(stats.weddings, 0, 100000, 0)),
+    separations: Math.round(_mar364Num(stats.separations, 0, 100000, 0)),
+    costTotal: Math.round(_mar364Num(stats.costTotal, 0, 100000000, 0)),
+  };
+  Object.keys(st).forEach(function (k) {
+    if (['v', 'seq', 'startedDay', 'stage', 'spouse', 'cooldowns',
+      'history', 'stats'].indexOf(k) < 0) delete st[k];
+  });
+  return st;
+}
+function _mar364Peek() {
+  if (!_mar364HasState()) return null;
+  try { return _mar364Clean(GAME.state.cross.marry364); } catch (e) { return null; }
+}
+function _mar364Ensure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_mar364HasState()) GAME.state.cross.marry364 = _mar364Blank(_mar364Day());
+  return _mar364Clean(GAME.state.cross.marry364);
+}
+/* 读档后以存档为准：传存档里的 marry364，旧档传
+ * undefined 删掉残留，不串档。 */
+function marry364Restore(saved) {
+  if (arguments.length === 0) return _mar364Peek();
+  _mar364Msg = ''; _mar364ConfirmSeparate = false;
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.marry364 = _mar364Clean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.marry364;
+  }
+  return _mar364Peek();
+}
+
+/* ---------- 人与交情：只读恋爱与认识的人两本账 ---------- */
+function _mar364RomancePartner() {
+  var view = null;
+  try {
+    if (typeof romance356View === 'function') view = romance356View();
+  } catch (e) { view = null; }
+  return (view && view.partner) ? view.partner : null;
+}
+function _mar364PersonById(personId) {
+  if (_mar364BadId(personId) || typeof personId !== 'string') return null;
+  var view = null;
+  try {
+    if (typeof social350People === 'function') view = social350People();
+  } catch (e) { view = null; }
+  if (!view || !view.known || !Array.isArray(view.people)) return null;
+  for (var i = 0; i < view.people.length; i++) {
+    if (view.people[i].personId === personId) return view.people[i];
+  }
+  return null;
+}
+/* 家里那本账眼下记着谁：只读原账，不惊动它。记着具名的
+ * 家人且不是眼前这个人，就是对不上，这张卡降级只回看
+ * 共同生活支出，不另造第二位家人。 */
+function _mar364FamilySpouseName() {
+  try {
+    var fl = GAME.state.founderLife;
+    var life = fl && typeof fl === 'object' ? fl.life : null;
+    if (!life || typeof life !== 'object') return null; /* 还没记家人 */
+    var fam = life.family;
+    if (fam && fam.spouse === false) return null; /* 明说一个人过 */
+    var members = Array.isArray(life.members) ? life.members : [];
+    for (var i = 0; i < members.length; i++) {
+      var m = members[i];
+      if (m && m.role === 'spouse') {
+        var name = String(m.name || '').trim();
+        return (name && name !== '配偶') ? name : ''; /* 没留名字 */
+      }
+    }
+    return ''; /* 记着有家人，只是没留名字 */
+  } catch (e) { return null; }
+}
+function _mar364FamilyConflict(personName) {
+  var named = _mar364FamilySpouseName();
+  return (named && personName && named !== personName) ? named : null;
+}
+/* 每月家庭开销读家里那本账（守卫读取，读不到明说暂缺） */
+function _mar364FamilyMonthlyYuan() {
+  try {
+    if (typeof _fdr2Peek === 'function' &&
+        typeof _fdr2FamilyMonthlyC === 'function') {
+      var c = _fdr2FamilyMonthlyC(_fdr2Peek().life);
+      if (typeof c === 'number' && isFinite(c) && c >= 0) {
+        return Math.min(1000000, Math.round(c / 100));
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+/* 眼下能不能求婚，说清缘由；只看不落键 */
+function _mar364Eligibility(st, today) {
+  var no = function (reason, text, extra) {
+    var out = { can: false, reason: reason, text: text,
+      partner: null, person: null, conflictName: null };
+    if (extra) Object.assign(out, extra);
+    return out;
+  };
+  if (st && st.stage === 'engaged' && st.spouse) {
+    return no('engaged', '你和' + st.spouse.name + '已经定下来了，挑个日子去领证吧。');
+  }
+  if (st && st.stage === 'married' && st.spouse) {
+    return no('married', '你和' + st.spouse.name + '已经是一家人了，好好过日子就是。');
+  }
+  var partner = _mar364RomancePartner();
+  if (!partner) {
+    return no('noPartner',
+      '眼下还没有在一起的人。先认识身边的人、处成朋友、把心意说出口，成家的事一步一步来，不催不赶。');
+  }
+  var person = _mar364PersonById(partner.personId);
+  if (!person) {
+    return no('people',
+      '最近没在店门口碰见' + partner.name + '，身边的人还没认全，过些日子再说。',
+      { partner: partner });
+  }
+  var base = { partner: partner, person: person };
+  if (!_mar364AdultOf(person)) {
+    return no('age', person.name + '的年岁还没聊清，这个话题先不提。', base);
+  }
+  if (_mar364PartneredFamilies.indexOf(String(person.family || '')) >= 0) {
+    return no('partnered',
+      person.name + '家里已经有伴儿了，日子过得安稳，不打扰人家。', base);
+  }
+  var conflictName = _mar364FamilyConflict(person.name);
+  if (conflictName) {
+    return no('familyConflict',
+      '家里那本账上已经记着' + conflictName + '了，和眼前这段对不上；' +
+      '这张卡先不谈求婚领证，只回看共同生活支出怎么分担，把家里的账看清再说。',
+      Object.assign({}, base, { conflictName: conflictName }));
+  }
+  var until = st && st.cooldowns ? st.cooldowns[person.personId] : null;
+  if (until && until > today) {
+    return no('cooldown',
+      '上回的话还热着，先好好相处些日子，' + _mar364Date(until) +
+      '之后再提，别把人逼紧了。', base);
+  }
+  if (partner.daysTogether < _mar364Params.togetherMinDays ||
+      partner.dates < _mar364Params.datesMin) {
+    return no('togetherShort',
+      '你们在一起的日子还短，多出去走走、多陪陪彼此，处稳了再谈成家。', base);
+  }
+  var rel = person.rel || {};
+  if (rel.conflict > _mar364Params.conflictMax) {
+    return no('conflict',
+      '你们之间还有些芥蒂，先把话说开、把别扭解了，再谈成家。', base);
+  }
+  if (rel.liking < _mar364Params.likeMin ||
+      rel.intimate < _mar364Params.intimateMin ||
+      rel.trust < _mar364Params.trustMin) {
+    return no('closeness',
+      '在一起是甜的，可还没亲近到谈成家那一步；多聊聊往后的日子，感情的事急不来。',
+      base);
+  }
+  return { can: true, reason: null, partner: partner, person: person,
+    conflictName: null,
+    text: '处稳了，也亲近了。想好了，就可以亲手把成家的话说出口；说不说，全凭你自己。' };
+}
+/* 对方的答复：交情打底，性子与看重什么各推一把，在一起
+ * 的日子与约会也算数。同一副交情同一副性子，答复不变，
+ * 不靠掷骰子。 */
+function _mar364AnswerScore(person, partner) {
+  var rel = person.rel || {};
+  var per = person.persona || {};
+  var score = (rel.liking || 0) * 0.35 + (rel.intimate || 0) * 0.35 +
+    (rel.trust || 0) * 0.3 - (rel.conflict || 0) * 0.6;
+  if (per.values === '重家庭') score += 6;
+  else if (per.values === '重安稳') score += 4;
+  else if (per.values === '重情义') score += 3;
+  else if (per.values === '重体面') score += 1;
+  else if (per.values === '重事业') score -= 3;
+  else if (per.values === '重自由') score -= 6;
+  if (per.temper === '感性') score += 2;
+  if (per.social === '内向') score -= 2;
+  else if (per.social === '外向') score += 1;
+  if (per.spend === '节俭') score += 1;
+  if (/疲惫|装着事/.test(String(per.mood || ''))) score -= 2;
+  score += Math.min(6, Math.floor((partner.daysTogether || 0) / 30));
+  score += Math.min(3, partner.dates || 0);
+  /* 每个人心里都有一点自己的掂量，只跟这个人有关 */
+  score += (_mar364Hash(person.personId + '|home') % 9) - 4;
+  return score;
+}
+/* 关系五维与记忆写回认识的人那本账；账不在就明说记不下 */
+function _mar364WriteRel(person, deltas, memText, today) {
+  if (typeof _soc350Ensure !== 'function') return null;
+  var had350 = false;
+  try { had350 = !!(GAME.state.cross && GAME.state.cross.social350); } catch (e) {}
+  var st350 = null;
+  try { st350 = _soc350Ensure(); } catch (e) { st350 = null; }
+  if (!st350 || !st350.rel || typeof st350.rel !== 'object') {
+    if (!had350) {
+      try { delete GAME.state.cross.social350; } catch (e) {}
+    }
+    return null;
+  }
+  var entry = st350.rel[person.personId];
+  if (!entry) {
+    entry = { familiar: person.rel.familiar, trust: person.rel.trust,
+      intimate: person.rel.intimate, liking: person.rel.liking,
+      conflict: person.rel.conflict, metDay: today, last: {}, mem: [] };
+    st350.rel[person.personId] = entry;
+  }
+  if (!entry.last || typeof entry.last !== 'object') entry.last = {};
+  if (!Array.isArray(entry.mem)) entry.mem = [];
+  var applied = {};
+  ['familiar', 'trust', 'intimate', 'liking', 'conflict'].forEach(function (k) {
+    var want = Math.max(-_mar364Params.deltaCap,
+      Math.min(_mar364Params.deltaCap, deltas[k] || 0));
+    var next = Math.max(0, Math.min(100, entry[k] + want));
+    applied[k] = next - entry[k];
+    entry[k] = next;
+  });
+  if (!entry.metDay) entry.metDay = today;
+  if (memText) {
+    entry.mem.unshift({ day: today, text: memText });
+    if (entry.mem.length > _mar364Params.memCap) entry.mem.length = _mar364Params.memCap;
+  }
+  return applied;
+}
+function _mar364Hist(st, today, personId, name, kind, text, costYuan) {
+  st.history.unshift({ day: today, personId: personId, name: name,
+    kind: kind, text: text, costYuan: Math.round(costYuan || 0) });
+  if (st.history.length > _mar364Params.histCap) st.history.length = _mar364Params.histCap;
+}
+
+/* ---------- 个人账户一处出口：戒指与婚礼都从这里出 ---------- */
+function _mar364BankReady() {
+  return typeof _fdrBankC === 'function' &&
+    typeof _fdrBankAddC === 'function' && typeof fdrState === 'function';
+}
+function _mar364BankYuan() {
+  var bankC = null;
+  try { bankC = _fdrBankC(); } catch (e) { bankC = null; }
+  if (typeof bankC !== 'number' || !isFinite(bankC)) return null;
+  return Math.max(0, Math.floor(bankC / 100));
+}
+/* 先把凭证的账备好，再扣个人账户，扣成了留一笔凭证；
+ * 扣不成什么都不留。绝不动公司现金。 */
+function _mar364Pay(costYuan, voucherNote, today) {
+  if (!_mar364BankReady()) {
+    return { ok: false, reason: 'bank',
+      msg: '你个人账户的账还没对上，先不花钱，钱一分没动。' };
+  }
+  var bankYuan = _mar364BankYuan();
+  if (bankYuan == null) {
+    return { ok: false, reason: 'bank',
+      msg: '你个人账户的账还没对上，先不花钱，钱一分没动。' };
+  }
+  if (bankYuan < costYuan) {
+    return { ok: false, reason: 'balance',
+      msg: '你个人账户里只剩' + _mar364Money(bankYuan) + '，不够这笔的' +
+        _mar364Money(costYuan) + '，还差' + _mar364Money(costYuan - bankYuan) +
+        '；成家的事不能动公司的钱，先把钱备足再说。' };
+  }
+  var fl = null;
+  try { fl = fdrState(true); } catch (e) { fl = null; }
+  if (!fl || !Array.isArray(fl.ledger)) {
+    return { ok: false, reason: 'bank',
+      msg: '你个人账户的账还没对上，先不花钱，钱一分没动。' };
+  }
+  var paid = false;
+  try { paid = !!_fdrBankAddC(-costYuan * 100); } catch (e) { paid = false; }
+  if (!paid) {
+    return { ok: false, reason: 'bank',
+      msg: '你个人账户这笔钱划不出去，先不花钱，钱一分没动。' };
+  }
+  fl.ledger.push({ day: today, kind: 'other', amountC: -costYuan * 100,
+    note: voucherNote });
+  return { ok: true };
+}
+function _mar364Refund(costYuan) {
+  try { _fdrBankAddC(costYuan * 100); } catch (e) {}
+}
+
+/* ---------- 家里那本账跟着记名 / 收尾（守卫，缺席跳过） ---------- */
+function _mar364SyncFamilyOnRegister(person, today) {
+  try {
+    if (typeof _fdr2Ensure !== 'function') return;
+    var v = _fdr2Ensure();
+    if (!v || !v.life || !v.life.family) return;
+    v.life.family.spouse = true;
+    var members = Array.isArray(v.life.members) ? v.life.members : [];
+    var found = null;
+    members.forEach(function (m) { if (m && m.role === 'spouse') found = m; });
+    if (found) {
+      found.name = person.name;
+    } else {
+      var mAge = /(\d+)\s*[–—-]\s*(\d+)\s*岁/.exec(String(person.ageBand || ''));
+      members.push({ id: 'spouse', name: person.name, role: 'spouse',
+        ageAtAnchor: mAge ? Math.round((+mAge[1] + +mAge[2]) / 2) : 37,
+        anchorDay: today, ability: 58, horizon: 55,
+        eduPath: null, career: null });
+      v.life.members = members;
+    }
+  } catch (e) {}
+}
+function _mar364SyncFamilyOnSeparate(spouseName) {
+  try {
+    var fl = GAME.state.founderLife;
+    var life = fl && typeof fl === 'object' ? fl.life : null;
+    if (!life || typeof life !== 'object' || !Array.isArray(life.members)) return;
+    var named = null;
+    life.members.forEach(function (m) {
+      if (m && m.role === 'spouse' && String(m.name || '') === spouseName) named = m;
+    });
+    if (!named) return; /* 家里记的不是这个人，不动那本账 */
+    life.members = life.members.filter(function (m) { return m !== named; });
+    if (life.family && typeof life.family === 'object') life.family.spouse = false;
+  } catch (e) {}
+}
+/* 分开时恋爱那本账一并收尾：伴侣清掉、过些日子再提 */
+function _mar364SyncRomanceOnSeparate(personId, name, today, memText) {
+  try {
+    var rom = GAME.state.cross && GAME.state.cross.romance356;
+    if (!rom || typeof rom !== 'object' || Array.isArray(rom)) return;
+    if (!rom.partner || rom.partner.personId !== personId) return;
+    rom.partner = null;
+    if (!rom.cooldowns || typeof rom.cooldowns !== 'object') rom.cooldowns = {};
+    rom.cooldowns[personId] = today + 30;
+    if (rom.stats && typeof rom.stats === 'object') {
+      rom.stats.breakups = Math.round(_mar364Num(rom.stats.breakups, 0, 100000, 0)) + 1;
+    }
+    if (!Array.isArray(rom.history)) rom.history = [];
+    rom.history.unshift({ day: today, personId: personId, name: name,
+      kind: 'breakup', text: memText });
+    if (rom.history.length > 12) rom.history.length = 12;
+  } catch (e) {}
+}
+
+/* ---------- 只读现状 ---------- */
+function marry364View() {
+  var today = _mar364Day();
+  var st = _mar364Peek();
+  var stage = st ? st.stage : 'none';
+  var spouse = null;
+  if (st && st.spouse) {
+    var share = _mar364ShareOf(st.spouse.shareMode);
+    spouse = {
+      personId: st.spouse.personId, name: st.spouse.name,
+      proposedDay: st.spouse.proposedDay,
+      proposedTxt: st.spouse.proposedDay ? _mar364Date(st.spouse.proposedDay) : '',
+      registeredDay: st.spouse.registeredDay,
+      registeredTxt: st.spouse.registeredDay ? _mar364Date(st.spouse.registeredDay) : '',
+      marriedDays: st.spouse.registeredDay
+        ? Math.max(0, today - st.spouse.registeredDay) : 0,
+      weddingDay: st.spouse.weddingDay,
+      weddingTxt: st.spouse.weddingDay ? _mar364Date(st.spouse.weddingDay) : '',
+      weddingTier: st.spouse.weddingTier,
+      weddingName: st.spouse.weddingTier
+        ? _mar364WeddingOf(st.spouse.weddingTier).name : '',
+      weddingCostYuan: st.spouse.weddingCostYuan,
+      shareMode: st.spouse.shareMode,
+      shareName: share ? share.name : '',
+      shareSetTxt: st.spouse.shareSetDay ? _mar364Date(st.spouse.shareSetDay) : '',
+    };
+  }
+  var elig = _mar364Eligibility(st, today);
+  var familyMonthlyYuan = _mar364FamilyMonthlyYuan();
+  var shareView = null;
+  if (spouse && spouse.shareMode) {
+    var mode = _mar364ShareOf(spouse.shareMode);
+    shareView = {
+      mode: mode.id, name: mode.name, yourPct: mode.yourPct,
+      familyMonthlyYuan: familyMonthlyYuan,
+      yourShareYuan: familyMonthlyYuan == null ? null
+        : Math.round(familyMonthlyYuan * mode.yourPct / 100),
+      partnerShareYuan: familyMonthlyYuan == null ? null
+        : familyMonthlyYuan - Math.round(familyMonthlyYuan * mode.yourPct / 100),
+      text: familyMonthlyYuan == null
+        ? '共同生活支出说好是「' + mode.name + '」；每月家庭开销的账还没对上，' +
+          '金额暂缺，这里不编数。'
+        : '共同生活支出说好是「' + mode.name + '」：每月家庭开销' +
+          _mar364Money(familyMonthlyYuan) + '，按约定你担约' +
+          _mar364Money(Math.round(familyMonthlyYuan * mode.yourPct / 100)) +
+          '、' + spouse.name + '担约' +
+          _mar364Money(familyMonthlyYuan -
+            Math.round(familyMonthlyYuan * mode.yourPct / 100)) +
+          '。每月那笔照旧从你个人账户出，对方那份用在家里其他开销上，' +
+          '这里不另扣一笔，免得算两遍。',
+    };
+  }
+  var text;
+  if (stage === 'married' && spouse) {
+    text = '你和' + spouse.name + '已经是一家人了，自' + spouse.registeredTxt +
+      '领证起' + (spouse.weddingTxt
+        ? '，' + spouse.weddingTxt + '办了' + spouse.weddingName
+        : '，婚礼还没办，想办随时挑个日子') + '。日子两个人慢慢过。';
+  } else if (stage === 'engaged' && spouse) {
+    text = spouse.name + '答应了你的求婚，自' + spouse.proposedTxt +
+      '定下来；挑个好日子去领证，两个人就是一家人了。';
+  } else if (elig.reason === 'familyConflict') {
+    text = elig.text + (familyMonthlyYuan == null
+      ? '每月家庭开销的账还没对上，金额暂缺。'
+      : '眼下每月家庭开销' + _mar364Money(familyMonthlyYuan) +
+        '，每月从你个人账户出；这里只回看，不另扣一笔。');
+  } else {
+    text = elig.text;
+  }
+  return {
+    known: !!(elig.partner || spouse),
+    dateTxt: _mar364Date(today),
+    stage: stage,
+    spouse: spouse,
+    partner: elig.partner ? {
+      personId: elig.partner.personId, name: elig.partner.name,
+      sinceTxt: elig.partner.sinceTxt,
+      daysTogether: elig.partner.daysTogether, dates: elig.partner.dates,
+    } : null,
+    canPropose: elig.can,
+    reason: elig.reason,
+    reasonText: elig.text,
+    downgraded: elig.reason === 'familyConflict',
+    conflictName: elig.conflictName || null,
+    ringYuan: _mar364Params.ringYuan,
+    weddings: _mar364Weddings.map(function (w) {
+      return { id: w.id, name: w.name, mark: w.mark,
+        costYuan: w.costYuan, when: w.when };
+    }),
+    shares: _mar364Shares.map(function (s) {
+      return { id: s.id, name: s.name, mark: s.mark,
+        yourPct: s.yourPct, when: s.when };
+    }),
+    share: shareView,
+    familyMonthlyYuan: familyMonthlyYuan,
+    history: st ? st.history.map(function (h) {
+      return { day: h.day, dateTxt: _mar364Date(h.day),
+        personId: h.personId, name: h.name, kind: h.kind,
+        text: h.text, costYuan: h.costYuan };
+    }) : [],
+    text: text,
+  };
+}
+
+/* ---------- 求婚：亲手把话说出口 ---------- */
+function marry364Propose() {
+  var today = _mar364Day();
+  var st0 = _mar364Peek();
+  var elig = _mar364Eligibility(st0, today);
+  if (!elig.can) {
+    return { ok: false, reason: elig.reason, msg: elig.text }; /* 拒绝零副作用 */
+  }
+  var person = elig.person;
+  var partner = elig.partner;
+  var name = person.name;
+  var score = _mar364AnswerScore(person, partner);
+  var outcome = score >= _mar364Params.acceptScore ? 'accept'
+    : score >= _mar364Params.waitScore ? 'wait' : 'decline';
+  /* 答应了才买戒指：钱没备足就先不问，什么都不记 */
+  if (outcome === 'accept') {
+    if (!_mar364BankReady() || _mar364BankYuan() == null) {
+      return { ok: false, reason: 'bank',
+        msg: '你个人账户的账还没对上，先把戒指的钱备足再求婚，什么都没记。' };
+    }
+    if (_mar364BankYuan() < _mar364Params.ringYuan) {
+      return { ok: false, reason: 'balance',
+        msg: '你个人账户里只剩' + _mar364Money(_mar364BankYuan()) +
+          '，不够求婚戒指的' + _mar364Money(_mar364Params.ringYuan) + '，还差' +
+          _mar364Money(_mar364Params.ringYuan - _mar364BankYuan()) +
+          '；成家的事不能动公司的钱，先把钱备足再说。' };
+    }
+  }
+  if (typeof _soc350Ensure !== 'function') {
+    return { ok: false, reason: 'people',
+      msg: '身边的人还没认全，先在店里多露露面，过些日子再来。' };
+  }
+  var deltas, memText, msg;
+  if (outcome === 'accept') {
+    deltas = { familiar: 2, trust: 3, intimate: 5, liking: 4, conflict: -2 };
+    memText = '亲手向' + name + '求了婚，' + name + '含着笑点了头，戒指戴上了。';
+    msg = memText + '花了你个人账户' + _mar364Money(_mar364Params.ringYuan) +
+      '买戒指，没动公司的账。挑个好日子去领证吧。';
+  } else if (outcome === 'wait') {
+    deltas = { familiar: 1, trust: 1, intimate: 1, liking: 1, conflict: 0 };
+    memText = '把成家的话跟' + name + '说了，' + name + '说再等等，日子还长。';
+    msg = memText + '不催不逼，寻常相处照旧，过些日子再提。戒指的钱一分没花。';
+  } else {
+    /* 婉拒处理得当：不添芥蒂，在一起的日子照旧 */
+    deltas = { familiar: 1, trust: 1, intimate: 0, liking: 0, conflict: 0 };
+    memText = '把成家的话跟' + name + '说了，' + name + '婉言谢绝，说眼下这样就很好。';
+    msg = memText + '你笑着应了，没让场面难堪。戒指的钱一分没花。';
+  }
+  var hadKey = _mar364HasState();
+  var st = _mar364Ensure();
+  if (!st) return { ok: false, reason: 'state', msg: '眼下记不下这句话，过会儿再试。' };
+  var rollback = function () {
+    if (!hadKey) {
+      try { delete GAME.state.cross.marry364; } catch (e) {}
+    }
+  };
+  var costYuan = 0;
+  if (outcome === 'accept') {
+    var paid = _mar364Pay(_mar364Params.ringYuan,
+      '向' + name + '求婚买了戒指，花了' + _mar364Money(_mar364Params.ringYuan) +
+        '，从个人账户出；' + name + '答应了。', today);
+    if (!paid.ok) { rollback(); return paid; }
+    costYuan = _mar364Params.ringYuan;
+  }
+  var applied = _mar364WriteRel(person, deltas, memText, today);
+  if (!applied) {
+    if (costYuan) _mar364Refund(costYuan);
+    rollback();
+    return { ok: false, reason: 'state', msg: '眼下记不下这句话，过会儿再试。' };
+  }
+  st.seq += 1;
+  st.stats.proposals += 1;
+  st.stats.costTotal += costYuan;
+  if (outcome === 'accept') {
+    st.stats.accepted += 1;
+    st.stage = 'engaged';
+    st.spouse = { personId: person.personId, name: name, proposedDay: today,
+      registeredDay: 0, weddingDay: 0, weddingTier: '', weddingCostYuan: 0,
+      shareMode: '', shareSetDay: 0 };
+    delete st.cooldowns[person.personId];
+  } else if (outcome === 'wait') {
+    st.stats.waited += 1;
+    st.cooldowns[person.personId] = today + _mar364Params.waitCooldownDays;
+  } else {
+    st.stats.declined += 1;
+    st.cooldowns[person.personId] = today + _mar364Params.declineCooldownDays;
+  }
+  _mar364Hist(st, today, person.personId, name,
+    'propose-' + outcome, memText, costYuan);
+  _mar364ConfirmSeparate = false;
+  return { ok: true, outcome: outcome, msg: msg, costYuan: costYuan,
+    dateTxt: _mar364Date(today), personId: person.personId, name: name,
+    deltas: applied, stage: st.stage,
+    cooldownUntilTxt: outcome === 'accept' ? ''
+      : _mar364Date(st.cooldowns[person.personId]) };
+}
+
+/* ---------- 领证：两个人成一家人 ---------- */
+function marry364Register() {
+  var today = _mar364Day();
+  var st0 = _mar364Peek();
+  if (!st0 || st0.stage !== 'engaged' || !st0.spouse) {
+    return { ok: false, reason: 'notEngaged',
+      msg: st0 && st0.stage === 'married'
+        ? '你们已经领过证了，不用再领一回。'
+        : '还没定下来，先把求婚的话说出口、等对方答应了，再谈领证。' };
+  }
+  var saved = st0.spouse;
+  var conflictName = _mar364FamilyConflict(saved.name);
+  if (conflictName) {
+    return { ok: false, reason: 'familyConflict',
+      msg: '家里那本账上已经记着' + conflictName + '了，和眼前这段对不上；' +
+        '先把家里的账看清再说，什么都没记。' };
+  }
+  var person = _mar364PersonById(saved.personId);
+  if (person && (!_mar364AdultOf(person) ||
+      _mar364PartneredFamilies.indexOf(String(person.family || '')) >= 0)) {
+    return { ok: false, reason: 'eligibility',
+      msg: '这段关系对不上眼下的情形，先把话说开再说，什么都没记。' };
+  }
+  var memText = '和' + saved.name + '去领了证，两个人成了一家人。';
+  var applied = null;
+  if (person) {
+    applied = _mar364WriteRel(person,
+      { familiar: 2, trust: 3, intimate: 4, liking: 3, conflict: -2 },
+      memText, today);
+    if (!applied) {
+      return { ok: false, reason: 'state', msg: '眼下记不下这件喜事，过会儿再试。' };
+    }
+  }
+  var st = _mar364Ensure();
+  st.seq += 1;
+  st.stats.registrations += 1;
+  st.stage = 'married';
+  st.spouse.registeredDay = today;
+  _mar364Hist(st, today, saved.personId, saved.name, 'register', memText, 0);
+  _mar364SyncFamilyOnRegister(person || saved, today);
+  _mar364ConfirmSeparate = false;
+  return { ok: true, msg: _mar364Date(today) + '，' + memText +
+      '领证不花钱；往后每月家庭开销照旧从你个人账户出，不另开一笔。' +
+      '婚礼想办随时挑，日子两个人慢慢过。',
+    costYuan: 0, dateTxt: _mar364Date(today),
+    personId: saved.personId, name: saved.name,
+    deltas: applied, stage: 'married' };
+}
+
+/* ---------- 办婚礼：亲手挑一场，花个人账户的钱 ---------- */
+function marry364Wedding(tierId) {
+  var tier = _mar364WeddingOf(tierId);
+  if (!tier) {
+    return { ok: false, reason: 'tier',
+      msg: '婚礼就这几样办：家人小聚、温馨婚宴、盛大婚礼，选一样再定。' };
+  }
+  var today = _mar364Day();
+  var st0 = _mar364Peek();
+  if (!st0 || st0.stage !== 'married' || !st0.spouse) {
+    return { ok: false, reason: 'notMarried',
+      msg: '还没领证，先把证领了，婚礼再慢慢挑日子办。' };
+  }
+  if (st0.spouse.weddingDay) {
+    return { ok: false, reason: 'alreadyWed',
+      msg: '婚礼已经在' + _mar364Date(st0.spouse.weddingDay) + '办过了，' +
+        '不用再办一回；想热闹，寻常日子请家人吃顿饭也好。' };
+  }
+  var saved = st0.spouse;
+  var person = _mar364PersonById(saved.personId);
+  var spend = person && person.persona ? person.persona.spend : '';
+  var deltas;
+  if (tier.id === 'small') {
+    deltas = { familiar: 2, trust: 2, intimate: 4,
+      liking: spend === '节俭' ? 5 : 3, conflict: -2 };
+  } else if (tier.id === 'warm') {
+    deltas = { familiar: 3, trust: 2, intimate: 4, liking: 5, conflict: -1 };
+  } else {
+    deltas = spend === '节俭'
+      ? { familiar: 3, trust: 1, intimate: 3, liking: 1, conflict: 3 }
+      : { familiar: 3, trust: 2, intimate: 4,
+          liking: spend === '大方' ? 6 : 5, conflict: -1 };
+  }
+  var memText = '和' + saved.name + '办了' + tier.name + '，亲朋好友都来道喜。';
+  var hadKey = _mar364HasState();
+  var st = _mar364Ensure();
+  if (!st) return { ok: false, reason: 'state', msg: '眼下记不下这场婚礼，过会儿再试。' };
+  var paid = _mar364Pay(tier.costYuan,
+    '和' + saved.name + '办' + tier.name + '，花了' + _mar364Money(tier.costYuan) +
+      '，从个人账户出；公司的账没动。', today);
+  if (!paid.ok) {
+    if (!hadKey) {
+      try { delete GAME.state.cross.marry364; } catch (e) {}
+    }
+    return paid;
+  }
+  var applied = null;
+  if (person) {
+    applied = _mar364WriteRel(person, deltas, memText, today);
+    if (!applied) {
+      _mar364Refund(tier.costYuan);
+      return { ok: false, reason: 'state',
+        msg: '眼下记不下这场婚礼，钱已经退回个人账户。' };
+    }
+  }
+  st.seq += 1;
+  st.stats.weddings += 1;
+  st.stats.costTotal += tier.costYuan;
+  st.spouse.weddingDay = today;
+  st.spouse.weddingTier = tier.id;
+  st.spouse.weddingCostYuan = tier.costYuan;
+  _mar364Hist(st, today, saved.personId, saved.name, 'wedding', memText, tier.costYuan);
+  var msg = _mar364Date(today) + '，' + memText + '花了你个人账户' +
+    _mar364Money(tier.costYuan) + '，没动公司的账。';
+  if (tier.id === 'grand' && spend === '节俭') {
+    msg += saved.name + '是节俭的人，热闹是热闹，临了直说往后日子简单些就好。';
+  } else if (tier.id === 'small' && spend === '节俭') {
+    msg += saved.name + '就喜欢这样简单实在，笑了一整天。';
+  }
+  return { ok: true, msg: msg, tier: tier.id, tierName: tier.name,
+    costYuan: tier.costYuan, dateTxt: _mar364Date(today),
+    personId: saved.personId, name: saved.name, deltas: applied };
+}
+
+/* ---------- 共同生活支出分担：说好担法，不另扣一笔 ---------- */
+function marry364Share(modeId) {
+  var mode = _mar364ShareOf(modeId);
+  if (!mode) {
+    return { ok: false, reason: 'mode',
+      msg: '共同生活支出就这几种担法：各担一半、你多担一些、对方多担一些，选一样再定。' };
+  }
+  var today = _mar364Day();
+  var st0 = _mar364Peek();
+  if (!st0 || st0.stage !== 'married' || !st0.spouse) {
+    return { ok: false, reason: 'notMarried',
+      msg: '还没成一家人，共同生活支出怎么分担，等领了证再慢慢商量。' };
+  }
+  var saved = st0.spouse;
+  if (saved.shareMode === mode.id) {
+    return { ok: false, reason: 'sameShare',
+      msg: '共同生活支出已经说好是「' + mode.name + '」了，不用重复定。' };
+  }
+  if (saved.shareSetDay &&
+      saved.shareSetDay + _mar364Params.shareCooldownDays > today) {
+    return { ok: false, reason: 'shareCooldown',
+      msg: '担法刚在' + _mar364Date(saved.shareSetDay) + '定下，先照着过些日子，' +
+        _mar364Date(saved.shareSetDay + _mar364Params.shareCooldownDays) +
+        '之后再商量改不改，不朝令夕改。' };
+  }
+  var first = !saved.shareMode;
+  var memText = '和' + saved.name + '把共同生活支出说好了：' + mode.name + '。';
+  var person = _mar364PersonById(saved.personId);
+  var applied = null;
+  if (person) {
+    applied = _mar364WriteRel(person,
+      { familiar: 1, trust: first ? 3 : 1, intimate: 1, liking: 1, conflict: -1 },
+      memText, today);
+    if (!applied) {
+      return { ok: false, reason: 'state', msg: '眼下记不下这份约定，过会儿再试。' };
+    }
+  }
+  var st = _mar364Ensure();
+  st.seq += 1;
+  st.spouse.shareMode = mode.id;
+  st.spouse.shareSetDay = today;
+  _mar364Hist(st, today, saved.personId, saved.name, 'share', memText, 0);
+  var view = marry364View();
+  return { ok: true, msg: _mar364Date(today) + '，' + memText +
+      (view.share ? view.share.text : '') +
+      '这份约定本身不花钱。',
+    costYuan: 0, dateTxt: _mar364Date(today), mode: mode.id,
+    modeName: mode.name, personId: saved.personId, name: saved.name,
+    deltas: applied, share: view.share };
+}
+
+/* ---------- 和平分开：先问一句，再确认 ---------- */
+function marry364Separate(confirmed) {
+  var today = _mar364Day();
+  var st0 = _mar364Peek();
+  if (!st0 || !st0.spouse || st0.stage === 'none') {
+    return { ok: false, reason: 'noSpouse',
+      msg: '眼下还没有定下来或成家的人，没什么可分的。' };
+  }
+  var saved = st0.spouse;
+  var wasMarried = st0.stage === 'married';
+  if (confirmed !== true) {
+    return { ok: false, reason: 'confirm', needConfirm: true,
+      msg: '真要和' + saved.name + (wasMarried ? '分开吗？好好谈，好聚好散。'
+        : '把定下来的事放下吗？好好谈，好聚好散。') +
+        '想好了再确认，什么都还没变。' };
+  }
+  var memText = wasMarried
+    ? '和' + saved.name + '坐下来好好谈了谈，决定和平分开，往后还是朋友。'
+    : '和' + saved.name + '坐下来好好谈了谈，定下来的事就此放下，往后还是朋友。';
+  var person = _mar364PersonById(saved.personId);
+  var applied = null;
+  if (person) {
+    applied = _mar364WriteRel(person, wasMarried
+      ? { familiar: 0, trust: 1, intimate: -6, liking: -3, conflict: 2 }
+      : { familiar: 0, trust: 1, intimate: -4, liking: -2, conflict: 1 },
+      memText, today);
+    if (!applied) {
+      return { ok: false, reason: 'state', msg: '眼下记不下这段告别，过会儿再试。' };
+    }
+  }
+  var st = _mar364Ensure();
+  st.seq += 1;
+  st.stats.separations += 1;
+  st.stage = 'none';
+  st.spouse = null;
+  st.cooldowns[saved.personId] = today + _mar364Params.separateCooldownDays;
+  _mar364Hist(st, today, saved.personId, saved.name, 'separate', memText, 0);
+  if (wasMarried) _mar364SyncFamilyOnSeparate(saved.name);
+  _mar364SyncRomanceOnSeparate(saved.personId, saved.name, today, memText);
+  _mar364ConfirmSeparate = false;
+  return { ok: true, msg: memText + '不吵不闹，各自把日子过好。' +
+      '戒指与婚礼花过的钱不追回，也没动公司的账。',
+    costYuan: 0, dateTxt: _mar364Date(today), wasMarried: wasMarried,
+    personId: saved.personId, name: saved.name, deltas: applied,
+    cooldownUntilTxt: _mar364Date(st.cooldowns[saved.personId]) };
+}
+
+/* ---------- 卡片：成家这一步（只看不落键） ---------- */
+function _mar364BtnStyle(disabled) {
+  return 'min-height:44px;padding:8px 14px;margin:4px 6px 4px 0;' +
+    'border-radius:999px;border:1px solid rgba(156,116,44,.65);' +
+    'background:linear-gradient(165deg,#F7EEDB,#EFE3C8);color:#1E4D3E;' +
+    'font-weight:700;cursor:' + (disabled ? 'default' : 'pointer') +
+    ';opacity:' + (disabled ? '.55' : '1');
+}
+function marry364CardHTML() {
+  var view = marry364View();
+  var html = '<div class="marry364-card" style="' +
+    'background:linear-gradient(165deg,#F7EEDB,#F3E4D8 58%,#EFE3C8);' +
+    'border:1px solid rgba(201,154,60,.55);border-left:4px solid #B45A6B;' +
+    'border-radius:16px;padding:12px;color:#1E332A">';
+  html += '<div style="opacity:.85;font-size:12px">' +
+    '老板也是住在城里的人。成家的事不催不赶，走到哪一步算哪一步；' +
+    '不走这一步，店照样开、生意照样做。' + '</div>';
+  if (_mar364Msg) {
+    html += '<div role="status" style="margin:6px 0">' + _mar364Esc(_mar364Msg) + '</div>';
+  }
+  html += '<div style="margin:6px 0">' + _mar364Esc(view.text) + '</div>';
+  if (view.stage === 'none' && view.partner && !view.downgraded) {
+    html += '<div style="opacity:.85;font-size:12px">你和' +
+      _mar364Esc(view.partner.name) + '在一起，自' +
+      _mar364Esc(view.partner.sinceTxt) + '起，一起出去过' +
+      view.partner.dates + '回。</div>';
+    if (view.canPropose) {
+      html += '<button type="button" data-marry364-act="propose" style="' +
+        _mar364BtnStyle(false) + '">♥ 亲手求婚 · 戒指' +
+        _mar364Money(view.ringYuan) + '</button>';
+      html += '<div style="opacity:.75;font-size:12px">' +
+        '对方答应了才买戒指，花的是你个人账户的钱，不动公司的账；' +
+        '婉拒或再等等，戒指的钱一分不花，朋友与相处照旧。</div>';
+    }
+  }
+  if (view.stage === 'engaged' && view.spouse) {
+    html += '<div style="font-weight:700;color:#1E4D3E">♥ ' +
+      _mar364Esc(view.spouse.name) + '</div>';
+    html += '<div style="opacity:.85;font-size:12px">' +
+      _mar364Esc(view.spouse.proposedTxt) + '求婚答应了，戒指戴上了。</div>';
+    html += '<button type="button" data-marry364-act="register" style="' +
+      _mar364BtnStyle(false) + '">✎ 去领证</button>';
+    html += '<div style="opacity:.75;font-size:12px">' +
+      '领证不花钱；领了证，两个人就是一家人，婚礼想办再慢慢挑。</div>';
+  }
+  if (view.stage === 'married' && view.spouse) {
+    var sp = view.spouse;
+    html += '<div style="font-weight:700;color:#1E4D3E">♥ ' +
+      _mar364Esc(sp.name) + ' · 一家人</div>';
+    html += '<div style="opacity:.85;font-size:12px">自' +
+      _mar364Esc(sp.registeredTxt) + '领证起' +
+      (sp.weddingTxt
+        ? '，' + _mar364Esc(sp.weddingTxt) + '办了' + _mar364Esc(sp.weddingName) +
+          '，花了' + _mar364Money(sp.weddingCostYuan)
+        : '，婚礼还没办') + '。</div>';
+    if (!sp.weddingTxt) {
+      html += '<div style="margin-top:6px;font-weight:700;color:#1E4D3E">办婚礼</div>';
+      view.weddings.forEach(function (w) {
+        html += '<button type="button" data-marry364-act="wedding:' +
+          _mar364Esc(w.id) + '" style="' + _mar364BtnStyle(false) + '">' +
+          w.mark + ' ' + _mar364Esc(w.name) + ' ' + _mar364Money(w.costYuan) +
+          '</button>';
+        html += '<div style="opacity:.75;font-size:12px">' +
+          _mar364Esc(w.when) + '，从你个人账户出。</div>';
+      });
+    }
+    html += '<div style="margin-top:8px;font-weight:700;color:#1E4D3E">' +
+      '⚖ 共同生活支出怎么分担</div>';
+    if (view.share) {
+      html += '<div style="margin:4px 0">' + _mar364Esc(view.share.text) + '</div>';
+    } else {
+      html += '<div style="opacity:.85;font-size:12px">' +
+        '还没说好担法。' + (view.familyMonthlyYuan == null
+          ? '每月家庭开销的账还没对上，金额暂缺，这里不编数。'
+          : '眼下每月家庭开销' + _mar364Money(view.familyMonthlyYuan) +
+            '，每月从你个人账户出。') +
+        '说好担法只是记下两个人怎么分着担，不另扣一笔。</div>';
+    }
+    view.shares.forEach(function (s) {
+      var current = sp.shareMode === s.id;
+      html += '<button type="button" data-marry364-act="share:' +
+        _mar364Esc(s.id) + '"' + (current ? ' disabled' : '') +
+        ' style="' + _mar364BtnStyle(current) + '">' + s.mark + ' ' +
+        _mar364Esc(s.name) + (current ? '（眼下这样）' : '') + '</button>';
+    });
+  }
+  if (view.downgraded) {
+    html += '<div style="margin-top:6px;font-weight:700;color:#1E4D3E">' +
+      '⚖ 共同生活支出回看</div>';
+    html += '<div style="opacity:.85;font-size:12px">' +
+      '家里那本账与眼前这段对不上，这张卡先只回看家里的开销：' +
+      (view.familyMonthlyYuan == null
+        ? '每月家庭开销的账还没对上，金额暂缺，这里不编数。'
+        : '每月家庭开销' + _mar364Money(view.familyMonthlyYuan) +
+          '，每月从你个人账户出，这里不另扣一笔，免得算两遍。') +
+      '把家里的账看清了，再谈往后。</div>';
+  }
+  if ((view.stage === 'engaged' || view.stage === 'married') && view.spouse) {
+    if (_mar364ConfirmSeparate) {
+      html += '<div style="margin-top:8px">真要和' + _mar364Esc(view.spouse.name) +
+        '分开吗？好好谈，好聚好散。</div>';
+      html += '<button type="button" data-marry364-act="separate-yes" style="' +
+        _mar364BtnStyle(false) + '">♡ 就这样分开吧</button>';
+      html += '<button type="button" data-marry364-act="separate-no" style="' +
+        _mar364BtnStyle(false) + '">♥ 再想想</button>';
+    } else {
+      html += '<div style="margin-top:6px">' +
+        '<button type="button" data-marry364-act="separate-ask" style="' +
+        _mar364BtnStyle(false) + '">♡ 和平分开</button></div>';
+    }
+  }
+  if (view.history.length) {
+    html += '<div style="margin-top:8px;font-weight:700;color:#1E4D3E">成家这些事</div>';
+    view.history.slice(0, 6).forEach(function (h) {
+      html += '<div style="opacity:.85;font-size:12px;padding:2px 0">' +
+        _mar364Esc(h.dateTxt) + '，' + _mar364Esc(h.text) +
+        (h.costYuan ? '（花了' + _mar364Money(h.costYuan) + '）' : '') + '</div>';
+    });
+  }
+  html += '</div>';
+  return html;
+}
+function marry364Bind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    _mar364Msg = m || '';
+    if (typeof rerender === 'function') rerender();
+    else if (root) { root.innerHTML = marry364CardHTML(); marry364Bind(root); }
+  };
+  root.querySelectorAll('[data-marry364-act]').forEach(function (b) {
+    if (b._mar364Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+    b._mar364Bound = true;
+    b.addEventListener('click', function () {
+      var act = String(b.getAttribute('data-marry364-act') || '');
+      var r = null;
+      if (act === 'propose') r = marry364Propose();
+      else if (act === 'register') r = marry364Register();
+      else if (act.indexOf('wedding:') === 0) r = marry364Wedding(act.slice(8));
+      else if (act.indexOf('share:') === 0) r = marry364Share(act.slice(6));
+      else if (act === 'separate-ask') { _mar364ConfirmSeparate = true; done(''); return; }
+      else if (act === 'separate-no') { _mar364ConfirmSeparate = false; done(''); return; }
+      else if (act === 'separate-yes') r = marry364Separate(true);
+      done(r && r.msg);
+    });
+  });
+}
+/* 创始人私人生活页挂载：整张卡摆到眼前，求婚、领证后重画。 */
+function marry364Mount(el, rerender) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return false;
+  var card = document.createElement('div');
+  card.className = 'miniCard glass';
+  card.style.marginBottom = '12px';
+  card.innerHTML = '<h4>成家这一步</h4><div id="marry364Box"></div>';
+  el.appendChild(card);
+  var box = card.querySelector ? card.querySelector('#marry364Box') : null;
+  if (!box) return false;
+  var draw = function () {
+    box.innerHTML = marry364CardHTML();
+    marry364Bind(box, typeof rerender === 'function' ? rerender : draw);
+  };
+  draw();
+  return true;
+}
+/* ================= 成家这一步结束 v3.64 ================= */
 /* ================= 创始人巡店（sandbox/patrol-ops.js）v3.26 =================
  * 老板亲手选一家门店、亲自跑一趟：把宏观的帝国账落到一家店的
  * 现场——门口排没排队、客人给几分、后厨设备转得顺不顺、排班
@@ -129179,6 +132737,375 @@ function v363Install() {
 }
 v363Install();
 /* ================= 地图光影纵深与零重叠加固结束 v3.63 ================= */
+/* ================= 地图纵深与零重叠加固 v3.64（sandbox/ui-deep-v364.js） =================
+ * 在 v3.63（建筑落地光影 + 四边零重叠）之上再进一档，仍守用户
+ * 硬验收「干干净净没有一丁点 UI 界面重叠痕迹」：所有页面边缘
+ * 零重叠、零裁切、零遮挡，宁可留白滚动不可压盖。
+ * 风格定版不变：明亮写实城市倾斜鸟瞰全屏作底、深色半透明玻璃
+ * 面板浮于城市之上、金蓝点缀，不要暗沉不要太白，不贴图冒充，
+ * 保留广州河流/路网/密度/商业区。
+ * 一、地图纵深（水面反光/绿化街道/远景雾层）：江面更实、岸线
+ *     高光带随缩放变宽变柔像天光落在水上、岸线描边微柔不生硬；
+ *     主干道两侧绿带边缘柔化读作成片树冠、园路与人行道更清；
+ *     次干道路缘补齐分级（高速/主干/次干逐级变淡）；远景高楼
+ *     雾晕略增，拉开近楼与远楼的层次；江名描边微柔不抢楼群。
+ *     只改昼夜调色不覆盖的属性（模糊/不透明度/线宽/描边），
+ *     颜色与明暗仍归昼夜调色管，昼/昏/夜三态不打架。纯视觉，
+ *     不改数值、不落存档键、不新增瓦片请求、实例封顶不变。
+ * 二、零重叠再加固。v3.63 的壳层钳视口、顶栏右上完整、胶囊
+ *     避左导航、浮层避底卡、抽屉钳视口与 1280/1440/1920 三档
+ *     成对算术原样重申（同值，不与上一版打架），另补新卡挂载
+ *     区防溢出：本版各组新卡无论挂进地图区、底卡区、右面板、
+ *     抽屉正文还是弹窗，一律钳在挂载区内——宽高不超区、超高
+ *     内部滚动、长词与宽表不撑界、图片画布不溢出；既有卡
+ *     （商圈卡/地图工具/底卡/机会卡）排除在通用钳外，沿用
+ *     各自已验算的尺寸，不被通用规则改小改位。
+ * 纯视觉层：不改经营数值、不落存档键、开局零变化、不新增文案。
+ * 地图未开时静默跳过，样式照常生效。 */
+var V364_CSS = [
+  /* ========== 零、壳层：钳死视口，轨道与子项都不许撑出四边 ========== */
+  'html,body{max-width:100dvw;overflow-x:hidden}',
+  '#twin{width:100dvw;height:100dvh;max-width:100dvw;max-height:100dvh;' +
+    'overflow:hidden;box-sizing:border-box}',
+  '@media (min-width:961px){#twin{--v364-rail:94px;--v364-city:302px;' +
+    'grid-template-columns:var(--v364-rail) minmax(0,1fr) var(--v364-city);' +
+    'grid-template-rows:60px minmax(0,1fr) 172px 50px}}',
+  '#twin>*{min-width:0;min-height:0;max-width:100%;box-sizing:border-box}',
+  '#center{position:relative!important;z-index:1;min-width:0;min-height:0;overflow:hidden}',
+
+  /* ========== 一、地图纵深：画布通透一档，雾层只在远处不挡操作 ========== */
+  '#crMap canvas{filter:saturate(1.18) contrast(1.07) brightness(1.03)}',
+  /* 雾天远处更浓、近处透亮，不再整屏一层平灰；不挡点击 */
+  '#crFog{background:linear-gradient(180deg,rgba(232,236,238,.96) 0%,' +
+    'rgba(232,236,238,.72) 42%,rgba(232,236,238,.40) 100%);pointer-events:none}',
+  '#crAtmo{pointer-events:none}',
+
+  /* ========== 二、顶栏右上完整：日期天气与广州/配送不缩，品牌数字让位 ========== */
+  '#top{position:relative;z-index:50;display:flex;align-items:center;flex-wrap:nowrap;' +
+    'overflow:visible;gap:8px;padding:0 12px;box-sizing:border-box;min-width:0;max-width:100dvw}',
+  '#top>*{min-width:0;max-width:100%;box-sizing:border-box}',
+  '#top .brand{flex:0 1 auto;min-width:0;overflow:hidden}',
+  '#top .brand .bt,#top .brand .bm,#top .brand .bs{white-space:nowrap;' +
+    'overflow:hidden;text-overflow:ellipsis}',
+  '#top .tchip,#top .clock,#top .date,#top .weather{flex:0 0 auto;white-space:nowrap;' +
+    'overflow:visible;text-overflow:clip;font-variant-numeric:tabular-nums}',
+  '#top .sp{flex:1 1 0;min-width:0}',
+  '#top .tstat{flex:0 1 auto;min-width:0;overflow:hidden}',
+  '#top .tstat .k,#top .tstat .v,#top .tstat .l{white-space:nowrap;' +
+    'overflow:hidden;text-overflow:ellipsis}',
+  '#top #immPrestige{flex:0 1 auto;min-width:0;overflow:hidden;' +
+    'text-overflow:ellipsis;white-space:nowrap}',
+  '@media (max-width:1600px){#top #immPrestige{display:none!important}}',
+  '#top .tbtn{flex:0 0 auto;width:44px;min-width:44px;height:44px;min-height:44px;' +
+    'white-space:nowrap;box-sizing:border-box}',
+  /* 广州/配送靠右贴齐完整显示：间隔件被压到零也不飘、不出右边缘 */
+  '#top #dmCtl{flex:0 0 auto;display:flex;gap:6px;align-items:center;position:relative;' +
+    'margin-left:auto}',
+  '#top #dmCtl .tbtn{width:auto;min-width:44px;padding:0 10px;white-space:nowrap}',
+  '#dmCityMenu{right:0;left:auto;min-width:min(220px,calc(100vw - 24px));' +
+    'max-width:min(260px,calc(100vw - 24px));' +
+    'max-height:calc(100dvh - 84px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box}',
+  '#dmCityMenu button{min-height:40px;white-space:nowrap;overflow:hidden;' +
+    'text-overflow:ellipsis;box-sizing:border-box}',
+
+  /* ========== 三、胶囊避左导航 + 地图区新卡挂载防溢出 ========== */
+  /* 托盘在 #center 内：center 起于导航列右边缘 x=94px，left:16px 即 x=110px */
+  '#districts{position:absolute;top:12px!important;left:16px!important;right:auto;' +
+    'z-index:5;display:flex;flex-wrap:wrap;align-items:flex-start;align-content:flex-start;' +
+    'gap:7px;box-sizing:border-box;height:auto;' +
+    'max-width:min(680px,calc(100% - 32px));max-height:calc(100% - 96px);' +
+    'overflow-y:auto;overflow-x:hidden;padding:8px;border-radius:16px;' +
+    'scrollbar-width:thin;overscroll-behavior:contain}',
+  '#districts button{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;' +
+    'white-space:nowrap;height:44px;min-height:44px;max-height:44px;line-height:1.1;' +
+    'padding:7px 15px;border-radius:999px;box-sizing:border-box}',
+  '#mapTools{left:16px;bottom:12px;right:auto;z-index:6;max-width:calc(100% - 32px);' +
+    'max-height:calc(100% - 96px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;' +
+    'align-content:flex-start;scrollbar-width:thin}',
+  '#mapTools button{flex:0 0 auto;white-space:nowrap;height:40px;min-height:40px;' +
+    'padding:0 11px;box-sizing:border-box}',
+  '#tradeCard{z-index:6;width:min(224px,calc(100% - 32px));max-height:calc(100% - 32px);' +
+    'overflow-y:auto;overflow-x:hidden;box-sizing:border-box}',
+  /* 新卡挂进地图区：四边各留 16px、超高内部滚动，不压导航/顶栏/底卡；
+     既有商圈卡与地图工具排除在外，尺寸沿用已验算值 */
+  '#center>.glass:not(#mapTools):not(#tradeCard){max-width:calc(100% - 32px);' +
+    'max-height:calc(100% - 32px);overflow-y:auto;overflow-x:hidden;' +
+    'box-sizing:border-box;scrollbar-width:thin;overscroll-behavior:contain}',
+  '#center>.glass:not(#mapTools):not(#tradeCard) *{min-width:0}',
+  '#center>.glass img,#center>.glass svg,#center>.glass canvas{max-width:100%;height:auto}',
+  '#center>.glass table{max-width:100%}',
+
+  /* ========== 四、左导航 / 右面板 / 底卡 / 动态条：新卡不撑界 ========== */
+  '@media (min-width:961px){' +
+    '#rail{position:relative;z-index:30;margin:12px 0 10px 12px;padding:10px 7px 12px;' +
+    'overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}' +
+    '#cityPanel{position:relative;z-index:20;margin:12px 12px 10px 0;padding:14px;' +
+    'overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}' +
+    '#bottom{display:grid;gap:10px;padding:4px 12px 10px;overflow:hidden;' +
+    'grid-template-columns:minmax(0,1.35fr) minmax(0,1.15fr) minmax(0,1fr) minmax(0,.92fr)}}',
+  '#rail>*{max-width:100%;box-sizing:border-box}',
+  '#rail button{flex:0 0 auto;width:100%;min-height:44px;padding:6px 2px;gap:3px;' +
+    'box-sizing:border-box;overflow:hidden}',
+  '#rail button:hover{transform:none}',
+  /* 右面板新卡：整宽钳在面板内，长词换行、宽表与图片不溢出 */
+  '#cityPanel>*{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}',
+  '#cityPanel img,#cityPanel svg,#cityPanel video{max-width:100%;height:auto}',
+  '#cityPanel canvas{max-width:100%}',
+  '#cityPanel table{max-width:100%}',
+  '#cityPanel pre{max-width:100%;overflow-x:auto;box-sizing:border-box}',
+  '#cityPanel input,#cityPanel select,#cityPanel textarea{max-width:100%;box-sizing:border-box}',
+  '#cityPanel button{max-width:100%;overflow-wrap:anywhere}',
+  '#cityPanel .cpRow{gap:10px;min-width:0}',
+  '#cityPanel .cpRow b{flex:0 0 auto;white-space:nowrap;text-align:right}',
+  '#bottom .bcard,#bottom #oppCard{min-width:0;min-height:0;box-sizing:border-box}',
+  '#bottom .bcard{overflow-y:auto;overflow-x:hidden;padding:12px 14px;scrollbar-width:thin}',
+  '#bottom .bcard:hover{transform:none}',
+  /* 底卡区新卡：占一格不撑格，超高内部滚动；既有底卡与机会卡排除在外 */
+  '#bottom>*:not(.bcard):not(#oppCard){min-width:0;min-height:0;max-width:100%;' +
+    'max-height:100%;overflow-y:auto;overflow-x:hidden;box-sizing:border-box;' +
+    'scrollbar-width:thin;overscroll-behavior:contain}',
+  '#bottom>* *{min-width:0}',
+  '#bottom img,#bottom svg,#bottom canvas{max-width:100%;height:auto}',
+  '#bottom table{max-width:100%}',
+  '#bottom .kpi3{flex:1 1 0;min-width:0;box-sizing:border-box}',
+  '#bottom .kpi3 .v,#bottom .kpi3 .l,#bottom .kpi3 .d{white-space:nowrap;' +
+    'overflow:hidden;text-overflow:ellipsis}',
+  '#oppCard .ob{margin-top:8px;max-width:100%;white-space:nowrap}',
+  /* 动态条：文字让位省略，右下按钮完整，新挂件不撑出右边缘 */
+  '#ticker{position:relative;z-index:20;display:flex;align-items:center;gap:10px;' +
+    'padding:0 12px;overflow:hidden;box-sizing:border-box;min-width:0;' +
+    '-webkit-mask-image:none;mask-image:none}',
+  '#ticker>*{min-width:0;max-width:100%;box-sizing:border-box}',
+  '#ticker .lb{flex:0 0 auto;white-space:nowrap}',
+  '#tickTxt{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '#ticker .tkBtn{flex:0 0 auto;white-space:nowrap;height:42px;min-height:42px;' +
+    'padding:0 13px;box-sizing:border-box}',
+  '#ticker .spd{flex:0 0 auto;white-space:nowrap}',
+  '#ticker .spd button{height:42px;min-height:42px;min-width:42px;padding:0 10px;' +
+    'box-sizing:border-box}',
+
+  /* ========== 五、浮层只落地图区，不压底卡/右面板/胶囊 ========== */
+  /* 底边 238 = 底卡 172 + 动态条 50 + 留白 16；居中于地图列 */
+  '#toast{top:auto;bottom:384px;left:calc(94px + (100vw - 396px) / 2);' +
+    'width:min(560px,calc(100vw - 460px));max-width:calc(100vw - 460px);' +
+    'max-height:calc(100dvh - 320px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;' +
+    'transform:translate(-50%,16px)}',
+  '#toast.on{transform:translate(-50%,0)}',
+  '#toast .tt,#toast .ts{min-width:0;overflow-wrap:anywhere}',
+  '#toast button{flex:0 0 auto;white-space:nowrap}',
+  '#evPanel{right:326px;bottom:306px;width:min(380px,calc(100vw - 460px));' +
+    'max-width:calc(100vw - 460px);max-height:calc(100dvh - 314px);' +
+    'overflow-y:auto;overflow-x:hidden;box-sizing:border-box}',
+  '#crSheet{max-width:calc(100vw - 460px)!important;max-height:calc(100dvh - 320px);' +
+    'overflow-y:auto;overflow-x:hidden;box-sizing:border-box}',
+  '#ui329AmtHint{left:110px;right:auto;bottom:462px;max-width:calc(100vw - 460px);' +
+    'box-sizing:border-box;flex-wrap:wrap}',
+  '#ui329AmtHint button{flex:0 0 auto;white-space:nowrap}',
+
+  /* ========== 六、抽屉页与弹窗：钳进视口四边各留 16px，新卡内部滚动 ========== */
+  '#sheetWrap{padding:16px;box-sizing:border-box;max-width:100dvw;max-height:100dvh;' +
+    'overflow:hidden}',
+  '#sheet{width:min(1120px,calc(100vw - 32px));max-width:calc(100vw - 32px);' +
+    'height:min(680px,calc(100dvh - 32px));max-height:calc(100dvh - 32px);' +
+    'display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}',
+  '#sheet .sh{flex:0 0 auto;display:flex;align-items:center;flex-wrap:wrap;' +
+    'gap:8px 10px;padding:12px 16px;box-sizing:border-box}',
+  '#sheet .sh>*{min-width:0;max-width:100%;box-sizing:border-box}',
+  '#sheet .sh .st{flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+  '#sheet .sh .ss,#sheet .sh .crumb{flex:1 1 0;min-width:0;white-space:nowrap;' +
+    'overflow:hidden;text-overflow:ellipsis}',
+  '#sheet .sh .x{flex:0 0 auto;white-space:nowrap;min-width:40px;min-height:40px}',
+  '#sheetTabs{flex:0 0 auto;display:flex;gap:7px;padding:8px 16px 10px;' +
+    'overflow-x:auto;overflow-y:hidden;box-sizing:border-box;scrollbar-width:thin;' +
+    'overscroll-behavior:contain}',
+  '#sheetTabs button{flex:0 0 auto;white-space:nowrap;min-height:40px;box-sizing:border-box}',
+  '#sheetBody{flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto;overflow-x:auto;' +
+    'padding:16px 18px 20px;box-sizing:border-box;scrollbar-width:thin;' +
+    'overscroll-behavior:contain}',
+  /* 抽屉正文新卡：整宽钳在正文内，不撑出抽屉四边 */
+  '#sheetBody>*{min-width:0;max-width:100%;box-sizing:border-box}',
+  '#sheetBody *:not(table):not(thead):not(tbody):not(tr):not(td):not(th){min-width:0}',
+  '#sheetBody img,#sheetBody svg,#sheetBody video{max-width:100%;height:auto}',
+  '#sheetBody canvas{max-width:100%}',
+  '#sheetBody table{max-width:100%}',
+  '#sheetBody pre{max-width:100%;overflow-x:auto;box-sizing:border-box}',
+  '#sheetBody input,#sheetBody select,#sheetBody textarea{max-width:100%;box-sizing:border-box}',
+  '#sheetBody button{max-width:100%;overflow-wrap:anywhere}',
+  '#sheetBody .grid2{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}',
+  '#sheetBody .deptGrid,#sheetBody .campGrid{' +
+    'grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}',
+  '#sheetBody .kpiRow{grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr))}',
+  '.imm-overlay{padding:16px;box-sizing:border-box;max-width:100dvw;max-height:100dvh}',
+  '.imm-dialog{width:min(560px,calc(100vw - 32px));max-width:calc(100vw - 32px);' +
+    'max-height:calc(100dvh - 32px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box}',
+  '.imm-dialog.imm-wide{width:min(680px,calc(100vw - 32px))}',
+  '.imm-dialog>*{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}',
+  '.imm-dialog img,.imm-dialog svg,.imm-dialog canvas{max-width:100%;height:auto}',
+  '.imm-dialog table{max-width:100%}',
+  '#twin-start-screen{overflow-y:auto;overflow-x:hidden;box-sizing:border-box;' +
+    'max-width:100dvw;max-height:100dvh}',
+  '#twin-start-screen>*{max-width:calc(100vw - 32px);box-sizing:border-box}',
+
+  /* ========== 七、三档宽度：1280 / 1440 / 1920 成对收放 ========== */
+  /* 1920 档：右列 320，胶囊 left 20 起 x=114、宽至多 760，地图区宽 1506 */
+  '@media (min-width:1920px){#twin{--v364-city:320px}#top{gap:12px;padding:0 18px}' +
+    '#districts{left:20px!important;max-width:min(760px,calc(100% - 40px))}' +
+    '#bottom{gap:12px;padding:4px 16px 12px}#ticker{padding:0 16px}' +
+    '#sheet{width:min(1240px,calc(100vw - 48px));max-width:calc(100vw - 48px)}}',
+  /* 1440 档：右列 300，胶囊 left 16 起 x=110、宽至多 660，地图区宽 1046 */
+  '@media (min-width:1440px) and (max-width:1919px){#twin{--v364-city:300px}' +
+    '#top{gap:8px;padding:0 12px}' +
+    '#districts{left:16px!important;max-width:min(660px,calc(100% - 32px))}}',
+  /* 1280 档：右列 280，胶囊 left 14 起 x=108、宽至多 600，地图区宽 906；
+     先收间距字号与品牌副标签，日期天气与广州/配送完整 */
+  '@media (min-width:1280px) and (max-width:1439px){#twin{--v364-city:280px}' +
+    '#top{gap:6px;padding:0 10px}' +
+    '#top .brand .bm,#top .brand .bs{display:none}' +
+    '#top .brand .bt{font-size:17px}' +
+    '#top .tchip,#top .clock,#top .date,#top .weather{padding:5px 8px;font-size:12px}' +
+    '#top .tstat{padding:4px 7px}#top .tstat .v{font-size:15px}#top .tstat .l{font-size:10px}' +
+    '#top .tbtn{width:40px;min-width:40px;height:40px;min-height:40px}' +
+    '#top #dmCtl .tbtn{width:auto;padding:0 8px}' +
+    '#districts{left:14px!important;max-width:min(600px,calc(100% - 28px));padding:7px}' +
+    '#districts button{padding:6px 12px;font-size:12px}' +
+    '#bottom{gap:8px;padding:4px 10px 8px}#bottom .bcard{padding:10px 12px}' +
+    '#ticker{gap:8px}#ticker .tkBtn{padding:0 10px}}',
+  '@media (max-width:1279px){#top{gap:6px;padding:0 10px}' +
+    '#top .brand .bm,#top .brand .bs{display:none}' +
+    '#districts{left:14px!important;max-width:min(600px,calc(100% - 28px))}}',
+  '@media (max-width:1024px){#top .brand{max-width:120px}' +
+    '#top .tstat .l{display:none}#top .tstat{padding:4px 6px}' +
+    '#top .tbtn{width:36px;min-width:36px;height:36px;min-height:36px}' +
+    '#top #dmCtl .tbtn{width:auto;padding:0 7px;font-size:12px}' +
+    '#districts{top:10px!important;left:12px!important;max-width:calc(100% - 24px);' +
+    'max-height:46%;padding:7px}' +
+    '#districts button{padding:5px 10px;font-size:11.5px}' +
+    '#sheet{width:calc(100vw - 24px);max-width:calc(100vw - 24px);' +
+    'height:calc(100dvh - 24px);max-height:calc(100dvh - 24px)}}',
+  '@media (max-width:960px){#rail{max-width:calc(100vw - 20px);overflow-x:auto;' +
+    'overflow-y:hidden;box-sizing:border-box}' +
+    '#rail button{flex:0 0 auto;width:auto}' +
+    '#districts{left:70px!important;right:10px;' +
+    'max-width:calc(100% - 80px);max-height:calc(100% - 24px)}' +
+    '#center>.glass:not(#mapTools):not(#tradeCard){max-width:calc(100% - 20px);' +
+    'max-height:calc(100% - 20px)}' +
+    '#toast{left:50%;bottom:104px;width:calc(100vw - 24px);max-width:calc(100vw - 24px)}' +
+    '#evPanel{right:10px;bottom:104px;width:min(380px,calc(100vw - 20px));' +
+    'max-width:calc(100vw - 20px);max-height:calc(100dvh - 168px)}' +
+    '#ui329AmtHint{left:12px;bottom:116px;max-width:calc(100vw - 24px)}}',
+
+  /* ========== 八、矮屏：浮层底边与行高同步收 ========== */
+  '@media (max-height:980px) and (min-width:961px){' +
+    '#twin{grid-template-rows:58px minmax(0,1fr) 160px 48px}' +
+    '#rail button{min-height:40px;padding:5px 2px;gap:2px}' +
+    '#rail button .sub{display:none}' +
+    '#toast{bottom:370px}#evPanel{bottom:292px}#ui329AmtHint{bottom:448px}}',
+  '@media (max-height:860px) and (min-width:961px){' +
+    '#twin{grid-template-rows:56px minmax(0,1fr) 148px 46px}' +
+    '#rail button{min-height:36px;padding:4px 2px;gap:2px}' +
+    '#rail button .sub{display:none}' +
+    '#ticker .tkBtn,#ticker .spd button{height:38px;min-height:38px}' +
+    '#toast{bottom:356px}#evPanel{bottom:278px}#ui329AmtHint{bottom:434px}}',
+  '@media (max-height:700px) and (min-width:961px){' +
+    '#twin{grid-template-rows:54px minmax(0,1fr) 132px 44px}' +
+    '#rail button{min-height:30px;padding:2px;font-size:11px}' +
+    '#ticker .tkBtn,#ticker .spd button{height:36px;min-height:36px}' +
+    '#toast{bottom:338px}#evPanel{bottom:260px}#ui329AmtHint{bottom:416px}}',
+
+  /* ========== 九、焦点金圈 / 减少动态 ========== */
+  '#top button:focus-visible,#districts button:focus-visible,#rail button:focus-visible,' +
+    '#ticker button:focus-visible,#sheetTabs button:focus-visible{' +
+    'outline:2px solid #F5C86B!important;outline-offset:2px;' +
+    'box-shadow:0 0 0 5px rgba(245,200,107,.30),0 10px 24px rgba(2,8,18,.40)}',
+  '@media (prefers-reduced-motion: reduce){' +
+    '#districts button,#top .tbtn,#rail button,#bottom .bcard{' +
+    'transition:none!important;transform:none!important}}',
+].join('\n');
+
+/* ---------- 水面反光与绿化街道层次：只改昼夜调色不覆盖的项 ---------- */
+var V364_PAINT = [
+  /* 江面更实，天光反光才有底；水色仍归昼夜调色管 */
+  ['water', 'fill-opacity', 0.96],
+  /* 岸线高光带随缩放变宽变柔，像天光落在水面上 */
+  ['water-shine', 'line-blur',
+    ['interpolate', ['linear'], ['zoom'], 11.5, 4.2, 13, 5.6, 15, 7.4, 16.5, 9.0]],
+  ['water-shine', 'line-width',
+    ['interpolate', ['linear'], ['zoom'], 11.5, 3.0, 13, 5.4, 15, 8.4, 16.5, 12.0]],
+  /* 岸线描边微柔，江岸与街面交界不生硬 */
+  ['water-line', 'line-width',
+    ['interpolate', ['linear'], ['zoom'], 11, 1.0, 13, 1.7, 15, 2.5]],
+  ['water-line', 'line-blur', 0.6],
+  /* 主干道两侧绿带边缘柔化，读作成片树冠不是绿条 */
+  ['green-belt', 'line-blur',
+    ['interpolate', ['linear'], ['zoom'], 13.4, 2.0, 15, 3.2, 16.5, 4.4]],
+  ['green-belt', 'line-opacity', 0.80],
+  /* 园路与人行道更清，街面层次分得开 */
+  ['paths-green', 'line-opacity', 0.86],
+  ['road-sidewalk', 'line-blur', 1.2],
+  ['road-sidewalk', 'line-opacity', 0.58],
+  /* 次干道路缘补齐分级：高速最实、主干次之、次干最淡 */
+  ['casing-minor', 'line-opacity', 0.82],
+  /* 远景高楼雾晕略增，近楼实、远楼虚，纵深拉开 */
+  ['b3-skyline-halo', 'fill-extrusion-opacity',
+    ['interpolate', ['linear'], ['zoom'], 12.0, 0, 12.6, 0.34, 13.8, 0.26, 14.45, 0]],
+  /* 江名描边微柔，浮在水面上不抢楼群 */
+  ['labels-water', 'text-halo-width', 1.6],
+  ['labels-water', 'text-halo-blur', 0.6],
+];
+
+function v364ApplyMap(map) {
+  try {
+    if (!map || !map.getLayer || !map.setPaintProperty) return false;
+    V364_PAINT.forEach(function (row) {
+      try { if (map.getLayer(row[0])) map.setPaintProperty(row[0], row[1], row[2]); } catch (e) {}
+    });
+    return !!(map.getLayer('water') && map.getLayer('water-shine'));
+  } catch (e) { return false; }
+}
+/* 切城重建样式会丢属性：查一处落点，不在就重落，不靠猜时机 */
+function v364PaintIntact(map) {
+  try {
+    if (!map || !map.getPaintProperty) return true;
+    return map.getPaintProperty('water', 'fill-opacity') === 0.96;
+  } catch (e) { return false; }
+}
+var _v364Map = null, _v364PaintDone = false, _v364Watching = false;
+function v364Tick() {
+  try {
+    var cr = (typeof CITYREAL !== 'undefined') ? CITYREAL :
+      (typeof window !== 'undefined' ? window.CITYREAL : null);
+    var map = cr && cr._map ? cr._map() : null;
+    if (!map) { _v364Map = null; _v364PaintDone = false; return false; }
+    var fresh = map !== _v364Map;
+    if (fresh || !_v364PaintDone || !v364PaintIntact(map)) {
+      _v364Map = map;
+      _v364PaintDone = v364ApplyMap(map);
+      return true;
+    }
+    return false;
+  } catch (e) { return false; }
+}
+function v364Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = document.getElementById && document.getElementById('v364-style');
+    if (old) { old.textContent = V364_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'v364-style';
+      el.textContent = V364_CSS;
+      document.head.appendChild(el);
+    }
+    v364Tick();
+    if (!_v364Watching && typeof setInterval === 'function') {
+      _v364Watching = true;
+      setInterval(v364Tick, 1500);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+v364Install();
+/* ================= 地图纵深与零重叠加固结束 v3.64 ================= */
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -140221,7 +144148,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.63';
+var TWIN_GAME_VERSION = 'v3.64';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -141940,6 +145867,10 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof funds363Restore === 'function') funds363Restore(g && g.cross ? _saveClone(g.cross.funds363) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'funds363'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof tax363Restore === 'function') tax363Restore(g && g.cross ? _saveClone(g.cross.tax363) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'tax363'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof causal363Restore === 'function') causal363Restore(g && g.cross ? _saveClone(g.cross.causal363) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'causal363'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.64 市监/扩张因果/成家台账以存档为准强制覆盖，旧档无键清残留。 */
+  try { if (typeof reg364Restore === 'function') reg364Restore(g && g.cross ? _saveClone(g.cross.reg364) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'reg364'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof causal364Restore === 'function') causal364Restore(g && g.cross ? _saveClone(g.cross.causal364) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'causal364'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof marry364Restore === 'function') marry364Restore(g && g.cross ? _saveClone(g.cross.marry364) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'marry364'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会
@@ -207563,6 +211494,12 @@ function _fdrTabLife(B, tab) {
     var _romance356Box = document.createElement('div');
     B.appendChild(_romance356Box);
     romance356Mount(_romance356Box, function () { fdrHome(B, tab); });
+  }
+  /* v3.64 成家这一步卡紧挨心里有个人之后；模块未拼入时页面照常。 */
+  if (typeof marry364Mount === 'function') {
+    var _marry364Box = document.createElement('div');
+    B.appendChild(_marry364Box);
+    marry364Mount(_marry364Box, function () { fdrHome(B, tab); });
   }
 }
 
