@@ -78,7 +78,7 @@ function deptAttrition(d) {
 }
 function deptEffLive(d) {
   if (!EMP) {
-    const f0 = (typeof orgDynSpeedFactor === 'function') ? orgDynSpeedFactor(d.id) : ((typeof orgStaffSpeedFactor === 'function') ? orgStaffSpeedFactor(d.id) : ((typeof orgRegionCombinedSpeedFactor === 'function') ? orgRegionCombinedSpeedFactor(d.id) : ((typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1)));
+    const f0 = (typeof orgLoopSpeedFactor === 'function') ? orgLoopSpeedFactor(d.id) : ((typeof orgDynSpeedFactor === 'function') ? orgDynSpeedFactor(d.id) : ((typeof orgStaffSpeedFactor === 'function') ? orgStaffSpeedFactor(d.id) : ((typeof orgRegionCombinedSpeedFactor === 'function') ? orgRegionCombinedSpeedFactor(d.id) : ((typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1))));
     return Math.max(50, Math.min(98, Math.round(d.eff * ((typeof f0 === 'number' && isFinite(f0) && f0 > 0) ? f0 : 1))));
   }
   const ab = deptAvgAbility(d), ratio = Math.min(1, deptStaffed(d.id) / d.hc), wl = deptAvgWorkload(d), at = deptAttrition(d);
@@ -91,7 +91,7 @@ function deptEffLive(d) {
   const audDrag = (typeof auditOpsEffDrag === 'function') ? auditOpsEffDrag(d.id) : 0;
   /* v3.30 高管团队：负责人风格与培训只经部门办事速度这一处
    * 进效率（封顶正负百分之三已在高管那摊算好）；没调过恒 1。 */
-  const execF = (typeof orgDynSpeedFactor === 'function') ? orgDynSpeedFactor(d.id) : ((typeof orgStaffSpeedFactor === 'function') ? orgStaffSpeedFactor(d.id) : ((typeof orgRegionCombinedSpeedFactor === 'function') ? orgRegionCombinedSpeedFactor(d.id) : ((typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1)));
+  const execF = (typeof orgLoopSpeedFactor === 'function') ? orgLoopSpeedFactor(d.id) : ((typeof orgDynSpeedFactor === 'function') ? orgDynSpeedFactor(d.id) : ((typeof orgStaffSpeedFactor === 'function') ? orgStaffSpeedFactor(d.id) : ((typeof orgRegionCombinedSpeedFactor === 'function') ? orgRegionCombinedSpeedFactor(d.id) : ((typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1))));
   const effBase = Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod + audDrag;
   return Math.max(50, Math.min(98, Math.round(effBase * ((typeof execF === 'number' && isFinite(execF) && execF > 0) ? execF : 1))));
 }
