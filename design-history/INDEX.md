@@ -89,3 +89,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.58（2026-12-16 上线）
 上线内容：全页面配色再校准（暖象牙奶油底、墨绿骨架、黄铜金、白面积收敛）+行情终端/3D外框/启动界面精修+库存损耗第一步。快照目录：`v358/`（STORE-COST-SYSTEMS-DESIGN.md，与源文件 md5 一致）
+
+## v3.59（2026-12-17 上线）
+上线内容：地图纵深第一步（倾斜视角建筑分类立面绿化街道环境）+深玻璃UI体系+设备资产第一步+我的房子和车。快照目录：`v359/`（CITY-RENDERING-DESIGN.md、STORE-COST-SYSTEMS-DESIGN.md、PERSONAL-FINANCE-DESIGN.md，与源文件 md5 一致）

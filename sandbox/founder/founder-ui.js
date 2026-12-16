@@ -717,6 +717,12 @@ function _fdrTabLife(B, tab) {
     B.appendChild(_personal355Box);
     personal355Mount(_personal355Box, function () { fdrHome(B, tab); });
   }
+  /* v3.59 我的房子和车卡紧挨个人账单之后；模块未拼入时页面照常。 */
+  if (typeof personal359Mount === 'function') {
+    var _personal359Box = document.createElement('div');
+    B.appendChild(_personal359Box);
+    personal359Mount(_personal359Box, function () { fdrHome(B, tab); });
+  }
   /* v3.56 心里有个人卡紧挨个人账单之后；模块未拼入时页面照常。 */
   if (typeof romance356Mount === 'function') {
     var _romance356Box = document.createElement('div');

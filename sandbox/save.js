@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.58';
+var TWIN_GAME_VERSION = 'v3.59';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1809,6 +1809,9 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof romance356Restore === 'function') romance356Restore(g && g.cross ? _saveClone(g.cross.romance356) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'romance356'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   /* v3.58 门店库存损耗台账以存档为准强制覆盖，旧档无键清残留。 */
   try { if (typeof inv358Restore === 'function') inv358Restore(g && g.cross ? _saveClone(g.cross.inv358) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'inv358'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.59 设备资产与房车台账以存档为准强制覆盖，旧档无键清残留。 */
+  try { if (typeof equip359Restore === 'function') equip359Restore(g && g.cross ? _saveClone(g.cross.equip359) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'equip359'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof personal359Restore === 'function') personal359Restore(g && g.cross ? _saveClone(g.cross.personal359) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'personal359'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会

@@ -103,10 +103,10 @@ test('C2：树冠在全部树位均匀取 650，立体开关管住树冠层', ()
   const canopyLayer = CITYREAL.slice(CITYREAL.indexOf("id: 'tree-canopy'"));
   expect(canopyLayer.slice(0, 400)).toContain("visibility: layers.d3 ? 'visible' : 'none'");
   expect(CITYREAL).toContain("id === 'tree-canopy'");
-  // 体量/树冠上限数字不回退：体量 620、树冠 650、树位分级 520/920
+  // 体量/树冠上限数字不回退：体量 620、树冠 650、树位分级 700/1150（v3.59 绿化加密）
   expect(CITYREAL).toContain('feats.length >= 620');
   expect(CITYREAL).toMatch(/650/);
-  expect(CITYREAL).toContain('lastTreeBand === 1 ? 520 : 920');
+  expect(CITYREAL).toContain('lastTreeBand === 1 ? 700 : 1150');
   // 坏坐标树位不进图（NaN 坐标会毒掉整层数据）
   const greenery = CITYREAL.slice(CITYREAL.indexOf('function buildGreenery'), CITYREAL.indexOf('function trafficLevel'));
   expect(greenery).toMatch(/isFinite\(lng\)/);
