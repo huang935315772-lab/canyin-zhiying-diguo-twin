@@ -98,3 +98,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.61（2026-12-17 上线）
 上线内容：全面深查+UI深优，重点 v3.58-60，修复 11 组，地图材质继续。快照目录：`v361/`（README 深查登记、CITY-CAUSAL-DESIGN.md、CITY-RENDERING-DESIGN.md）
+
+## v3.62（2026-12-17 上线）
+上线内容：员工运营第一步+天气因果第二链+地图纵深绿化街道+全边缘零重叠修复。快照目录：`v362/`（TAX-DESIGN.md、MARKET-REGULATION-DESIGN.md、ACCEPTANCE-STANDARDS.md、STORE-COST-SYSTEMS-DESIGN.md、CITY-CAUSAL-DESIGN.md）。设计文档历史永久保留不删除（用户定）。

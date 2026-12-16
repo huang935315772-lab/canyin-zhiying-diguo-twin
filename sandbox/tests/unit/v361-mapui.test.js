@@ -263,14 +263,14 @@ test('tick 巡检：新地图落一次、不重复落、切图与丢图案时重
   expect(ev(g, 'v361Tick()')).toBe(false);
 });
 
-test('拼版区块注册：v360 的 end 指向 v361 的 start，v361 的 end 指向原后续', () => {
+test('拼版区块注册：v360 的 end 指向 v361 的 start，v361 的 end 指向 v362 的 start', () => {
   const start361 = '/* ================= 界面逐页深优与地图材质 v3.61（sandbox/ui-deep-v361.js） =================';
   expect(SRC.startsWith(start361)).toBe(true);
   expect(BUILD_SRC).toContain(
     "file: 'sandbox/ui-deep-v360.js', start: '/* ================= 地图纵深第二步 v3.60（sandbox/ui-deep-v360.js） =================', end: '" + start361 + "'");
   expect(BUILD_SRC).toContain(
     "file: 'sandbox/ui-deep-v361.js', start: '" + start361 +
-    "', end: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */'");
+    "', end: '/* ================= 地图纵深与顶栏防重叠 v3.62（sandbox/ui-deep-v362.js） ================='");
 });
 
 test('纯视觉零落键：无存档读写、无经营状态、无新增文案、无实现词', () => {
