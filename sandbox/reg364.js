@@ -110,7 +110,7 @@ function _reg364OkStoreId(id) {
     !_reg364BadId(id);
 }
 function _reg364Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -163,6 +163,8 @@ function _reg364Clean(st) {
     return n > today ? 0 : n;
   };
   var stores = {};
+  var _realIds365 = null;
+  try { var _l365 = GAME.state.stores.list; if (Array.isArray(_l365) && _l365.length) { _realIds365 = {}; _l365.forEach(function (s) { if (s) _realIds365[String(s.id)] = 1; }); } } catch (e) {}
   var rawS = (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores))
     ? st.stores : {};
   Object.keys(rawS).slice(0, 4000).forEach(function (k) {
@@ -172,6 +174,7 @@ function _reg364Clean(st) {
     if (!_reg364OkStoreId(o.storeId)) return;
     var key = String(o.storeId);
     if (stores[key]) return;
+    if (_realIds365 && !_realIds365[key]) return;
     stores[key] = {
       storeId: o.storeId,
       lastSubmitDay: dayOr0(o.lastSubmitDay),
@@ -298,7 +301,7 @@ function _reg364SupplierTrace(store, today) {
   } catch (e) { raw = null; }
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.orders)) return item;
   var best = null;
-  raw.orders.slice(0, 1000).forEach(function (o) {
+  raw.orders.forEach(function (o) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
     if (String(o.storeId) !== String(store.id)) return;
     var day = Math.round(_reg364Num(o.day, 0, 100000, 0));
@@ -334,7 +337,7 @@ function _reg364RawCases(store) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.cases)) return null;
   var today = _reg364Day();
   var out = [];
-  raw.cases.slice(0, 500).forEach(function (c) {
+  raw.cases.forEach(function (c) {
     if (!c || typeof c !== 'object' || Array.isArray(c)) return;
     if (String(c.storeId) !== String(store.id)) return;
     if (!_reg364KindNames[c.kind]) return;
@@ -633,7 +636,9 @@ function _reg364ClueViews(cv) {
 }
 function _reg364CaseViews(rawCases) {
   if (!rawCases) return [];
-  return rawCases.slice(0, 20).map(function (c) {
+  var ordered = rawCases.filter(function (c) { return c.status !== 'closed'; })
+    .concat(rawCases.filter(function (c) { return c.status === 'closed'; }));
+  return ordered.slice(0, 20).map(function (c) {
     var kindName = _reg364KindNames[c.kind];
     var statusName = c.status === 'ordered' ? '已作出决定，责令整改'
       : c.status === 'rectifying' ? '决定后整改中，等复查' : '已结案';

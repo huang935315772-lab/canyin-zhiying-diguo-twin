@@ -119,7 +119,7 @@ function _mar364Hash(str) {
   return h >>> 0;
 }
 function _mar364Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -210,10 +210,10 @@ function _mar364Clean(st) {
     if (_mar364BadId(k) || !_mar364PidOk(k)) return;
     if (st.spouse && st.spouse.personId === k) return; /* 在一起的人不记这个 */
     /* 可以记到往后，但不许记到天边去 */
-    var until = Math.round(_mar364Num(rawCd[k], 0, today + 365, 0));
+    var until = Math.round(_mar364Num(rawCd[k], 0, today + 90, 0));
     if (until > today) cd[k] = until;
   });
-  var cdKeys = Object.keys(cd).sort(function (a, b) { return cd[b] - cd[a]; });
+  var cdKeys = Object.keys(cd).sort(function (a, b) { return cd[a] - cd[b]; });
   var cdTrim = {};
   cdKeys.slice(0, _mar364Params.cooldownCap).forEach(function (k) { cdTrim[k] = cd[k]; });
   st.cooldowns = cdTrim;
@@ -515,8 +515,16 @@ function _mar364Pay(costYuan, voucherNote, today) {
     note: voucherNote });
   return { ok: true };
 }
-function _mar364Refund(costYuan) {
-  try { _fdrBankAddC(costYuan * 100); } catch (e) {}
+function _mar364Refund(costYuan, note, today) {
+  try {
+    if (!_fdrBankAddC(costYuan * 100)) return false;
+    var fl = fdrState(true);
+    if (fl && Array.isArray(fl.ledger)) {
+      fl.ledger.push({ day: today || _mar364Day(), kind: 'other',
+        amountC: costYuan * 100, note: note || '婚礼没记下，钱退回个人账户。' });
+    }
+    return true;
+  } catch (e) { return false; }
 }
 
 /* ---------- 家里那本账跟着记名 / 收尾（守卫，缺席跳过） ---------- */
@@ -874,7 +882,7 @@ function marry364Wedding(tierId) {
   if (person) {
     applied = _mar364WriteRel(person, deltas, memText, today);
     if (!applied) {
-      _mar364Refund(tier.costYuan);
+      _mar364Refund(tier.costYuan, '婚礼没记下，' + _mar364Money(tier.costYuan) + '退回个人账户。', today);
       return { ok: false, reason: 'state',
         msg: '眼下记不下这场婚礼，钱已经退回个人账户。' };
     }

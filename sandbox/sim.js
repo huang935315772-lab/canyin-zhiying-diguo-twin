@@ -990,6 +990,9 @@ SIM.fileReturn = function (retId) {
   const idx = retId ? tx.pendingReturns.findIndex(r => r.id === retId) : 0;
   if (idx < 0 || !tx.pendingReturns.length) return { ok: false, reason: '当前没有待申报期次' };
   const r = tx.pendingReturns[idx];
+  if (!(typeof r.taxDue === 'number' && isFinite(r.taxDue) && r.taxDue >= 0)) {
+    return { ok: false, reason: '这张申报单的应缴金额对不上，先核对原单再缴' };
+  }
   const lateDays = SIM.day > r.dueDay ? (SIM.day - r.dueDay) : 0;
   const lateFee = lateDays > 0 ? Math.round(r.taxDue * SIM.TAX_RATES.lateFeeRatePerDay * lateDays) : 0;
   const payAmt = r.taxDue + lateFee;
@@ -997,7 +1000,8 @@ SIM.fileReturn = function (retId) {
   if (payAmt > 0 && cash < payAmt) return { ok: false, reason: '可用现金不足以缴纳税款', need: payAmt, cash };
   if (payAmt > 0) {
     if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
-      GAME.mut.money.spend(payAmt, r.period + ' ' + r.title, { acct: 'tax', bizRef: { type: 'tax', id: r.id }, memo: r.period + ' ' + r.title });
+      const _spent = GAME.mut.money.spend(payAmt, r.period + ' ' + r.title, { acct: 'tax', bizRef: { type: 'tax', id: r.id }, memo: r.period + ' ' + r.title });
+      if (!_spent) return { ok: false, reason: '税款没能缴出去，先核对现金再缴' };
     } else {
       SIM.data.addCash(-payAmt, 'tax', { type: 'tax', id: r.id });
     }

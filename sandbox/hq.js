@@ -663,37 +663,37 @@ function secHQ(B, tab) {
   try {
     if (typeof document !== 'undefined' && document.createElement) {
       var _u354Box = document.createElement('div'); _u354Box.id = 'utility354Box'; B.appendChild(_u354Box);
-      if (typeof utility354Mount === 'function') utility354Mount(_u354Box);
+      try { if (typeof utility354Mount === 'function') utility354Mount(_u354Box); } catch (e) {}
       var _u354ListBox = document.createElement('div'); _u354ListBox.id = 'utility354ListBox'; B.appendChild(_u354ListBox);
-      if (typeof utility354ListMount === 'function') utility354ListMount(_u354ListBox);
+      try { if (typeof utility354ListMount === 'function') utility354ListMount(_u354ListBox); } catch (e) {}
       var _c354Box = document.createElement('div'); _c354Box.id = 'cost354Box'; B.appendChild(_c354Box);
-      if (typeof cost354Mount === 'function') cost354Mount(_c354Box);
+      try { if (typeof cost354Mount === 'function') cost354Mount(_c354Box); } catch (e) {}
       var _ue355Box = document.createElement('div'); _ue355Box.id = 'unitecon355Box'; B.appendChild(_ue355Box);
-      if (typeof unitecon355Mount === 'function') unitecon355Mount(_ue355Box);
+      try { if (typeof unitecon355Mount === 'function') unitecon355Mount(_ue355Box); } catch (e) {}
       var _sup356Box = document.createElement('div'); _sup356Box.id = 'supply356Box'; B.appendChild(_sup356Box);
-      if (typeof supply356Mount === 'function') supply356Mount(_sup356Box);
+      try { if (typeof supply356Mount === 'function') supply356Mount(_sup356Box); } catch (e) {}
       var _inv358Box = document.createElement('div'); _inv358Box.id = 'inv358Box'; B.appendChild(_inv358Box);
-      if (typeof inv358Mount === 'function') inv358Mount(_inv358Box);
+      try { if (typeof inv358Mount === 'function') inv358Mount(_inv358Box); } catch (e) {}
       var _equip359Box = document.createElement('div'); _equip359Box.id = 'equip359Box'; B.appendChild(_equip359Box);
-      if (typeof equip359Mount === 'function') equip359Mount(_equip359Box);
+      try { if (typeof equip359Mount === 'function') equip359Mount(_equip359Box); } catch (e) {}
       var _comp360Box = document.createElement('div'); _comp360Box.id = 'compliance360Box'; B.appendChild(_comp360Box);
-      if (typeof compliance360Mount === 'function') compliance360Mount(_comp360Box);
+      try { if (typeof compliance360Mount === 'function') compliance360Mount(_comp360Box); } catch (e) {}
       var _causal360Box = document.createElement('div'); _causal360Box.id = 'causal360Box'; B.appendChild(_causal360Box);
-      if (typeof causal360Mount === 'function') causal360Mount(_causal360Box);
+      try { if (typeof causal360Mount === 'function') causal360Mount(_causal360Box); } catch (e) {}
       var _emp362Box = document.createElement('div'); _emp362Box.id = 'employee362Box'; B.appendChild(_emp362Box);
-      if (typeof employee362Mount === 'function') employee362Mount(_emp362Box);
+      try { if (typeof employee362Mount === 'function') employee362Mount(_emp362Box); } catch (e) {}
       var _causal362Box = document.createElement('div'); _causal362Box.id = 'causal362Box'; B.appendChild(_causal362Box);
-      if (typeof causal362Mount === 'function') causal362Mount(_causal362Box);
+      try { if (typeof causal362Mount === 'function') causal362Mount(_causal362Box); } catch (e) {}
       var _funds363Box = document.createElement('div'); _funds363Box.id = 'funds363Box'; B.appendChild(_funds363Box);
-      if (typeof funds363Mount === 'function') funds363Mount(_funds363Box);
+      try { if (typeof funds363Mount === 'function') funds363Mount(_funds363Box); } catch (e) {}
       var _tax363Box = document.createElement('div'); _tax363Box.id = 'tax363Box'; B.appendChild(_tax363Box);
-      if (typeof tax363Mount === 'function') tax363Mount(_tax363Box);
+      try { if (typeof tax363Mount === 'function') tax363Mount(_tax363Box); } catch (e) {}
       var _causal363Box = document.createElement('div'); _causal363Box.id = 'causal363Box'; B.appendChild(_causal363Box);
-      if (typeof causal363Mount === 'function') causal363Mount(_causal363Box);
+      try { if (typeof causal363Mount === 'function') causal363Mount(_causal363Box); } catch (e) {}
       var _reg364Box = document.createElement('div'); _reg364Box.id = 'reg364Box'; B.appendChild(_reg364Box);
-      if (typeof reg364Mount === 'function') reg364Mount(_reg364Box);
+      try { if (typeof reg364Mount === 'function') reg364Mount(_reg364Box); } catch (e) {}
       var _causal364Box = document.createElement('div'); _causal364Box.id = 'causal364Box'; B.appendChild(_causal364Box);
-      if (typeof causal364Mount === 'function') causal364Mount(_causal364Box);
+      try { if (typeof causal364Mount === 'function') causal364Mount(_causal364Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -3819,7 +3819,18 @@ function renderMod(el, d, mod) {
     $('#finTxCit').addEventListener('change', e => { tx.smallMicroCit = e.target.checked; renderMod(el, d, mod); });
     $('#finTxHalf').addEventListener('change', e => { tx.surtaxHalf = e.target.checked; renderMod(el, d, mod); });
     el.querySelectorAll('[data-file-ret]').forEach(btn => btn.addEventListener('click', () => {
-      const r = SIM.fileReturn(btn.dataset.fileRet);
+      let r;
+      if (typeof tax363Pay === 'function') {
+        if (typeof tax363Submit === 'function') tax363Submit(btn.dataset.fileRet);
+        r = tax363Pay(btn.dataset.fileRet);
+        if (r && !r.ok && r.needFounderConfirm && typeof confirm === 'function' && confirm(r.msg)) {
+          r = tax363Pay(btn.dataset.fileRet, { founderConfirmed: true });
+        }
+        if (r && r.ok) r = { ok: true, paid: r.paidYuan, item: { period: '', title: '税款' } };
+        else if (r) r = { ok: false, reason: r.msg || '这笔税款没能缴出去', need: r.cost };
+      } else {
+        r = SIM.fileReturn(btn.dataset.fileRet);
+      }
       if (!r.ok) { $('#finTxMsg').style.color = '#FF9D9D'; $('#finTxMsg').textContent = '⚠ ' + r.reason + '（需 ' + fmt(r.need) + '）'; return; }
       renderMod(el, d, mod);
       $('#finTxMsg').style.color = '#7BC98F';

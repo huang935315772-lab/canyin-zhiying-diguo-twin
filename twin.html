@@ -37209,37 +37209,37 @@ function secHQ(B, tab) {
   try {
     if (typeof document !== 'undefined' && document.createElement) {
       var _u354Box = document.createElement('div'); _u354Box.id = 'utility354Box'; B.appendChild(_u354Box);
-      if (typeof utility354Mount === 'function') utility354Mount(_u354Box);
+      try { if (typeof utility354Mount === 'function') utility354Mount(_u354Box); } catch (e) {}
       var _u354ListBox = document.createElement('div'); _u354ListBox.id = 'utility354ListBox'; B.appendChild(_u354ListBox);
-      if (typeof utility354ListMount === 'function') utility354ListMount(_u354ListBox);
+      try { if (typeof utility354ListMount === 'function') utility354ListMount(_u354ListBox); } catch (e) {}
       var _c354Box = document.createElement('div'); _c354Box.id = 'cost354Box'; B.appendChild(_c354Box);
-      if (typeof cost354Mount === 'function') cost354Mount(_c354Box);
+      try { if (typeof cost354Mount === 'function') cost354Mount(_c354Box); } catch (e) {}
       var _ue355Box = document.createElement('div'); _ue355Box.id = 'unitecon355Box'; B.appendChild(_ue355Box);
-      if (typeof unitecon355Mount === 'function') unitecon355Mount(_ue355Box);
+      try { if (typeof unitecon355Mount === 'function') unitecon355Mount(_ue355Box); } catch (e) {}
       var _sup356Box = document.createElement('div'); _sup356Box.id = 'supply356Box'; B.appendChild(_sup356Box);
-      if (typeof supply356Mount === 'function') supply356Mount(_sup356Box);
+      try { if (typeof supply356Mount === 'function') supply356Mount(_sup356Box); } catch (e) {}
       var _inv358Box = document.createElement('div'); _inv358Box.id = 'inv358Box'; B.appendChild(_inv358Box);
-      if (typeof inv358Mount === 'function') inv358Mount(_inv358Box);
+      try { if (typeof inv358Mount === 'function') inv358Mount(_inv358Box); } catch (e) {}
       var _equip359Box = document.createElement('div'); _equip359Box.id = 'equip359Box'; B.appendChild(_equip359Box);
-      if (typeof equip359Mount === 'function') equip359Mount(_equip359Box);
+      try { if (typeof equip359Mount === 'function') equip359Mount(_equip359Box); } catch (e) {}
       var _comp360Box = document.createElement('div'); _comp360Box.id = 'compliance360Box'; B.appendChild(_comp360Box);
-      if (typeof compliance360Mount === 'function') compliance360Mount(_comp360Box);
+      try { if (typeof compliance360Mount === 'function') compliance360Mount(_comp360Box); } catch (e) {}
       var _causal360Box = document.createElement('div'); _causal360Box.id = 'causal360Box'; B.appendChild(_causal360Box);
-      if (typeof causal360Mount === 'function') causal360Mount(_causal360Box);
+      try { if (typeof causal360Mount === 'function') causal360Mount(_causal360Box); } catch (e) {}
       var _emp362Box = document.createElement('div'); _emp362Box.id = 'employee362Box'; B.appendChild(_emp362Box);
-      if (typeof employee362Mount === 'function') employee362Mount(_emp362Box);
+      try { if (typeof employee362Mount === 'function') employee362Mount(_emp362Box); } catch (e) {}
       var _causal362Box = document.createElement('div'); _causal362Box.id = 'causal362Box'; B.appendChild(_causal362Box);
-      if (typeof causal362Mount === 'function') causal362Mount(_causal362Box);
+      try { if (typeof causal362Mount === 'function') causal362Mount(_causal362Box); } catch (e) {}
       var _funds363Box = document.createElement('div'); _funds363Box.id = 'funds363Box'; B.appendChild(_funds363Box);
-      if (typeof funds363Mount === 'function') funds363Mount(_funds363Box);
+      try { if (typeof funds363Mount === 'function') funds363Mount(_funds363Box); } catch (e) {}
       var _tax363Box = document.createElement('div'); _tax363Box.id = 'tax363Box'; B.appendChild(_tax363Box);
-      if (typeof tax363Mount === 'function') tax363Mount(_tax363Box);
+      try { if (typeof tax363Mount === 'function') tax363Mount(_tax363Box); } catch (e) {}
       var _causal363Box = document.createElement('div'); _causal363Box.id = 'causal363Box'; B.appendChild(_causal363Box);
-      if (typeof causal363Mount === 'function') causal363Mount(_causal363Box);
+      try { if (typeof causal363Mount === 'function') causal363Mount(_causal363Box); } catch (e) {}
       var _reg364Box = document.createElement('div'); _reg364Box.id = 'reg364Box'; B.appendChild(_reg364Box);
-      if (typeof reg364Mount === 'function') reg364Mount(_reg364Box);
+      try { if (typeof reg364Mount === 'function') reg364Mount(_reg364Box); } catch (e) {}
       var _causal364Box = document.createElement('div'); _causal364Box.id = 'causal364Box'; B.appendChild(_causal364Box);
-      if (typeof causal364Mount === 'function') causal364Mount(_causal364Box);
+      try { if (typeof causal364Mount === 'function') causal364Mount(_causal364Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -42423,7 +42423,18 @@ function renderMod(el, d, mod) {
     $('#finTxCit').addEventListener('change', e => { tx.smallMicroCit = e.target.checked; renderMod(el, d, mod); });
     $('#finTxHalf').addEventListener('change', e => { tx.surtaxHalf = e.target.checked; renderMod(el, d, mod); });
     el.querySelectorAll('[data-file-ret]').forEach(btn => btn.addEventListener('click', () => {
-      const r = SIM.fileReturn(btn.dataset.fileRet);
+      let r;
+      if (typeof tax363Pay === 'function') {
+        if (typeof tax363Submit === 'function') tax363Submit(btn.dataset.fileRet);
+        r = tax363Pay(btn.dataset.fileRet);
+        if (r && !r.ok && r.needFounderConfirm && typeof confirm === 'function' && confirm(r.msg)) {
+          r = tax363Pay(btn.dataset.fileRet, { founderConfirmed: true });
+        }
+        if (r && r.ok) r = { ok: true, paid: r.paidYuan, item: { period: '', title: '税款' } };
+        else if (r) r = { ok: false, reason: r.msg || '这笔税款没能缴出去', need: r.cost };
+      } else {
+        r = SIM.fileReturn(btn.dataset.fileRet);
+      }
       if (!r.ok) { $('#finTxMsg').style.color = '#FF9D9D'; $('#finTxMsg').textContent = '⚠ ' + r.reason + '（需 ' + fmt(r.need) + '）'; return; }
       renderMod(el, d, mod);
       $('#finTxMsg').style.color = '#7BC98F';
@@ -57537,6 +57548,9 @@ SIM.fileReturn = function (retId) {
   const idx = retId ? tx.pendingReturns.findIndex(r => r.id === retId) : 0;
   if (idx < 0 || !tx.pendingReturns.length) return { ok: false, reason: '当前没有待申报期次' };
   const r = tx.pendingReturns[idx];
+  if (!(typeof r.taxDue === 'number' && isFinite(r.taxDue) && r.taxDue >= 0)) {
+    return { ok: false, reason: '这张申报单的应缴金额对不上，先核对原单再缴' };
+  }
   const lateDays = SIM.day > r.dueDay ? (SIM.day - r.dueDay) : 0;
   const lateFee = lateDays > 0 ? Math.round(r.taxDue * SIM.TAX_RATES.lateFeeRatePerDay * lateDays) : 0;
   const payAmt = r.taxDue + lateFee;
@@ -57544,7 +57558,8 @@ SIM.fileReturn = function (retId) {
   if (payAmt > 0 && cash < payAmt) return { ok: false, reason: '可用现金不足以缴纳税款', need: payAmt, cash };
   if (payAmt > 0) {
     if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
-      GAME.mut.money.spend(payAmt, r.period + ' ' + r.title, { acct: 'tax', bizRef: { type: 'tax', id: r.id }, memo: r.period + ' ' + r.title });
+      const _spent = GAME.mut.money.spend(payAmt, r.period + ' ' + r.title, { acct: 'tax', bizRef: { type: 'tax', id: r.id }, memo: r.period + ' ' + r.title });
+      if (!_spent) return { ok: false, reason: '税款没能缴出去，先核对现金再缴' };
     } else {
       SIM.data.addCash(-payAmt, 'tax', { type: 'tax', id: r.id });
     }
@@ -94516,7 +94531,7 @@ function _employee362OkStoreId(id) {
     !_employee362BadId(id);
 }
 function _employee362Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -94570,6 +94585,8 @@ function _employee362Clean(st) {
     return n > today ? 0 : n;
   };
   var stores = {};
+  var _realIds365 = null;
+  try { var _l365 = GAME.state.stores.list; if (Array.isArray(_l365) && _l365.length) { _realIds365 = {}; _l365.forEach(function (s) { if (s) _realIds365[String(s.id)] = 1; }); } } catch (e) {}
   var rawS = (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores))
     ? st.stores : {};
   Object.keys(rawS).slice(0, 4000).forEach(function (k) {
@@ -94579,6 +94596,7 @@ function _employee362Clean(st) {
     if (!_employee362OkStoreId(o.storeId)) return;
     var key = String(o.storeId);
     if (stores[key]) return;
+    if (_realIds365 && !_realIds365[key]) return;
     stores[key] = {
       storeId: o.storeId,
       lastTrainDay: dayOr0(o.lastTrainDay),
@@ -94736,6 +94754,7 @@ function _employee362Costs(store, today) {
   var laborC = 0;
   journal.slice(0, 20000).forEach(function (e) {
     if (!e || typeof e !== 'object' || !e.bizRef ||
+        e.bizRef.type !== 'store' ||
         String(e.bizRef.id) !== String(store.id)) return;
     if (typeof e.day !== 'number' || !isFinite(e.day) ||
         _employee362Ym(e.day) !== ym) return;
@@ -94746,9 +94765,12 @@ function _employee362Costs(store, today) {
     if (e.acct === 'labor') { laborC += -amtC; out.laborCount++; }
     var memo = String(e.memo || '');
     if (/培训单 PX-|招募单 TB-/.test(memo)) return; /* 本卡的钱单列台账 */
+    var _matched = false;
     _employee362CostItems.forEach(function (d, i) {
+      if (_matched) return;
       var hit = d.words.some(function (w) { return memo.indexOf(w) >= 0; });
       if (!hit) return;
+      _matched = true;
       var it = items[i];
       it.known = true;
       it.amountYuan = (it.amountYuan || 0) + Math.round(-amtC / 100);
@@ -95338,15 +95360,21 @@ function employee362Bind(box, rerender) {
   var act = function (attr, fn) {
     bindAll('[' + attr + ']', function () {
       var view = employee362View(_employee362SelStore);
-      if (view.store) fn(view.store.id);
+      if (view.store) {
+        var r = fn(view.store.id);
+        if (r && !r.ok && r.needFounderConfirm &&
+            typeof confirm === 'function' && confirm(r.msg)) {
+          fn(view.store.id, { founderConfirmed: true });
+        }
+      }
       draw();
     });
   };
-  act('data-employee362-train', function (sid) {
-    employee362Train(sid);
+  act('data-employee362-train', function (sid, opts) {
+    return employee362Train(sid, opts);
   });
-  act('data-employee362-recruit', function (sid) {
-    employee362Recruit(sid);
+  act('data-employee362-recruit', function (sid, opts) {
+    return employee362Recruit(sid, opts);
   });
 }
 /* 总部总览挂载：整张卡摆到眼前，选店办事后重画。 */
@@ -95465,7 +95493,7 @@ function _causal362Num(v, lo, hi, dft) {
   return Math.max(lo, Math.min(hi, n));
 }
 function _causal362Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -96528,7 +96556,7 @@ function _funds363OkStoreId(id) {
     !_funds363BadId(id);
 }
 function _funds363Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -96582,6 +96610,8 @@ function _funds363Clean(st) {
     return n > today ? 0 : n;
   };
   var stores = {};
+  var _realIds365 = null;
+  try { var _l365 = GAME.state.stores.list; if (Array.isArray(_l365) && _l365.length) { _realIds365 = {}; _l365.forEach(function (s) { if (s) _realIds365[String(s.id)] = 1; }); } } catch (e) {}
   var rawS = (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores))
     ? st.stores : {};
   Object.keys(rawS).slice(0, 4000).forEach(function (k) {
@@ -96591,6 +96621,7 @@ function _funds363Clean(st) {
     if (!_funds363OkStoreId(o.storeId)) return;
     var key = String(o.storeId);
     if (stores[key]) return;
+    if (_realIds365 && !_realIds365[key]) return;
     stores[key] = {
       storeId: o.storeId,
       lastSettleDay: dayOr0(o.lastSettleDay),
@@ -96716,8 +96747,10 @@ function _funds363Payables(today) {
   var open = [];
   raw.slice(0, 4000).forEach(function (e) {
     if (!e || typeof e !== 'object' || Array.isArray(e)) return;
-    if (e.status === '已付') return;
-    var amt = Math.round(_funds363Num(e.amount, 0, 10000000, 0));
+    if (['待付', '逾期'].indexOf(e.status) < 0) return;
+    if (!(typeof e.amount === 'number' && isFinite(e.amount) &&
+        e.amount > 0 && e.amount <= 10000000)) return;
+    var amt = Math.round(e.amount);
     var due = (typeof e.dueDay === 'number' && isFinite(e.dueDay))
       ? Math.floor(e.dueDay) : null;
     if (!(amt > 0) || due == null) return;
@@ -96728,6 +96761,8 @@ function _funds363Payables(today) {
       supName: String(e.supName || '供应商').slice(0, 40),
       amountYuan: amt, penaltyYuan: pen, totalYuan: amt + pen,
       dueDay: due, dueTxt: _funds363Date(due),
+      bookedDay: (typeof e.bookedDay === 'number' && isFinite(e.bookedDay))
+        ? Math.floor(e.bookedDay) : null,
       overdue: due < today,
       status: String(e.status || '待付').slice(0, 12),
     });
@@ -96739,7 +96774,7 @@ function _funds363Payables(today) {
   open.forEach(function (o) {
     total += o.totalYuan;
     if (o.overdue) { overdueYuan += o.totalYuan; overdueCount++; }
-    if (o.dueDay <= today + 7) { due7Yuan += o.totalYuan; due7Count++; }
+    if (!o.overdue && o.dueDay <= today + 7) { due7Yuan += o.totalYuan; due7Count++; }
   });
   var nextOpen = null;
   open.forEach(function (o) { if (!nextOpen && !o.overdue) nextOpen = o; });
@@ -96791,17 +96826,21 @@ function _funds363Costs(store, today) {
       ? Math.max(-1000000000, Math.min(1000000000, Math.round(+e.amountC))) : 0;
     if (amtC >= 0) return; /* 只认花出去的 */
     if (e.acct === 'tax') { taxC += -amtC; out.taxCount++; }
-    if (!e.bizRef || String(e.bizRef.id) !== String(store.id)) return;
+    if (!e.bizRef || e.bizRef.type !== 'store' ||
+        String(e.bizRef.id) !== String(store.id)) return;
     if (e.acct === 'labor') { laborC += -amtC; out.laborCount++; }
     var memo = String(e.memo || '');
-    if (/结清单 JS-|展期单 ZQ-/.test(memo)) return; /* 本卡的钱单列台账 */
+    if (/结清单 (JS|ZJ)-|展期单 ZQ-/.test(memo)) return; /* 本卡的钱单列台账 */
+    var _matched = false;
     _funds363FeeItems.forEach(function (d, i) {
+      if (_matched) return;
       if (d.accts.indexOf(e.acct) < 0) return;
       var hit = d.accts.length === 1 && d.accts[0] !== 'misc'
         ? true
         : (e.acct !== 'misc' ||
           d.words.some(function (w) { return memo.indexOf(w) >= 0; }));
       if (!hit) return;
+      _matched = true;
       var it = items[i];
       it.known = true;
       it.amountYuan = (it.amountYuan || 0) + Math.round(-amtC / 100);
@@ -96973,10 +97012,16 @@ function funds363View(storeId) {
   /* 两件亲手动作能不能办 */
   var st = _funds363Peek();
   var rec = st ? st.stores[String(store.id)] : null;
+  var _globalLast = { lastSettleDay: 0, lastExtendDay: 0 };
+  if (st) Object.keys(st.stores).forEach(function (k) {
+    var r = st.stores[k];
+    _globalLast.lastSettleDay = Math.max(_globalLast.lastSettleDay, r.lastSettleDay || 0);
+    _globalLast.lastExtendDay = Math.max(_globalLast.lastExtendDay, r.lastExtendDay || 0);
+  });
   var settleT = pay ? pay.earliest : null;
   var extendT = pay ? pay.nextOpen : null;
   var mkAction = function (cfg) {
-    var lastDay = rec ? rec[cfg.lastKey] : 0;
+    var lastDay = _globalLast[cfg.lastKey] || 0;
     var a = {
       kind: cfg.kind, name: cfg.name, cost: cfg.cost, costBasis: cfg.costBasis,
       target: _funds363PubPayable(cfg.target),
@@ -96993,7 +97038,7 @@ function funds363View(storeId) {
       a.why = cfg.missingWhy;
       if (cfg.noEntry) a.noEntry = true;
     } else if (lastDay && lastDay + cfg.coolDays > today) {
-      a.why = '这家店' + _funds363Date(lastDay) + '刚办过' + cfg.name +
+      a.why = '公司' + _funds363Date(lastDay) + '刚办过' + cfg.name +
         '，先缓一缓，' + _funds363Date(lastDay + cfg.coolDays) +
         '之后再看要不要办。';
       a.cooldown = true;
@@ -97207,6 +97252,11 @@ function _funds363Do(kind, storeId, opts) {
     return _funds363Reject('missing',
       '要办的那一笔应付眼下对不上，先刷新看看，钱一分没动。');
   }
+  if (!isSettle && target.bookedDay != null &&
+      target.dueDay + P.extendDays > target.bookedDay + 90) {
+    return _funds363Reject('extendcap',
+      '这笔货款的账期已经拉到最长了，再申请账期也挪不动，先不花这笔展期费，钱一分没动。');
+  }
   var cost = isSettle ? target.totalYuan : _funds363ExtendFee(target.totalYuan);
   var cash = _funds363Cash();
   if (cash == null || cash < cost) {
@@ -97223,7 +97273,7 @@ function _funds363Do(kind, storeId, opts) {
     (target.id ? '（单号 ' + target.id + '）' : '');
   var docNo, basis, why, nextDay;
   if (isSettle) {
-    docNo = _funds363DocNo('JS', seq, today);
+    docNo = _funds363DocNo('ZJ', seq, today);
     nextDay = today;
     basis = store.name + '提前结清' + refTxt + '的货款：货款 ' +
       _funds363Money(target.amountYuan) +
@@ -97429,15 +97479,21 @@ function funds363Bind(box, rerender) {
   var act = function (attr, fn) {
     bindAll('[' + attr + ']', function () {
       var view = funds363View(_funds363SelStore);
-      if (view.store) fn(view.store.id);
+      if (view.store) {
+        var r = fn(view.store.id);
+        if (r && !r.ok && r.needFounderConfirm &&
+            typeof confirm === 'function' && confirm(r.msg)) {
+          fn(view.store.id, { founderConfirmed: true });
+        }
+      }
       draw();
     });
   };
-  act('data-funds363-settle', function (sid) {
-    funds363Settle(sid);
+  act('data-funds363-settle', function (sid, opts) {
+    return funds363Settle(sid, opts);
   });
-  act('data-funds363-extend', function (sid) {
-    funds363Extend(sid);
+  act('data-funds363-extend', function (sid, opts) {
+    return funds363Extend(sid, opts);
   });
 }
 /* 总部总览挂载：整张卡摆到眼前，选店办事后重画。 */
@@ -97570,7 +97626,7 @@ function _tax363OkId(id) {
     !_tax363BadId(id);
 }
 function _tax363Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -97630,7 +97686,11 @@ function _tax363Clean(st) {
   var filings = {};
   var rawF = (st.filings && typeof st.filings === 'object' &&
     !Array.isArray(st.filings)) ? st.filings : {};
-  Object.keys(rawF).slice(0, 4000).forEach(function (k) {
+  Object.keys(rawF).sort(function (a, b) {
+    var oa = rawF[a] || {}, ob = rawF[b] || {};
+    var pa = oa.paidDay ? 1 : 0, pb = ob.paidDay ? 1 : 0;
+    return pa - pb || (ob.submittedDay || 0) - (oa.submittedDay || 0);
+  }).forEach(function (k) {
     if (Object.keys(filings).length >= _tax363Params.filingCap) return;
     var o = rawF[k];
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
@@ -98574,7 +98634,12 @@ function tax363Bind(box, rerender) {
     draw();
   });
   bindAll('[data-tax363-pay]', function (b) {
-    tax363Pay(b.getAttribute('data-tax363-pay'));
+    var id = b.getAttribute('data-tax363-pay');
+    var r = tax363Pay(id);
+    if (r && !r.ok && r.needFounderConfirm &&
+        typeof confirm === 'function' && confirm(r.msg)) {
+      tax363Pay(id, { founderConfirmed: true });
+    }
     draw();
   });
 }
@@ -98708,7 +98773,7 @@ function _causal363Num(v, lo, hi, dft) {
   return Math.max(lo, Math.min(hi, n));
 }
 function _causal363Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -99720,7 +99785,7 @@ function _reg364OkStoreId(id) {
     !_reg364BadId(id);
 }
 function _reg364Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -99773,6 +99838,8 @@ function _reg364Clean(st) {
     return n > today ? 0 : n;
   };
   var stores = {};
+  var _realIds365 = null;
+  try { var _l365 = GAME.state.stores.list; if (Array.isArray(_l365) && _l365.length) { _realIds365 = {}; _l365.forEach(function (s) { if (s) _realIds365[String(s.id)] = 1; }); } } catch (e) {}
   var rawS = (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores))
     ? st.stores : {};
   Object.keys(rawS).slice(0, 4000).forEach(function (k) {
@@ -99782,6 +99849,7 @@ function _reg364Clean(st) {
     if (!_reg364OkStoreId(o.storeId)) return;
     var key = String(o.storeId);
     if (stores[key]) return;
+    if (_realIds365 && !_realIds365[key]) return;
     stores[key] = {
       storeId: o.storeId,
       lastSubmitDay: dayOr0(o.lastSubmitDay),
@@ -99908,7 +99976,7 @@ function _reg364SupplierTrace(store, today) {
   } catch (e) { raw = null; }
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.orders)) return item;
   var best = null;
-  raw.orders.slice(0, 1000).forEach(function (o) {
+  raw.orders.forEach(function (o) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
     if (String(o.storeId) !== String(store.id)) return;
     var day = Math.round(_reg364Num(o.day, 0, 100000, 0));
@@ -99944,7 +100012,7 @@ function _reg364RawCases(store) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.cases)) return null;
   var today = _reg364Day();
   var out = [];
-  raw.cases.slice(0, 500).forEach(function (c) {
+  raw.cases.forEach(function (c) {
     if (!c || typeof c !== 'object' || Array.isArray(c)) return;
     if (String(c.storeId) !== String(store.id)) return;
     if (!_reg364KindNames[c.kind]) return;
@@ -100243,7 +100311,9 @@ function _reg364ClueViews(cv) {
 }
 function _reg364CaseViews(rawCases) {
   if (!rawCases) return [];
-  return rawCases.slice(0, 20).map(function (c) {
+  var ordered = rawCases.filter(function (c) { return c.status !== 'closed'; })
+    .concat(rawCases.filter(function (c) { return c.status === 'closed'; }));
+  return ordered.slice(0, 20).map(function (c) {
     var kindName = _reg364KindNames[c.kind];
     var statusName = c.status === 'ordered' ? '已作出决定，责令整改'
       : c.status === 'rectifying' ? '决定后整改中，等复查' : '已结案';
@@ -100877,7 +100947,7 @@ function _causal364Num(v, lo, hi, dft) {
   return Math.max(lo, Math.min(hi, n));
 }
 function _causal364Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -101161,7 +101231,7 @@ function _causal364Expansion364(today) {
       prep = { count: 0, spentYuan: 0, nextOpenDay: null, cities: [] };
       ep.projects.slice(0, 500).forEach(function (p) {
         if (!p || typeof p !== 'object') return;
-        if (p.stage === '已放弃' || p.stage === '已复盘') return;
+        if (['已放弃', '已复盘', '爬坡跟踪'].indexOf(p.stage) >= 0) return;
         prep.count++;
         if (typeof p.spent === 'number' && isFinite(p.spent)) {
           prep.spentYuan += Math.max(0, Math.round(p.spent));
@@ -102121,7 +102191,7 @@ function _mar364Hash(str) {
   return h >>> 0;
 }
 function _mar364Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -102212,10 +102282,10 @@ function _mar364Clean(st) {
     if (_mar364BadId(k) || !_mar364PidOk(k)) return;
     if (st.spouse && st.spouse.personId === k) return; /* 在一起的人不记这个 */
     /* 可以记到往后，但不许记到天边去 */
-    var until = Math.round(_mar364Num(rawCd[k], 0, today + 365, 0));
+    var until = Math.round(_mar364Num(rawCd[k], 0, today + 90, 0));
     if (until > today) cd[k] = until;
   });
-  var cdKeys = Object.keys(cd).sort(function (a, b) { return cd[b] - cd[a]; });
+  var cdKeys = Object.keys(cd).sort(function (a, b) { return cd[a] - cd[b]; });
   var cdTrim = {};
   cdKeys.slice(0, _mar364Params.cooldownCap).forEach(function (k) { cdTrim[k] = cd[k]; });
   st.cooldowns = cdTrim;
@@ -102517,8 +102587,16 @@ function _mar364Pay(costYuan, voucherNote, today) {
     note: voucherNote });
   return { ok: true };
 }
-function _mar364Refund(costYuan) {
-  try { _fdrBankAddC(costYuan * 100); } catch (e) {}
+function _mar364Refund(costYuan, note, today) {
+  try {
+    if (!_fdrBankAddC(costYuan * 100)) return false;
+    var fl = fdrState(true);
+    if (fl && Array.isArray(fl.ledger)) {
+      fl.ledger.push({ day: today || _mar364Day(), kind: 'other',
+        amountC: costYuan * 100, note: note || '婚礼没记下，钱退回个人账户。' });
+    }
+    return true;
+  } catch (e) { return false; }
 }
 
 /* ---------- 家里那本账跟着记名 / 收尾（守卫，缺席跳过） ---------- */
@@ -102876,7 +102954,7 @@ function marry364Wedding(tierId) {
   if (person) {
     applied = _mar364WriteRel(person, deltas, memText, today);
     if (!applied) {
-      _mar364Refund(tier.costYuan);
+      _mar364Refund(tier.costYuan, '婚礼没记下，' + _mar364Money(tier.costYuan) + '退回个人账户。', today);
       return { ok: false, reason: 'state',
         msg: '眼下记不下这场婚礼，钱已经退回个人账户。' };
     }
@@ -133106,6 +133184,98 @@ function v364Install() {
 }
 v364Install();
 /* ================= 地图纵深与零重叠加固结束 v3.64 ================= */
+/* ================= 界面深查修复与零重叠 v3.65（sandbox/ui-deep-v365.js） =================
+ * 全面深查后修内部层：新卡选店按钮未选中态可读、左导航一屏
+ * 放下、底卡副标签与待办不裁切、右面板长词不断字、总部
+ * 长页加去处目录。纯视觉与定位，不改经营数值、不落存档键。 */
+var V365_CSS = [
+  /* 奶油底按钮一律深字，压过深玻璃全局浅字 */
+  '#sheet button[style*="background:#fbf6ea"],#sheetBody button[style*="background:#fbf6ea"]' +
+    '{color:#17352b!important;font-weight:800}',
+  '#sheet button[style*="background:#fbf6ea"] *,#sheetBody button[style*="background:#fbf6ea"] *' +
+    '{color:#17352b!important}',
+  /* 左导航 15 颗一屏：紧凑行高、隐藏副标、底部渐隐提示可滚 */
+  '@media (min-width:961px){#rail{gap:2px!important;padding:8px 6px 14px!important;' +
+    'mask-image:linear-gradient(180deg,#000 calc(100% - 18px),transparent)}' +
+    '#rail button{min-height:36px!important;height:36px;padding:3px 2px!important;gap:2px!important;font-size:11.5px}' +
+    '#rail button .sub{display:none!important}#rail button .ic{font-size:14px;line-height:1}}',
+  '@media (min-width:961px) and (max-height:860px){#rail{gap:1px!important;padding:6px 6px 10px!important}#rail button{min-height:30px!important;height:30px;font-size:11px}}',
+  /* 底卡：副标签单行省略、待办行高锁定不贴底裁切 */
+  '#bottom .kpi3 .d,#bottom .kpi3 .l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+  '#bottom .todoRow,#bottom .rankRow{min-height:34px;align-items:center;overflow:hidden}',
+  '#bottom .todoRow *{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+  /* 右面板：长词整词换行不断字，来源小字行距放宽 */
+  '#cityPanel{overflow-wrap:normal;word-break:keep-all}',
+  '#cityPanel .cpSrc,#cityPanel .cpCap{line-height:1.7;overflow-wrap:anywhere}',
+  /* 新卡正文略放大行距，减轻文字墙 */
+  '#employee362Box,#causal362Box,#funds363Box,#tax363Box,#causal363Box,#reg364Box,#causal364Box' +
+    '{font-size:12.5px;line-height:1.65}',
+  /* 总部去处目录：粘在抽屉正文顶部，不压内容 */
+  '#v365Dir{position:sticky;top:-16px;z-index:8;display:flex;flex-wrap:wrap;gap:6px;' +
+    'padding:10px 12px;margin:-16px -18px 14px;background:rgba(13,30,54,.94);' +
+    'border-bottom:1px solid rgba(245,200,107,.35);box-sizing:border-box}',
+  '#v365Dir button{min-height:36px;padding:6px 12px;border-radius:999px;cursor:pointer;' +
+    'background:rgba(125,195,255,.14);color:#FFF3D6!important;border:1px solid rgba(245,200,107,.45);' +
+    'font-weight:800;font-size:12.5px;white-space:nowrap}',
+  '#v365Dir button:focus-visible{outline:2px solid #F5C86B;outline-offset:2px}',
+].join('\n');
+var V365_DIR = [
+  ['employee362Box', '员工运营'], ['causal362Box', '天气传到店里'],
+  ['funds363Box', '资金结算'], ['tax363Box', '税务台账'],
+  ['causal363Box', '街坊的钱'], ['reg364Box', '市场监管'],
+  ['causal364Box', '扩张传回店里'],
+];
+function v365Directory() {
+  try {
+    if (typeof document === 'undefined' || !document.getElementById) return false;
+    var body = document.getElementById('sheetBody');
+    if (!body || document.getElementById('v365Dir')) return false;
+    var present = V365_DIR.filter(function (d) {
+      return !!document.getElementById(d[0]);
+    });
+    if (present.length < 3) return false;
+    var nav = document.createElement('div');
+    nav.id = 'v365Dir';
+    present.forEach(function (d) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = d[1];
+      b.setAttribute('data-v365-go', d[0]);
+      b.addEventListener('click', function () {
+        var el = document.getElementById(d[0]);
+        if (el && el.scrollIntoView) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+      nav.appendChild(b);
+    });
+    if (body.firstChild) body.insertBefore(nav, body.firstChild);
+    else body.appendChild(nav);
+    return true;
+  } catch (e) { return false; }
+}
+var _v365Watching = false;
+function v365Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = document.getElementById && document.getElementById('v365-style');
+    if (old) { old.textContent = V365_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'v365-style';
+      el.textContent = V365_CSS;
+      document.head.appendChild(el);
+    }
+    v365Directory();
+    if (!_v365Watching && typeof setInterval === 'function') {
+      _v365Watching = true;
+      setInterval(v365Directory, 1200);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+v365Install();
+/* ================= 界面深查修复与零重叠结束 v3.65 ================= */
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -144148,7 +144318,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.64';
+var TWIN_GAME_VERSION = 'v3.65';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。

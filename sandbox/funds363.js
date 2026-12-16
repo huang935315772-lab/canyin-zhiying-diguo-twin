@@ -135,7 +135,7 @@ function _funds363OkStoreId(id) {
     !_funds363BadId(id);
 }
 function _funds363Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -189,6 +189,8 @@ function _funds363Clean(st) {
     return n > today ? 0 : n;
   };
   var stores = {};
+  var _realIds365 = null;
+  try { var _l365 = GAME.state.stores.list; if (Array.isArray(_l365) && _l365.length) { _realIds365 = {}; _l365.forEach(function (s) { if (s) _realIds365[String(s.id)] = 1; }); } } catch (e) {}
   var rawS = (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores))
     ? st.stores : {};
   Object.keys(rawS).slice(0, 4000).forEach(function (k) {
@@ -198,6 +200,7 @@ function _funds363Clean(st) {
     if (!_funds363OkStoreId(o.storeId)) return;
     var key = String(o.storeId);
     if (stores[key]) return;
+    if (_realIds365 && !_realIds365[key]) return;
     stores[key] = {
       storeId: o.storeId,
       lastSettleDay: dayOr0(o.lastSettleDay),
@@ -323,8 +326,10 @@ function _funds363Payables(today) {
   var open = [];
   raw.slice(0, 4000).forEach(function (e) {
     if (!e || typeof e !== 'object' || Array.isArray(e)) return;
-    if (e.status === '已付') return;
-    var amt = Math.round(_funds363Num(e.amount, 0, 10000000, 0));
+    if (['待付', '逾期'].indexOf(e.status) < 0) return;
+    if (!(typeof e.amount === 'number' && isFinite(e.amount) &&
+        e.amount > 0 && e.amount <= 10000000)) return;
+    var amt = Math.round(e.amount);
     var due = (typeof e.dueDay === 'number' && isFinite(e.dueDay))
       ? Math.floor(e.dueDay) : null;
     if (!(amt > 0) || due == null) return;
@@ -335,6 +340,8 @@ function _funds363Payables(today) {
       supName: String(e.supName || '供应商').slice(0, 40),
       amountYuan: amt, penaltyYuan: pen, totalYuan: amt + pen,
       dueDay: due, dueTxt: _funds363Date(due),
+      bookedDay: (typeof e.bookedDay === 'number' && isFinite(e.bookedDay))
+        ? Math.floor(e.bookedDay) : null,
       overdue: due < today,
       status: String(e.status || '待付').slice(0, 12),
     });
@@ -346,7 +353,7 @@ function _funds363Payables(today) {
   open.forEach(function (o) {
     total += o.totalYuan;
     if (o.overdue) { overdueYuan += o.totalYuan; overdueCount++; }
-    if (o.dueDay <= today + 7) { due7Yuan += o.totalYuan; due7Count++; }
+    if (!o.overdue && o.dueDay <= today + 7) { due7Yuan += o.totalYuan; due7Count++; }
   });
   var nextOpen = null;
   open.forEach(function (o) { if (!nextOpen && !o.overdue) nextOpen = o; });
@@ -398,17 +405,21 @@ function _funds363Costs(store, today) {
       ? Math.max(-1000000000, Math.min(1000000000, Math.round(+e.amountC))) : 0;
     if (amtC >= 0) return; /* 只认花出去的 */
     if (e.acct === 'tax') { taxC += -amtC; out.taxCount++; }
-    if (!e.bizRef || String(e.bizRef.id) !== String(store.id)) return;
+    if (!e.bizRef || e.bizRef.type !== 'store' ||
+        String(e.bizRef.id) !== String(store.id)) return;
     if (e.acct === 'labor') { laborC += -amtC; out.laborCount++; }
     var memo = String(e.memo || '');
-    if (/结清单 JS-|展期单 ZQ-/.test(memo)) return; /* 本卡的钱单列台账 */
+    if (/结清单 (JS|ZJ)-|展期单 ZQ-/.test(memo)) return; /* 本卡的钱单列台账 */
+    var _matched = false;
     _funds363FeeItems.forEach(function (d, i) {
+      if (_matched) return;
       if (d.accts.indexOf(e.acct) < 0) return;
       var hit = d.accts.length === 1 && d.accts[0] !== 'misc'
         ? true
         : (e.acct !== 'misc' ||
           d.words.some(function (w) { return memo.indexOf(w) >= 0; }));
       if (!hit) return;
+      _matched = true;
       var it = items[i];
       it.known = true;
       it.amountYuan = (it.amountYuan || 0) + Math.round(-amtC / 100);
@@ -580,10 +591,16 @@ function funds363View(storeId) {
   /* 两件亲手动作能不能办 */
   var st = _funds363Peek();
   var rec = st ? st.stores[String(store.id)] : null;
+  var _globalLast = { lastSettleDay: 0, lastExtendDay: 0 };
+  if (st) Object.keys(st.stores).forEach(function (k) {
+    var r = st.stores[k];
+    _globalLast.lastSettleDay = Math.max(_globalLast.lastSettleDay, r.lastSettleDay || 0);
+    _globalLast.lastExtendDay = Math.max(_globalLast.lastExtendDay, r.lastExtendDay || 0);
+  });
   var settleT = pay ? pay.earliest : null;
   var extendT = pay ? pay.nextOpen : null;
   var mkAction = function (cfg) {
-    var lastDay = rec ? rec[cfg.lastKey] : 0;
+    var lastDay = _globalLast[cfg.lastKey] || 0;
     var a = {
       kind: cfg.kind, name: cfg.name, cost: cfg.cost, costBasis: cfg.costBasis,
       target: _funds363PubPayable(cfg.target),
@@ -600,7 +617,7 @@ function funds363View(storeId) {
       a.why = cfg.missingWhy;
       if (cfg.noEntry) a.noEntry = true;
     } else if (lastDay && lastDay + cfg.coolDays > today) {
-      a.why = '这家店' + _funds363Date(lastDay) + '刚办过' + cfg.name +
+      a.why = '公司' + _funds363Date(lastDay) + '刚办过' + cfg.name +
         '，先缓一缓，' + _funds363Date(lastDay + cfg.coolDays) +
         '之后再看要不要办。';
       a.cooldown = true;
@@ -814,6 +831,11 @@ function _funds363Do(kind, storeId, opts) {
     return _funds363Reject('missing',
       '要办的那一笔应付眼下对不上，先刷新看看，钱一分没动。');
   }
+  if (!isSettle && target.bookedDay != null &&
+      target.dueDay + P.extendDays > target.bookedDay + 90) {
+    return _funds363Reject('extendcap',
+      '这笔货款的账期已经拉到最长了，再申请账期也挪不动，先不花这笔展期费，钱一分没动。');
+  }
   var cost = isSettle ? target.totalYuan : _funds363ExtendFee(target.totalYuan);
   var cash = _funds363Cash();
   if (cash == null || cash < cost) {
@@ -830,7 +852,7 @@ function _funds363Do(kind, storeId, opts) {
     (target.id ? '（单号 ' + target.id + '）' : '');
   var docNo, basis, why, nextDay;
   if (isSettle) {
-    docNo = _funds363DocNo('JS', seq, today);
+    docNo = _funds363DocNo('ZJ', seq, today);
     nextDay = today;
     basis = store.name + '提前结清' + refTxt + '的货款：货款 ' +
       _funds363Money(target.amountYuan) +
@@ -1036,15 +1058,21 @@ function funds363Bind(box, rerender) {
   var act = function (attr, fn) {
     bindAll('[' + attr + ']', function () {
       var view = funds363View(_funds363SelStore);
-      if (view.store) fn(view.store.id);
+      if (view.store) {
+        var r = fn(view.store.id);
+        if (r && !r.ok && r.needFounderConfirm &&
+            typeof confirm === 'function' && confirm(r.msg)) {
+          fn(view.store.id, { founderConfirmed: true });
+        }
+      }
       draw();
     });
   };
-  act('data-funds363-settle', function (sid) {
-    funds363Settle(sid);
+  act('data-funds363-settle', function (sid, opts) {
+    return funds363Settle(sid, opts);
   });
-  act('data-funds363-extend', function (sid) {
-    funds363Extend(sid);
+  act('data-funds363-extend', function (sid, opts) {
+    return funds363Extend(sid, opts);
   });
 }
 /* 总部总览挂载：整张卡摆到眼前，选店办事后重画。 */

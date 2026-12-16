@@ -110,7 +110,7 @@ function _causal363Num(v, lo, hi, dft) {
   return Math.max(lo, Math.min(hi, n));
 }
 function _causal363Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }

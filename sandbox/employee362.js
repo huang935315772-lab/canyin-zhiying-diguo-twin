@@ -130,7 +130,7 @@ function _employee362OkStoreId(id) {
     !_employee362BadId(id);
 }
 function _employee362Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -184,6 +184,8 @@ function _employee362Clean(st) {
     return n > today ? 0 : n;
   };
   var stores = {};
+  var _realIds365 = null;
+  try { var _l365 = GAME.state.stores.list; if (Array.isArray(_l365) && _l365.length) { _realIds365 = {}; _l365.forEach(function (s) { if (s) _realIds365[String(s.id)] = 1; }); } } catch (e) {}
   var rawS = (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores))
     ? st.stores : {};
   Object.keys(rawS).slice(0, 4000).forEach(function (k) {
@@ -193,6 +195,7 @@ function _employee362Clean(st) {
     if (!_employee362OkStoreId(o.storeId)) return;
     var key = String(o.storeId);
     if (stores[key]) return;
+    if (_realIds365 && !_realIds365[key]) return;
     stores[key] = {
       storeId: o.storeId,
       lastTrainDay: dayOr0(o.lastTrainDay),
@@ -350,6 +353,7 @@ function _employee362Costs(store, today) {
   var laborC = 0;
   journal.slice(0, 20000).forEach(function (e) {
     if (!e || typeof e !== 'object' || !e.bizRef ||
+        e.bizRef.type !== 'store' ||
         String(e.bizRef.id) !== String(store.id)) return;
     if (typeof e.day !== 'number' || !isFinite(e.day) ||
         _employee362Ym(e.day) !== ym) return;
@@ -360,9 +364,12 @@ function _employee362Costs(store, today) {
     if (e.acct === 'labor') { laborC += -amtC; out.laborCount++; }
     var memo = String(e.memo || '');
     if (/培训单 PX-|招募单 TB-/.test(memo)) return; /* 本卡的钱单列台账 */
+    var _matched = false;
     _employee362CostItems.forEach(function (d, i) {
+      if (_matched) return;
       var hit = d.words.some(function (w) { return memo.indexOf(w) >= 0; });
       if (!hit) return;
+      _matched = true;
       var it = items[i];
       it.known = true;
       it.amountYuan = (it.amountYuan || 0) + Math.round(-amtC / 100);
@@ -952,15 +959,21 @@ function employee362Bind(box, rerender) {
   var act = function (attr, fn) {
     bindAll('[' + attr + ']', function () {
       var view = employee362View(_employee362SelStore);
-      if (view.store) fn(view.store.id);
+      if (view.store) {
+        var r = fn(view.store.id);
+        if (r && !r.ok && r.needFounderConfirm &&
+            typeof confirm === 'function' && confirm(r.msg)) {
+          fn(view.store.id, { founderConfirmed: true });
+        }
+      }
       draw();
     });
   };
-  act('data-employee362-train', function (sid) {
-    employee362Train(sid);
+  act('data-employee362-train', function (sid, opts) {
+    return employee362Train(sid, opts);
   });
-  act('data-employee362-recruit', function (sid) {
-    employee362Recruit(sid);
+  act('data-employee362-recruit', function (sid, opts) {
+    return employee362Recruit(sid, opts);
   });
 }
 /* 总部总览挂载：整张卡摆到眼前，选店办事后重画。 */

@@ -109,7 +109,7 @@ function _tax363OkId(id) {
     !_tax363BadId(id);
 }
 function _tax363Day() {
-  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { var _d=+GAME.state.time.day; if (isFinite(_d) && _d>=1 && _d<=100000) return Math.floor(_d); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
   catch (e) { return 214; }
 }
@@ -169,7 +169,11 @@ function _tax363Clean(st) {
   var filings = {};
   var rawF = (st.filings && typeof st.filings === 'object' &&
     !Array.isArray(st.filings)) ? st.filings : {};
-  Object.keys(rawF).slice(0, 4000).forEach(function (k) {
+  Object.keys(rawF).sort(function (a, b) {
+    var oa = rawF[a] || {}, ob = rawF[b] || {};
+    var pa = oa.paidDay ? 1 : 0, pb = ob.paidDay ? 1 : 0;
+    return pa - pb || (ob.submittedDay || 0) - (oa.submittedDay || 0);
+  }).forEach(function (k) {
     if (Object.keys(filings).length >= _tax363Params.filingCap) return;
     var o = rawF[k];
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
@@ -1113,7 +1117,12 @@ function tax363Bind(box, rerender) {
     draw();
   });
   bindAll('[data-tax363-pay]', function (b) {
-    tax363Pay(b.getAttribute('data-tax363-pay'));
+    var id = b.getAttribute('data-tax363-pay');
+    var r = tax363Pay(id);
+    if (r && !r.ok && r.needFounderConfirm &&
+        typeof confirm === 'function' && confirm(r.msg)) {
+      tax363Pay(id, { founderConfirmed: true });
+    }
     draw();
   });
 }
