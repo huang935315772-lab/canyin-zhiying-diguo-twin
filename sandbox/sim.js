@@ -1490,6 +1490,8 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof orgReportTick === 'function') orgReportTick(day); } catch (e) {}
   /* v3.48 名下房产：招租签约/每月收租/租约到期/集团物业费/挂牌成交/关联审查了结同挂日界；没建过状态不落键。 */
   try { if (typeof property348Tick === 'function') property348Tick(); } catch (e) {}
+  /* v3.54 门店公共事业账单：开通后满三十天自动出账同挂日界；没开通空转不落键。 */
+  try { if (typeof utility354Tick === 'function') utility354Tick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案

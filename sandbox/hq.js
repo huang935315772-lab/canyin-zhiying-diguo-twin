@@ -658,6 +658,18 @@ function secHQ(B, tab) {
   if (typeof govmap352Bind === 'function') govmap352Bind();
   if (typeof storeOrderMount === 'function') storeOrderMount(B);
   if (typeof fin3Mount === 'function') fin3Mount(B);
+  /* v3.54 门店公共事业账单与成本结构三卡同挂财务卡旁：三表账簿总卡、
+   * 各店账单汇总、门店成本结构，逐卡独立容器互不覆盖。 */
+  try {
+    if (typeof document !== 'undefined' && document.createElement) {
+      var _u354Box = document.createElement('div'); _u354Box.id = 'utility354Box'; B.appendChild(_u354Box);
+      if (typeof utility354Mount === 'function') utility354Mount(_u354Box);
+      var _u354ListBox = document.createElement('div'); _u354ListBox.id = 'utility354ListBox'; B.appendChild(_u354ListBox);
+      if (typeof utility354ListMount === 'function') utility354ListMount(_u354ListBox);
+      var _c354Box = document.createElement('div'); _c354Box.id = 'cost354Box'; B.appendChild(_c354Box);
+      if (typeof cost354Mount === 'function') cost354Mount(_c354Box);
+    }
+  } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
   if (typeof orderInvMount === 'function') orderInvMount(B);
   if (typeof orderReview336Mount === 'function') orderReview336Mount(B);
