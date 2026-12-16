@@ -54,7 +54,7 @@ var _soc351Params = {
   giftYuan: 88,         /* 送小礼物，老板个人账户出 */
   deltaCap: 8,          /* 单次活动任一维至多动八分 */
   memCap: 8,            /* 关系账里每人留最近八条共同经历 */
-  doneCap: 64,          /* 本账至多记这么多人的日子 */
+  doneCap: 256,         /* 本账至多记这么多人的日子（满了先收最旧的） */
   talkMinConflict: 10,  /* 芥蒂到这个份上，才谈得上把话说开 */
 };
 var _soc351Places = [
@@ -169,18 +169,26 @@ function _soc351Clean(st) {
   st.engagedDay = Math.min(today, Math.round(_soc351Num(st.engagedDay, 0, 100000, 0)));
   var done = {};
   var raw = (st.done && typeof st.done === 'object' && !Array.isArray(st.done)) ? st.done : {};
-  Object.keys(raw).slice(0, 400).forEach(function (k) {
+  var doneList = [];
+  Object.keys(raw).slice(0, 1200).forEach(function (k) {
     if (_soc351BadId(k) || !/^soc[0-9a-f]{8}$/.test(k)) return;
-    if (Object.keys(done).length >= _soc351Params.doneCap) return;
     var r = raw[k];
     if (!r || typeof r !== 'object' || Array.isArray(r)) return;
     var entry = {};
+    var recent = 0;
     _soc351Acts.forEach(function (a) {
       if (r[a.id] != null) {
         entry[a.id] = Math.min(today, Math.round(_soc351Num(r[a.id], 0, 100000, 0)));
+        if (entry[a.id] > recent) recent = entry[a.id];
       }
     });
-    if (Object.keys(entry).length) done[k] = entry;
+    if (Object.keys(entry).length) doneList.push({ id: k, entry: entry, recent: recent });
+  });
+  /* 记满时先收最久没一起活动过的，眼下的人不被旧账挤掉
+   * （挤掉会让同日防刷失效、花钱活动连点重复扣钱）。 */
+  doneList.sort(function (a, b) { return b.recent - a.recent; });
+  doneList.slice(0, _soc351Params.doneCap).forEach(function (x) {
+    done[x.id] = x.entry;
   });
   st.done = done;
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
@@ -611,7 +619,7 @@ function social351CardHTML(placeId, selectedId) {
     _soc351Esc(view.dateTxt) + ' · ' + view.weather.mark + ' ' +
     _soc351Esc(view.text) + '</div>';
   if (_soc351Msg) {
-    html += '<div style="margin:6px 0">' + _soc351Esc(_soc351Msg) + '</div>';
+    html += '<div role="status" style="margin:6px 0">' + _soc351Esc(_soc351Msg) + '</div>';
   }
   if (!view.known) {
     html += '<div style="margin:6px 0">' + _soc351Esc(view.text) + '</div></div>';
@@ -700,6 +708,8 @@ function social351Bind(root, rerender) {
     if (typeof rerender === 'function') rerender();
   };
   root.querySelectorAll('[data-soc351-place]').forEach(function (b) {
+    if (b._soc351Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+    b._soc351Bound = true;
     b.addEventListener('click', function () {
       _soc351Place = b.getAttribute('data-soc351-place');
       _soc351Sel = null;
@@ -707,6 +717,8 @@ function social351Bind(root, rerender) {
     });
   });
   root.querySelectorAll('[data-soc351-person]').forEach(function (b) {
+    if (b._soc351Bound) return;
+    b._soc351Bound = true;
     b.addEventListener('click', function () {
       var id = b.getAttribute('data-soc351-person');
       _soc351Sel = (_soc351Sel === id) ? null : id;
@@ -714,6 +726,8 @@ function social351Bind(root, rerender) {
     });
   });
   root.querySelectorAll('[data-soc351-act]').forEach(function (b) {
+    if (b._soc351Bound) return;
+    b._soc351Bound = true;
     b.addEventListener('click', function () {
       var parts = String(b.getAttribute('data-soc351-act') || '').split('|');
       var r = social351Do(parts[0], parts[1], parts[2]);

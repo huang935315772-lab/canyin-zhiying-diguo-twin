@@ -41,6 +41,7 @@ var _govmap352Map = null;
 var _govmap352ClickMap = null;
 var _govmap352Timer = null;
 var _govmap352EscBound = false;
+var _govmap352Sig = '';
 
 /* ---------- 小工具 ---------- */
 function _govmap352Esc(s) {
@@ -132,12 +133,20 @@ function govmap352GeoJSON(list) {
     if (!list) { known = false; list = []; }
   }
   var features = [], skipped = 0, noCoord = 0;
+  var seenIds = Object.create(null);
   list.forEach(function (a) {
     var cat = a && _govmap352CatOf(a.cat);
     if (!a || _govmap352BadId(a.id) || !a.name || !cat) { skipped++; return; }
-    if (!isFinite(+a.lng) || !isFinite(+a.lat) || a.lng == null || a.lat == null) {
+    if (seenIds[String(a.id)]) { skipped++; return; } /* 同号只摆一家 */
+    /* 坐标必须是真数字且在地球上：空串、真假值、越界都不上图 */
+    var lngOk = typeof a.lng === 'number' && isFinite(a.lng) &&
+      a.lng >= -180 && a.lng <= 180 && a.lng !== 0;
+    var latOk = typeof a.lat === 'number' && isFinite(a.lat) &&
+      a.lat >= -90 && a.lat <= 90 && a.lat !== 0;
+    if (!lngOk || !latOk) {
       skipped++; noCoord++; return;
     }
+    seenIds[String(a.id)] = true;
     features.push({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [+a.lng, +a.lat] },
@@ -231,11 +240,16 @@ function govmap352PanelHTML(agencyId) {
     caseHtml = '暂无与行无疆相关的检查或案件记录。';
   } else {
     caseHtml = cases.slice(0, 5).map(function (c) {
+      /* 真案件字段（gov352View）：认定日期/线索种类/办理状态；
+       * 旧式记录字段（day/title/status）也认。 */
       var when = '';
-      if (isFinite(+c.day) && c.day != null) when = _govmap352Date(+c.day);
+      if (c.orderedDateTxt) when = String(c.orderedDateTxt);
+      else if (isFinite(+c.day) && c.day != null) when = _govmap352Date(+c.day);
       else if (c.date) when = String(c.date);
-      var what = c.title || c.text || c.type || '一桩记录';
-      var tail = [c.storeName, c.status, c.result].filter(Boolean).join(' · ');
+      var what = c.kindName || c.title || c.text || c.type || '一桩记录';
+      var tail = [c.storeName, c.statusName || c.status, c.result,
+        c.fine ? '罚款 ¥' + Math.round(c.fine).toLocaleString('zh-CN') : '']
+        .filter(Boolean).join(' · ');
       return '<div style="padding:4px 0">' +
         (when ? '<span style="color:#8a7f6a">' + _govmap352Esc(when) + '</span> ' : '') +
         _govmap352Esc(what) +
@@ -362,7 +376,8 @@ function govmap352BindChips(root, rerender) {
   if (!root || !root.querySelectorAll) return false;
   var btns = root.querySelectorAll('[data-gov352-cat]');
   Array.prototype.forEach.call(btns, function (btn) {
-    if (!btn.addEventListener) return;
+    if (!btn.addEventListener || btn._govmap352Bound) return;
+    btn._govmap352Bound = true;
     btn.addEventListener('click', function () {
       var cat = btn.getAttribute && btn.getAttribute('data-gov352-cat');
       if (!_govmap352CatOf(cat)) return;
@@ -487,7 +502,18 @@ function govmap352Bind() {
     if (!m) return;
     if (m !== _govmap352Map) { govmap352Attach(m); return; }
     try {
-      if (m.getSource && !m.getSource('gov352-poi')) govmap352Attach(m);
+      if (m.getSource && !m.getSource('gov352-poi')) { govmap352Attach(m); return; }
+      /* 新店开进新城市、机构增减时圆点跟上：名单变了才重画 */
+      var gj = govmap352GeoJSON();
+      var sig = gj.features.map(function (f) {
+        return f.properties.id + '@' + f.geometry.coordinates.join(',');
+      }).join(';');
+      if (sig !== _govmap352Sig) {
+        _govmap352Sig = sig;
+        var src = m.getSource && m.getSource('gov352-poi');
+        if (src && src.setData) src.setData(gj);
+        _govmap352ApplyFilter();
+      }
     } catch (e) {}
   }, 1500);
   return true;

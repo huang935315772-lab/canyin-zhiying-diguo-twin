@@ -52,7 +52,7 @@ var _soc350Params = {
   tipsCap: 12,          /* 朋友捎来的话留最近十二条 */
   tipCooldownDays: 4,   /* 消息数日才有一条，不天天有 */
   deltaCap: 8,          /* 单次来往任一维至多动八分 */
-  relCap: 64,           /* 关系账至多记这么多人 */
+  relCap: 256,          /* 关系账至多记这么多人（满了先收最久没来往的） */
 };
 var _soc350Acts = [
   { id: 'chat', name: '聊天', costYuan: 0, when: '在店门口站着聊一会儿，不花钱' },
@@ -135,18 +135,22 @@ function _soc350Clean(st) {
   st.lastTipDay = Math.min(today, Math.round(_soc350Num(st.lastTipDay, 0, 100000, 0)));
   var rel = {};
   var raw = (st.rel && typeof st.rel === 'object' && !Array.isArray(st.rel)) ? st.rel : {};
-  Object.keys(raw).slice(0, 400).forEach(function (k) {
+  var relList = [];
+  Object.keys(raw).slice(0, 1200).forEach(function (k) {
     if (_soc350BadId(k) || !/^soc[0-9a-f]{8}$/.test(k)) return;
-    if (Object.keys(rel).length >= _soc350Params.relCap) return;
     var r = raw[k];
     if (!r || typeof r !== 'object' || Array.isArray(r)) return;
     var last = {};
     var rawLast = (r.last && typeof r.last === 'object' && !Array.isArray(r.last)) ? r.last : {};
-    _soc350Acts.forEach(function (a) {
-      if (rawLast[a.id] != null) {
-        last[a.id] = Math.min(today, Math.round(_soc350Num(rawLast[a.id], 0, 100000, 0)));
-      }
-    });
+    /* 本账三样来往 + 场所那边四样活动的日子键（351 前缀）都认，
+     * 只看这张卡不把场所日子键收走。 */
+    _soc350Acts.map(function (a) { return a.id; })
+      .concat(['351walk', '351gather', '351gift', '351talk'])
+      .forEach(function (actId) {
+        if (rawLast[actId] != null) {
+          last[actId] = Math.min(today, Math.round(_soc350Num(rawLast[actId], 0, 100000, 0)));
+        }
+      });
     var mem = (Array.isArray(r.mem) ? r.mem : [])
       .filter(function (x) { return x && typeof x === 'object' && x.text; })
       .slice(0, _soc350Params.memCap)
@@ -154,13 +158,24 @@ function _soc350Clean(st) {
         return { day: Math.min(today, Math.round(_soc350Num(x.day, 0, 100000, 0))),
           text: String(x.text).slice(0, 200) };
       });
-    rel[k] = {
+    var entry = {
       familiar: _soc350Dim(r.familiar), trust: _soc350Dim(r.trust),
       intimate: _soc350Dim(r.intimate), liking: _soc350Dim(r.liking),
       conflict: _soc350Dim(r.conflict),
       metDay: Math.min(today, Math.round(_soc350Num(r.metDay, 0, 100000, 0))),
       last: last, mem: mem,
     };
+    var recent = entry.metDay;
+    Object.keys(last).forEach(function (actId) {
+      if (last[actId] > recent) recent = last[actId];
+    });
+    relList.push({ id: k, entry: entry, recent: recent });
+  });
+  /* 记满时先收最久没来往的，眼下真来往的人不被旧账挤掉
+   * （挤掉会让同日防刷失效、请客连点重复扣钱）。 */
+  relList.sort(function (a, b) { return b.recent - a.recent; });
+  relList.slice(0, _soc350Params.relCap).forEach(function (x) {
+    rel[x.id] = x.entry;
   });
   st.rel = rel;
   st.tips = (Array.isArray(st.tips) ? st.tips : [])
@@ -334,10 +349,13 @@ function social350People() {
   }
   var st = _soc350Peek();
   var people = [];
+  var seenIds = {};
   roster.people.slice(0, _soc350Params.peopleCap).forEach(function (p) {
     if (!p || typeof p.name !== 'string' || !p.name) return;
     var seed = String(store.id) + '|' + p.name + '|' + String(p.job || '');
     var personId = 'soc' + ('0000000' + _soc350Hash(seed).toString(16)).slice(-8);
+    if (seenIds[personId]) return; /* 同号只摆一位，不共用一本关系账 */
+    seenIds[personId] = true;
     var saved = st && st.rel[personId] ? st.rel[personId] : null;
     var rel = saved
       ? { familiar: saved.familiar, trust: saved.trust, intimate: saved.intimate,
@@ -621,7 +639,7 @@ function social350CardHTML(selectedId) {
     '店门口来来往往的街坊，慢慢就成了认识的人；点开谁，看看对方是个什么样的人。' +
     '</div>';
   if (_soc350Msg) {
-    html += '<div style="margin:6px 0">' + _soc350Esc(_soc350Msg) + '</div>';
+    html += '<div role="status" style="margin:6px 0">' + _soc350Esc(_soc350Msg) + '</div>';
   }
   if (!view.known) {
     html += '<div style="margin:6px 0">' + _soc350Esc(view.text) + '</div></div>';
@@ -644,6 +662,7 @@ function social350CardHTML(selectedId) {
     var open = selId === p.personId;
     html += '<div style="border-top:1px solid rgba(128,128,128,.25)">';
     html += '<button type="button" data-soc350-person="' + _soc350Esc(p.personId) +
+      '" aria-expanded="' + (open ? 'true' : 'false') +
       '" style="display:block;width:100%;text-align:left;min-height:44px;' +
       'padding:8px 4px;background:none;border:none;color:inherit;cursor:pointer">' +
       '<span style="font-weight:600">' + _soc350Esc(p.name) + '</span>' +
@@ -708,6 +727,8 @@ function social350Bind(root, rerender) {
     if (typeof rerender === 'function') rerender();
   };
   root.querySelectorAll('[data-soc350-person]').forEach(function (b) {
+    if (b._soc350Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+    b._soc350Bound = true;
     b.addEventListener('click', function () {
       var id = b.getAttribute('data-soc350-person');
       _soc350Sel = (_soc350Sel === id) ? null : id;
@@ -715,6 +736,8 @@ function social350Bind(root, rerender) {
     });
   });
   root.querySelectorAll('[data-soc350-act]').forEach(function (b) {
+    if (b._soc350Bound) return;
+    b._soc350Bound = true;
     b.addEventListener('click', function () {
       var parts = String(b.getAttribute('data-soc350-act') || '').split('|');
       var r = social350Interact(parts[0], parts[1]);

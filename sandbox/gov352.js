@@ -187,21 +187,30 @@ function _gov352Stores() {
   return out;
 }
 function _gov352Cities() {
-  var byCity = {}, order = [];
+  /* 城名先收掉「市」字再归组（广州与广州市是同一座城），
+   * 字典用无原型对象：城名叫 constructor / __proto__ 也
+   * 不崩、不污染。 */
+  var byCity = Object.create(null), order = [];
   _gov352Stores().forEach(function (s) {
-    var city = String(s.city).trim();
+    var city = String(s.city).trim().replace(/市$/, '');
     if (!city) return;
     if (!byCity[city]) { byCity[city] = []; order.push(city); }
     byCity[city].push(s);
   });
   /* 城名前缀：拼音首字母优先，两座城撞了后者带散列尾号，
-   * 按城名排序定先后，同一批城市永远同一套号。 */
-  var used = {}, codes = {};
+   * 按城名排序定先后，同一批城市永远同一套号；尾号还撞
+   * 就接着加，直到机构号不重。 */
+  var used = Object.create(null), codes = Object.create(null);
   order.slice().sort().forEach(function (city) {
-    var bare = city.replace(/市$/, '');
-    var code = _gov352CityCode[bare] ||
-      ('c' + _gov352Hash(city).toString(16).slice(0, 6));
-    if (used[code]) code = code + _gov352Hash(city).toString(16).slice(0, 2);
+    var code = Object.prototype.hasOwnProperty.call(_gov352CityCode, city)
+      ? _gov352CityCode[city]
+      : ('c' + _gov352Hash(city).toString(16).slice(0, 6));
+    var tail = _gov352Hash(city).toString(16);
+    var n = 0;
+    while (used[code]) {
+      n += 1;
+      code = code + tail.slice(0, 2) + (n > 1 ? String(n) : '');
+    }
     used[code] = true;
     codes[city] = code;
   });
@@ -258,18 +267,30 @@ function _gov352Blank(today) {
 function _gov352CleanCase(raw, today) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   if (!/^gov352-\d+$/.test(String(raw.id || ''))) return null;
-  if (!_gov352Kinds[raw.kind]) return null;
+  /* 种类白名单：constructor / __proto__ 这类原型键不算案件 */
+  if (['food', 'complaint', 'fire'].indexOf(raw.kind) < 0) return null;
   if (['ordered', 'rectifying', 'closed'].indexOf(raw.status) < 0) return null;
-  if (_gov352BadId(raw.storeId)) return null;
+  if ((typeof raw.storeId !== 'string' && typeof raw.storeId !== 'number') ||
+      _gov352BadId(raw.storeId)) return null;
   var day = function (v, hi) {
     return Math.min(hi == null ? today : hi,
       Math.round(_gov352Num(v, 0, 100000, 0)));
   };
-  var fine = Math.round(_gov352Num(raw.fine, 0, _gov352Params.fineCap, 0));
+  var health = Math.round(_gov352Num(raw.health, 0, 100, 0));
+  /* 认定口径自洽：严重与否由认定健康分定，一般问题没有罚款，
+   * 严重问题罚款在下限与封顶之间且取整到百元——自相矛盾的
+   * 坏档案件不能靠复议退回一笔没缴过的罚款。 */
+  var severity = health < _gov352Params.seriousHealth ? 'serious' : 'general';
+  var fine = Math.round(_gov352Num(raw.fine, 0, _gov352Params.fineCap, 0) / 100) * 100;
+  if (severity !== 'serious' || fine < _gov352Params.fineMin) fine = 0;
+  var clueKey = String(raw.clueKey || '');
+  if (!/^clue-.+-(food|complaint|fire)$/.test(clueKey) ||
+      clueKey.slice(-(raw.kind.length + 1)) !== '-' + raw.kind) {
+    clueKey = 'clue-' + String(raw.storeId) + '-' + raw.kind;
+  }
   var c = {
     id: String(raw.id),
-    clueKey: /^clue-[A-Za-z0-9_-]+-(food|complaint|fire)$/.test(String(raw.clueKey || ''))
-      ? String(raw.clueKey) : '',
+    clueKey: clueKey,
     kind: raw.kind,
     storeId: raw.storeId,
     storeName: String(raw.storeName || '门店').slice(0, 40),
@@ -277,23 +298,50 @@ function _gov352CleanCase(raw, today) {
     agencyId: /^[a-z0-9-]+$/.test(String(raw.agencyId || '')) ? String(raw.agencyId) : '',
     agencyName: String(raw.agencyName || '').slice(0, 40),
     status: raw.status,
-    severity: raw.severity === 'serious' ? 'serious' : 'general',
-    health: Math.round(_gov352Num(raw.health, 0, 100, 0)),
+    severity: severity,
+    health: health,
     fine: fine,
-    rectifyCost: raw.severity === 'serious'
+    rectifyCost: severity === 'serious'
       ? _gov352Params.rectifySerious : _gov352Params.rectifyGeneral,
     foundDay: day(raw.foundDay), orderedDay: day(raw.orderedDay),
     rectifyDay: day(raw.rectifyDay),
     reviewDay: day(raw.reviewDay, today + 30),
     closedDay: day(raw.closedDay),
     appealed: !!raw.appealed,
-    appealWon: !!raw.appealWon,
-    refund: Math.round(_gov352Num(raw.refund, 0, _gov352Params.fineCap, 0)),
-    refundDue: Math.round(_gov352Num(raw.refundDue, 0, _gov352Params.fineCap, 0)),
+    appealWon: false,
+    refund: 0,
+    refundDue: 0,
   };
-  if (c.status === 'ordered') { c.rectifyDay = 0; c.reviewDay = 0; c.closedDay = 0; }
-  if (c.status === 'rectifying' && !c.reviewDay) c.reviewDay = today + _gov352Params.reviewDays;
-  if (c.status !== 'closed') c.closedDay = 0;
+  if (!c.orderedDay) c.orderedDay = c.foundDay || today;
+  if (!c.foundDay || c.foundDay > c.orderedDay) c.foundDay = c.orderedDay;
+  /* 复议口径自洽：没复议过没有退回；认定健康分到线才减半，
+   * 已退 + 待退至多罚款一半。 */
+  if (c.appealed && fine > 0 && health >= _gov352Params.appealWinHealth) {
+    var half = Math.floor(fine / 2);
+    c.appealWon = true;
+    c.refund = Math.min(half,
+      Math.round(_gov352Num(raw.refund, 0, _gov352Params.fineCap, 0)));
+    c.refundDue = Math.min(half - c.refund,
+      Math.round(_gov352Num(raw.refundDue, 0, _gov352Params.fineCap, 0)));
+  }
+  /* 流程口径自洽：整改中/已结案必须真安排过整改，复查日
+   * 恒为整改后三天——没整改过的假案件退回责令整改，不能
+   * 看一眼就白结案、白抬健康分、白占结案冷却。 */
+  var rectified = c.rectifyDay > 0 && c.rectifyDay >= c.orderedDay;
+  if (c.status === 'ordered' || !rectified) {
+    c.status = 'ordered';
+    c.rectifyDay = 0; c.reviewDay = 0; c.closedDay = 0;
+  } else {
+    c.reviewDay = c.rectifyDay + _gov352Params.reviewDays;
+    if (c.status === 'closed') {
+      if (c.closedDay < c.reviewDay) {
+        if (c.reviewDay <= today) c.closedDay = c.reviewDay;
+        else { c.status = 'rectifying'; c.closedDay = 0; }
+      }
+    } else {
+      c.closedDay = 0;
+    }
+  }
   return c;
 }
 /* 坏档清洗：原型键、假案件、重复案件、天文数、多余格子一
@@ -304,14 +352,29 @@ function _gov352Clean(st) {
   st.v = 1;
   st.seq = Math.round(_gov352Num(st.seq, 0, 1000000, 0));
   st.engagedDay = Math.min(today, Math.round(_gov352Num(st.engagedDay, 0, 100000, 0)));
-  var seen = {}, cases = [];
+  var seen = Object.create(null), seenOpenClue = Object.create(null), cases = [];
   (Array.isArray(st.cases) ? st.cases : []).slice(0, 400).forEach(function (raw) {
     var c = _gov352CleanCase(raw, today);
-    if (!c || seen[c.id]) return;
+    if (!c) return;
+    /* 序号接续已有案件号，坏档把 seq 写小了也不撞号 */
+    var num = parseInt(c.id.slice(7), 10);
+    if (isFinite(num) && num > st.seq) st.seq = num;
+    if (seen[c.id]) return;
+    /* 同一线索至多一件未结案件，重复的收走，免得整改复议各收两遍 */
+    if (c.status !== 'closed' && seenOpenClue[c.clueKey]) return;
     seen[c.id] = true;
+    if (c.status !== 'closed') seenOpenClue[c.clueKey] = true;
     cases.push(c);
   });
-  st.cases = cases.slice(0, _gov352Params.caseCap);
+  /* 台账上限只收已结案的旧案件，未结清的一件不丢 */
+  var openCount = cases.filter(function (x) { return x.status !== 'closed'; }).length;
+  var closedBudget = Math.max(0, _gov352Params.caseCap - openCount);
+  var closedKept = 0;
+  st.cases = cases.filter(function (c) {
+    if (c.status !== 'closed') return true;
+    closedKept += 1;
+    return closedKept <= closedBudget;
+  });
   var log = [];
   (Array.isArray(st.log) ? st.log : []).slice(0, 400).forEach(function (raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
@@ -510,6 +573,23 @@ function _gov352Settle() {
   if (!st) return 0;
   var today = _gov352Day();
   var settled = 0;
+  /* 复议退回待到账的补退：退回那笔当时没走通就记着，
+   * 之后每次看卡顺手补退，只退一次、账目对得上。 */
+  st.cases.forEach(function (c) {
+    if (!c.refundDue || c.refundDue <= 0) return;
+    var due = c.refundDue;
+    var why = '行政复议退回罚款：' + c.storeName + '复议减半，' +
+      c.agencyName + '退回罚款 ' + _gov352Money(due);
+    if (_gov352Earn(due, why, c.id)) {
+      c.refund += due;
+      c.refundDue = 0;
+      st.stats.refunds += due;
+      settled += 1;
+      _gov352Log(st, today, c.id,
+        _gov352Date(today) + '，' + c.storeName + '复议退回的罚款 ' +
+        _gov352Money(due) + ' 到账了。');
+    }
+  });
   st.cases.forEach(function (c) {
     if (c.status !== 'rectifying' || !c.reviewDay || today < c.reviewDay) return;
     c.status = 'closed';
@@ -763,12 +843,9 @@ function gov352Do(action, caseKey, opts) {
       appealed: false, appealWon: false, refund: 0, refundDue: 0,
     };
     st.cases.unshift(c);
-    if (st.cases.length > _gov352Params.caseCap) {
-      /* 先收走最旧的已结案案件，未结的不能丢 */
-      for (var i = st.cases.length - 1; i >= 0 && st.cases.length > _gov352Params.caseCap; i--) {
-        if (st.cases[i].status === 'closed') st.cases.splice(i, 1);
-      }
-      if (st.cases.length > _gov352Params.caseCap) st.cases.length = _gov352Params.caseCap;
+    /* 台账上限只收最旧的已结案案件，未结清的一件不丢 */
+    for (var i = st.cases.length - 1; i >= 0 && st.cases.length > _gov352Params.caseCap; i--) {
+      if (st.cases[i].status === 'closed') st.cases.splice(i, 1);
     }
     st.stats.cooperated += 1;
     st.stats.fines += fine;
@@ -930,11 +1007,18 @@ function gov352CardHTML(selectedId) {
     '机构自己运行：人员安排、检查计划与经费都由政府那边定，企业只能配合——' +
     '接受检查、提交材料、安排整改，觉得处理不公可以申请行政复议。</div>';
   if (_gov352Msg) {
-    html += '<div style="margin:6px 0">' + _gov352Esc(_gov352Msg) + '</div>';
+    html += '<div role="status" style="margin:6px 0">' + _gov352Esc(_gov352Msg) + '</div>';
   }
   if (!view.known) {
     html += '<div style="margin:6px 0">' + _gov352Esc(view.text) + '</div></div>';
     return html;
+  }
+  /* 地图机构图层开关：四类可开可关，与地图圆点同一套机构 */
+  if (typeof govmap352ChipsHTML === 'function') {
+    try {
+      html += '<div style="margin-top:8px;font-weight:600">地图上的机构</div>' +
+        '<div style="margin:4px 0">' + govmap352ChipsHTML() + '</div>';
+    } catch (e) {}
   }
   /* 机构台账：点开看详情 */
   html += '<div style="margin-top:8px;font-weight:600">监管机构</div>';
@@ -989,7 +1073,8 @@ function gov352CardHTML(selectedId) {
       html += '<div style="opacity:.92">' + _gov352Esc(x.text) + '</div>';
       html += '<button type="button" data-gov352-act="' +
         _gov352Esc('cooperate|' + x.key) + '" style="' +
-        _gov352BtnStyle(false, false) + '">配合检查，提交材料（不花钱）</button>';
+        _gov352BtnStyle(false, false) +
+        '">配合检查，提交材料（认定严重问题会罚款）</button>';
       html += '</div>';
     });
   }
@@ -1033,13 +1118,22 @@ function gov352CardHTML(selectedId) {
   html += '</div>';
   return html;
 }
+function _gov352Confirm(text) {
+  try { return typeof confirm === 'function' ? !!confirm(text) : false; }
+  catch (e) { return false; }
+}
 function gov352Bind(root, rerender) {
   if (!root || !root.querySelectorAll) return;
   var done = function (m) {
     _gov352Msg = m || '';
     if (typeof rerender === 'function') rerender();
   };
+  if (typeof govmap352BindChips === 'function') {
+    try { govmap352BindChips(root, rerender); } catch (e) {}
+  }
   root.querySelectorAll('[data-gov352-agency]').forEach(function (b) {
+    if (b._gov352Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+    b._gov352Bound = true;
     b.addEventListener('click', function () {
       var id = b.getAttribute('data-gov352-agency');
       _gov352Sel = (_gov352Sel === id) ? null : id;
@@ -1047,9 +1141,19 @@ function gov352Bind(root, rerender) {
     });
   });
   root.querySelectorAll('[data-gov352-act]').forEach(function (b) {
+    if (b._gov352Bound) return;
+    b._gov352Bound = true;
     b.addEventListener('click', function () {
-      var parts = String(b.getAttribute('data-gov352-act') || '').split('|');
-      var r = gov352Do(parts[0], parts[1]);
+      var raw = String(b.getAttribute('data-gov352-act') || '');
+      var cut = raw.indexOf('|');
+      var action = cut < 0 ? raw : raw.slice(0, cut);
+      var key = cut < 0 ? '' : raw.slice(cut + 1);
+      var r = gov352Do(action, key);
+      /* 大额须老板亲手拍板时，确认后带确认重试，不让办理卡死 */
+      if (r && r.needFounderConfirm &&
+          _gov352Confirm(r.msg + '\n确认要办吗？')) {
+        r = gov352Do(action, key, { founderConfirmed: true });
+      }
       done(r && r.msg);
     });
   });
