@@ -73,5 +73,9 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 上线内容：单位经济模型八指标「一单的账」（单店细账+全店对比，读现账缺数暂缺）+个人月度账单第一步（收入持有成本净现金流四数，到期真扣个人账户两套账簿）。测试 5405 项全过。
 快照目录：`v355/`（STORE-COST-SYSTEMS-DESIGN.md、PERSONAL-FINANCE-DESIGN.md，与源文件 md5 一致）
 
+## v3.56（2026-12-16 上线）
+上线内容：六套独立运营系统轮动第一套供应链采购第一步「门店采购单」（选店选料行情涨跌供应商比价下单锁价真扣公司现金食材科目一处出口）+社交恋爱第一步「心里有个人」（表达心意答复约会分手只扣个人账户）。测试 5427 项全过。
+快照目录：`v356/`（STORE-COST-SYSTEMS-DESIGN.md、SOCIAL-LIFE-DESIGN.md，与源文件 md5 一致）
+
 ## 后续版本登记
 （每版上线在此追加：版本、日期、上线内容、快照文档清单；无变动注明）

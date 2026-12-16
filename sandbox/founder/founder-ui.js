@@ -717,6 +717,12 @@ function _fdrTabLife(B, tab) {
     B.appendChild(_personal355Box);
     personal355Mount(_personal355Box, function () { fdrHome(B, tab); });
   }
+  /* v3.56 心里有个人卡紧挨个人账单之后；模块未拼入时页面照常。 */
+  if (typeof romance356Mount === 'function') {
+    var _romance356Box = document.createElement('div');
+    B.appendChild(_romance356Box);
+    romance356Mount(_romance356Box, function () { fdrHome(B, tab); });
+  }
 }
 
 /* ================= 页签五：私人团队 ================= */

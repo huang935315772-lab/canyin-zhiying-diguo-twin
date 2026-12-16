@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.55）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.56）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -37216,6 +37216,8 @@ function secHQ(B, tab) {
       if (typeof cost354Mount === 'function') cost354Mount(_c354Box);
       var _ue355Box = document.createElement('div'); _ue355Box.id = 'unitecon355Box'; B.appendChild(_ue355Box);
       if (typeof unitecon355Mount === 'function') unitecon355Mount(_ue355Box);
+      var _sup356Box = document.createElement('div'); _sup356Box.id = 'supply356Box'; B.appendChild(_sup356Box);
+      if (typeof supply356Mount === 'function') supply356Mount(_sup356Box);
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -61401,7 +61403,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.55</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.56</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -87631,6 +87633,1822 @@ function personal355Mount(el, rerender) {
   return true;
 }
 /* ================= 个人月度账单结束 v3.55 ================= */
+/* ================= 门店采购单（sandbox/supply356.js）v3.56 =================
+ * 六套门店运营账的第一套先落到一家店眼前：老板选一家店，
+ * 看这家店在售菜最吃哪几味料、今天什么价、比七天前涨了
+ * 还是跌了，再把两三家供应商的报价摆在一起比——单价、平
+ * 日账期、起订量、质量、运费和冷链费拆开列——亲手选一家
+ * 现款下单，或顺手签三十天锁价。钱真从公司现金出，凭证
+ * 真记一笔，锁住的价往后真按那个价给这家店备这味料。
+ *
+ * 读数从哪来（只读现账，不另造一本）：
+ *   - 主要食材读在售菜单的配方：在售菜里哪味料用得最凶、
+ *     占的钱最多，就排在前面；菜单或配方读不到就明说暂
+ *     缺，不编食材单。日耗读库存账上那一行（读不到就只
+ *     给起订量档位，不估用量）。
+ *   - 行情价读 dishInvUnitPrice（城里行情账，守卫读），
+ *     上期价读七天前同一味料的价，涨跌照两个价算；行情
+ *     账不在场时退回常价表并明说暂缺上期涨跌。中央仓在
+ *     途单和应付只窥视已有账（不调会补种子的入口），有
+ *     就报一句，免得同一批货两边重复订。
+ *   - 报价里的现供供应商读中央厨房名册已有那几家（名
+ *     称、价格指数、账期、质量分、准时率都是现账），备
+ *     选家读名册上记的备选名，集采家是城里常来报价的那
+ *     几家轮着来；报价单价照现行规矩算：行情价 × 价格
+ *     指数 × 账期折算，本卡现款付清，所以按现款价成交，
+ *     平日账期价另列一行给老板比。运费、冷链费、起订量
+ *     是这张采购单的送货规矩，卡上拆开写明。
+ *
+ * 钱只走一个出口，防双计：
+ *   - 下单真扣公司现金（GAME.state.money.cash，单位元），
+ *     只经 GAME.mut.money.spend 一处，科目 food、挂这家
+ *     店号，与中央厨房采购同科目同账；凭证记在本卡账里
+ *     （单号、来源、依据、日子、金额拆分），总账流水里
+ *     也能对上同一笔。同一批货不要在中央仓和这张单上
+ *     重复订，卡上写明了。
+ *   - 锁价的影响只经本卡下单价一处兑现：签了锁价，三十
+ *     天里这家店再向这家供应商订这味料，一律按锁住的单
+ *     价成交，行情涨了省下的、跌了多付的，卡上按今天行
+ *     情算预计差额给老板看。不去改每份菜的食材钱——那
+ *     一处已有合作基地锁价在管，再叠一层同一味料的便宜
+ *     就算两遍了；也不另造来客或成本的折算。预计影响只
+ *     展示，真金白银只在下单那一笔里。
+ *   - 拒绝零副作用：假店、没这味料、没这家报价、没到起
+ *     订量、现金不够、同店同料三天内刚订过、大额没亲手
+ *     确认、锁价还没到期又签新的，一律整笔不动——不扣
+ *     钱、不落键、不留半张单。大额另过既有重大事项核对
+ *     （governanceMajorExecuteGate 守卫读，与水电账单同
+ *     一道门），没确认之前一分钱不动。
+ * 状态挂 GAME.state.cross.supply356（随全量克隆进存档，
+ * 存档格式仍为 1），懒种子：只看卡、比价、选店选料都不
+ * 落键，第一次真下单才落键；旧档没有这一格照常打开，开
+ * 局零变化。读档清洗只认白名单字段，锁价表按单据重建，
+ * 原型键和多余格子写不进来。文案只写游戏世界的事，日期
+ * 一律年月日，按钮不小于 44px，涨跌锁价带字带形不只靠
+ * 颜色。
+ *
+ * 集成（集成组）接线点：
+ *   - 拼版清单加本文件一块，并同步 twin 仓库 sandbox/
+ *     镜像再拼版；排在 dish/dishes.js 与 kitchen/kitchen.js
+ *     之后最好（行情价与供应商名册读得到），不在场也守卫
+ *     降级、明说暂缺。
+ *   - 界面：单店详情或供应链中心挂 supply356Mount(el,
+ *     店id) 一行（自带选店、选料、比价、下单与锁价，
+ *     第三个参数可给整页重画回调）；或摆
+ *     supply356CardHTML(店id) 后 supply356Bind(box, 重画
+ *     函数) 绑按钮。只读数据调 supply356View(店id)，
+ *     下单调 supply356Order(店id, 食材名, 报价id,
+ *     { qty, lockDays, confirm, founderConfirmed })。
+ *   - 日界：不需要。锁价到期、冷却都是看单时按日子现
+ *     算，不靠日推进扣钱或改价。
+ *   - 读档后调 supply356Restore(存档里的
+ *     cross.supply356，旧档传 undefined 清残留）。
+ * 函数名查重：supply356 / _sup356 前缀在 sandbox 内无重
+ * 名（2026-12-16 grep 核过，node_modules 除外）。 */
+var _sup356Params = {
+  cooldownDays: 3,        /* 同店同料订过之后隔这么多天再订 */
+  lockDays: 30,           /* 短期锁价签这么多天 */
+  lockCarryPer30: 0.004,  /* 锁价比当日报价高这么多（对方替你担涨价） */
+  confirmLineYuan: 20000, /* 一笔到这个数须老板亲手确认 */
+  maxQty: 20000,          /* 一单最多订这么多份量 */
+  orderCap: 60,           /* 采购单留最近这么多张 */
+  topInv: 4,              /* 主要食材摆前这么多味 */
+  baseTermsDays: 38,      /* 平日账期折算的锚（与中央厨房同规矩） */
+  termsPricePerDay: 0.0008,
+  freightBaseYuan: 120,   /* 一趟送货起步价 */
+  freightPerUnit: 0.08,   /* 每份量运费 */
+  coldPerUnit: 0.12,      /* 冷链每份量加收 */
+  coldMinYuan: 60,        /* 冷链一趟最少收这么多 */
+};
+var _sup356ColdInv = ['五花肉（冷鲜）', '青菜（时令）', '冻品虾仁',
+  '鸡蛋', '鸡肉', '牛肉', '鱼', '虾'];
+var _sup356Outsiders = ['华南食材集采', '粤港澳供应链', '珠三角食品配送'];
+var _sup356SelStore = null;  /* 卡上点选的门店，只存页面变量 */
+var _sup356SelInv = '';      /* 卡上点选的食材，只存页面变量 */
+var _sup356QtyMult = 1;      /* 订一周量还是两周量，只存页面变量 */
+var _sup356Msg = '';
+var _sup356Pending = null;   /* 等老板确认的那一单，只存页面变量 */
+
+/* ---------- 小工具 ---------- */
+function _sup356Esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _sup356Num(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _sup356Round2(n) { return Math.round((+n || 0) * 100) / 100; }
+function _sup356Day() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+  catch (e) { return 214; }
+}
+function _sup356Date(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _sup356Money(yuan) {
+  var n = Math.round(+yuan || 0);
+  return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('zh-CN');
+}
+function _sup356Price(yuan) {
+  var n = _sup356Round2(yuan);
+  return '¥' + n.toLocaleString('zh-CN',
+    { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function _sup356Hash(s) {
+  var h = 0, str = String(s || '');
+  for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 100000;
+  return h;
+}
+function _sup356Cash() {
+  try {
+    var c = GAME.state.money.cash;
+    return (typeof c === 'number' && isFinite(c)) ? c : null;
+  } catch (e) { return null; }
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _sup356HasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
+      GAME.state.cross.supply356 &&
+      typeof GAME.state.cross.supply356 === 'object' &&
+      !Array.isArray(GAME.state.cross.supply356));
+  } catch (e) { return false; }
+}
+function _sup356Blank(today) {
+  var locks = {};
+  try { Object.setPrototypeOf(locks, null); } catch (e) {}
+  return { v: 1, seq: 0, engagedDay: today, orders: [], locks: locks };
+}
+function _sup356LockKey(storeId, inv) {
+  return String(storeId) + '|' + String(inv || '');
+}
+/* 坏档清洗：只认白名单字段，金额按拆分重算对平，未来日子
+ * 收回今天，锁价表不认存档里的键、按锁价单据重建，原型
+ * 键和多余格子一律丢掉。只清洗已有状态，不给旧档添格。 */
+function _sup356Clean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _sup356Day();
+  var seen = {};
+  var orders = [];
+  (Array.isArray(st.orders) ? st.orders : []).slice(0, 300).forEach(function (o) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+    var docNo = String(o.docNo || '').slice(0, 32);
+    var inv = String(o.inv || '').slice(0, 40);
+    var supName = String(o.supName || '').slice(0, 40);
+    if (!docNo || !inv || !supName || seen[docNo]) return;
+    if (o.storeId == null || o.storeId === '') return;
+    seen[docNo] = true;
+    var qty = Math.round(_sup356Num(o.qty, 1, _sup356Params.maxQty, 0));
+    var unit = _sup356Round2(_sup356Num(o.unitPrice, 0.01, 100000, 0));
+    if (!(qty > 0) || !(unit > 0)) return;
+    var goods = Math.round(_sup356Num(o.goodsYuan, 0, 100000000, Math.round(qty * unit)));
+    var freight = Math.round(_sup356Num(o.freightYuan, 0, 10000000, 0));
+    var cold = Math.round(_sup356Num(o.coldYuan, 0, 10000000, 0));
+    var day = Math.min(today, Math.round(_sup356Num(o.day, 0, 100000, 0)));
+    var lockDays = Math.round(_sup356Num(o.lockDays, 0, 90, 0));
+    orders.push({
+      id: String(o.id || docNo).slice(0, 32), docNo: docNo,
+      storeId: o.storeId,
+      storeName: String(o.storeName || '').slice(0, 40),
+      inv: inv, supId: String(o.supId || '').slice(0, 40), supName: supName,
+      qty: qty, unitPrice: unit,
+      marketPrice: _sup356Round2(_sup356Num(o.marketPrice, 0, 100000, 0)),
+      goodsYuan: goods, freightYuan: freight, coldYuan: cold,
+      totalYuan: goods + freight + cold,
+      termsDays: Math.round(_sup356Num(o.termsDays, 0, 365, 0)),
+      quality: Math.round(_sup356Num(o.quality, 0, 100, 0)),
+      day: day, arriveDay: Math.round(_sup356Num(o.arriveDay, day, day + 30, day)),
+      lockDays: lockDays,
+      lockEndDay: lockDays > 0
+        ? Math.round(_sup356Num(o.lockEndDay, day, day + 90, day + lockDays)) : 0,
+      basis: String(o.basis || '').slice(0, 200),
+    });
+  });
+  orders.sort(function (a, b) { return b.day - a.day; });
+  orders = orders.slice(0, _sup356Params.orderCap);
+  var locks = {};
+  try { Object.setPrototypeOf(locks, null); } catch (e) {}
+  orders.forEach(function (o) {
+    if (!(o.lockDays > 0) || o.lockEndDay < today) return;
+    var key = _sup356LockKey(o.storeId, o.inv);
+    if (locks[key]) return; /* 同店同料只认最近一张锁价单 */
+    locks[key] = {
+      storeId: o.storeId, inv: o.inv, supId: o.supId, supName: o.supName,
+      unitPrice: o.unitPrice, startDay: o.day, endDay: o.lockEndDay,
+      docNo: o.docNo,
+    };
+  });
+  var clean = {
+    v: 1,
+    seq: Math.round(_sup356Num(st.seq, 0, 1000000, orders.length)),
+    engagedDay: Math.min(today, Math.round(_sup356Num(st.engagedDay, 0, 100000, 0))),
+    orders: orders, locks: locks,
+  };
+  return clean;
+}
+function _sup356Peek() {
+  if (!_sup356HasState()) return null;
+  try {
+    var clean = _sup356Clean(GAME.state.cross.supply356);
+    if (clean) GAME.state.cross.supply356 = clean;
+    return clean;
+  } catch (e) { return null; }
+}
+function _sup356Ensure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_sup356HasState()) GAME.state.cross.supply356 = _sup356Blank(_sup356Day());
+  return _sup356Peek();
+}
+/* 读档后以存档为准：传存档里的 supply356，旧档传
+ * undefined 删掉残留，不串档。 */
+function supply356Restore(saved) {
+  if (arguments.length === 0) return _sup356Peek();
+  _sup356Msg = ''; _sup356Pending = null;
+  _sup356SelStore = null; _sup356SelInv = ''; _sup356QtyMult = 1;
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.supply356 =
+      _sup356Clean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.supply356;
+  }
+  return _sup356Peek();
+}
+
+/* ---------- 读现账（只读，不落键、不改原账） ---------- */
+function _sup356Stores() {
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores)
+      ? GAME.state.stores.list : null;
+    return Array.isArray(list)
+      ? list.filter(function (s) { return s && s.id != null && s.id !== ''; }) : [];
+  } catch (e) { return []; }
+}
+function _sup356Store(storeId) {
+  var list = _sup356Stores();
+  if (storeId == null || storeId === '') {
+    var want = _sup356SelStore;
+    var found = null;
+    list.forEach(function (s) { if (String(s.id) === String(want)) found = s; });
+    return found || list[0] || null;
+  }
+  var hit = null;
+  list.forEach(function (s) { if (String(s.id) === String(storeId)) hit = s; });
+  return hit;
+}
+/* 行情价：先读城里行情账，读不到退回常价表并标明。 */
+function _sup356Spot(inv, day) {
+  try {
+    if (typeof dishInvUnitPrice === 'function') {
+      var p = +dishInvUnitPrice(inv, day);
+      if (isFinite(p) && p > 0) return { price: _sup356Round2(p), src: '行情' };
+    }
+  } catch (e) {}
+  try {
+    if (typeof SCMOPS_PRICE !== 'undefined' && SCMOPS_PRICE &&
+        +SCMOPS_PRICE[inv] > 0) {
+      return { price: _sup356Round2(+SCMOPS_PRICE[inv]), src: '常价' };
+    }
+  } catch (e) {}
+  try {
+    var fb = (typeof KITCHEN_PARAMS !== 'undefined' && KITCHEN_PARAMS &&
+      KITCHEN_PARAMS.supply) ? KITCHEN_PARAMS.supply.spotFallback : null;
+    if (fb && +fb[inv] > 0) return { price: _sup356Round2(+fb[inv]), src: '常价' };
+  } catch (e) {}
+  return { price: 0, src: '' };
+}
+/* 库存账那一行：[食材名, 现有量, 日耗, 可供天数, 状态] */
+function _sup356StockRow(inv) {
+  try {
+    var items = (typeof GAME !== 'undefined' && GAME.state && GAME.state.inventory)
+      ? GAME.state.inventory.items : null;
+    if (!Array.isArray(items)) return null;
+    for (var i = 0; i < items.length; i++) {
+      var row = items[i];
+      if (!row || row[0] !== inv) continue;
+      var qtyM = String(row[1] == null ? '' : row[1]).match(/[\d,]+(\.\d+)?/);
+      var dayM = String(row[2] == null ? '' : row[2]).match(/[\d,]+(\.\d+)?/);
+      return {
+        qty: qtyM ? +qtyM[0].replace(/,/g, '') : null,
+        dailyUse: dayM ? +dayM[0].replace(/,/g, '') : null,
+        status: String(row[4] || ''),
+      };
+    }
+  } catch (e) {}
+  return null;
+}
+/* 主要食材：在售菜配方里用得最凶、占钱最多的几味。 */
+function _sup356MainInv(today) {
+  var out = { list: [], missing: '' };
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.dishes : null; }
+  catch (e) { st = null; }
+  if (!st || !Array.isArray(st.menu) || !Array.isArray(st.library)) {
+    out.missing = '在售菜单和配方还没对上，主要食材暂缺，这家店主要吃哪几味料先看不了；菜单定下来这里就会列出来。';
+    return out;
+  }
+  var byId = {};
+  st.library.forEach(function (d) { if (d && d.id != null) byId[d.id] = d; });
+  var agg = {};
+  var dishCount = 0;
+  st.menu.forEach(function (id) {
+    var dish = byId[id];
+    if (!dish || !Array.isArray(dish.recipe)) return;
+    dishCount += 1;
+    dish.recipe.forEach(function (r) {
+      if (!r || !r.inv || !(+r.qty > 0)) return;
+      var a = agg[r.inv] || (agg[r.inv] = { inv: String(r.inv), perRoundQty: 0, dishes: 0 });
+      a.perRoundQty = _sup356Round2(a.perRoundQty + (+r.qty));
+      a.dishes += 1;
+    });
+  });
+  if (!dishCount || !Object.keys(agg).length) {
+    out.missing = '在售菜还没配上配方，主要食材暂缺，先不编单子。';
+    return out;
+  }
+  out.list = Object.keys(agg).map(function (k) {
+    var a = agg[k];
+    var now = _sup356Spot(a.inv, today);
+    var prev = now.src === '行情' ? _sup356Spot(a.inv, today - 7) : { price: 0, src: '' };
+    var stock = _sup356StockRow(a.inv);
+    var changePct = (now.price > 0 && prev.price > 0)
+      ? _sup356Round2((now.price - prev.price) / prev.price * 100) : null;
+    return {
+      inv: a.inv, dishes: a.dishes, perRoundQty: a.perRoundQty,
+      price: now.price > 0 ? now.price : null, priceSrc: now.src,
+      prevPrice: prev.price > 0 ? prev.price : null,
+      prevDateTxt: _sup356Date(today - 7),
+      changePct: changePct,
+      changeTxt: changePct == null ? '上期价暂缺，涨跌先看不了'
+        : changePct > 0 ? '▲ 比七天前涨了 ' + changePct + '%'
+        : changePct < 0 ? '▼ 比七天前跌了 ' + Math.abs(changePct) + '%'
+        : '● 和七天前一个价，没涨没跌',
+      stockQty: stock ? stock.qty : null,
+      dailyUse: (stock && stock.dailyUse > 0) ? stock.dailyUse : null,
+      stockStatus: stock ? stock.status : '',
+      weight: a.perRoundQty * (now.price > 0 ? now.price : 1),
+    };
+  }).sort(function (x, y) { return y.weight - x.weight; })
+    .slice(0, _sup356Params.topInv);
+  out.list.forEach(function (x) { delete x.weight; });
+  return out;
+}
+/* 供应商名册：窥视中央厨房已有账，不调会补种子的入口；
+ * 账还没落键时读名册常表，读不到就明说暂缺。 */
+function _sup356Roster() {
+  try {
+    var k = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.kitchen : null;
+    if (k && Array.isArray(k.suppliers) && k.suppliers.length) {
+      return k.suppliers.filter(function (s) {
+        return s && typeof s.id === 'string' && typeof s.name === 'string' && s.inv;
+      });
+    }
+  } catch (e) {}
+  try {
+    if (typeof KITCHEN_PARAMS !== 'undefined' && KITCHEN_PARAMS &&
+        KITCHEN_PARAMS.supply && Array.isArray(KITCHEN_PARAMS.supply.roster)) {
+      return KITCHEN_PARAMS.supply.roster.slice();
+    }
+  } catch (e) {}
+  try {
+    if (typeof SCMOPS_ROSTER !== 'undefined' && Array.isArray(SCMOPS_ROSTER)) {
+      return SCMOPS_ROSTER.slice();
+    }
+  } catch (e) {}
+  return [];
+}
+/* 中央仓那批货的影子：在途几单、应付多少，提醒别重复订。 */
+function _sup356CentralNote(inv) {
+  try {
+    var k = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.kitchen : null;
+    if (!k || !k.supply) return '';
+    var flying = (Array.isArray(k.supply.deliveries) ? k.supply.deliveries : [])
+      .filter(function (d) { return d && d.inv === inv && d.state === '在途'; }).length;
+    var payable = 0;
+    (Array.isArray(k.supply.payables) ? k.supply.payables : []).forEach(function (p) {
+      if (p && p.state !== '已付' && String(p.note || '').indexOf(inv) >= 0) {
+        payable += Math.max(0, Math.round(+p.amount || 0));
+      }
+    });
+    if (!flying && !payable) return '';
+    return '中央仓那边这味料还有' +
+      (flying ? ' ' + flying + ' 单在途' : '') +
+      (payable ? '、应付 ' + _sup356Money(payable) + ' 没付' : '') +
+      '，这张单是这家店自己备的，别和那批重复订。';
+  } catch (e) { return ''; }
+}
+function _sup356TermsMult(termsDays) {
+  return 1 + ((+termsDays || 0) - _sup356Params.baseTermsDays) *
+    _sup356Params.termsPricePerDay;
+}
+function _sup356Freight(qty, inv) {
+  var freight = Math.round(_sup356Params.freightBaseYuan +
+    qty * _sup356Params.freightPerUnit);
+  var cold = _sup356ColdInv.indexOf(inv) >= 0
+    ? Math.max(_sup356Params.coldMinYuan,
+        Math.round(qty * _sup356Params.coldPerUnit)) : 0;
+  return { freightYuan: freight, coldYuan: cold };
+}
+/* 两三家报价：现供家读名册现账，备选家读名册备选名，
+ * 集采家轮着来报价；单价照行情价 × 价格指数 × 账期折算，
+ * 本卡现款付清，成交价按现款算，平日账期价另列。 */
+function _sup356Quotes(inv, spotPrice, today) {
+  if (!(spotPrice > 0)) return [];
+  var roster = _sup356Roster();
+  var matches = roster.filter(function (s) { return s.inv === inv; });
+  var quotes = [];
+  matches.slice(0, 2).forEach(function (sup, i) {
+    var terms = Math.round(_sup356Num(sup.termsDays, 0, 365,
+      _sup356Params.baseTermsDays));
+    var idx = _sup356Num(sup.priceIdx, 0.5, 2, 1);
+    var quality = Math.round(_sup356Num(sup.qualityScore, 0, 100,
+      Math.max(60, Math.min(99, (+sup.onTime || 95) - 4))));
+    quotes.push({
+      id: sup.id, name: sup.name, kind: i === 0 ? '现供' : '同行在供',
+      priceIdx: idx, termsDays: terms, quality: quality,
+      onTime: Math.round(_sup356Num(sup.onTime, 0, 100, 95)),
+      minQty: 50, leadDays: 2,
+    });
+  });
+  var first = matches[0];
+  if (first && first.alt && quotes.length < 3) {
+    quotes.push({
+      id: 'alt-' + first.id, name: String(first.alt), kind: '备选',
+      priceIdx: _sup356Round2(_sup356Num(first.priceIdx, 0.5, 2, 1) + 0.01),
+      termsDays: 30, quality: 88, onTime: 95, minQty: 100, leadDays: 3,
+    });
+  }
+  if (quotes.length < 3) {
+    var h = _sup356Hash(inv + '|outsider');
+    quotes.push({
+      id: 'out-' + (h % _sup356Outsiders.length),
+      name: _sup356Outsiders[h % _sup356Outsiders.length], kind: '集采报价',
+      priceIdx: _sup356Round2(0.99 + (h % 6) * 0.01),
+      termsDays: [15, 30, 45][h % 3],
+      quality: 84 + (h % 9), onTime: 92 + (h % 6),
+      minQty: 200, leadDays: 4,
+    });
+  }
+  return quotes.map(function (q) {
+    q.unitPrice = _sup356Round2(spotPrice * q.priceIdx * _sup356TermsMult(0));
+    q.termsUnitPrice = _sup356Round2(spotPrice * q.priceIdx *
+      _sup356TermsMult(q.termsDays));
+    q.lockUnitPrice = _sup356Round2(q.unitPrice *
+      (1 + _sup356Params.lockCarryPer30));
+    q.arriveTxt = _sup356Date(today + q.leadDays);
+    return q;
+  });
+}
+function _sup356SuggestedQty(main, quote) {
+  var min = quote ? quote.minQty : 50;
+  if (main && main.dailyUse > 0) {
+    return Math.max(min, Math.min(_sup356Params.maxQty,
+      Math.ceil(main.dailyUse * 7)));
+  }
+  return Math.max(min, 100);
+}
+function _sup356ActiveLock(st, storeId, inv, today) {
+  if (!st) return null;
+  var lock = st.locks[_sup356LockKey(storeId, inv)];
+  return (lock && lock.endDay >= today) ? lock : null;
+}
+function _sup356LastOrder(st, storeId, inv) {
+  if (!st) return null;
+  var hit = null;
+  st.orders.forEach(function (o) {
+    if (String(o.storeId) === String(storeId) && o.inv === inv &&
+        (!hit || o.day > hit.day)) hit = o;
+  });
+  return hit;
+}
+
+/* ---------- 采购单视图（只看不落键） ---------- */
+function supply356View(storeId, invName) {
+  var today = _sup356Day();
+  var store = _sup356Store(storeId);
+  var base = {
+    known: false, day: today, dateTxt: _sup356Date(today),
+    store: null, stores: _sup356Stores().map(function (s) {
+      return { id: s.id, name: String(s.name || '没名字的店') };
+    }),
+    mainInv: [], selInv: '', quotes: [], suggestedQty: 0,
+    lock: null, lastOrder: null, cooldownLeft: 0, orders: [],
+    cashYuan: _sup356Cash(), centralNote: '', missing: [], text: '',
+  };
+  if (!store) {
+    base.text = (storeId != null && storeId !== '')
+      ? '没认出这是哪家店，先从门店清单里选一家再看采购单。'
+      : '眼下还没有门店，等第一家店开起来再下采购单。';
+    base.missing.push(base.text);
+    return base;
+  }
+  base.store = { id: store.id, name: String(store.name || '没名字的店'),
+    city: String(store.city || ''), kind: String(store.kind || '') };
+  var main = _sup356MainInv(today);
+  base.mainInv = main.list;
+  if (main.missing) base.missing.push(main.missing);
+  var sel = null;
+  var wantInv = invName || _sup356SelInv;
+  main.list.forEach(function (m) { if (m.inv === wantInv) sel = m; });
+  if (!sel) sel = main.list[0] || null;
+  var st = _sup356Peek();
+  if (st) {
+    base.orders = st.orders.filter(function (o) {
+      return String(o.storeId) === String(store.id);
+    }).slice(0, 6).map(function (o) {
+      return {
+        docNo: o.docNo, inv: o.inv, supName: o.supName, qty: o.qty,
+        unitPrice: o.unitPrice, totalYuan: o.totalYuan,
+        goodsYuan: o.goodsYuan, freightYuan: o.freightYuan,
+        coldYuan: o.coldYuan, day: o.day, dateTxt: _sup356Date(o.day),
+        arriveTxt: _sup356Date(o.arriveDay),
+        lockEndTxt: o.lockDays > 0 ? _sup356Date(o.lockEndDay) : '',
+        basis: o.basis,
+      };
+    });
+  }
+  if (!sel) {
+    base.text = base.store.name + '的采购单先下不了：主要食材暂缺。';
+    return base;
+  }
+  base.known = true;
+  base.selInv = sel.inv;
+  base.centralNote = _sup356CentralNote(sel.inv);
+  if (sel.price == null) {
+    base.missing.push(sel.inv + '今天没行情价，这味料先下不了单，换一味看看。');
+  }
+  base.quotes = _sup356Quotes(sel.inv, sel.price || 0, today);
+  if (sel.price != null && !base.quotes.length) {
+    base.missing.push('供应商报价暂缺，这味料先下不了单。');
+  }
+  base.suggestedQty = _sup356SuggestedQty(sel, base.quotes[0]);
+  var lock = _sup356ActiveLock(st, store.id, sel.inv, today);
+  if (lock) {
+    var diffPerUnit = _sup356Round2((sel.price || 0) - lock.unitPrice);
+    base.lock = {
+      supId: lock.supId, supName: lock.supName, unitPrice: lock.unitPrice,
+      startTxt: _sup356Date(lock.startDay), endTxt: _sup356Date(lock.endDay),
+      daysLeft: lock.endDay - today, docNo: lock.docNo,
+      expectTxt: sel.price == null ? '今天没行情价，锁价省没省先算不了。'
+        : diffPerUnit > 0
+          ? '● 锁价中：今天行情 ' + _sup356Price(sel.price) + '，锁住的价每份量省 ' +
+            _sup356Price(diffPerUnit) + '，再订 ' + base.suggestedQty +
+            ' 份量预计少花 ' + _sup356Money(diffPerUnit * base.suggestedQty) + '。'
+          : diffPerUnit < 0
+            ? '● 锁价中：今天行情 ' + _sup356Price(sel.price) + '，比锁住的价还低，每份量多付 ' +
+              _sup356Price(-diffPerUnit) + '，锁的是不怕涨，跌了也照锁价付。'
+            : '● 锁价中：今天行情和锁住的价一样，不省也不亏。',
+    };
+  }
+  var last = _sup356LastOrder(st, store.id, sel.inv);
+  if (last) {
+    base.lastOrder = { docNo: last.docNo, dateTxt: _sup356Date(last.day),
+      supName: last.supName, qty: last.qty, totalYuan: last.totalYuan };
+    base.cooldownLeft = Math.max(0,
+      _sup356Params.cooldownDays - (today - last.day));
+  }
+  base.text = base.store.name + '这期最吃' + sel.inv + '，今天' +
+    (sel.price == null ? '没行情价' : _sup356Price(sel.price) + ' 一份量') +
+    '，' + sel.changeTxt + '。';
+  return base;
+}
+
+/* ---------- 大额核对（与水电账单同一道门） ---------- */
+function _sup356Gate(fee, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try {
+    gate = governanceMajorExecuteGate('invest', fee, opts,
+      { boardCheck: true, boardConsume: true });
+  } catch (e) {
+    return { ok: false, reason: 'gate', cost: fee,
+      msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，钱一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: fee,
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要花 ' +
+      _sup356Money(fee) + '，没确认之前一分钱不动。',
+  };
+}
+function _sup356GateRollback(opts) {
+  try {
+    if (typeof governanceMajorGateRollback === 'function') {
+      governanceMajorGateRollback(opts);
+    }
+  } catch (e) {}
+}
+function _sup356GateCommit(opts) {
+  try {
+    if (typeof governanceMajorGateCommit === 'function') {
+      governanceMajorGateCommit(opts);
+    }
+  } catch (e) {}
+}
+function _sup356DocNo(seq, today) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(today); } catch (e) {}
+  var ymd = dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') +
+    String(dt.getDate()).padStart(2, '0');
+  return 'CG-' + ymd + '-' + String(seq).padStart(3, '0');
+}
+
+/* ---------- 下单：真扣钱、记凭证、锁价兑现 ---------- */
+function supply356Order(storeId, invName, quoteId, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var today = _sup356Day();
+  var reject = function (reason, msg, extra) {
+    var r = { ok: false, reason: reason, msg: msg };
+    if (extra) Object.keys(extra).forEach(function (k) { r[k] = extra[k]; });
+    _sup356Msg = msg;
+    return r;
+  };
+  var store = (storeId == null || storeId === '') ? null : _sup356Store(storeId);
+  if (!store) {
+    return reject('store', '没认出这是哪家店，先选一家店再下单，钱一分没动。');
+  }
+  var view = supply356View(store.id, invName);
+  var main = null;
+  view.mainInv.forEach(function (m) { if (m.inv === invName) main = m; });
+  if (!main) {
+    return reject('inv', '这家店在售菜里没用上「' + String(invName || '') +
+      '」，先从主要食材里选一味，钱一分没动。');
+  }
+  if (main.price == null) {
+    return reject('price', main.inv + '今天没行情价，下不了单，钱一分没动。');
+  }
+  var quotes = _sup356Quotes(main.inv, main.price, today);
+  var quote = null;
+  quotes.forEach(function (q) { if (q.id === quoteId) quote = q; });
+  if (!quote) {
+    return reject('quote', '没认出这是哪家的报价，先看比价再选一家，钱一分没动。');
+  }
+  var qty = Math.round(+opts.qty || 0);
+  if (!(qty > 0)) qty = _sup356SuggestedQty(main, quote);
+  if (qty < quote.minQty) {
+    return reject('minqty', quote.name + '这味料起订 ' + quote.minQty +
+      ' 份量，订 ' + qty + ' 份量人家不送，钱一分没动。',
+      { minQty: quote.minQty });
+  }
+  if (qty > _sup356Params.maxQty) {
+    return reject('maxqty', '一单最多订 ' + _sup356Params.maxQty +
+      ' 份量，再多仓里放不下也容易坏，钱一分没动。');
+  }
+  var st0 = _sup356Peek();
+  var last = _sup356LastOrder(st0, store.id, main.inv);
+  if (last && today - last.day < _sup356Params.cooldownDays) {
+    return reject('cooldown', '这家店' + _sup356Date(last.day) + '刚订过' +
+      main.inv + '（单号 ' + last.docNo + '），隔 ' +
+      _sup356Params.cooldownDays + ' 天再订，免得重复备货压仓，钱一分没动。',
+      { cooldownLeft: _sup356Params.cooldownDays - (today - last.day) });
+  }
+  var lockDays = Math.round(+opts.lockDays || 0);
+  if (lockDays !== 0 && lockDays !== _sup356Params.lockDays) {
+    return reject('lockdays', '短期锁价只签 ' + _sup356Params.lockDays +
+      ' 天这一档，钱一分没动。');
+  }
+  var activeLock = _sup356ActiveLock(st0, store.id, main.inv, today);
+  if (lockDays > 0 && activeLock) {
+    return reject('locked', '这家店的' + main.inv + '已经跟' +
+      activeLock.supName + '锁了价，到' + _sup356Date(activeLock.endDay) +
+      '才到期，到期前不用再签，钱一分没动。');
+  }
+  /* 成交单价：锁价期内向锁价那家再订，按锁住的价；
+   * 新签锁价按报价加一截担涨的钱；平常按现款报价。 */
+  var unit = quote.unitPrice;
+  var priceNote = '现款报价';
+  if (activeLock && activeLock.supId === quote.id) {
+    unit = activeLock.unitPrice;
+    priceNote = '锁价期内按锁住的价';
+  } else if (lockDays > 0) {
+    unit = quote.lockUnitPrice;
+    priceNote = '签三十天锁价的价';
+  }
+  var goods = Math.round(qty * unit);
+  var ship = _sup356Freight(qty, main.inv);
+  var total = goods + ship.freightYuan + ship.coldYuan;
+  var cash = _sup356Cash();
+  if (cash == null || cash < total) {
+    return reject('cash', '这单要现款付清 ' + _sup356Money(total) +
+      '，公司现金眼下' + (cash == null ? '对不上' : '只有 ' + _sup356Money(cash)) +
+      '，不够付，先少订些或缓一缓，钱一分没动。', { cost: total });
+  }
+  if (total >= _sup356Params.confirmLineYuan && opts.confirm !== true) {
+    return reject('confirm', '这单要花 ' + _sup356Money(total) +
+      '，是大额采购，须你亲手确认一遍再下单，没确认之前一分钱不动。',
+      { needConfirm: true, cost: total });
+  }
+  var gate = _sup356Gate(total, opts, '这笔采购');
+  if (gate) { _sup356Msg = gate.msg; return gate; }
+  var seq = (st0 ? st0.seq : 0) + 1;
+  var docNo = _sup356DocNo(seq, today);
+  var basis = store.name + '在售 ' + main.dishes + ' 道菜用' + main.inv +
+    '，今天行情 ' + _sup356Price(main.price) + '，' + main.changeTxt +
+    '；选' + quote.name + '（' + quote.kind + '，质量 ' + quote.quality +
+    ' 分，平日账期 ' + quote.termsDays + ' 天），' + priceNote + ' ' +
+    _sup356Price(unit) + ' 一份量 × ' + qty + '，货款 ' + _sup356Money(goods) +
+    '，运费 ' + _sup356Money(ship.freightYuan) +
+    (ship.coldYuan > 0 ? '，冷链费 ' + _sup356Money(ship.coldYuan) : '，不用冷链') +
+    '，现款付清。';
+  var why = '采购单 ' + docNo + '：' + store.name + '订' + main.inv +
+    ' ' + qty + ' 份量 · ' + quote.name;
+  var paid = false;
+  try {
+    paid = !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.spend === 'function' &&
+      GAME.mut.money.spend(total, why,
+        { acct: 'food', bizRef: { type: 'store', id: store.id }, memo: why }));
+  } catch (e) { paid = false; }
+  if (!paid) {
+    _sup356GateRollback(opts);
+    return reject('settle', '这单的钱没能付出去，单子没下成，钱一分没动，稍后再试。');
+  }
+  _sup356GateCommit(opts);
+  var st = _sup356Ensure();
+  if (st) {
+    st.seq = Math.max(st.seq + 1, seq);
+    var order = {
+      id: 'sup356-' + seq, docNo: docNo, storeId: store.id,
+      storeName: String(store.name || ''), inv: main.inv,
+      supId: quote.id, supName: quote.name, qty: qty, unitPrice: unit,
+      marketPrice: main.price, goodsYuan: goods,
+      freightYuan: ship.freightYuan, coldYuan: ship.coldYuan,
+      totalYuan: total, termsDays: quote.termsDays, quality: quote.quality,
+      day: today, arriveDay: today + quote.leadDays,
+      lockDays: lockDays, lockEndDay: lockDays > 0 ? today + lockDays : 0,
+      basis: basis,
+    };
+    st.orders.unshift(order);
+    if (st.orders.length > _sup356Params.orderCap) {
+      st.orders.length = _sup356Params.orderCap;
+    }
+    if (lockDays > 0) {
+      st.locks[_sup356LockKey(store.id, main.inv)] = {
+        storeId: store.id, inv: main.inv, supId: quote.id,
+        supName: quote.name, unitPrice: unit, startDay: today,
+        endDay: today + lockDays, docNo: docNo,
+      };
+    }
+    _sup356Peek(); /* 记完再清洗一遍，账面和存档一个样 */
+  }
+  try {
+    if (typeof feedAdd === 'function') {
+      feedAdd('供应链中心', '采购经理王磊',
+        store.name + '向' + quote.name + '订了 ' + qty + ' 份量' + main.inv +
+        '，现款付清 ' + _sup356Money(total) + '（单号 ' + docNo + '），' +
+        _sup356Date(today + quote.leadDays) + '到货' +
+        (lockDays > 0 ? '，并签了三十天锁价到' +
+          _sup356Date(today + lockDays) : '') + '。', '经营');
+    }
+  } catch (e) {}
+  _sup356Pending = null;
+  _sup356Msg = '✓ 下单了：' + store.name + '向' + quote.name + '订 ' + qty +
+    ' 份量' + main.inv + '，货款 ' + _sup356Money(goods) + '、运费 ' +
+    _sup356Money(ship.freightYuan) +
+    (ship.coldYuan > 0 ? '、冷链费 ' + _sup356Money(ship.coldYuan) : '') +
+    '，一共现款付清 ' + _sup356Money(total) + '（单号 ' + docNo + '），' +
+    _sup356Date(today + quote.leadDays) + '到货。' +
+    (lockDays > 0
+      ? '● 已签三十天锁价：到' + _sup356Date(today + lockDays) +
+        '为止，这家店再向' + quote.name + '订' + main.inv + '都按 ' +
+        _sup356Price(unit) + ' 一份量，行情涨了省、跌了也照这个价付。'
+      : '');
+  return {
+    ok: true, docNo: docNo, storeId: store.id, inv: main.inv,
+    supId: quote.id, supName: quote.name, qty: qty, unitPrice: unit,
+    marketPrice: main.price, goodsYuan: goods,
+    freightYuan: ship.freightYuan, coldYuan: ship.coldYuan,
+    totalYuan: total, arriveTxt: _sup356Date(today + quote.leadDays),
+    lockDays: lockDays,
+    lockEndTxt: lockDays > 0 ? _sup356Date(today + lockDays) : '',
+    basis: basis, msg: _sup356Msg,
+  };
+}
+
+/* ---------- 卡片 ---------- */
+function _sup356BtnStyle(active) {
+  return 'min-height:44px;padding:8px 14px;margin:4px 6px 4px 0;' +
+    'border-radius:10px;border:1px solid rgba(128,128,128,.45);' +
+    'background:' + (active ? 'rgba(128,128,128,.32)' : 'rgba(128,128,128,.12)') +
+    ';color:inherit;cursor:pointer' + (active ? ';font-weight:700' : '');
+}
+function _sup356Row(label, amountTxt, note) {
+  return '<div style="display:flex;justify-content:space-between;gap:12px;' +
+    'padding:4px 0;border-top:1px solid rgba(128,128,128,.25)">' +
+    '<span>' + _sup356Esc(label) +
+    (note ? ' <span style="opacity:.75;font-size:12px">' + _sup356Esc(note) + '</span>' : '') +
+    '</span><span style="font-weight:600;white-space:nowrap">' +
+    _sup356Esc(amountTxt) + '</span></div>';
+}
+function supply356CardHTML(storeId) {
+  var view = supply356View(storeId);
+  var html = '<div class="supply356-card">';
+  html += '<div style="opacity:.85;font-size:12px">' +
+    '采购经理王磊把备货单摆在桌上：这家店在售菜最吃哪几味料、今天什么价、' +
+    '几家供应商各报多少，都在下面，选哪家、锁不锁价，你说了算。' +
+    '这张单是这家店自己备的货，中央仓那批别重复订。' +
+    '</div>';
+  if (_sup356Msg) {
+    html += '<div role="status" style="margin:6px 0">' + _sup356Esc(_sup356Msg) + '</div>';
+  }
+  if (_sup356Pending) {
+    html += '<div style="margin:6px 0">' +
+      '<button type="button" data-sup356-confirm="1" style="' +
+      _sup356BtnStyle(true) + '">确认下单，钱从公司现金出</button>' +
+      '<button type="button" data-sup356-cancel="1" style="' +
+      _sup356BtnStyle(false) + '">先不订了</button></div>';
+  }
+  if (view.stores.length > 1) {
+    html += '<div style="margin:6px 0">';
+    view.stores.forEach(function (s) {
+      html += '<button type="button" data-sup356-store="' + _sup356Esc(s.id) +
+        '" aria-pressed="' + (view.store && String(view.store.id) === String(s.id)
+          ? 'true' : 'false') + '" style="' +
+        _sup356BtnStyle(!!(view.store && String(view.store.id) === String(s.id))) +
+        '">' + _sup356Esc(s.name) + '</button>';
+    });
+    html += '</div>';
+  }
+  if (!view.store || !view.mainInv.length) {
+    view.missing.forEach(function (m) {
+      html += '<div style="margin:6px 0">' + _sup356Esc(m) + '</div>';
+    });
+    html += '</div>';
+    return html;
+  }
+  html += '<div style="margin:6px 0">' + _sup356Esc(view.text) +
+    (view.cashYuan == null ? '' : '公司现金眼下 ' + _sup356Money(view.cashYuan) + '。') +
+    '</div>';
+  html += '<div style="font-weight:600;margin-top:8px">这家店主要食材</div>';
+  view.mainInv.forEach(function (m) {
+    var active = m.inv === view.selInv;
+    html += '<div style="padding:4px 0;border-top:1px solid rgba(128,128,128,.25)">' +
+      '<button type="button" data-sup356-inv="' + _sup356Esc(m.inv) +
+      '" aria-pressed="' + (active ? 'true' : 'false') + '" style="' +
+      _sup356BtnStyle(active) + '">' + (active ? '● ' : '') + _sup356Esc(m.inv) +
+      '</button>' +
+      '<span>' + (m.price == null ? '今天没行情价'
+        : _sup356Price(m.price) + ' 一份量') + '，' + _sup356Esc(m.changeTxt) +
+      '；在售 ' + m.dishes + ' 道菜用它' +
+      (m.dailyUse ? '，一天约用 ' + m.dailyUse + ' 份量' : '，日耗暂缺') +
+      (m.stockQty != null ? '，仓里还剩约 ' + m.stockQty + ' 份量' +
+        (m.stockStatus ? '（' + _sup356Esc(m.stockStatus) + '）' : '') : '') +
+      '</span></div>';
+  });
+  if (view.centralNote) {
+    html += '<div style="margin:6px 0">▲ ' + _sup356Esc(view.centralNote) + '</div>';
+  }
+  if (view.lock) {
+    html += '<div style="margin:6px 0">' + _sup356Esc(view.lock.expectTxt) +
+      '锁价单号 ' + _sup356Esc(view.lock.docNo) + '，' +
+      _sup356Esc(view.lock.endTxt) + '到期，还剩 ' + view.lock.daysLeft + ' 天。</div>';
+  }
+  if (view.cooldownLeft > 0 && view.lastOrder) {
+    html += '<div style="margin:6px 0">▲ 这味料' +
+      _sup356Esc(view.lastOrder.dateTxt) + '刚订过（单号 ' +
+      _sup356Esc(view.lastOrder.docNo) + '），还要隔 ' + view.cooldownLeft +
+      ' 天才能再订，免得重复备货压仓。</div>';
+  }
+  var selMain = null;
+  view.mainInv.forEach(function (m) { if (m.inv === view.selInv) selMain = m; });
+  if (view.quotes.length) {
+    var qty = view.suggestedQty * _sup356QtyMult;
+    html += '<div style="font-weight:600;margin-top:8px">' +
+      _sup356Esc(view.selInv) + '报价对比</div>';
+    html += '<div style="margin:6px 0">' +
+      '<button type="button" data-sup356-qty="1" aria-pressed="' +
+      (_sup356QtyMult === 1 ? 'true' : 'false') + '" style="' +
+      _sup356BtnStyle(_sup356QtyMult === 1) + '">订一周量 ' +
+      view.suggestedQty + ' 份量</button>' +
+      '<button type="button" data-sup356-qty="2" aria-pressed="' +
+      (_sup356QtyMult === 2 ? 'true' : 'false') + '" style="' +
+      _sup356BtnStyle(_sup356QtyMult === 2) + '">订两周量 ' +
+      (view.suggestedQty * 2) + ' 份量</button>' +
+      '<span style="opacity:.75;font-size:12px">' +
+      (selMain && selMain.dailyUse
+        ? '一周量照一天约用 ' + selMain.dailyUse + ' 份量算'
+        : '日耗暂缺，先按起订档位摆量') + '</span></div>';
+    view.quotes.forEach(function (q) {
+      var qQty = Math.max(qty, q.minQty);
+      var lockedHere = view.lock && view.lock.supId === q.id;
+      var unit = lockedHere ? view.lock.unitPrice : q.unitPrice;
+      var goods = Math.round(qQty * unit);
+      var ship = _sup356Freight(qQty, view.selInv);
+      var total = goods + ship.freightYuan + ship.coldYuan;
+      html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">';
+      html += '<div style="font-weight:600">' + _sup356Esc(q.name) +
+        '（' + _sup356Esc(q.kind) + '）</div>';
+      html += _sup356Row('现款单价', _sup356Price(unit) + ' 一份量',
+        lockedHere ? '锁价期内按锁住的价'
+          : '平日账期 ' + q.termsDays + ' 天的价是 ' +
+            _sup356Price(q.termsUnitPrice) + '，现款付清便宜些');
+      html += _sup356Row('起订量', q.minQty + ' 份量',
+        '质量 ' + q.quality + ' 分，准时率 ' + q.onTime + '%，' +
+        q.arriveTxt + '到货');
+      html += _sup356Row('这单货款', _sup356Money(goods),
+        qQty + ' 份量 × ' + _sup356Price(unit));
+      html += _sup356Row('运费', _sup356Money(ship.freightYuan), '一趟送到店');
+      html += _sup356Row('冷链费',
+        ship.coldYuan > 0 ? _sup356Money(ship.coldYuan) : '不用冷链',
+        ship.coldYuan > 0 ? '冷藏车一路保冷' : '');
+      html += _sup356Row('一共现款付清', _sup356Money(total),
+        total >= _sup356Params.confirmLineYuan ? '大额，须你亲手确认' : '从公司现金出');
+      html += '<div style="margin:4px 0">' +
+        '<button type="button" data-sup356-order="' + _sup356Esc(q.id) +
+        '" style="' + _sup356BtnStyle(false) + '">选这家下单</button>';
+      if (!view.lock) {
+        html += '<button type="button" data-sup356-lock="' + _sup356Esc(q.id) +
+          '" style="' + _sup356BtnStyle(false) + '">选这家并签三十天锁价（' +
+          _sup356Price(q.lockUnitPrice) + ' 一份量）</button>';
+      }
+      html += '</div></div>';
+    });
+  }
+  view.missing.forEach(function (m) {
+    html += '<div style="opacity:.75;font-size:12px;margin:4px 0">' +
+      _sup356Esc(m) + '</div>';
+  });
+  if (view.orders.length) {
+    html += '<div style="font-weight:600;margin-top:8px">这家店下过的采购单</div>';
+    view.orders.forEach(function (o) {
+      html += _sup356Row(o.dateTxt + ' · ' + o.docNo,
+        _sup356Money(o.totalYuan),
+        o.inv + ' ' + o.qty + ' 份量 · ' + o.supName + '，' + o.arriveTxt +
+        '到货' + (o.lockEndTxt ? '，锁价到' + o.lockEndTxt : '') +
+        '，货款 ' + _sup356Money(o.goodsYuan) + '、运费 ' +
+        _sup356Money(o.freightYuan) +
+        (o.coldYuan > 0 ? '、冷链费 ' + _sup356Money(o.coldYuan) : ''));
+    });
+  }
+  html += '</div>';
+  return html;
+}
+function supply356Bind(box, rerender) {
+  if (!box || !box.querySelectorAll) return;
+  var draw = (typeof rerender === 'function') ? rerender : function () {};
+  var bindAll = function (sel, fn) {
+    box.querySelectorAll(sel).forEach(function (b) {
+      if (b._sup356Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+      b._sup356Bound = true;
+      b.addEventListener('click', function () { fn(b); });
+    });
+  };
+  bindAll('[data-sup356-store]', function (b) {
+    _sup356SelStore = b.getAttribute('data-sup356-store');
+    _sup356Pending = null;
+    draw();
+  });
+  bindAll('[data-sup356-inv]', function (b) {
+    _sup356SelInv = b.getAttribute('data-sup356-inv');
+    _sup356Pending = null;
+    draw();
+  });
+  bindAll('[data-sup356-qty]', function (b) {
+    _sup356QtyMult = (+b.getAttribute('data-sup356-qty') === 2) ? 2 : 1;
+    _sup356Pending = null;
+    draw();
+  });
+  var place = function (quoteId, lockDays, confirmed) {
+    var view = supply356View(_sup356SelStore, _sup356SelInv);
+    if (!view.store) { draw(); return; }
+    var quote = null;
+    view.quotes.forEach(function (q) { if (q.id === quoteId) quote = q; });
+    var qty = Math.max(view.suggestedQty * _sup356QtyMult,
+      quote ? quote.minQty : 0);
+    var r = supply356Order(view.store.id, view.selInv, quoteId, {
+      qty: qty, lockDays: lockDays,
+      confirm: !!confirmed, founderConfirmed: !!confirmed,
+    });
+    if (!r.ok && (r.needConfirm || r.needFounderConfirm)) {
+      _sup356Pending = { quoteId: quoteId, lockDays: lockDays };
+      _sup356SelStore = view.store.id;
+      _sup356SelInv = view.selInv;
+    } else {
+      _sup356Pending = null;
+    }
+    draw();
+  };
+  bindAll('[data-sup356-order]', function (b) {
+    place(b.getAttribute('data-sup356-order'), 0, false);
+  });
+  bindAll('[data-sup356-lock]', function (b) {
+    place(b.getAttribute('data-sup356-lock'), _sup356Params.lockDays, false);
+  });
+  bindAll('[data-sup356-confirm]', function () {
+    if (!_sup356Pending) { draw(); return; }
+    var p = _sup356Pending;
+    _sup356Pending = null;
+    place(p.quoteId, p.lockDays, true);
+  });
+  bindAll('[data-sup356-cancel]', function () {
+    _sup356Pending = null;
+    _sup356Msg = '这单先不订了，钱一分没动。';
+    draw();
+  });
+}
+/* 单店详情或供应链中心挂载：整张卡摆到眼前，点选下单后重画。 */
+function supply356Mount(el, storeId, rerender) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return false;
+  if (storeId != null && storeId !== '') _sup356SelStore = storeId;
+  var card = document.createElement('div');
+  card.className = 'miniCard glass';
+  card.style.marginBottom = '12px';
+  card.innerHTML = '<h4>门店采购单</h4><div id="supply356Box"></div>';
+  el.appendChild(card);
+  var box = card.querySelector ? card.querySelector('#supply356Box') : null;
+  if (!box) return false;
+  var draw = function () {
+    box.innerHTML = supply356CardHTML(_sup356SelStore);
+    supply356Bind(box, typeof rerender === 'function' ? rerender : draw);
+  };
+  draw();
+  return true;
+}
+/* ================= 门店采购单结束 v3.56 ================= */
+/* ================= 心里有个人（sandbox/romance356.js）v3.56 =================
+ * 社交恋爱第一步（辅线）：老板也是住在城里的人。认识的人
+ * （v3.50）里处成了朋友、彼此亲近的成年街坊，可以把心意
+ * 说出口；对方按自己的性子与你们的交情，答应、婉拒，或
+ * 说再相处看看。答应了就在一起：约会去咖啡馆、公园、电
+ * 影院或小馆子，花老板个人账户的钱；处不下去也可以和平
+ * 分开。这条线走不走全凭老板自己，不走，店照样开、生意
+ * 照样做，不欠谁一个交代。
+ *   ① 人只读 social350People() 的现成名单与关系账，读不到
+ *      就明说身边的人还没认全，绝不编人。家里已有伴侣的
+ *      街坊不打扰；还没成年的不谈这个；
+ *   ② 表达心意要先处成朋友、好感与亲密都够、芥蒂不大。
+ *      没到那一步、自己已有伴侣、对方婉拒后还在冷静期里，
+ *      一律说清缘由、什么都不记、什么都不扣；
+ *   ③ 对方的答复由交情与性子定，同一副交情同一副性子，
+ *      答复不会变来变去。婉拒不伤和气：芥蒂不添、朋友照
+ *      做，只是过些日子再说；再相处看看的，冷静期短些；
+ *   ④ 约会一天一次，选一处地方去，花个人账户的钱，绝不
+ *      动公司现金，钱不够就明说差多少、先去公园走走也行。
+ *      关系五维写回 v3.50 那本账，单次增减封顶，共同经历
+ *      一条条记下。恋爱不改任何经营账：来客、营收、门店
+ *      一分不受影响，不另设什么来客加成。
+ * 状态挂 GAME.state.cross.romance356（随全量克隆进存档，
+ * 格式仍为 1），懒种子：只看人、看卡都不落键，第一次真
+ * 把心意说出口才落键；旧档没有这一格照常打开。开局零变
+ * 化。文案只写游戏世界里的事，日期一律年月日，按钮不小
+ * 于 44px、带字带形。
+ * 集成（集成组）：
+ *   - 拼入顺序：排在 social350.js 之后（人物、关系账、个
+ *      人账户都守卫读取，未拼入也不报错：人认不全明说，
+ *      约会花钱会被婉拒、公园散步照常）；拼版清单加本
+ *      文件一块，并同步 twin 仓库 sandbox/ 镜像再拼版；
+ *   - 挂载：创始人私人生活页 romance356Mount(el, rerender)
+ *      一行，紧挨 social351Mount 之后（rerender 为整页重画
+ *      回调，不给则卡内自重画）；或 romance356CardHTML()
+ *      摆卡 + romance356Bind(root, rerender) 绑按钮；
+ *   - 读档后调 romance356Restore(存档里的 cross.romance356，
+ *      旧档传 undefined 清残留），与 social350Restore 同处
+ *      调用；只读看现状调 romance356View()。动作入口：
+ *      romance356Confess(personId) 表达心意、
+ *      romance356Date(placeId) 与伴侣约会、
+ *      romance356BreakUp() 和平分手。
+ * 函数名查重：romance356 / _rom356 前缀在 sandbox 内无重
+ * 名（2026-12-16 grep 核过）。 */
+var _rom356Params = {
+  likeMin: 55,          /* 好感够到这份上，才谈得上说出口 */
+  intimateMin: 35,      /* 亲密够到这份上，才谈得上说出口 */
+  trustMin: 40,         /* 信任够到这份上，才谈得上说出口 */
+  conflictMax: 30,      /* 芥蒂到这个份上，先把话说开再谈别的 */
+  acceptScore: 62,      /* 对方点头的心意线（界面不说数） */
+  waitScore: 50,        /* 对方说再相处看看的心意线 */
+  declineCooldownDays: 30, /* 被婉拒后冷静这么久，不天天追问 */
+  waitCooldownDays: 14,    /* 再相处看看，过这么久再提 */
+  breakCooldownDays: 30,   /* 刚分开，过这么久再对同一人提 */
+  deltaCap: 8,          /* 单次任一维至多动八分 */
+  memCap: 8,            /* 关系账里每人留最近八条共同经历 */
+  histCap: 12,          /* 心里这些事留最近十二条 */
+  cooldownCap: 64,      /* 冷静期至多记这么多人 */
+};
+var _rom356Places = [
+  { id: 'cafe', name: '街角咖啡馆', mark: '☕', costYuan: 98,
+    when: '靠窗坐下，咖啡慢慢喝，话慢慢说',
+    fit: ['读书', '喝茶', '听老歌'] },
+  { id: 'park', name: '社区公园', mark: '♧', costYuan: 0,
+    when: '沿着湖边散步，不花钱，就是陪着走走',
+    fit: ['晨跑', '骑行', '种花草', '钓鱼'] },
+  { id: 'cinema', name: '电影院', mark: '▣', costYuan: 128,
+    when: '挑一部都想看的片子，爆米花也来一份',
+    fit: ['看电影', '摄影'] },
+  { id: 'dinner', name: '小馆子晚餐', mark: '♨', costYuan: 238,
+    when: '找家口碑好的小馆子，好好吃一顿',
+    fit: ['探店吃新馆子', '在家烘焙', '逛菜市场'] },
+];
+/* 家里已有伴侣的街坊：不打扰人家过日子 */
+var _rom356PartneredFamilies = ['小两口', '三口之家', '四口之家', '老两口'];
+var _rom356Msg = '';
+var _rom356ConfirmBreak = false; /* 分手先问一句，只记在眼前 */
+
+/* ---------- 小工具 ---------- */
+function _rom356Esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _rom356Num(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _rom356BadId(id) {
+  return id == null || id === '' || id === '__proto__' ||
+    id === 'constructor' || id === 'prototype';
+}
+function _rom356PidOk(id) {
+  return typeof id === 'string' && /^soc[0-9a-f]{8}$/.test(id);
+}
+function _rom356Hash(str) {
+  var h = 2166136261;
+  str = String(str == null ? '' : str);
+  for (var i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+function _rom356Day() {
+  try { return Math.floor(GAME.state.time.day); } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+  catch (e) { return 214; }
+}
+function _rom356Date(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _rom356Money(yuan) {
+  return '¥' + Math.round(yuan || 0).toLocaleString('zh-CN');
+}
+function _rom356PlaceOf(placeId) {
+  var found = null;
+  _rom356Places.forEach(function (p) { if (p.id === placeId) found = p; });
+  return found;
+}
+/* 成没成年看名册上的年岁段：认不出年岁就不谈这个 */
+function _rom356AdultOf(person) {
+  var m = /(\d+)\s*[–—-]\s*(\d+)\s*岁/.exec(String((person && person.ageBand) || ''));
+  if (m) return +m[1] >= 18;
+  m = /(\d+)\s*岁以上/.exec(String((person && person.ageBand) || ''));
+  if (m) return +m[1] >= 18;
+  return false;
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _rom356HasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
+      GAME.state.cross.romance356 && typeof GAME.state.cross.romance356 === 'object' &&
+      !Array.isArray(GAME.state.cross.romance356));
+  } catch (e) { return false; }
+}
+function _rom356Blank(today) {
+  return { v: 1, seq: 0, engagedDay: today, partner: null, cooldowns: {},
+    history: [], stats: { confesses: 0, accepted: 0, declined: 0, waited: 0,
+      dates: 0, breakups: 0, costTotal: 0 } };
+}
+/* 坏档清洗：原型键、认不出的人、未来日子、天文数、多余格
+ * 子一律收回界内。只清洗已有状态，不给旧档添格。 */
+function _rom356Clean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _rom356Day();
+  var clampDay = function (v) {
+    return Math.min(today, Math.round(_rom356Num(v, 0, 100000, 0)));
+  };
+  st.v = 1;
+  st.seq = Math.round(_rom356Num(st.seq, 0, 1000000, 0));
+  st.engagedDay = clampDay(st.engagedDay);
+  var p = st.partner;
+  if (p && typeof p === 'object' && !Array.isArray(p) && _rom356PidOk(p.personId) &&
+      typeof p.name === 'string' && p.name) {
+    st.partner = {
+      personId: p.personId, name: String(p.name).slice(0, 40),
+      sinceDay: clampDay(p.sinceDay),
+      dates: Math.round(_rom356Num(p.dates, 0, 100000, 0)),
+      lastDateDay: clampDay(p.lastDateDay),
+    };
+  } else {
+    st.partner = null;
+  }
+  var cd = {};
+  var rawCd = (st.cooldowns && typeof st.cooldowns === 'object' &&
+    !Array.isArray(st.cooldowns)) ? st.cooldowns : {};
+  Object.keys(rawCd).slice(0, 1200).forEach(function (k) {
+    if (_rom356BadId(k) || !_rom356PidOk(k)) return;
+    if (st.partner && st.partner.personId === k) return; /* 在一起的人不记冷静期 */
+    /* 冷静期可以记到往后，但不许记到天边去 */
+    var until = Math.round(_rom356Num(rawCd[k], 0, today + 90, 0));
+    if (until > today) cd[k] = until;
+  });
+  var cdKeys = Object.keys(cd).sort(function (a, b) { return cd[b] - cd[a]; });
+  var cdTrim = {};
+  cdKeys.slice(0, _rom356Params.cooldownCap).forEach(function (k) { cdTrim[k] = cd[k]; });
+  st.cooldowns = cdTrim;
+  st.history = (Array.isArray(st.history) ? st.history : [])
+    .filter(function (x) {
+      return x && typeof x === 'object' && x.text &&
+        ['accept', 'decline', 'wait', 'date', 'breakup'].indexOf(x.kind) >= 0;
+    })
+    .slice(0, _rom356Params.histCap)
+    .map(function (x) {
+      return { day: clampDay(x.day),
+        personId: _rom356PidOk(x.personId) ? x.personId : '',
+        name: String(x.name || '').slice(0, 40),
+        kind: x.kind, text: String(x.text).slice(0, 300) };
+    });
+  var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats))
+    ? st.stats : {};
+  st.stats = {
+    confesses: Math.round(_rom356Num(stats.confesses, 0, 100000, 0)),
+    accepted: Math.round(_rom356Num(stats.accepted, 0, 100000, 0)),
+    declined: Math.round(_rom356Num(stats.declined, 0, 100000, 0)),
+    waited: Math.round(_rom356Num(stats.waited, 0, 100000, 0)),
+    dates: Math.round(_rom356Num(stats.dates, 0, 100000, 0)),
+    breakups: Math.round(_rom356Num(stats.breakups, 0, 100000, 0)),
+    costTotal: Math.round(_rom356Num(stats.costTotal, 0, 100000000, 0)),
+  };
+  Object.keys(st).forEach(function (k) {
+    if (['v', 'seq', 'engagedDay', 'partner', 'cooldowns', 'history', 'stats']
+        .indexOf(k) < 0) delete st[k];
+  });
+  return st;
+}
+function _rom356Peek() {
+  if (!_rom356HasState()) return null;
+  try { return _rom356Clean(GAME.state.cross.romance356); } catch (e) { return null; }
+}
+function _rom356Ensure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_rom356HasState()) GAME.state.cross.romance356 = _rom356Blank(_rom356Day());
+  return _rom356Clean(GAME.state.cross.romance356);
+}
+/* 读档后以存档为准：传存档里的 romance356，旧档传
+ * undefined 删掉残留，不串档。 */
+function romance356Restore(saved) {
+  if (arguments.length === 0) return _rom356Peek();
+  _rom356Msg = ''; _rom356ConfirmBreak = false;
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' || Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.romance356 = _rom356Clean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.romance356;
+  }
+  return _rom356Peek();
+}
+
+/* ---------- 人与交情：只读认识的人那本账 ---------- */
+function _rom356People() {
+  var view = null;
+  try {
+    if (typeof social350People === 'function') view = social350People();
+  } catch (e) { view = null; }
+  if (!view || !view.known || !Array.isArray(view.people) || !view.people.length) {
+    return { known: false, people: [],
+      text: (view && view.text) ? view.text
+        : '身边的人还没认全，先在店里多露露面，过些日子再来看看。' };
+  }
+  return { known: true, people: view.people, text: view.text || '' };
+}
+function _rom356PersonById(personId) {
+  if (_rom356BadId(personId) || typeof personId !== 'string') return null;
+  var got = _rom356People();
+  if (!got.known) return null;
+  for (var i = 0; i < got.people.length; i++) {
+    if (got.people[i].personId === personId) return got.people[i];
+  }
+  return null;
+}
+/* 眼下能不能把心意说出口，说清缘由；只看不落键 */
+function _rom356Eligibility(person, st, today) {
+  var no = function (reason, text) {
+    return { can: false, reason: reason, text: text };
+  };
+  if (!person) return no('person', '没认出这是谁，先看看身边认得的人再定。');
+  if (!_rom356AdultOf(person)) {
+    return no('age', person.name + '的年岁还没聊清，这个话题先不提。');
+  }
+  if (_rom356PartneredFamilies.indexOf(String(person.family || '')) >= 0) {
+    return no('partnered', person.name + '家里已经有伴儿了，日子过得安稳，不打扰人家。');
+  }
+  if (st && st.partner) {
+    if (st.partner.personId === person.personId) {
+      return no('together', '你们已经在一起了，好好相处就是。');
+    }
+    return no('hasPartner', '你已经和' + st.partner.name + '在一起了，心里装一个人就够了。');
+  }
+  var until = st && st.cooldowns ? st.cooldowns[person.personId] : null;
+  if (until && until > today) {
+    return no('cooldown', '上回的话还热着，先冷静些日子，' +
+      _rom356Date(until) + '之后再说，别把人逼紧了。');
+  }
+  var rel = person.rel || {};
+  if (rel.conflict >= _rom356Params.conflictMax || person.stage === 'rift') {
+    return no('conflict', '你们之间还有些芥蒂，先把话说开、把别扭解了，再谈别的。');
+  }
+  if (person.stage !== 'friend' && person.stage !== 'close') {
+    return no('stage', person.stage === 'new'
+      ? '你们还不太熟，先处成朋友，多来往些日子再说。'
+      : '你们还只是面熟，先处成朋友，多来往些日子再说。');
+  }
+  if (rel.liking < _rom356Params.likeMin || rel.intimate < _rom356Params.intimateMin ||
+      rel.trust < _rom356Params.trustMin) {
+    return no('closeness', '处成了朋友，可还没亲近到那一步；多聊聊、多陪陪，日子长着呢。');
+  }
+  return { can: true, reason: null,
+    text: '处成了朋友，也亲近了；心里的话，可以找个合适的时机说出口。' };
+}
+/* 对方的答复：交情打底，性子与看重什么各推一把。同一副
+ * 交情同一副性子，答复不变，不靠掷骰子。 */
+function _rom356AnswerScore(person) {
+  var rel = person.rel || {};
+  var per = person.persona || {};
+  var score = (rel.liking || 0) * 0.45 + (rel.intimate || 0) * 0.35 +
+    (rel.trust || 0) * 0.2 - (rel.conflict || 0) * 0.5;
+  if (per.values === '重家庭') score += 4;
+  else if (per.values === '重自由') score -= 4;
+  else if (per.values === '重安稳') score += 2;
+  else if (per.values === '重事业') score -= 2;
+  else if (per.values === '重情义') score += 2;
+  if (per.temper === '感性') score += 2;
+  if (per.social === '内向') score -= 3;
+  else if (per.social === '外向') score += 1;
+  if (/疲惫|装着事/.test(String(per.mood || ''))) score -= 2;
+  /* 每个人心里都有一点自己的掂量，只跟这个人有关 */
+  score += (_rom356Hash(person.personId + '|heart') % 9) - 4;
+  return score;
+}
+/* 关系五维与记忆写回认识的人那本账；账不在就明说记不下 */
+function _rom356WriteRel(person, deltas, memText, today) {
+  if (typeof _soc350Ensure !== 'function') return null;
+  var had350 = false;
+  try { had350 = !!(GAME.state.cross && GAME.state.cross.social350); } catch (e) {}
+  var st350 = null;
+  try { st350 = _soc350Ensure(); } catch (e) { st350 = null; }
+  if (!st350 || !st350.rel || typeof st350.rel !== 'object') {
+    if (!had350) {
+      try { delete GAME.state.cross.social350; } catch (e) {}
+    }
+    return null;
+  }
+  var entry = st350.rel[person.personId];
+  if (!entry) {
+    entry = { familiar: person.rel.familiar, trust: person.rel.trust,
+      intimate: person.rel.intimate, liking: person.rel.liking,
+      conflict: person.rel.conflict, metDay: today, last: {}, mem: [] };
+    st350.rel[person.personId] = entry;
+  }
+  if (!entry.last || typeof entry.last !== 'object') entry.last = {};
+  if (!Array.isArray(entry.mem)) entry.mem = [];
+  var applied = {};
+  ['familiar', 'trust', 'intimate', 'liking', 'conflict'].forEach(function (k) {
+    var want = Math.max(-_rom356Params.deltaCap,
+      Math.min(_rom356Params.deltaCap, deltas[k] || 0));
+    var next = Math.max(0, Math.min(100, entry[k] + want));
+    applied[k] = next - entry[k];
+    entry[k] = next;
+  });
+  if (!entry.metDay) entry.metDay = today;
+  if (memText) {
+    entry.mem.unshift({ day: today, text: memText });
+    if (entry.mem.length > _rom356Params.memCap) entry.mem.length = _rom356Params.memCap;
+  }
+  return applied;
+}
+function _rom356Hist(st, today, person, kind, text) {
+  st.history.unshift({ day: today, personId: person.personId,
+    name: person.name, kind: kind, text: text });
+  if (st.history.length > _rom356Params.histCap) st.history.length = _rom356Params.histCap;
+}
+
+/* ---------- 只读现状 ---------- */
+function romance356View() {
+  var today = _rom356Day();
+  var st = _rom356Peek();
+  var got = _rom356People();
+  var partner = null;
+  if (st && st.partner) {
+    var pp = got.known ? _rom356PersonById(st.partner.personId) : null;
+    partner = {
+      personId: st.partner.personId, name: st.partner.name,
+      sinceDay: st.partner.sinceDay, sinceTxt: _rom356Date(st.partner.sinceDay),
+      daysTogether: Math.max(0, today - st.partner.sinceDay),
+      dates: st.partner.dates,
+      lastDateDay: st.partner.lastDateDay,
+      lastDateTxt: st.partner.lastDateDay ? _rom356Date(st.partner.lastDateDay) : '',
+      datedToday: st.partner.lastDateDay === today,
+      person: pp,
+      text: '你和' + st.partner.name + '在一起，自' +
+        _rom356Date(st.partner.sinceDay) + '起' +
+        (st.partner.dates ? '，一起出去过' + st.partner.dates + '回' : '，还没正经约过会') + '。',
+    };
+  }
+  var candidates = [];
+  if (got.known) {
+    candidates = got.people.map(function (p) {
+      var e = _rom356Eligibility(p, st, today);
+      return { personId: p.personId, name: p.name, job: p.job,
+        ageBand: p.ageBand, family: p.family,
+        stage: p.stage, stageName: p.stageName, stageMark: p.stageMark,
+        degrees: p.degrees, persona: p.persona,
+        isPartner: !!(partner && partner.personId === p.personId),
+        canConfess: e.can, reason: e.reason, reasonText: e.text };
+    });
+  }
+  var history = st ? st.history.map(function (h) {
+    return { day: h.day, dateTxt: _rom356Date(h.day), personId: h.personId,
+      name: h.name, kind: h.kind, text: h.text };
+  }) : [];
+  var text;
+  if (!got.known && !partner) text = got.text;
+  else if (partner) text = partner.text + '约会也好、寻常陪伴也好，日子是两个人慢慢过的。';
+  else if (candidates.some(function (c) { return c.canConfess; })) {
+    text = '身边有处得亲近的人，心里的话可以找个合适的时机说出口；说不说，全凭你自己。';
+  } else {
+    text = '眼下还没有亲近到那一步的人，先好好认识身边的人，感情的事急不来。';
+  }
+  return { known: got.known || !!partner, dateTxt: _rom356Date(today),
+    partner: partner, candidates: candidates,
+    places: _rom356Places.map(function (p) {
+      return { id: p.id, name: p.name, mark: p.mark,
+        costYuan: p.costYuan, when: p.when };
+    }),
+    history: history, text: text };
+}
+
+/* ---------- 表达心意 ---------- */
+function romance356Confess(personId) {
+  var today = _rom356Day();
+  var got = _rom356People();
+  if (!got.known) return { ok: false, reason: 'people', msg: got.text };
+  var person = _rom356PersonById(personId);
+  if (!person) {
+    return { ok: false, reason: 'person',
+      msg: '没认出这是谁，先看看身边认得的人再定。' };
+  }
+  var st0 = _rom356Peek();
+  var e = _rom356Eligibility(person, st0, today);
+  if (!e.can) return { ok: false, reason: e.reason, msg: e.text }; /* 拒绝零副作用 */
+  if (typeof _soc350Ensure !== 'function') {
+    return { ok: false, reason: 'people',
+      msg: '身边的人还没认全，先在店里多露露面，过些日子再来。' };
+  }
+  var score = _rom356AnswerScore(person);
+  var outcome = score >= _rom356Params.acceptScore ? 'accept'
+    : score >= _rom356Params.waitScore ? 'wait' : 'decline';
+  var name = person.name;
+  var deltas, memText, msg;
+  if (outcome === 'accept') {
+    deltas = { familiar: 2, trust: 2, intimate: 4, liking: 3, conflict: -2 };
+    memText = '把心里的话跟' + name + '说了，' + name + '笑着点了头，你们在一起了。';
+    msg = memText + '往后的日子，两个人慢慢过。';
+  } else if (outcome === 'wait') {
+    deltas = { familiar: 1, trust: 1, intimate: 1, liking: 1, conflict: 0 };
+    memText = '把心里的话跟' + name + '说了，' + name + '说再相处看看，不急着定下来。';
+    msg = memText + '不催不逼，寻常来往照旧，过些日子再提。';
+  } else {
+    /* 婉拒处理得当：不添芥蒂，朋友照做 */
+    deltas = { familiar: 1, trust: 1, intimate: 0, liking: 0, conflict: 0 };
+    memText = '把心里的话跟' + name + '说了，' + name + '婉言谢绝，说做朋友更自在。';
+    msg = memText + '你笑着应了，没让场面难堪，朋友照样做。';
+  }
+  var applied = _rom356WriteRel(person, deltas, memText, today);
+  if (!applied) {
+    return { ok: false, reason: 'state', msg: '眼下记不下这段心意，过会儿再试。' };
+  }
+  var st = _rom356Ensure();
+  if (!st) {
+    return { ok: false, reason: 'state', msg: '眼下记不下这段心意，过会儿再试。' };
+  }
+  st.seq += 1;
+  st.stats.confesses += 1;
+  if (outcome === 'accept') {
+    st.stats.accepted += 1;
+    st.partner = { personId: person.personId, name: name, sinceDay: today,
+      dates: 0, lastDateDay: 0 };
+    delete st.cooldowns[person.personId];
+  } else if (outcome === 'wait') {
+    st.stats.waited += 1;
+    st.cooldowns[person.personId] = today + _rom356Params.waitCooldownDays;
+  } else {
+    st.stats.declined += 1;
+    st.cooldowns[person.personId] = today + _rom356Params.declineCooldownDays;
+  }
+  _rom356Hist(st, today, person, outcome, memText);
+  _rom356ConfirmBreak = false;
+  return { ok: true, outcome: outcome, msg: msg, costYuan: 0,
+    dateTxt: _rom356Date(today), personId: person.personId, name: name,
+    deltas: applied,
+    cooldownUntilTxt: outcome === 'accept' ? ''
+      : _rom356Date(st.cooldowns[person.personId]),
+    partner: outcome === 'accept' ? romance356View().partner : null };
+}
+
+/* ---------- 约会：选一处地方，花个人账户的钱 ---------- */
+function _rom356DateDeltas(person, place) {
+  var per = person.persona || {};
+  var fit = (per.interests || []).some(function (i) {
+    return place.fit.indexOf(i) >= 0;
+  });
+  var d;
+  if (place.id === 'park') {
+    d = { familiar: 3, trust: 2, intimate: 4, liking: 3, conflict: -2 };
+  } else if (place.id === 'cafe') {
+    d = { familiar: 4, trust: 3, intimate: 4, liking: 3, conflict: -1 };
+  } else if (place.id === 'cinema') {
+    d = { familiar: 2, trust: 2, intimate: 5, liking: 4, conflict: -1 };
+  } else {
+    d = { familiar: 3, trust: 3, intimate: 5, liking: 5, conflict: -2 };
+    if (per.spend === '节俭') { d.liking = 2; d.conflict = 0; }
+  }
+  if (fit) { d.liking += 2; d.intimate += 1; }
+  if (per.social === '内向' && place.id === 'cinema') d.intimate += 1;
+  Object.keys(d).forEach(function (k) {
+    d[k] = Math.max(-_rom356Params.deltaCap, Math.min(_rom356Params.deltaCap, d[k]));
+  });
+  return { deltas: d, fit: fit };
+}
+function romance356Date(placeId) {
+  var place = _rom356PlaceOf(placeId);
+  if (!place) {
+    return { ok: false, reason: 'place',
+      msg: '约会常去的就这几处：街角咖啡馆、社区公园、电影院、小馆子晚餐，选一处再走。' };
+  }
+  var today = _rom356Day();
+  var st0 = _rom356Peek();
+  if (!st0 || !st0.partner) {
+    return { ok: false, reason: 'noPartner',
+      msg: '眼下还没有在一起的人，约会的事等心里有人了再说。' };
+  }
+  if (st0.partner.lastDateDay === today) {
+    return { ok: false, reason: 'today',
+      msg: '今天已经和' + st0.partner.name + '出去过了，明天再约，别把人累着。' };
+  }
+  var person = _rom356PersonById(st0.partner.personId);
+  if (!person) {
+    return { ok: false, reason: 'people',
+      msg: '最近没在店门口碰见' + st0.partner.name + '，身边的人还没认全，过些日子再约。' };
+  }
+  var costC = place.costYuan * 100;
+  if (costC > 0) {
+    if (typeof _fdrBankC !== 'function' || typeof _fdrBankAddC !== 'function') {
+      return { ok: false, reason: 'bank',
+        msg: '你个人账户的账还没对上，先不花钱；去社区公园散散步，不花钱也很好。' };
+    }
+    var bankC = null;
+    try { bankC = _fdrBankC(); } catch (e) { bankC = null; }
+    if (typeof bankC !== 'number' || !isFinite(bankC)) {
+      return { ok: false, reason: 'bank',
+        msg: '你个人账户的账还没对上，先不花钱；去社区公园散散步，不花钱也很好。' };
+    }
+    if (bankC < costC) {
+      return { ok: false, reason: 'balance',
+        msg: '你个人账户里只剩' + _rom356Money(Math.max(0, Math.floor(bankC / 100))) +
+          '，不够' + place.name + '的' + _rom356Money(place.costYuan) +
+          '；约会不能动公司的钱，先去社区公园走走吧。' };
+    }
+  }
+  if (typeof _soc350Ensure !== 'function') {
+    return { ok: false, reason: 'people',
+      msg: '身边的人还没认全，先在店里多露露面，过些日子再来。' };
+  }
+  var got = _rom356DateDeltas(person, place);
+  var name = person.name;
+  var memText = place.id === 'park'
+    ? '和' + name + '在社区公园沿着湖边散了步，牵着手慢慢走。'
+    : place.id === 'cafe'
+      ? '和' + name + '在街角咖啡馆靠窗坐了坐，聊起往后的日子。'
+      : place.id === 'cinema'
+        ? '和' + name + '去电影院看了场电影，散场还舍不得分开。'
+        : '和' + name + '在小馆子吃了顿晚餐，边吃边聊，笑声不断。';
+  if (got.fit) memText += '正合' + name + '的喜好。';
+  /* 先扣个人账户，扣成了再记账；扣不成什么都不留 */
+  if (costC > 0) {
+    var paid = false;
+    try { paid = !!_fdrBankAddC(-costC); } catch (e) { paid = false; }
+    if (!paid) {
+      return { ok: false, reason: 'bank',
+        msg: '你个人账户这笔钱划不出去，先不花钱；去社区公园散散步，不花钱也很好。' };
+    }
+  }
+  var applied = _rom356WriteRel(person, got.deltas, memText, today);
+  if (!applied) {
+    if (costC > 0) { try { _fdrBankAddC(costC); } catch (e) {} }
+    return { ok: false, reason: 'state', msg: '眼下记不下这趟约会，过会儿再试。' };
+  }
+  var st = _rom356Ensure();
+  st.seq += 1;
+  st.stats.dates += 1;
+  st.stats.costTotal += place.costYuan;
+  st.partner.dates += 1;
+  st.partner.lastDateDay = today;
+  _rom356Hist(st, today, person, 'date', memText);
+  var msg = memText;
+  if (costC > 0) msg += '花了你个人账户' + _rom356Money(place.costYuan) + '。';
+  if (place.id === 'dinner' && person.persona && person.persona.spend === '节俭') {
+    msg += name + '是节俭的人，临走直说下次简单些就好。';
+  }
+  return { ok: true, msg: msg, place: place.id, placeName: place.name,
+    costYuan: place.costYuan, dateTxt: _rom356Date(today),
+    personId: person.personId, name: name, deltas: applied, fit: got.fit };
+}
+
+/* ---------- 和平分手 ---------- */
+function romance356BreakUp() {
+  var today = _rom356Day();
+  var st0 = _rom356Peek();
+  if (!st0 || !st0.partner) {
+    return { ok: false, reason: 'noPartner',
+      msg: '眼下还没有在一起的人，没什么可分的。' };
+  }
+  var saved = st0.partner;
+  var person = _rom356PersonById(saved.personId);
+  var memText = '和' + saved.name + '坐下来好好谈了谈，决定和平分开，往后还是朋友。';
+  var applied = null;
+  if (person) {
+    applied = _rom356WriteRel(person,
+      { familiar: 0, trust: 1, intimate: -6, liking: -3, conflict: 2 },
+      memText, today);
+    if (!applied) {
+      return { ok: false, reason: 'state', msg: '眼下记不下这段告别，过会儿再试。' };
+    }
+  }
+  var st = _rom356Ensure();
+  st.seq += 1;
+  st.stats.breakups += 1;
+  st.partner = null;
+  st.cooldowns[saved.personId] = today + _rom356Params.breakCooldownDays;
+  _rom356Hist(st, today, { personId: saved.personId, name: saved.name },
+    'breakup', memText);
+  _rom356ConfirmBreak = false;
+  return { ok: true, msg: memText + '不吵不闹，各自把日子过好。',
+    costYuan: 0, dateTxt: _rom356Date(today),
+    personId: saved.personId, name: saved.name, deltas: applied };
+}
+
+/* ---------- 卡片：心里有个人（只看不落键） ---------- */
+function _rom356BtnStyle(disabled) {
+  return 'min-height:44px;padding:8px 14px;margin:4px 6px 4px 0;' +
+    'border-radius:999px;border:1px solid rgba(190,110,130,.55);' +
+    'background:rgba(255,228,236,.35);color:inherit;cursor:' +
+    (disabled ? 'default' : 'pointer') + ';opacity:' + (disabled ? '.55' : '1');
+}
+function romance356CardHTML() {
+  var view = romance356View();
+  var html = '<div class="romance356-card">';
+  html += '<div style="opacity:.85;font-size:12px">' +
+    '老板也是住在城里的人。感情的事不催不赶，走到哪一步算哪一步。' +
+    '</div>';
+  if (_rom356Msg) {
+    html += '<div role="status" style="margin:6px 0">' + _rom356Esc(_rom356Msg) + '</div>';
+  }
+  html += '<div style="margin:6px 0">' + _rom356Esc(view.text) + '</div>';
+  if (view.partner) {
+    var p = view.partner;
+    html += '<div style="border:1px solid rgba(190,110,130,.45);border-radius:12px;' +
+      'padding:10px;margin:8px 0;background:rgba(255,228,236,.22)">';
+    html += '<div style="font-weight:600">♥ ' + _rom356Esc(p.name) + '</div>';
+    html += '<div style="opacity:.85;font-size:12px">自' + _rom356Esc(p.sinceTxt) +
+      '在一起' + (p.dates ? '，一起出去过' + p.dates + '回' : '') +
+      (p.lastDateTxt ? '，上回约会是' + _rom356Esc(p.lastDateTxt) : '') + '。</div>';
+    if (p.person && p.person.degrees) {
+      html += '<div style="opacity:.85;font-size:12px;margin-top:4px">' +
+        '熟悉：' + _rom356Esc(p.person.degrees.familiar) +
+        ' · 信任：' + _rom356Esc(p.person.degrees.trust) +
+        ' · 亲密：' + _rom356Esc(p.person.degrees.intimate) +
+        ' · 好感：' + _rom356Esc(p.person.degrees.liking) +
+        ' · 芥蒂：' + _rom356Esc(p.person.degrees.conflict) + '</div>';
+    }
+    html += '<div style="margin-top:6px;font-weight:600">约会去哪儿</div>';
+    view.places.forEach(function (pl) {
+      var label = pl.mark + ' ' + pl.name +
+        (pl.costYuan ? ' ' + _rom356Money(pl.costYuan) : '（不花钱）');
+      html += '<button type="button" data-rom356-date="' + _rom356Esc(pl.id) + '"' +
+        (p.datedToday ? ' disabled' : '') +
+        ' style="' + _rom356BtnStyle(p.datedToday) + '">' +
+        _rom356Esc(label) + '</button>';
+    });
+    html += '<div style="opacity:.75;font-size:12px">' +
+      (p.datedToday ? '今天已经出去过了，明天再约。'
+        : '约会花的是你个人账户的钱，不动公司的账；一天一次，细水长流。') +
+      '</div>';
+    if (_rom356ConfirmBreak) {
+      html += '<div style="margin-top:8px">真要和' + _rom356Esc(p.name) +
+        '分开吗？好好谈，好聚好散。</div>';
+      html += '<button type="button" data-rom356-break="yes" style="' +
+        _rom356BtnStyle(false) + '">♡ 就这样分开吧</button>';
+      html += '<button type="button" data-rom356-break="no" style="' +
+        _rom356BtnStyle(false) + '">♥ 再想想</button>';
+    } else {
+      html += '<div style="margin-top:6px">' +
+        '<button type="button" data-rom356-break="ask" style="' +
+        _rom356BtnStyle(false) + '">♡ 和平分手</button></div>';
+    }
+    html += '</div>';
+  } else if (view.known) {
+    view.candidates.forEach(function (c) {
+      html += '<div style="border-top:1px solid rgba(128,128,128,.25);padding:6px 4px">';
+      html += '<span style="font-weight:600">' + _rom356Esc(c.name) + '</span>' +
+        ' <span style="opacity:.75;font-size:12px">' + _rom356Esc(c.job) +
+        (c.ageBand ? ' · ' + _rom356Esc(c.ageBand) : '') + '</span>' +
+        ' <span>' + c.stageMark + ' ' + _rom356Esc(c.stageName) + '</span>';
+      html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
+        _rom356Esc(c.reasonText) + '</div>';
+      if (c.canConfess) {
+        html += '<button type="button" data-rom356-confess="' +
+          _rom356Esc(c.personId) + '" style="' + _rom356BtnStyle(false) +
+          '">♥ 把心意说出口</button>';
+      }
+      html += '</div>';
+    });
+  }
+  if (view.history.length) {
+    html += '<div style="margin-top:8px;font-weight:600">心里这些事</div>';
+    view.history.slice(0, 5).forEach(function (h) {
+      html += '<div style="opacity:.85;font-size:12px;padding:2px 0">' +
+        _rom356Esc(h.dateTxt) + '，' + _rom356Esc(h.text) + '</div>';
+    });
+  }
+  html += '</div>';
+  return html;
+}
+function romance356Bind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    _rom356Msg = m || '';
+    if (typeof rerender === 'function') rerender();
+  };
+  root.querySelectorAll('[data-rom356-confess]').forEach(function (b) {
+    if (b._rom356Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+    b._rom356Bound = true;
+    b.addEventListener('click', function () {
+      var r = romance356Confess(b.getAttribute('data-rom356-confess'));
+      done(r && r.msg);
+    });
+  });
+  root.querySelectorAll('[data-rom356-date]').forEach(function (b) {
+    if (b._rom356Bound) return;
+    b._rom356Bound = true;
+    b.addEventListener('click', function () {
+      var r = romance356Date(b.getAttribute('data-rom356-date'));
+      done(r && r.msg);
+    });
+  });
+  root.querySelectorAll('[data-rom356-break]').forEach(function (b) {
+    if (b._rom356Bound) return;
+    b._rom356Bound = true;
+    b.addEventListener('click', function () {
+      var what = b.getAttribute('data-rom356-break');
+      if (what === 'ask') { _rom356ConfirmBreak = true; done(''); return; }
+      if (what === 'no') { _rom356ConfirmBreak = false; done(''); return; }
+      var r = romance356BreakUp();
+      done(r && r.msg);
+    });
+  });
+}
+/* 创始人私人生活页挂载：整张卡摆到眼前，说心意、约会后重画。 */
+function romance356Mount(el, rerender) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return false;
+  var card = document.createElement('div');
+  card.className = 'miniCard glass';
+  card.style.marginBottom = '12px';
+  card.innerHTML = '<h4>心里有个人</h4><div id="romance356Box"></div>';
+  el.appendChild(card);
+  var box = card.querySelector ? card.querySelector('#romance356Box') : null;
+  if (!box) return false;
+  var draw = function () {
+    box.innerHTML = romance356CardHTML();
+    romance356Bind(box, typeof rerender === 'function' ? rerender : draw);
+  };
+  draw();
+  return true;
+}
 /* ================= 创始人巡店（sandbox/patrol-ops.js）v3.26 =================
  * 老板亲手选一家门店、亲自跑一趟：把宏观的帝国账落到一家店的
  * 现场——门口排没排队、客人给几分、后厨设备转得顺不顺、排班
@@ -125208,7 +127026,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.55';
+var TWIN_GAME_VERSION = 'v3.56';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -126911,6 +128729,9 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof utility354Restore === 'function') utility354Restore(g && g.cross ? _saveClone(g.cross.utility354) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'utility354'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   /* v3.55 个人月度账单历史以存档为准强制覆盖，旧档无键清残留。 */
   try { if (typeof personal355Restore === 'function') personal355Restore(g && g.cross ? _saveClone(g.cross.personal355) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'personal355'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.56 门店采购单与恋爱台账以存档为准强制覆盖，旧档无键清残留。 */
+  try { if (typeof supply356Restore === 'function') supply356Restore(g && g.cross ? _saveClone(g.cross.supply356) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'supply356'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof romance356Restore === 'function') romance356Restore(g && g.cross ? _saveClone(g.cross.romance356) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'romance356'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会
@@ -192522,6 +194343,12 @@ function _fdrTabLife(B, tab) {
     var _personal355Box = document.createElement('div');
     B.appendChild(_personal355Box);
     personal355Mount(_personal355Box, function () { fdrHome(B, tab); });
+  }
+  /* v3.56 心里有个人卡紧挨个人账单之后；模块未拼入时页面照常。 */
+  if (typeof romance356Mount === 'function') {
+    var _romance356Box = document.createElement('div');
+    B.appendChild(_romance356Box);
+    romance356Mount(_romance356Box, function () { fdrHome(B, tab); });
   }
 }
 

@@ -670,6 +670,8 @@ function secHQ(B, tab) {
       if (typeof cost354Mount === 'function') cost354Mount(_c354Box);
       var _ue355Box = document.createElement('div'); _ue355Box.id = 'unitecon355Box'; B.appendChild(_ue355Box);
       if (typeof unitecon355Mount === 'function') unitecon355Mount(_ue355Box);
+      var _sup356Box = document.createElement('div'); _sup356Box.id = 'supply356Box'; B.appendChild(_sup356Box);
+      if (typeof supply356Mount === 'function') supply356Mount(_sup356Box);
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
