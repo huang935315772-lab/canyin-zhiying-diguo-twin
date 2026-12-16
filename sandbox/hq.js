@@ -653,6 +653,7 @@ function secHQ(B, tab) {
   if (typeof orgReportMount === 'function') orgReportMount(B);
   if (typeof delegate347Mount === 'function') delegate347Mount(B);
   if (typeof scene3d346Mount === 'function') scene3d346Mount(B);
+  if (typeof assetlib348Mount === 'function') assetlib348Mount(B);
   if (typeof storeOrderMount === 'function') storeOrderMount(B);
   if (typeof fin3Mount === 'function') fin3Mount(B);
   if (typeof kitchenMount === 'function') kitchenMount(B);

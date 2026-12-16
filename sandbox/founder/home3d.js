@@ -1582,14 +1582,14 @@ function _homeBuildScene(THREE, stage, S, hooks) {
   scene.fog = new THREE.Fog(0xbfe2f6, 65, 150);
   var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 180);
   var camRadius = Math.max(plan.cols, plan.rows) * 0.95;
-  var cam = { theta: 0.55, phi: 0.88, radius: camRadius, tx: 0, tz: 0.5 };
+  var cam = { theta: 0.55, phi: 0.88, radius: camRadius, tx: 0, ty: 0, tz: 0.5 };
   function applyCam() {
     var sp = Math.sin(cam.phi), cp = Math.cos(cam.phi);
     camera.position.set(
       cam.tx + cam.radius * sp * Math.sin(cam.theta),
-      Math.max(1.4, cam.radius * cp),
+      Math.max(1.4, (cam.ty || 0) + cam.radius * cp),
       cam.tz + cam.radius * sp * Math.cos(cam.theta));
-    camera.lookAt(cam.tx, 0, cam.tz);
+    camera.lookAt(cam.tx, cam.ty || 0, cam.tz);
   }
   var hemi = new THREE.HemisphereLight(0xeaf6ff, 0xa8845c, 1.1);
   scene.add(hemi);
@@ -1618,6 +1618,9 @@ function _homeBuildScene(THREE, stage, S, hooks) {
   scene.add(room);
   var furniture = new THREE.Group(); scene.add(furniture);
   var peopleGroup = new THREE.Group(); scene.add(peopleGroup);
+  /* v3.48 楼外看看：整栋楼外观组，进楼外才建、回屋里收起；
+   * 只呈现不另造账，摆法价钱都不动。 */
+  var exteriorGroup = null, exteriorOn = false;
   var peopleAnim = [];
   var ghost = null, selBox = null;
   var disposed = false, rafId = null, idleTimer = null;
@@ -1948,6 +1951,7 @@ function _homeBuildScene(THREE, stage, S, hooks) {
     var wasClick = !drag.moved && drag.button === 0;
     drag = null;
     if (!wasClick) return;
+    if (exteriorOn) return;
     if (S.placingId) {
       var cell = pointerCell(e);
       if (cell && hooks.onPlace) hooks.onPlace(cell);
@@ -1961,11 +1965,42 @@ function _homeBuildScene(THREE, stage, S, hooks) {
   el.addEventListener('wheel', function (e) {
     e.preventDefault();
     cam.radius = _homeClamp(cam.radius * (e.deltaY > 0 ? 1.1 : 0.9),
-      7, camRadius * 1.7);
+      7, exteriorOn ? 120 : camRadius * 1.7);
     applyCam();
     if (hooks.onSelMoved) hooks.onSelMoved();
     requestRender();
   }, { passive: false });
+  function setExterior(state, spec) {
+    var want = !!(state && state.view === 'exterior' &&
+      typeof property348Build === 'function');
+    if (exteriorGroup) {
+      scene.remove(exteriorGroup);
+      if (typeof property348Dispose === 'function') {
+        try { property348Dispose(exteriorGroup); } catch (e) { disposeObj(exteriorGroup); }
+      } else disposeObj(exteriorGroup);
+      exteriorGroup = null;
+    }
+    exteriorOn = want;
+    room.visible = !want;
+    furniture.visible = !want;
+    peopleGroup.visible = !want;
+    if (want) {
+      exteriorGroup = property348Build(THREE, spec, state);
+      scene.add(exteriorGroup);
+      var c = (typeof property348CamOf === 'function')
+        ? property348CamOf(state, spec) : null;
+      if (c) {
+        cam.theta = c.theta; cam.phi = c.phi; cam.radius = c.radius * 1.9; /* 退远些把整栋楼收进画面 */
+        cam.tx = c.tx || 0; cam.ty = c.ty || 0; cam.tz = c.tz || 0;
+      }
+    } else {
+      cam.theta = 0.55; cam.phi = 0.88; cam.radius = camRadius;
+      cam.tx = 0; cam.ty = 0; cam.tz = 0.5;
+    }
+    applyCam();
+    requestRender();
+    return want;
+  }
   function resize() {
     if (disposed || thumbBusy) return;
     var w = stage.clientWidth || 800, h = stage.clientHeight || 600;
@@ -2024,12 +2059,13 @@ function _homeBuildScene(THREE, stage, S, hooks) {
     setTimeOfDay: setTimeOfDay,
     viewIso: function () {
       cam.theta = 0.55; cam.phi = 0.88; cam.radius = camRadius;
-      cam.tx = 0; cam.tz = 0.5; applyCam(); requestRender();
+      cam.tx = 0; cam.ty = 0; cam.tz = 0.5; applyCam(); requestRender();
     },
     viewTop: function () {
       cam.theta = 0; cam.phi = 0.14; cam.radius = camRadius + 2;
-      cam.tx = 0; cam.tz = 0; applyCam(); requestRender();
+      cam.tx = 0; cam.ty = 0; cam.tz = 0; applyCam(); requestRender();
     },
+    setExterior: setExterior,
     setRoam: function (on) { if (on) requestRender(); },
     dispose: function () {
       disposed = true;
@@ -2044,6 +2080,10 @@ function _homeBuildScene(THREE, stage, S, hooks) {
       if (selBox) safeDispose(function () { disposeObj(selBox); });
       if (ghost) safeDispose(function () { disposeObj(ghost); });
       safeDispose(function () { disposeObj(room); });
+      if (exteriorGroup) safeDispose(function () {
+        if (typeof property348Dispose === 'function') property348Dispose(exteriorGroup);
+        else disposeObj(exteriorGroup);
+      });
       if (sun.shadow && sun.shadow.map) {
         safeDispose(function () { sun.shadow.map.dispose(); });
         sun.shadow.map = null;
@@ -2086,6 +2126,9 @@ function openHomeDecor3D(assetId) {
         homeDecorMetrics(entry.items, plan).cost)
       : _homeDefaultOf(plan).metrics.cost,
     cat: 'soft', placingId: null, placingRot: 0, ghostCell: null,
+    propView: { view: 'interior', floor: null },
+    propSpec: (typeof property348Of === 'function')
+      ? property348Of(assetId) : null,
     ghostOk: false, selectedUid: null, roam: false,
     timeId: homeDecorTimeOf().id,
     undoStack: [], redoStack: [], closed: false,
@@ -2160,6 +2203,8 @@ function openHomeDecor3D(assetId) {
             '" data-time="' + t.id + '" aria-pressed="' +
             (S.timeId === t.id ? 'true' : 'false') + '">' + t.name + '</button>';
         }).join('') +
+        '<button class="hd3-btn" data-act="exterior">楼外看看</button>' +
+        '<button class="hd3-btn on" data-act="interior">回到屋里</button>' +
         '<button class="hd3-btn" data-act="iso">等轴视角</button>' +
         '<button class="hd3-btn" data-act="top">俯视全屋</button>' +
         '<button class="hd3-btn" data-act="roam">3D漫游</button>' +
@@ -2185,6 +2230,7 @@ function openHomeDecor3D(assetId) {
           '住着不舒服，最多扣 ' + Math.abs(HOMEDECOR_PARAMS.bonusMin) +
           ' 分。家人、管家和客人会在客厅、餐厅与露台活动，' +
           '点上面「家里这时候」看看清晨到夜晚的样子。</div>' +
+        '<div class="hd3-plan" id="hd3PropCard" style="max-height:300px"></div>' +
         '<div class="hd3-tabs" id="hd3Tabs"></div>' +
         '<div class="hd3-cards" id="hd3Cards"></div>' +
         '<div class="hd3-tpl"><h4>已存摆法模板（套用先换过来看看，应用才花钱）</h4>' +
@@ -2405,10 +2451,53 @@ function openHomeDecor3D(assetId) {
     refreshSelbar();
     if (sceneApi) sceneApi.rebuild();
   }
+  /* v3.48 楼外/屋里切换：顶栏两钮与侧栏楼层卡同一状态，
+   * 只记当次打开；选层站到楼外看那一层亮起来。 */
+  function applyPropView() {
+    var st = S.propView;
+    Array.prototype.forEach.call(
+      root.querySelectorAll('[data-act="exterior"],[data-act="interior"]'),
+      function (b) {
+        var on = b.getAttribute('data-act') === st.view;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    var card = $('hd3PropCard');
+    if (card) {
+      card.innerHTML = (typeof property3d348CardHTML === 'function' && S.propSpec)
+        ? property3d348CardHTML(S.propSpec, st)
+        : '这栋楼的样子暂时看不了，先在屋里摆家具。';
+    }
+    if (sceneApi && sceneApi.setExterior) {
+      sceneApi.setExterior(st, S.propSpec);
+    }
+  }
+  function propViewNext(action) {
+    if (typeof property348ViewNext === 'function') {
+      S.propView = property348ViewNext(S.propView, action, S.propSpec);
+    } else if (action === 'exterior' || action === 'interior') {
+      S.propView = { view: action, floor: S.propView.floor };
+    }
+    applyPropView();
+  }
+  var _propCardEl = $('hd3PropCard');
+  if (_propCardEl) _propCardEl.addEventListener('click', function (ev) {
+    var el = ev.target && ev.target.closest
+      ? ev.target.closest('[data-property348-view],[data-property348-floor],[data-property348-enter]')
+      : null;
+    if (!el) return;
+    if (el.hasAttribute('data-property348-enter')) { propViewNext('interior'); return; }
+    if (el.hasAttribute('data-property348-floor')) {
+      propViewNext('floor:' + el.getAttribute('data-property348-floor'));
+    } else {
+      propViewNext(el.getAttribute('data-property348-view'));
+    }
+  });
   Array.prototype.forEach.call(root.querySelectorAll('[data-act]'), function (b) {
     b.onclick = function () {
       var act = b.getAttribute('data-act');
       if (act === 'close') closeDecor();
+      else if (act === 'exterior' || act === 'interior') propViewNext(act);
       else if (act === 'iso' && sceneApi) sceneApi.viewIso();
       else if (act === 'top' && sceneApi) sceneApi.viewTop();
       else if (act === 'roam') {
@@ -2462,7 +2551,8 @@ function openHomeDecor3D(assetId) {
   function onKey(e) {
     if (S.closed) return;
     if (e.key === 'Escape') {
-      if (S.placingId) cancelPlacing();
+      if (S.propView && S.propView.view === 'exterior') propViewNext('escape');
+      else if (S.placingId) cancelPlacing();
       else if (S.selectedUid) {
         S.selectedUid = null; refreshSelbar();
         if (sceneApi) sceneApi.refreshSelection();
@@ -2484,6 +2574,7 @@ function openHomeDecor3D(assetId) {
     if (root.parentNode) root.parentNode.removeChild(root);
   }
   root._homeClose = closeDecor;
+  applyPropView();
   renderTabs();
   renderCards();
   renderTemplates();
@@ -2512,6 +2603,7 @@ function openHomeDecor3D(assetId) {
       },
       onSelMoved: positionSelbar,
     });
+    if (S.propView && S.propView.view === 'exterior') applyPropView();
     sceneApi.makeThumbs(function () { if (!S.closed) renderCards(); });
   }).catch(function () {
     var loading = $('hd3Loading');

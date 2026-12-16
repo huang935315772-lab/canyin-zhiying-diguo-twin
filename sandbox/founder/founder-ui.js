@@ -363,6 +363,15 @@ function _fdrTabAssets(B, tab) {
     : '<div class="cpNote">没有房贷，也没有别的欠款，一身轻。</div>') + '</div>';
 
   B.innerHTML = h;
+  /* v3.48 名下房产出租买卖卡（集团与个人分账同卡）+ 这栋楼楼层卡（楼外看看/选层/进屋装修）。 */
+  if (typeof property348Mount === 'function') property348Mount(B);
+  if (typeof property3d348Mount === 'function') {
+    var _house348 = null;
+    for (var _i348 = 0; _i348 < assets.length; _i348++) {
+      if (assets[_i348] && assets[_i348].kind === 'house') { _house348 = assets[_i348]; break; }
+    }
+    property3d348Mount(B, _house348, {});
+  }
 }
 
 /* ================= 页签三：消费商城 ================= */
