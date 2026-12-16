@@ -930,7 +930,9 @@ function mktLedgerTrafficBonus(storeOrId, day) {
   if (member) claims.push(member);
   var resolved = mktLedgerResolveClaims(claims);
   var base = _mklRound(Math.max(-0.35, Math.min(0.12, resolved.total - existingSum)), 4);
-  return (typeof rivalSent338MergeBonus === 'function') ? rivalSent338MergeBonus(base, storeId, d) : base;
+  /* v3.43 市场研究结论先并招客更准那一截，再并对手拖累，同一批客人只算一遍。 */
+  var withExpect = (typeof mktExpect343MergeBonus === 'function') ? mktExpect343MergeBonus(base, storeId, d) : base;
+  return (typeof rivalSent338MergeBonus === 'function') ? rivalSent338MergeBonus(withExpect, storeId, d) : withExpect;
 }
 
 /* ---------- 一屏读数（只读，不落键） ---------- */

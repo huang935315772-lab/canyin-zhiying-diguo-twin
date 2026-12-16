@@ -2407,6 +2407,7 @@ function abCenterHTML() {
     ((typeof memberDeep336CardHTML === 'function') ? memberDeep336CardHTML() : '') +
     ((typeof rivalSent338CardHTML === 'function') ? rivalSent338CardHTML() : '') +
     ((typeof mktRegionCardHTML === 'function') ? mktRegionCardHTML() : '') +
+    ((typeof mktExpect343CardHTML === 'function') ? mktExpect343CardHTML() : '') +
     abExperimentHTML() +
     ((typeof abMktPlanHTML === 'function') ? abMktPlanHTML() : '') +
     abBrandCenterHTML() +
@@ -2419,6 +2420,7 @@ function abBindCenter(el, rerender) {
   if (typeof memberDeep336Bind === 'function') memberDeep336Bind(el, rerender);
   if (typeof rivalSent338Bind === 'function') rivalSent338Bind(el, rerender);
   if (typeof mktRegionBind === 'function') mktRegionBind(el, rerender);
+  if (typeof mktExpect343Bind === 'function') mktExpect343Bind(el, rerender);
   abBindExperiment(el, rerender);
   if (typeof abMktBindPlan === 'function') abMktBindPlan(el, rerender);
   abBrandBindCenter(el, rerender);

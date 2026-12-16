@@ -649,6 +649,7 @@ function secHQ(B, tab) {
   if (typeof orgPageMount === 'function') orgPageMount(B);
   if (typeof orgDynMount === 'function') orgDynMount(B);
   if (typeof orgLoopMount === 'function') orgLoopMount(B);
+  if (typeof orgPeopleMount === 'function') orgPeopleMount(B);
   if (typeof storeOrderMount === 'function') storeOrderMount(B);
   if (typeof fin3Mount === 'function') fin3Mount(B);
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -656,6 +657,7 @@ function secHQ(B, tab) {
   if (typeof orderReview336Mount === 'function') orderReview336Mount(B);
   if (typeof equipSafe339Mount === 'function') equipSafe339Mount(B);
   if (typeof delivery342Mount === 'function') delivery342Mount(B);
+  if (typeof storeCheckout343Mount === 'function') storeCheckout343Mount(B);
   mountTable('#deptTbl', {
     listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [

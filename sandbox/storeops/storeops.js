@@ -1460,6 +1460,8 @@ function storeOpsTrafficFactor(storeOrId, day) {
     try { if (typeof equipSafe339TrafficFactor === 'function') { var _esF = equipSafe339TrafficFactor(store, d); if (typeof _esF === 'number' && isFinite(_esF) && _esF > 0) f *= _esF; } } catch (e) {}
     /* v3.42 加派骑手/专送小队多带的来客只乘这一处（与打包台帮厨补货回访设备食安合算封顶已在模块内算好）；没办恒 1。 */
     try { if (typeof delivery342TrafficFactor === 'function') { var _dvF = delivery342TrafficFactor(store, d); if (typeof _dvF === 'number' && isFinite(_dvF) && _dvF > 0) f *= _dvF; } } catch (e) {}
+    /* v3.43 加派收银/自助结账多带的来客只乘这一处（合算封顶已在模块内算好）；没办恒 1。 */
+    try { if (typeof storeCheckout343TrafficFactor === 'function') { var _scoF = storeCheckout343TrafficFactor(store, d); if (typeof _scoF === 'number' && isFinite(_scoF) && _scoF > 0) f *= _scoF; } } catch (e) {}
   } catch (e) {}
   /* v3.30 结伴下馆子：来客只经 popSocialCombinedTrafficFactor
    * 一处出口（已含街坊环境那截与群体套餐增量、共用封顶

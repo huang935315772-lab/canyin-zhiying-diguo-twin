@@ -1478,6 +1478,10 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof delivery342Tick === 'function') delivery342Tick(day); } catch (e) {}
   try { if (typeof popRoute342Tick === 'function') popRoute342Tick(day); } catch (e) {}
   try { if (typeof finLedger342Tick === 'function') finLedger342Tick(day); } catch (e) {}
+  /* v3.43 协调默契/培养计划到期、市场研究结论到期、收银轮次收尾同挂日界。 */
+  try { if (typeof orgPeopleTick === 'function') orgPeopleTick(day); } catch (e) {}
+  try { if (typeof mktExpect343Tick === 'function') mktExpect343Tick(day); } catch (e) {}
+  try { if (typeof storeCheckout343Tick === 'function') storeCheckout343Tick(day); } catch (e) {}
   try { if (typeof csOpsTick === 'function') csOpsTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案

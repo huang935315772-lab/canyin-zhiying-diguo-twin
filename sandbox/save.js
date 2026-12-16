@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.42';
+var TWIN_GAME_VERSION = 'v3.43';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1779,6 +1779,10 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof delivery342Restore === 'function') delivery342Restore(g && g.cross ? _saveClone(g.cross.delivery342) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'delivery342'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof popRoute342Restore === 'function') popRoute342Restore(g && g.cross ? _saveClone(g.cross.poproute342) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'poproute342'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof finLedger342Restore === 'function') finLedger342Restore(g && g.cross ? _saveClone(g.cross.finledger342) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'finledger342'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.43 部门协调与人才梯队/市场研究与增长看法/门店收银结算以存档为准强制覆盖，旧档无键清残留。 */
+  try { if (typeof orgPeopleRestore === 'function') orgPeopleRestore(g && g.cross ? _saveClone(g.cross.orgpeople343) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'orgpeople343'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof mktExpect343Restore === 'function') mktExpect343Restore(g && g.cross ? _saveClone(g.cross.mktexpect343) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'mktexpect343'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof storeCheckout343Restore === 'function') storeCheckout343Restore(g && g.cross ? _saveClone(g.cross.storecheckout343) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'storecheckout343'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会
