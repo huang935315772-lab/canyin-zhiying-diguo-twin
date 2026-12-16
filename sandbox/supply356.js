@@ -173,11 +173,11 @@ function _sup356Clean(st) {
     var qty = Math.round(_sup356Num(o.qty, 1, _sup356Params.maxQty, 0));
     var unit = _sup356Round2(_sup356Num(o.unitPrice, 0.01, 100000, 0));
     if (!(qty > 0) || !(unit > 0)) return;
-    var goods = Math.round(_sup356Num(o.goodsYuan, 0, 100000000, Math.round(qty * unit)));
+    var goods = Math.round(qty * unit);
     var freight = Math.round(_sup356Num(o.freightYuan, 0, 10000000, 0));
     var cold = Math.round(_sup356Num(o.coldYuan, 0, 10000000, 0));
     var day = Math.min(today, Math.round(_sup356Num(o.day, 0, 100000, 0)));
-    var lockDays = Math.round(_sup356Num(o.lockDays, 0, 90, 0));
+    var lockDays = Math.min(30, Math.round(_sup356Num(o.lockDays, 0, 90, 0)));
     orders.push({
       id: String(o.id || docNo).slice(0, 32), docNo: docNo,
       storeId: o.storeId,
@@ -192,12 +192,20 @@ function _sup356Clean(st) {
       day: day, arriveDay: Math.round(_sup356Num(o.arriveDay, day, day + 30, day)),
       lockDays: lockDays,
       lockEndDay: lockDays > 0
-        ? Math.round(_sup356Num(o.lockEndDay, day, day + 90, day + lockDays)) : 0,
+        ? Math.min(day + 30, Math.round(_sup356Num(o.lockEndDay, day, day + 90, day + lockDays))) : 0,
       basis: String(o.basis || '').slice(0, 200),
     });
   });
   orders.sort(function (a, b) { return b.day - a.day; });
-  orders = orders.slice(0, _sup356Params.orderCap);
+  var seqSeen = 0;
+  orders.forEach(function (o) { var m = /-(\d+)$/.exec(o.docNo); if (m) seqSeen = Math.max(seqSeen, +m[1]); });
+  if (orders.length > _sup356Params.orderCap) {
+    var kept = orders.slice(0, _sup356Params.orderCap);
+    orders.slice(_sup356Params.orderCap).forEach(function (o) {
+      if ((o.lockDays > 0 && o.lockEndDay >= today) || today - o.day < _sup356Params.cooldownDays) kept.push(o);
+    });
+    orders = kept;
+  }
   var locks = {};
   try { Object.setPrototypeOf(locks, null); } catch (e) {}
   orders.forEach(function (o) {
@@ -212,7 +220,7 @@ function _sup356Clean(st) {
   });
   var clean = {
     v: 1,
-    seq: Math.round(_sup356Num(st.seq, 0, 1000000, orders.length)),
+    seq: Math.max(seqSeen, Math.round(_sup356Num(st.seq, 0, 1000000, orders.length))),
     engagedDay: Math.min(today, Math.round(_sup356Num(st.engagedDay, 0, 100000, 0))),
     orders: orders, locks: locks,
   };
@@ -327,9 +335,9 @@ function _sup356MainInv(today) {
     out.missing = '在售菜单和配方还没对上，主要食材暂缺，这家店主要吃哪几味料先看不了；菜单定下来这里就会列出来。';
     return out;
   }
-  var byId = {};
+  var byId = Object.create(null);
   st.library.forEach(function (d) { if (d && d.id != null) byId[d.id] = d; });
-  var agg = {};
+  var agg = Object.create(null);
   var dishCount = 0;
   st.menu.forEach(function (id) {
     var dish = byId[id];
@@ -667,6 +675,7 @@ function supply356Order(storeId, invName, quoteId, opts) {
     return reject('quote', '没认出这是哪家的报价，先看比价再选一家，钱一分没动。');
   }
   var qty = Math.round(+opts.qty || 0);
+  if (opts.qty != null && !(qty > 0)) return reject('qty', '订多少份量得写个正数，钱一分没动。');
   if (!(qty > 0)) qty = _sup356SuggestedQty(main, quote);
   if (qty < quote.minQty) {
     return reject('minqty', quote.name + '这味料起订 ' + quote.minQty +
@@ -740,7 +749,7 @@ function supply356Order(storeId, invName, quoteId, opts) {
     paid = !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
       typeof GAME.mut.money.spend === 'function' &&
       GAME.mut.money.spend(total, why,
-        { acct: 'food', bizRef: { type: 'store', id: store.id }, memo: why }));
+        { acct: 'capex', bizRef: { type: 'store', id: store.id }, memo: why }));
   } catch (e) { paid = false; }
   if (!paid) {
     _sup356GateRollback(opts);
@@ -762,9 +771,6 @@ function supply356Order(storeId, invName, quoteId, opts) {
       basis: basis,
     };
     st.orders.unshift(order);
-    if (st.orders.length > _sup356Params.orderCap) {
-      st.orders.length = _sup356Params.orderCap;
-    }
     if (lockDays > 0) {
       st.locks[_sup356LockKey(store.id, main.inv)] = {
         storeId: store.id, inv: main.inv, supId: quote.id,
@@ -968,7 +974,7 @@ function supply356CardHTML(storeId) {
 }
 function supply356Bind(box, rerender) {
   if (!box || !box.querySelectorAll) return;
-  var draw = (typeof rerender === 'function') ? rerender : function () {};
+  var draw = (typeof rerender === 'function') ? rerender : function () { if (box) { box.innerHTML = supply356CardHTML(_sup356SelStore); supply356Bind(box); } };
   var bindAll = function (sel, fn) {
     box.querySelectorAll(sel).forEach(function (b) {
       if (b._sup356Bound) return; /* 同一按钮绑两次会点一次办两遍 */
@@ -1003,7 +1009,7 @@ function supply356Bind(box, rerender) {
       confirm: !!confirmed, founderConfirmed: !!confirmed,
     });
     if (!r.ok && (r.needConfirm || r.needFounderConfirm)) {
-      _sup356Pending = { quoteId: quoteId, lockDays: lockDays };
+      _sup356Pending = { quoteId: quoteId, lockDays: lockDays, storeId: view.store.id, inv: view.selInv, qty: qty, total: r.cost || null, day: _sup356Day() };
       _sup356SelStore = view.store.id;
       _sup356SelInv = view.selInv;
     } else {

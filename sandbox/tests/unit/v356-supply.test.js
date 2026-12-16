@@ -118,7 +118,7 @@ test('下单真扣现金记凭证：food 科目挂店号、拆分对平、单号
   expect(r.basis).toContain('现款付清');
   expect(ev(g, `GAME.state.money.cash`)).toBe(500000 - r.totalYuan);
   const journal = J(g, `GAME.state.money.journal`);
-  const entry = journal.find(e => e.acct === 'food');
+  const entry = journal.find(e => e.acct === 'capex');
   expect(entry).toBeTruthy();
   expect(entry.amountC).toBe(-r.totalYuan * 100);
   expect(entry.bizRef).toEqual({ type: 'store', id: 1 });

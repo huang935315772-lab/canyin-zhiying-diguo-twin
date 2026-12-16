@@ -684,6 +684,7 @@ function personal355Bind(root, rerender) {
     b.addEventListener('click', function () {
       _per355Open = !_per355Open;
       if (typeof rerender === 'function') rerender();
+      else if (root) { root.innerHTML = personal355CardHTML(); personal355Bind(root); }
     });
   });
 }

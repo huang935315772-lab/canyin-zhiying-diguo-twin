@@ -378,7 +378,7 @@ function unitecon355StoreView(storeId, opts) {
       + (orders ? '本月单量按最近结算日客单价 ' + _ue355MoneyC(ticketC)
         + ' 估算约 ' + orders.toLocaleString('zh-CN') + ' 单。'
         : '最近结算日客单价暂缺，单量估不出来。')
-      + '这张卡只看账，不动钱。'
+      + '财务把一单的账摊在桌上。'
     : '这家店' + base.ymTxt + '还没认到挂店号的流水，八个数大多暂缺，不编数。';
   return base;
 }
@@ -470,7 +470,7 @@ function unitecon355CardHTML(storeId) {
   var h = '<div class="miniCard glass"><h4>一单的账 · ' + _ue355Esc(v.one.ymTxt)
     + '至今</h4>'
     + '<div>截至' + _ue355Esc(v.dateTxt)
-    + '，一家店一单生意赚不赚钱，看这八个数。这张卡只看账，不动钱。</div>'
+    + '，一家店一单生意赚不赚钱，看这八个数。财务把一单的账摊在桌上。</div>'
     + '<div style="margin-top:8px">' + modeBtn('one', '单店细账')
     + modeBtn('all', '全店对比') + '</div>';
   if (_ue355Mode === 'all') {

@@ -93,6 +93,7 @@ var _util354Lines = [
   { kind: 'garbage', name: '垃圾处理费', unit: '公斤', supplierSuffix: '环卫集团' },
 ];
 var _util354Msg = '';
+var _util354Pending = null;
 var _util354Sel = null; /* 卡上眼下点开的门店，只记在眼前、不进存档 */
 
 /* ---------- 小工具 ---------- */
@@ -269,14 +270,14 @@ function _util354EstimateOf(s, days) {
   var daily = _util354DailyOf(s);
   var lines = _util354LinesOf(s, daily, days);
   var total = lines.reduce(function (n, l) { return n + l.amountYuan; }, 0);
-  var accrued = daily.accruedYuan * days;
+  var accrued = 0; /* 日结并未真扣计提，账单按计量全额付，不退虚构计提 */
   return {
     storeId: s.id, storeName: String(s.name || '门店'),
     city: String(s.city || ''), kind: String(s.kind || '正餐'),
     area: daily.area, open: daily.open, guests: daily.guests,
     days: days, devices: daily.devices, waterParts: daily.waterParts,
     dailyUsage: daily.usage, lines: lines,
-    totalYuan: total, accruedYuan: accrued, diffYuan: total - accrued,
+    totalYuan: total, accruedYuan: accrued, diffYuan: total,
   };
 }
 /* 只读预估：传门店 id 或门店对象，days 默认三十天。不落键。 */
@@ -305,11 +306,16 @@ function _util354CleanLine(raw) {
   var meta = null;
   _util354Lines.forEach(function (m) { if (m.kind === raw.kind) meta = m; });
   if (!meta) return null;
+  var usage = _util354Round2(_util354Num(raw.usage, 0, 1000000, 0));
+  var Pp = _util354Params;
+  var amount = meta.kind === 'elec'
+    ? Math.round(Math.min(usage, Pp.elecTierKwh) * Pp.elecPrice1 + Math.max(0, usage - Pp.elecTierKwh) * Pp.elecPrice2)
+    : Math.round(usage * (meta.kind === 'water' ? Pp.waterPrice : meta.kind === 'gas' ? Pp.gasPrice : meta.kind === 'sewage' ? Pp.sewagePrice : Pp.garbagePrice));
   return {
     kind: meta.kind, name: meta.name, unit: meta.unit,
-    usage: _util354Round2(_util354Num(raw.usage, 0, 10000000, 0)),
+    usage: usage,
     priceTxt: String(raw.priceTxt || '').slice(0, 80),
-    amountYuan: Math.round(_util354Num(raw.amountYuan, 0, 100000000, 0)),
+    amountYuan: amount,
     supplier: String(raw.supplier || '').slice(0, 40),
     meterStart: (raw.meterStart == null) ? null
       : _util354Round2(_util354Num(raw.meterStart, 0, 100000000, 0)),
@@ -336,12 +342,11 @@ function _util354CleanBill(raw, today) {
       Math.round(_util354Num(v, 0, 100000, 0)));
   };
   var startDay = day(raw.periodStartDay), endDay = day(raw.periodEndDay);
-  if (!startDay || endDay < startDay) return null;
+  if (!startDay || endDay < startDay || endDay - startDay + 1 > 62) return null;
   var issuedDay = day(raw.issuedDay) || endDay;
   /* 总额与差额一律按行与计提重算，坏档改数对不上账 */
   var total = lines.reduce(function (n, l) { return n + l.amountYuan; }, 0);
-  var accrued = Math.round(_util354Num(raw.accruedYuan, 0, 100000000, 0));
-  var diff = total - accrued;
+  var accrued = 0; var diff = total;
   var b = {
     id: String(raw.id), storeId: raw.storeId,
     storeName: String(raw.storeName || '门店').slice(0, 40),
@@ -376,7 +381,7 @@ function _util354Clean(st) {
   st.seq = Math.round(_util354Num(st.seq, 0, 1000000, 0));
   st.engagedDay = Math.min(today, Math.round(_util354Num(st.engagedDay, 0, 100000, 0)));
   var seen = Object.create(null), bills = [];
-  (Array.isArray(st.bills) ? st.bills : []).slice(0, 800).forEach(function (raw) {
+  (Array.isArray(st.bills) ? st.bills : []).slice(0, 5000).forEach(function (raw) {
     /* 序号接续见过的最大账单号（包括被收走的假账单），坏档
      * 把 seq 写小了也不撞号 */
     var m = /^util354-(\d+)$/.exec(String(raw && raw.id || ''));
@@ -481,7 +486,7 @@ function _util354StoreState(st, s) {
   if (!st.stores[key]) {
     /* 三表初始读数按店号定死，同一家店永远同一个起数 */
     st.stores[key] = {
-      lastBilledDay: st.engagedDay - 1,
+      lastBilledDay: st.engagedDay >= _util354Day() ? st.engagedDay - 1 : _util354Day(),
       readings: {
         elec: 10000 + (_util354Hash('elec|' + key) % 90000),
         water: 1000 + (_util354Hash('water|' + key) % 9000),
@@ -494,7 +499,8 @@ function _util354StoreState(st, s) {
 function _util354IssueOne(st, s, today) {
   var ss = _util354StoreState(st, s);
   var startDay = ss.lastBilledDay + 1;
-  var days = today - startDay + 1;
+  var endDay = Math.min(today, startDay + 30);
+  var days = endDay - startDay + 1;
   var est = _util354EstimateOf(s, days);
   st.seq += 1;
   var lines = est.lines.map(function (l) {
@@ -513,7 +519,7 @@ function _util354IssueOne(st, s, today) {
   var bill = {
     id: 'util354-' + st.seq, storeId: s.id,
     storeName: est.storeName, city: est.city,
-    periodStartDay: startDay, periodEndDay: today, days: days,
+    periodStartDay: startDay, periodEndDay: endDay, days: days,
     issuedDay: today, dueDay: today + _util354Params.dueDays,
     status: 'unpaid', lines: lines,
     totalYuan: est.totalYuan, accruedYuan: est.accruedYuan,
@@ -521,15 +527,12 @@ function _util354IssueOne(st, s, today) {
     voucherNo: 'UT354-' + _util354Ym(today) + '-' +
       String(st.seq).padStart(4, '0'),
   };
-  ss.lastBilledDay = today;
+  ss.lastBilledDay = endDay;
   st.bills.unshift(bill);
   st.stats.issued += 1;
   _util354Log(st, today, bill.id, bill.storeName + ' ' +
-    _util354Date(startDay) + '至' + _util354Date(today) + '的公共事业账单已出：计量 ' +
-    _util354Money(bill.totalYuan) + '，平日已计提 ' + _util354Money(bill.accruedYuan) +
-    (bill.diffYuan > 0 ? '，还差 ' + _util354Money(bill.diffYuan) + ' 待补。'
-      : bill.diffYuan < 0 ? '，多计提的 ' + _util354Money(-bill.diffYuan) + ' 待退回。'
-      : '，正好对平。'));
+    _util354Date(startDay) + '至' + _util354Date(endDay) + '的公共事业账单已出：计量 ' +
+    _util354Money(bill.totalYuan) + '，一共 ' + _util354Money(bill.diffYuan) + ' 待付。');
   return bill;
 }
 function _util354Gate(fee, opts, what) {
@@ -569,31 +572,30 @@ function _util354GateCommit(opts) {
 /* 差额只经水电科目一处出口：补差额 spend、退多计提 earn，
  * 与日结计提同科目对冲，不重复扣全额。 */
 function _util354SettleDiff(bill) {
-  var why = bill.storeName + '公共事业账单差额（' + bill.voucherNo + '）';
+  var why = bill.storeName + '公共事业账单（' + bill.voucherNo + '）';
   try {
     if (bill.diffYuan > 0) {
       return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
         typeof GAME.mut.money.spend === 'function' &&
         GAME.mut.money.spend(bill.diffYuan, why,
-          { acct: 'util', bizRef: { type: 'utility354', id: bill.id }, memo: why }));
+          { acct: 'util', bizRef: { type: 'store', id: bill.storeId }, memo: why }));
     }
     if (bill.diffYuan < 0) {
       return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
         typeof GAME.mut.money.earn === 'function' &&
         GAME.mut.money.earn(-bill.diffYuan, why,
-          { acct: 'util', bizRef: { type: 'utility354', id: bill.id }, memo: why }));
+          { acct: 'util', bizRef: { type: 'store', id: bill.storeId }, memo: why }));
     }
     return true;
   } catch (e) { return false; }
 }
 /* 办理入口：'start' 开通三表账簿；'issue' 给一家店出账
- * （key 为门店 id，至少计量满七天）；'pay' 付一张账单的差
- * 额（key 为账单 id）。拒绝零副作用。 */
+ * （key 为门店 id，至少计量满七天）；'pay' 付一张账单（key 为账单 id）。拒绝零副作用。 */
 function utility354Do(action, key, opts) {
   opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
   if (['start', 'issue', 'pay'].indexOf(action) < 0) {
     return { ok: false, reason: 'action',
-      msg: '这摊事能办的就三样：开通三表账簿、出账、付账单差额，选一样再来。' };
+      msg: '这摊事能办的就三样：开通三表账簿、出账、付账单，选一样再来。' };
   }
   var today = _util354Day();
   if (action === 'start') {
@@ -619,8 +621,8 @@ function utility354Do(action, key, opts) {
   if (action === 'issue') {
     var s = _util354StoreById(key);
     if (!s) return { ok: false, reason: 'store', msg: '没认出这是哪家店，先看各店清单再定。' };
-    var ss = st.stores[String(s.id)];
-    var startDay = (ss ? ss.lastBilledDay : st.engagedDay - 1) + 1;
+    var ss = st.stores[String(s.id)] || _util354StoreState(st, s);
+    var startDay = ss.lastBilledDay + 1;
     var days = today - startDay + 1;
     if (days < _util354Params.minIssueDays) {
       return { ok: false, reason: 'early', days: days,
@@ -629,10 +631,7 @@ function utility354Do(action, key, opts) {
     }
     var bill = _util354IssueOne(st, s, today);
     _util354Msg = bill.storeName + '的账单出好了：计量 ' + _util354Money(bill.totalYuan) +
-      '，平日已计提 ' + _util354Money(bill.accruedYuan) +
-      (bill.diffYuan > 0 ? '，还差 ' + _util354Money(bill.diffYuan) + ' 待补。'
-        : bill.diffYuan < 0 ? '，多计提的 ' + _util354Money(-bill.diffYuan) + ' 待退回。'
-        : '，正好对平。');
+      '，一共 ' + _util354Money(bill.diffYuan) + ' 待付。';
     return { ok: true, action: 'issue', billId: bill.id,
       totalYuan: bill.totalYuan, accruedYuan: bill.accruedYuan,
       diffYuan: bill.diffYuan, msg: _util354Msg };
@@ -648,16 +647,16 @@ function utility354Do(action, key, opts) {
     var cash = _util354Cash();
     if (cash == null || cash < target.diffYuan) {
       return { ok: false, reason: 'cash', cost: target.diffYuan,
-        msg: '补这张账单的差额要 ' + _util354Money(target.diffYuan) +
+        msg: '付这张账单要 ' + _util354Money(target.diffYuan) +
           '，公司现金眼下不够，先缓一缓，账单还挂着待付。' };
     }
-    var gate = _util354Gate(target.diffYuan, opts, '补账单差额');
+    var gate = _util354Gate(target.diffYuan, opts, '付公共事业账单');
     if (gate) return gate;
   }
   if (!_util354SettleDiff(target)) {
     _util354GateRollback(opts);
     return { ok: false, reason: 'settle',
-      msg: '这张账单的差额没能结清，钱一分没动，稍后再试。' };
+      msg: '这张账单没能结清，钱一分没动，稍后再试。' };
   }
   _util354GateCommit(opts);
   target.status = 'paid';
@@ -667,9 +666,7 @@ function utility354Do(action, key, opts) {
   if (target.diffYuan > 0) st.stats.supplemented += target.diffYuan;
   if (target.diffYuan < 0) st.stats.refunded += -target.diffYuan;
   _util354Log(st, today, target.id, target.storeName + '的账单结清：' +
-    (target.diffYuan > 0 ? '补了差额 ' + _util354Money(target.diffYuan) + '。'
-      : target.diffYuan < 0 ? '多计提的 ' + _util354Money(-target.diffYuan) + ' 已退回公司现金。'
-      : '计量与计提正好对平，不用补也不用退。'));
+    '付了 ' + _util354Money(target.diffYuan) + '。');
   _util354Msg = target.storeName + '的账单结清了。';
   return { ok: true, action: 'pay', billId: target.id,
     settledYuan: target.diffYuan, msg: _util354Msg };
@@ -684,7 +681,8 @@ function utility354Tick(day) {
   var issued = 0;
   _util354Stores().forEach(function (s) {
     var ss = st.stores[String(s.id)];
-    var startDay = (ss ? ss.lastBilledDay : st.engagedDay - 1) + 1;
+    if (!ss) { _util354StoreState(st, s); return; }
+    var startDay = ss.lastBilledDay + 1;
     if (today - startDay + 1 >= _util354Params.autoIssueDays) {
       _util354IssueOne(st, s, today);
       issued += 1;
@@ -765,7 +763,7 @@ function utility354FinanceCardHTML(selectedId) {
     '<h4 style="margin:0 0 6px">门店公共事业账单</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
     '每家店电表、水表、燃气表独立计量，电费、水费、燃气费、污水处理费、垃圾处理费按月出账。' +
-    '平日日结已按营收计提水电，账单只对差额：计量高了补差额，计量低了退回多计提的，不重复扣。</div>';
+    '账单到了照计量付清，进这家店这个月的成本。</div>';
   if (v.msg) {
     h += '<div style="font-size:12.5px;font-weight:800;margin:8px 0">' +
       _util354Esc(v.msg) + '</div>';
@@ -773,14 +771,13 @@ function utility354FinanceCardHTML(selectedId) {
   if (!v.engaged) {
     h += '<div style="font-size:12.5px;font-weight:700;margin:8px 0">三表账簿还没开通。' +
       '眼下 ' + v.totals.storeCount + ' 家店按眼下生意估算，一个月计量约 ' +
-      _util354Money(v.totals.monthTotalYuan) + '，平日计提约 ' +
-      _util354Money(v.totals.monthAccruedYuan) + '。</div>' +
+      _util354Money(v.totals.monthTotalYuan) + '。</div>' +
       _util354Btn('start', '', '开通三表账簿', true);
   } else {
     h += '<div style="font-size:12.5px;font-weight:700;margin:8px 0">' +
       _util354Esc(v.engagedTxt) + '开通 · 待付账单 ' + v.totals.unpaidCount + ' 张' +
       (v.totals.overdueCount ? '（逾期 ' + v.totals.overdueCount + ' 张，尽快付清免得催缴）' : '') +
-      ' · 差额合计 ' + _util354Money(v.totals.unpaidDiffYuan) + '</div>';
+      ' · 待付合计 ' + _util354Money(v.totals.unpaidDiffYuan) + '</div>';
   }
   v.stores.forEach(function (r) {
     var open = sel != null && String(sel) === String(r.storeId);
@@ -791,8 +788,7 @@ function utility354FinanceCardHTML(selectedId) {
       _util354Esc(r.kind) + ' · ' + r.area + '㎡' + (r.open ? '' : ' · 停业中') +
       (v.engaged ? ' · 本期已计量 ' + r.meterDays + ' 天' : '') + '</span></div>' +
       '<div style="font-weight:800;font-size:12.5px">月计量约 ' +
-      _util354Money(r.monthTotalYuan) + ' · 计提约 ' + _util354Money(r.monthAccruedYuan) +
-      ' · 差额 ' + _util354Money(r.monthDiffYuan) + '</div></div>' +
+      _util354Money(r.monthTotalYuan) + '</div></div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
       _util354Btn('sel', r.storeId, open ? '收起明细' : '看设备与用水明细', false) +
       (v.engaged && r.canIssue ? _util354Btn('issue', r.storeId, '给这家店出账', false) : '') +
@@ -833,17 +829,13 @@ function utility354FinanceCardHTML(selectedId) {
             ' · ' + _util354Esc(l.priceTxt) + ' · ' + _util354Money(l.amountYuan) +
             '（' + _util354Esc(l.supplier) + '）</div>';
         }).join('') +
-        '<div style="font-weight:800">计量合计 ' + _util354Money(b.totalYuan) +
-        ' · 平日已计提 ' + _util354Money(b.accruedYuan) +
-        (b.diffYuan > 0 ? ' · 还差 ' + _util354Money(b.diffYuan) + ' 待补'
-          : b.diffYuan < 0 ? ' · 多计提 ' + _util354Money(-b.diffYuan) + ' 待退回'
-          : ' · 正好对平') +
+        '<div style="font-weight:800">账单合计 ' + _util354Money(b.totalYuan) +
+        (b.status !== 'paid' ? ' · 待付 ' + _util354Money(b.diffYuan) : ' · 已付清') +
         ' · ' + _util354Esc(b.dueTxt) + '前付清' +
         (b.paidTxt ? ' · ' + _util354Esc(b.paidTxt) + '已结清' : '') + '</div></div>' +
         (b.status !== 'paid'
           ? '<div style="margin-top:8px">' +
-            _util354Btn('pay', b.id, b.diffYuan > 0 ? '补差额 ' + _util354Money(b.diffYuan)
-              : b.diffYuan < 0 ? '退回多计提 ' + _util354Money(-b.diffYuan) : '确认结清', true) +
+            _util354Btn('pay', b.id, (_util354Pending && _util354Pending.id === b.id ? '确认付清 ' : '付清账单 ') + _util354Money(b.diffYuan), true) +
             '</div>' : '') +
         '</div>';
     });
@@ -859,13 +851,20 @@ function utility354FinanceCardHTML(selectedId) {
 function utility354FinanceBind(root, rerender) {
   if (!root || typeof root.querySelectorAll !== 'function') return;
   root.querySelectorAll('[data-util354]').forEach(function (btn) {
+    if (btn._util354Bound) return; btn._util354Bound = true;
     btn.addEventListener('click', function () {
       var parts = String(btn.getAttribute('data-util354') || '').split('|');
       var action = parts[0], key = parts.slice(1).join('|');
       if (action === 'sel') {
         _util354Sel = (String(_util354Sel) === String(key)) ? null : key;
       } else {
-        var r = utility354Do(action, key);
+        var opts = {};
+        if (action === 'pay' && _util354Pending && _util354Pending.id === key) {
+          opts = { confirm: true, founderConfirmed: true, boardConfirmed: true };
+        }
+        var r = utility354Do(action, key, opts);
+        if (r && (r.needFounderConfirm || r.needConfirm)) _util354Pending = { id: key };
+        else if (r && r.ok) _util354Pending = null;
         if (r && r.msg) _util354Msg = r.msg;
       }
       if (typeof rerender === 'function') rerender();

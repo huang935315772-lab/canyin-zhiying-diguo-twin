@@ -530,6 +530,9 @@ function romance356Date(placeId) {
     return { ok: false, reason: 'people',
       msg: '最近没在店门口碰见' + st0.partner.name + '，身边的人还没认全，过些日子再约。' };
   }
+  if (!_rom356AdultOf(person) || _rom356PartneredFamilies.indexOf(String(person.family || '')) >= 0) {
+    return { ok: false, reason: 'eligibility', msg: '这段关系对不上眼下的情形，先把话说开再说，钱一分没动。' };
+  }
   var costC = place.costYuan * 100;
   if (costC > 0) {
     if (typeof _fdrBankC !== 'function' || typeof _fdrBankAddC !== 'function') {
@@ -692,7 +695,7 @@ function romance356CardHTML() {
       html += '<span style="font-weight:600">' + _rom356Esc(c.name) + '</span>' +
         ' <span style="opacity:.75;font-size:12px">' + _rom356Esc(c.job) +
         (c.ageBand ? ' · ' + _rom356Esc(c.ageBand) : '') + '</span>' +
-        ' <span>' + c.stageMark + ' ' + _rom356Esc(c.stageName) + '</span>';
+        ' <span>' + _rom356Esc(c.stageMark) + ' ' + _rom356Esc(c.stageName) + '</span>';
       html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
         _rom356Esc(c.reasonText) + '</div>';
       if (c.canConfess) {
@@ -718,6 +721,7 @@ function romance356Bind(root, rerender) {
   var done = function (m) {
     _rom356Msg = m || '';
     if (typeof rerender === 'function') rerender();
+    else if (root) { root.innerHTML = romance356CardHTML(); romance356Bind(root); }
   };
   root.querySelectorAll('[data-rom356-confess]').forEach(function (b) {
     if (b._rom356Bound) return; /* 同一按钮绑两次会点一次办两遍 */

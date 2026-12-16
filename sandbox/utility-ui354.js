@@ -139,7 +139,7 @@ function _ut354Status(bill, hasAny) {
     partial: ['◐', '部分缴付'], '部分缴付': ['◐', '部分缴付'],
     overdue: ['▲', '已逾期'], '已逾期': ['▲', '已逾期'], '逾期': ['▲', '已逾期'],
   };
-  if (map[raw]) return { key: raw, shape: map[raw][0], label: map[raw][1] };
+  if (Object.prototype.hasOwnProperty.call(map, raw)) return { key: raw, shape: map[raw][0], label: map[raw][1] };
   if (!hasAny) return { key: 'missing', shape: '？', label: '应付状态暂缺' };
   return { key: 'unpaid', shape: '○', label: '待缴付' };
 }
@@ -295,7 +295,7 @@ function utility354BillCardHTML(store, bill) {
     + _ut354Esc(v.storeName) + ' · 公共事业账单</div>'
     + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
     + _ut354Esc((v.storePlace ? v.storePlace + ' · ' : '') + v.periodTxt
-      + '的电、水、燃气、污水、垃圾五项账单：用了多少、花了多少、缴了没有，一屏摆明。')
+      + '的抄表账单到了。')
     + '</div>';
   if (!v.hasBill) {
     html += '<div style="margin-top:10px;font-size:13px;font-weight:800;line-height:1.8">'
@@ -367,7 +367,7 @@ function utility354ListHTML(stores) {
     + 'border:1px solid var(--line,rgba(128,128,128,.3))">'
     + '<div style="font-size:16px;font-weight:800">各店公共事业账单</div>'
     + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
-    + '每家店本月电、水、燃气、污水、垃圾五项的合计与应付状态，点一家看它的整张账单；'
+    + '点一家店看它的账单；'
     + '账单没到的店明说暂缺，不编数。</div>';
   if (!list || !list.length) {
     return head + '<div style="margin-top:10px;font-size:12.5px;font-weight:700;line-height:1.8">'

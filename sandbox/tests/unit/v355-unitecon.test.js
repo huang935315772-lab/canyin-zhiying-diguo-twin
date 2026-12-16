@@ -158,7 +158,7 @@ test('只看不落键不动账：看卡、切店、切对比都不改现金流�
   const html = ev(g, `unitecon355CardHTML(1)`);
   expect(html).toContain('一单的账');
   expect(html).toContain('min-height:44px');
-  expect(html).toContain('只看账，不动钱');
+  expect(html).not.toContain('只看账');
   expect(html).not.toMatch(/引擎|模型|状态机|LLM|工作台皮肤|口径/);
   J(g, `unitecon355View(2)`);
   ev(g, `_ue355Mode = 'all'; unitecon355CardHTML(2)`);

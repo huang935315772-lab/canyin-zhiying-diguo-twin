@@ -83,3 +83,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## 后续版本登记
 （每版上线在此追加：版本、日期、上线内容、快照文档清单；无变动注明）
+
+## v3.57（2026-12-16 上线）
+上线内容：全面深查+UI深优，重点 v3.54-56。快照目录：`v357/`（深查登记 README，无新设计文档）

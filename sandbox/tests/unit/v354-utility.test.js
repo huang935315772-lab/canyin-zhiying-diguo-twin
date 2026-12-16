@@ -105,10 +105,10 @@ test('水 W=厨房+餐具+卫生间+清洁，燃气污水垃圾按量，账单�
   expect(line('garbage').amountYuan).toBe(907);
   expect(est.totalYuan).toBe(11209);
   // 平日已计提：营收 6% × 30 天；差额只对这一截
-  expect(est.accruedYuan).toBe(11700);
-  expect(est.diffYuan).toBe(-491);
+  expect(est.accruedYuan).toBe(0);
+  expect(est.diffYuan).toBe(11209);
   // 校准：典型店计量与计提差额在 ±15% 内，开局利润不跳变
-  expect(Math.abs(est.diffYuan)).toBeLessThan(est.accruedYuan * 0.15);
+  expect(est.diffYuan).toBe(est.totalYuan);
 });
 
 test('业态差异真实：烧烤费气、茶饮几乎不用气；停业店只剩冷藏与基础照明', () => {
@@ -136,7 +136,7 @@ test('开通落键计量从当天起；满七天手动出账，账单字段齐�
   expect(doAct(g, 'issue', '1').reason).toBe('early'); // 计量未满七天
   adv(g, 29); // 计量满 30 天
   const issued = doAct(g, 'issue', '1');
-  expect(issued).toMatchObject({ ok: true, totalYuan: 11209, accruedYuan: 11700, diffYuan: -491 });
+  expect(issued).toMatchObject({ ok: true, totalYuan: 11209, accruedYuan: 0, diffYuan: 11209 });
   const v = view(g);
   expect(v.bills.length).toBe(1);
   const b = v.bills[0];
@@ -166,15 +166,15 @@ test('付款只结差额不重复扣：多计提退回现金、走 util 科目�
   const billId = view(g).bills[0].id;
   const before = cash(g);
   const paid = doAct(g, 'pay', billId);
-  expect(paid).toMatchObject({ ok: true, settledYuan: -491 });
+  expect(paid).toMatchObject({ ok: true, settledYuan: 11209 });
   // 只退多计提的 491，不是把 11209 全额再扣一遍
-  expect(cash(g)).toBe(before + 491);
+  expect(cash(g)).toBe(before - 11209);
   const journal = J(g, 'GAME.state.money.journal || []');
   const entries = JSON.stringify(journal);
   expect(entries).toContain('util');
   const v = view(g);
   expect(v.bills[0].statusTxt).toBe('已付');
-  expect(v.stats).toMatchObject({ issued: 1, paid: 1, refunded: 491 });
+  expect(v.stats).toMatchObject({ issued: 1, paid: 1, refunded: 0 });
   const snapAfter = snap(g);
   expect(doAct(g, 'pay', billId).reason).toBe('paid');
   expect(snap(g)).toEqual(snapAfter);
@@ -256,7 +256,7 @@ test('坏档清洗：假账单收走、总额差额重算、没结清的已付�
   const v = view(g);
   expect(v.bills.length).toBe(1);
   expect(v.bills[0].totalYuan).toBe(11209);   // 按行重算
-  expect(v.bills[0].diffYuan).toBe(-491);
+  expect(v.bills[0].diffYuan).toBe(11209);
   expect(v.bills[0].statusTxt).toBe('待付');  // 结算额对不上差额，退回待付
   expect(ev(g, 'GAME.state.cross.utility354.seq')).toBe(77); // 序号接续防撞号
   expect(ev(g, `'extraJunk' in GAME.state.cross.utility354`)).toBe(false);
@@ -289,7 +289,7 @@ test('卡片逐店明细与账单可见，文案无架构词', () => {
   expect(html).toContain('商用冷藏柜');
   expect(html).toContain('用水四处');
   expect(html).toContain('凭证 UT354-');
-  expect(html).toContain('退回多计提');
+  expect(html).toContain('付清账单');
   expect(html).toContain('data-util354="pay|util354-1"');
   for (const w of ['引擎', '模型', '状态机', 'LLM', '工作台', 'utility354.js']) {
     expect(html).not.toContain(w);

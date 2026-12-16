@@ -201,8 +201,8 @@ function cost354StoreView(storeId, opts) {
   journal.forEach(function (e) {
     if (!e || !e.bizRef || String(e.bizRef.id) !== String(store.id)) return;
     if (typeof e.day !== 'number' || _cost354YmOfDay(e.day) !== ym) return;
-    var amtC = Math.round(+e.amountC || 0);
-    if (_cost354AcctBucket[e.acct]) {
+    var amtC = isFinite(+e.amountC) ? Math.max(-10000000000, Math.min(10000000000, Math.round(+e.amountC))) : 0;
+    if (Object.prototype.hasOwnProperty.call(_cost354AcctBucket, e.acct)) {
       acctC[e.acct] = (acctC[e.acct] || 0) + amtC;
       entries++;
       if (firstDay == null || e.day < firstDay) firstDay = e.day;
@@ -336,7 +336,7 @@ function cost354CardHTML(storeId) {
     ? v.store.store.name + (v.store.store.place ? ' · ' + v.store.store.place : '') : '门店';
   var h = '<div class="miniCard glass"><h4>门店成本结构 · ' + _cost354Esc(v.store.ymTxt) + '</h4>'
     + '<div>' + _cost354Esc(title) + '，截至' + _cost354Esc(v.dateTxt)
-    + '。这张卡只看账，不动钱。</div>'
+    + '。财务把这个月的账摊在桌上。</div>'
     + (chips ? '<div style="margin-top:8px">' + chips + '</div>' : '')
     + _cost354SectionHTML('这家店', v.store);
   if (v.store.known && v.store.coverTxt) {
