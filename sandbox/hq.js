@@ -694,6 +694,10 @@ function secHQ(B, tab) {
       try { if (typeof reg364Mount === 'function') reg364Mount(_reg364Box); } catch (e) {}
       var _causal364Box = document.createElement('div'); _causal364Box.id = 'causal364Box'; B.appendChild(_causal364Box);
       try { if (typeof causal364Mount === 'function') causal364Mount(_causal364Box); } catch (e) {}
+      var _reg366Box = document.createElement('div'); _reg366Box.id = 'reg366Box'; B.appendChild(_reg366Box);
+      try { if (typeof reg366Mount === 'function') reg366Mount(_reg366Box); } catch (e) {}
+      var _causal366Box = document.createElement('div'); _causal366Box.id = 'causal366Box'; B.appendChild(_causal366Box);
+      try { if (typeof causal366Mount === 'function') causal366Mount(_causal366Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
