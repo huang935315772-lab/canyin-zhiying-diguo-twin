@@ -920,7 +920,8 @@ function mktLedgerTrafficBonus(storeOrId, day) {
   var storeId = (storeOrId && typeof storeOrId === 'object') ? storeOrId.id : storeOrId;
   var coupon = _mklCouponClaim(storeId, d);
   var member = _mklMemberDeepClaim(storeId, d);
-  if (!winner && !coupon && !member) return 0;
+  var rivalDrag = (typeof rivalSent338TrafficClaim === 'function') ? rivalSent338TrafficClaim(storeId, d) : 0;
+  if (!winner && !coupon && !member) return rivalDrag;
   var existing = _mklExistingClaims(storeId, d);
   var existingSum = existing.reduce(function (s, x) { return s + x.bonus; }, 0);
   var claims = existing.slice();
@@ -928,7 +929,8 @@ function mktLedgerTrafficBonus(storeOrId, day) {
   if (coupon) claims.push(coupon);
   if (member) claims.push(member);
   var resolved = mktLedgerResolveClaims(claims);
-  return _mklRound(Math.max(-0.35, Math.min(0.12, resolved.total - existingSum)), 4);
+  var base = _mklRound(Math.max(-0.35, Math.min(0.12, resolved.total - existingSum)), 4);
+  return (typeof rivalSent338MergeBonus === 'function') ? rivalSent338MergeBonus(base, storeId, d) : base;
 }
 
 /* ---------- 一屏读数（只读，不落键） ---------- */

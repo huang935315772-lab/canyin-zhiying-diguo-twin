@@ -2614,6 +2614,7 @@ function capCapitalHome(el, B, d) {
       if (typeof orderBookMount === 'function') orderBookMount(body);
       if (typeof fundMount === 'function') fundMount(body);
       if (typeof takeoverMount === 'function') takeoverMount(body);
+      if (typeof marginMount === 'function') marginMount(body);
     } catch (e) {}
     if (capUiAcct === 'founder') {
       /* 银证转账入口（稿 §3.2 末）：只调 GAME.mut.capital.bankSecTransfer（唯一写入口），

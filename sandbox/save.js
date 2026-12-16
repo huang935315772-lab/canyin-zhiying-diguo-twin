@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.37';
+var TWIN_GAME_VERSION = 'v3.38';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1763,6 +1763,10 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof takeoverRestore === 'function') takeoverRestore(g && g.cross ? _saveClone(g.cross.takeover336) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'takeover336'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof memberDeep336Restore === 'function') memberDeep336Restore(g && g.cross ? _saveClone(g.cross.memberdeep336) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'memberdeep336'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof orderReview336Restore === 'function') orderReview336Restore(g && g.cross ? _saveClone(g.cross.orderreview336) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'orderreview336'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.38 组织管理页/融资融券监管/竞品舆情以存档为准强制覆盖，旧档无键清残留。 */
+  try { if (typeof orgPageRestore === 'function') orgPageRestore(g && g.cross ? _saveClone(g.cross.orgpage338) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'orgpage338'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof marginRestore === 'function') marginRestore(g && g.cross ? _saveClone(g.cross.margin338) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'margin338'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof rivalSent338Restore === 'function') rivalSent338Restore(g && g.cross ? _saveClone(g.cross.rivalsent338) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'rivalsent338'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* ④b 补跑基线跨度封顶：各域 _day/_tickDay 与今天差超 370 天
    * 对齐今天，不让下一次日推进逐日重放远古跨度挂死。 */
