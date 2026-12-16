@@ -51,7 +51,7 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.52（2026-12-16 上线）
 上线内容：政府监管第一步（市场监管/税务/劳动/消防外部机构模拟、真实执法流程线索受理检查认定处理整改复查复议、机构地图 POI 图层与开关面板）；城市外部组织生态、门店公共事业费用、门店六套独立运营系统三份设计文档定稿快照。测试 5347 项全过。
-快照目录：`v352/`（GOVERNMENT-DESIGN.md、CITY-ORGANIZATIONS-DESIGN.md、UTILITY-BILLING-DESIGN.md、STORE-COST-SYSTEMS-DESIGN.md，与源文件 md5 一致）
+快照目录：`v352/`（GOVERNMENT-DESIGN.md、CITY-ORGANIZATIONS-DESIGN.md、UTILITY-BILLING-DESIGN.md、STORE-COST-SYSTEMS-DESIGN.md、PERSONAL-FINANCE-DESIGN.md，与源文件 md5 一致；个人财务为用户同日长文定、设计先行归档待执行）
 
 | 文档 | 诞生 | 说明 |
 |---|---|---|
@@ -59,6 +59,7 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 | CITY-ORGANIZATIONS-DESIGN.md | 2026-12-16（城市外部组织生态长文定） | 六大外部组织体系（政府行政/司法法律/公共服务/城市基础设施/金融商业/市场社会组织）AI 自主运行玩家不直接管理；机构清单与司法/执法流程、地图组织图层分类开关缩放密度、模拟深度三档、开发顺序、与现有系统衔接防双计 |
 | UTILITY-BILLING-DESIGN.md | 2026-12-16（门店公共事业费用长文定，附公式图） | 每店独立电水燃气污水垃圾网络物业租金设备维护自动进利润表总部财务；电力 E=Σ(P×T×L)、用水 W=厨房+餐具+卫生间+清洁；独立三表与费用账簿、城市运营主体供应计量收费故障、电价调整/高温老化/漏水/停电停水燃气故障/欠费滞纳停供；三引擎 Utility/Equipment Consumption/Billing；装修节能权衡 |
 | STORE-COST-SYSTEMS-DESIGN.md | 2026-12-16（六套独立运营系统长文定，用户提醒不要光记录没有执行） | 供应链采购/库存损耗/设备资产/合规风险成本/员工运营成本/资金结算六系统各自独立统一接门店引擎财务总账；突发支出条件触发表；完整成本结构与会计利润现金流区分；单位经济模型八指标；每笔来源依据时间凭证三级报表；含每系统第一步最小可玩与执行落地顺序 |
+| PERSONAL-FINANCE-DESIGN.md | 2026-12-16（玩家个人生活与资产财务长文定） | 独立个人系统持有成本（房产每套独立账单出租模拟、汽车持有成本、日常开支自由选择）；个人财务中心资产负债净资产、收入来源与五区分、个人公司两套账簿合法往来、生活经营联动；七引擎；与创始人财富六子系统衔接防双计；含第一步最小可玩个人月度账单卡与执行轮动 |
 
 ## 后续版本登记
 （每版上线在此追加：版本、日期、上线内容、快照文档清单；无变动注明）
