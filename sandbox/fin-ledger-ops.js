@@ -838,7 +838,7 @@ function finLedger342CardHTML() {
     + 'border:1px solid var(--line,rgba(128,128,128,.3))">'
     + '<div style="font-size:16px;font-weight:800">集团钱账一屏</div>'
     + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;line-height:1.7">'
-    + _fl342Esc(v.dateTxt) + '的现账：钱在哪、欠谁的、净家底还剩多少，一屏摆明；'
+    + _fl342Esc(v.dateTxt) + '眼下的账：钱在哪、欠谁的、净家底还剩多少，一屏摆明；'
     + '哪本账暂缺就明说、没算进净家底。股价涨了不给集团加现金，卖掉落袋才算数。</div>'
     + (msg ? '<div role="status" aria-live="polite" style="margin-top:8px;font-size:12px;font-weight:700;line-height:1.7">'
       + _fl342Esc(msg) + '</div>' : '')

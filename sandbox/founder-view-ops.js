@@ -446,7 +446,7 @@ function _fvStageTxt(books) {
   if (books.listed) {
     return books.name + '（' + books.code + '）已挂牌上市'
       + (books.listDay ? '（' + _fvDate(books.listDay) + '挂牌）' : '')
-      + '，下面是持股、股东与解禁的现账。';
+      + '，下面是持股、股东与解禁眼下的账。';
   }
   if (books.stage === '未启动') {
     return '公司还没启动上市筹备，没有挂牌、没有股价：下面只摆控股比例与两个账户，'
@@ -522,7 +522,7 @@ function founderViewView(day) {
     holdersTxt: !books.listed
       ? '还没挂牌，前十大股东与机构持仓暂缺，挂牌后按股东名册摆明。'
       : holders.changeKnown
-        ? '前十大股东按股东名册现账摆明，机构持仓变化是近九十天的增减'
+        ? '前十大股东按股东名册眼下的账摆明，机构持仓变化是近九十天的增减'
           + (instChange != null
             ? '：前十大里的机构合计' + (instChange > 0 ? '增持 ' : instChange < 0 ? '减持 ' : '持平 ')
               + Math.abs(instChange).toLocaleString('zh-CN') + ' 股。' : '。')

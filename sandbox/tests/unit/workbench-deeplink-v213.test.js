@@ -62,7 +62,7 @@ describe('v2.13 工作台深链（wb.js targetSp / hq.js openWorkbenchMod）', (
     const s = stateOf(g);
     expect(s.curDept).toBe('exp');
     expect(s.wbNav).toBe(0);
-    expect(ev(g, 'WBNAV[wbNav]')).toBe('部门工作台');
+    expect(ev(g, 'WBNAV[wbNav]')).toBe('部门总览');
     expect(s.wbMod).toBe(0);
     expect(titleOf(reg)).toBe('拓展建设中心');
     expect(modBodyOf(reg)).toContain('选址评估与工程督办');
@@ -74,7 +74,7 @@ describe('v2.13 工作台深链（wb.js targetSp / hq.js openWorkbenchMod）', (
     const s = stateOf(g);
     expect(s.curDept).toBe('ops');
     expect(s.wbNav).toBe(0);
-    expect(ev(g, 'WBNAV[wbNav]')).toBe('部门工作台');
+    expect(ev(g, 'WBNAV[wbNav]')).toBe('部门总览');
     expect(s.wbMod).toBe(3);
     expect(titleOf(reg)).toBe('运营管理中心');
     expect(modBodyOf(reg)).toContain('菜品研发');
@@ -138,7 +138,7 @@ describe('v2.13 工作台深链（wb.js targetSp / hq.js openWorkbenchMod）', (
     runInContext(SIM_SRC, g, { filename: 'sim.js' });
     runInContext(TWIN_SRC, g, { filename: 'twinsave.js' });
     runInContext(SAVE_LIB_SRC, g, { filename: 'save.js' });
-    expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v3.46');
+    expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v3.49');
     expect(ev(g, 'TWIN_SAVE_FORMAT')).toBe(1);
   });
 });

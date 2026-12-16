@@ -477,7 +477,7 @@ function orgStaffKpis() {
     ['编制缺口', v.gap == null ? '暂缺' : v.gap > 0 ? '缺 ' + v.gap + ' 人' : '不缺',
       v.redundant > 0 ? '冗余 ' + v.redundant + ' 人' : '落在应有区间上下'],
     ['组织成本', v.cost ? _os335Money(v.cost.total) + ' / 月' : '暂缺',
-      '工资、奖金、社保公积金与管理费派生摆数'],
+      '工资、奖金、社保公积金与管理费都算在里面'],
     ['下次可办', v.nextTxt || '随时',
       v.freeze && v.freeze.active ? '编制冻结到' + v.freeze.untilTxt : '扩编招聘或冻结编制，老板亲自定'],
   ];

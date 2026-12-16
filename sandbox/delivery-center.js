@@ -924,7 +924,7 @@ function dlvModAnalysis(body, el, B, d) {
 function delivStoreBench(host, s) {
   if (!host || !s) return;
   var st = dlvCenterState();
-  if (!st) { host.innerHTML = '<div class="miniCard glass"><h4>本店配送工作台</h4><div class="cpNote">配送数据还没就绪，稍后再看。</div></div>'; return; }
+  if (!st) { host.innerHTML = '<div class="miniCard glass"><h4>本店配送</h4><div class="cpNote">配送数据还没就绪，稍后再看。</div></div>'; return; }
   var sa = delivStoreAgg(s.id);
   var orders = (st.orders || []).filter(function (o) { return o.storeId === s.id; });
   var actives = orders.filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; });
@@ -949,7 +949,7 @@ function delivStoreBench(host, s) {
     return '<tr><td>' + o.id + '</td><td>' + dlvAnomalyCn(o) + '</td><td>' + (o.rating ? o.rating + ' 分' : '—') + '</td><td>' + (o._complaint || '未处理') + '</td><td class="r"><button class="actBtn" data-apo="' + o.id + '">道歉</button> <button class="actBtn" data-comp="' + o.id + '">赔偿 ¥20</button></td></tr>';
   }).join('');
   var zone = sa.zone;
-  host.innerHTML = '<div class="miniCard glass"><h4>本店配送工作台</h4>' +
+  host.innerHTML = '<div class="miniCard glass"><h4>本店配送</h4>' +
     dlvKpiRow([['本店在途', sa.active + ' 单', '正在做与正在送的单'], ['本店已签收', sa.signed + ' 单', '准时率 ' + sa.onTimeRate + '%'], ['本店配送毛利', (led.profit >= 0 ? '+' : '') + '¥' + led.profit.toLocaleString(), '菜品 ¥' + led.amount + ' + 配送费 ¥' + led.fee + ' − 成本 ¥' + led.costs], ['配送范围', zone ? zone.radiusKm + ' 公里' : '—', zone ? (zone.districts || []).join('、') : '暂无记录']]) +
     '<span class="cnt" id="sdDelivMsg"></span>' +
     '<h4 style="margin-top:10px">本店配送订单</h4><table class="pl"><tr><th>单号</th><th>类型</th><th class="r">金额</th><th>状态</th><th>骑手</th><th class="r">预计送达</th><th>异常</th></tr>' + (orows || '<tr><td colspan="7">本店现在没有配送单</td></tr>') + '</table>' +

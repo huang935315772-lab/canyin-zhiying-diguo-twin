@@ -14,7 +14,7 @@
  *      银多），当班约到几人按店员总数与排班档算（精简班
  *      到岗少一截、充足班全员到岗），再按各岗缺的比例摊
  *      到五岗上，同样的一天同样的店读数每次一样，并明说
- *      是摊算。店员数或座位账没有的店明说暂缺、不编人；
+ *      是分岗。店员数或座位账没有的店明说暂缺、不编人；
  *      营收账没有的店岗位照摆、但先不花钱，明说暂缺。最
  *      缺哪岗、哪家店最吃紧在卡上摆明。只看不落键、不动
  *      钱，开局零变化；
@@ -225,7 +225,7 @@ function _scw344Need(store, seats) {
   return need;
 }
 /* 当班的人摊到五岗：先紧着缺的比例最大的岗补，补满应到为
- * 止；人比应到还多时多出来的人在前厅招呼。确定性摊算。 */
+ * 止；人比应到还多时多出来的人在前厅招呼。确定性分岗。 */
 function _scw344Allocate(need, onDuty) {
   var have = { manager: 0, chef: 0, server: 0, cashier: 0, packer: 0 };
   var left = Math.max(0, Math.round(onDuty));
@@ -506,7 +506,7 @@ function storeCrew344View(storeOrId, day) {
       (view.rosterMode === 'lean' ? 10 : 0), 0, 100, 0));
     view.sourceText = '各岗应到按座位' +
       (view.kindText ? '和' + view.kindText + '业态' : '') +
-      '算，当班人数按店员总数和' + view.rosterText + '摊算';
+      '算，当班人数按店员总数和' + view.rosterText + '分到各岗';
   }
   view.tightLabel = _scw344TightLabel(view);
   var st = _scw344Peek();

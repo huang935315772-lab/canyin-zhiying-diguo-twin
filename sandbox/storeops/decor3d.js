@@ -1385,7 +1385,7 @@ function _d3ApplyInner(store, items, style, sign) {
     try {
       if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money &&
           typeof GAME.mut.money.spend === 'function') {
-        spent = GAME.mut.money.spend(charged, (store.name || '门店') + '3D装修');
+        spent = GAME.mut.money.spend(charged, (store.name || '门店') + '装修');
       }
     } catch (e) { spent = false; }
     if (!spent) {
@@ -2623,7 +2623,7 @@ function openDecor3D(store) {
   decor3dEnsure(store);
   var old = document.getElementById('decor3dRoot');
   if (old) {
-    try { if (old._d3Close) old._d3Close(); else old.remove(); } catch (e) {}
+    try { if (old._d3Close) old._d3Close(true); else old.remove(); } catch (e) {}
   }
 
   var S = {
@@ -2734,7 +2734,7 @@ function openDecor3D(store) {
     '@media (max-width:900px){.d3-side{width:240px}.d3-title{font-size:16px}}' +
     '</style>' +
     '<div class="d3-top">' +
-      '<div class="d3-title">门店管理 · 3D门店装修与动线布局 · ' + _d3Esc(store.name || '门店') + '</div>' +
+      '<div class="d3-title">' + _d3Esc(store.name || '门店') + ' · 进店装修</div>' +
       '<span class="d3-store">' + _d3Esc(store.name || '门店') + '（' +
         S.plan.area + '㎡ · ' + S.plan.tierName +
         (S.plan.legacyFit ? ' · 老格局' : '') + '）</span>' +
@@ -2746,7 +2746,7 @@ function openDecor3D(store) {
         '<button class="d3-btn" data-act="top">俯视动线</button>' +
         '<button class="d3-btn" data-act="heat">客流热力</button>' +
         '<button class="d3-btn on" data-act="snap">网格吸附：开</button>' +
-        '<button class="d3-btn" data-act="roam">3D漫游</button>' +
+        '<button class="d3-btn" data-act="roam">四处走走看看</button>' +
         '<button class="d3-btn" data-act="close">关闭 ✕</button>' +
       '</div>' +
     '</div>' +
@@ -2768,7 +2768,7 @@ function openDecor3D(store) {
             : '客人进门先在等位区落脚、到收银台点单，取餐的去取餐台，' +
               '堂食的由店员从出品口端菜上桌。') +
           '门头墨绿招牌、原木桌椅、暖白墙面与黄铜灯具，各家店都是一副样子。' +
-          '点顶上「店外」站到街边看临街面、招牌、橱窗与外摆，按 Esc 回店里。</div>' +
+          '点顶上「店外」站到街边看临街面、招牌、橱窗与外摆，再点「店内」回店里。</div>' +
         '<div class="d3-tabs" id="d3Tabs"></div>' +
         '<div class="d3-cards" id="d3Cards"></div>' +
         '<div class="d3-tpl"><h4>已存摆法模板（套用时摆法、墙面地面与门头招牌一起换过来先看）</h4><div id="d3Tpls"></div></div>' +
@@ -3306,6 +3306,7 @@ function openDecor3D(store) {
   function onKey(e) {
     if (S.closed) return;
     if (e.key === 'Escape') {
+      e.stopPropagation(); e.preventDefault();
       if (S.placingId) cancelPlacing();
       else if (S.selectedUid) { S.selectedUid = null; refreshSelbar(); if (sceneApi) sceneApi.refreshSelection(); }
       else if (decor3dViewNext(S.view, 'escape').close) closeDecor();
@@ -3319,18 +3320,21 @@ function openDecor3D(store) {
       removeSelected();
     }
   }
-  document.addEventListener('keydown', onKey);
+  document.addEventListener('keydown', onKey, true);
 
-  function closeDecor() {
+  function closeDecor(replacing) {
     if (S.closed) return;
     S.closed = true;
-    document.removeEventListener('keydown', onKey);
+    document.removeEventListener('keydown', onKey, true);
     if (toastTimer) clearTimeout(toastTimer);
     try {
       if (sceneApi) sceneApi.dispose();
     } finally {
       sceneApi = null;
       if (root.parentNode) root.parentNode.removeChild(root);
+    }
+    if (!replacing && typeof scene3d346ExitIfInside === 'function') {
+      try { scene3d346ExitIfInside('store', S.store && S.store.id); } catch (e) {}
     }
   }
   root._d3Close = closeDecor;
@@ -5155,7 +5159,7 @@ function _hqApplyInner(items) {
     try {
       if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money &&
           typeof GAME.mut.money.spend === 'function') {
-        spent = GAME.mut.money.spend(charged, '公司总部3D装修');
+        spent = GAME.mut.money.spend(charged, '公司总部装修');
       }
     } catch (e) { spent = false; }
     if (!spent) {
@@ -6608,7 +6612,7 @@ function hqLobbyOf(opts) {
     missing.push('装修档次暂缺');
   }
   /* 会议座椅照办公层已摆的会议桌可坐人数对：摆了十人桌，
-   * 会议室就围十把椅；还没摆会议桌，就按总部人数派生一把
+   * 会议室就围十把椅；还没摆会议桌，就照来开会的人数围一把
    * 够开例会的长桌，人数也缺时先围十二把。 */
   var meetFromItems = null, hasScreen = false;
   if (items !== null) {
@@ -6635,7 +6639,7 @@ function hqLobbyOf(opts) {
   } else if (staff !== null) {
     chairs = staff <= 100 ? 10 : staff <= 170 ? 12
       : staff <= 270 ? 14 : 16;
-    chairsSource = '按总部人数派生';
+    chairsSource = '照来开会的人数围的';
   } else {
     chairs = 12;
     chairsSource = '人数暂缺，先按十二人长桌摆着看';
@@ -6701,7 +6705,7 @@ function hqLobbyOf(opts) {
   var desc = '大堂前台正对大门，招牌写着「行无疆餐饮管理有限公司」，' +
     '侧边电梯厅三部电梯，等候沙发 ' + sofaCount + ' 组、绿植 ' +
     plantCount + ' 盆；董事长办公室大办公桌对着会客区；会议室长桌围 ' +
-    chairs + ' 把椅（' + chairsSource + '），大屏挂在里侧墙上。' +
+    chairs + ' 把椅，大屏挂在里侧墙上。' +
     (staff !== null ? '总部在册 ' + staff + ' 人' +
       (tierName ? '，' + tierName : '') +
       (area !== null ? '，楼面 ' + area + '㎡' : '') + '。' : '') +
@@ -7654,7 +7658,7 @@ function openHqDecor3D() {
   var applied = _hqState(false);
   var old = document.getElementById('hqDecorRoot');
   if (old) {
-    try { if (old._hqClose) old._hqClose(); else old.remove(); } catch (e) {}
+    try { if (old._hqClose) old._hqClose(true); else old.remove(); } catch (e) {}
   }
   var deptLine = '';
   try {
@@ -7755,7 +7759,7 @@ function openHqDecor3D() {
     '@media (max-width:900px){.hq3-side{width:240px}.hq3-title{font-size:16px}}' +
     '</style>' +
     '<div class="hq3-top">' +
-      '<div class="hq3-title">行无疆总部 · 总部3D装修</div>' +
+      '<div class="hq3-title">行无疆总部 · 进总部装修</div>' +
       '<span class="hq3-store">' + plan.area + '㎡ · ' + plan.tierName +
         ' · 在册总部员工 ' + plan.staffNeed + ' 人</span>' +
       '<div class="hq3-tools">' +
@@ -7774,7 +7778,7 @@ function openHqDecor3D() {
         }).join('') +
         '<button class="hq3-btn" data-act="iso">等轴视角</button>' +
         '<button class="hq3-btn" data-act="top">俯视全楼</button>' +
-        '<button class="hq3-btn" data-act="roam">3D漫游</button>' +
+        '<button class="hq3-btn" data-act="roam">四处走走看看</button>' +
         '<button class="hq3-btn" data-act="close">关闭 ✕</button>' +
       '</div>' +
     '</div>' +
@@ -7787,8 +7791,7 @@ function openHqDecor3D() {
       '</div>' +
       '<div class="hq3-side">' +
         '<h3>总部各区，一起布置</h3>' +
-        '<div class="hq3-plan">总部在册 <b>' + plan.staffNeed + ' 人</b>（按' +
-          plan.staffSource + '数），楼面 <b>' + plan.area + '㎡</b>，工位要够' +
+        '<div class="hq3-plan">总部在册 <b>' + plan.staffNeed + ' 人</b>，楼面 <b>' + plan.area + '㎡</b>，工位要够' +
           '大家坐。' + (deptLine ? '各中心人数：' + _d3Esc(deptLine) + '。' : '') +
           '访客进门先在接待前台登记、品牌墙正对大门；各中心在开放办公区' +
           '挨着排，指挥大屏区单独一角、数据墙盯着各家门店，会议与培训在里侧，' +
@@ -8148,6 +8151,7 @@ function openHqDecor3D() {
   function onKey(e) {
     if (S.closed) return;
     if (e.key === 'Escape') {
+      e.stopPropagation(); e.preventDefault();
       if (S.placingId) cancelPlacing();
       else if (S.selectedUid) {
         S.selectedUid = null; refreshSelbar();
@@ -8165,13 +8169,16 @@ function openHqDecor3D() {
       removeSelected();
     }
   }
-  document.addEventListener('keydown', onKey);
-  function closeDecor() {
+  document.addEventListener('keydown', onKey, true);
+  function closeDecor(replacing) {
     if (S.closed) return;
     S.closed = true;
-    document.removeEventListener('keydown', onKey);
+    document.removeEventListener('keydown', onKey, true);
     if (toastTimer) clearTimeout(toastTimer);
     if (sceneApi) sceneApi.dispose();
+    if (!replacing && typeof scene3d346ExitIfInside === 'function') {
+      try { scene3d346ExitIfInside('hq', 'hq'); } catch (e) {}
+    }
     /* 整层关掉，小图一张不留，下次进来重新画当下的样子 */
     _hqThumbCache = Object.create(null);
     try {

@@ -71,7 +71,7 @@ function _al348Esc(s) {
 function _al348Num(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
 function _al348Money(n) {
   var v = _al348Num(n);
-  return v === null ? '暂缺' : '¥' + Math.round(v).toLocaleString('zh-CN');
+  return v === null ? '还没核清' : '¥' + Math.round(v).toLocaleString('zh-CN');
 }
 function _al348BadId(id) {
   return id === undefined || id === null || id === '' ||
@@ -88,10 +88,10 @@ function _al348Source() {
   try { if (typeof DECOR3D_WALL_STYLES !== 'undefined' && Array.isArray(DECOR3D_WALL_STYLES)) src.walls = DECOR3D_WALL_STYLES; } catch (e) {}
   try { if (typeof DECOR3D_FLOOR_STYLES !== 'undefined' && Array.isArray(DECOR3D_FLOOR_STYLES)) src.floors = DECOR3D_FLOOR_STYLES; } catch (e) {}
   try { if (typeof DECOR3D_TIERS !== 'undefined' && Array.isArray(DECOR3D_TIERS)) src.tiers = DECOR3D_TIERS; } catch (e) {}
-  if (!src.catalog) missing.push('家具设备的图册暂缺，先不摆这一类。');
-  if (!src.signs) missing.push('门头招牌的图册暂缺，先不摆这一类。');
-  if (!src.walls || !src.floors) missing.push('墙面地面的图册暂缺，先不摆这一类。');
-  if (!src.tiers) missing.push('店面大小的账暂缺，起步店面先不摆。');
+  if (!src.catalog) missing.push('家具设备的图册还没备齐，先不摆这一类。');
+  if (!src.signs) missing.push('门头招牌的图册还没备齐，先不摆这一类。');
+  if (!src.walls || !src.floors) missing.push('墙面地面的图册还没备齐，先不摆这一类。');
+  if (!src.tiers) missing.push('店面大小还没量清，起步店面先不摆。');
   src.missing = missing;
   src.ready = missing.length === 0;
   return src;
@@ -213,17 +213,26 @@ function assetlib348Registry() {
       : '图册还没备齐，缺的在下面明说，先不拿空图册糊弄。',
   };
 }
-/* 按图册编号取一条（抄件）；认不出的编号回 null，不编条目。 */
+var _al348EntryCache = null;
+/* 按图册编号取一条（抄件）；认不出的编号回 null。编号表
+ * 备一份在手边，图册样数变了就重备，不必每次翻完整本。 */
 function assetlib348Entry(key) {
   if (typeof key !== 'string' || !key || key.length > 80) return null;
+  if (key === '__proto__' || key === 'constructor' || key === 'prototype') return null;
   var reg = assetlib348Registry();
-  for (var i = 0; i < reg.categories.length; i++) {
-    var entries = reg.categories[i].entries;
-    for (var j = 0; j < entries.length; j++) {
-      if (entries[j].key === key) return entries[j];
-    }
+  var stamp = reg.counts.total + '|' + reg.missing.join('|');
+  if (!_al348EntryCache || _al348EntryCache.stamp !== stamp) {
+    var index = Object.create(null);
+    reg.categories.forEach(function (c) {
+      c.entries.forEach(function (e) { index[e.key] = e; });
+    });
+    _al348EntryCache = { stamp: stamp, index: index };
   }
-  return null;
+  if (!Object.prototype.hasOwnProperty.call(_al348EntryCache.index, key)) return null;
+  var hit = _al348EntryCache.index[key];
+  var copy = {};
+  Object.keys(hit).forEach(function (k) { copy[k] = hit[k]; });
+  return copy;
 }
 /* 这家店照哪种店面规格起步挑：按面积就近靠档（50/70/100
  * 为界），比 120㎡大照 120㎡规格起步、店堂仍按自家分档摆
@@ -363,7 +372,7 @@ function assetlib348InstanceOf(storeOrId) {
     templateKey: inst.templateKey, tierId: inst.tierId,
     signId: signId, wallId: style.wall, floorId: style.floor, items: items,
   });
-  inst.text = inst.storeName + '是' + (inst.tierName || '店面大小暂缺') +
+  inst.text = inst.storeName + '是' + (inst.tierName || '店面大小还没量清') +
     (inst.areaSqm ? '（' + inst.areaSqm + '㎡）' : '') + '，店堂里摆了' +
     inst.itemCount + '件' +
     (metrics ? '、' + metrics.seats + '个座位' : '') +
@@ -374,11 +383,11 @@ function assetlib348InstanceOf(storeOrId) {
 /* 校验一份摆法抄件本身站不站得住：图册里有没有这几样、
  * 家具摆没摆出店堂、叠没叠在一起、编号重没重。只查抄件，
  * 不动店里真摆法；对号对不对单独报，不当毛病——照图册改
- * 过的摆法对号自然变，改完重新派生一份就是。 */
+ * 过的摆法对号自然变，改完照店里重新抄一份就是。 */
 function assetlib348ValidateInstance(inst) {
   var problems = [];
   if (!inst || typeof inst !== 'object' || Array.isArray(inst)) {
-    return { ok: false, problems: ['这份摆法读不出来，请重新从店里派生一份。'],
+    return { ok: false, problems: ['这份摆法读不出来，请照店里重新抄一份摆法。'],
       signature: null, signatureMatches: false };
   }
   if (inst.templateKey != null && !assetlib348Entry(inst.templateKey)) {
@@ -398,7 +407,7 @@ function assetlib348ValidateInstance(inst) {
   }
   var items = Array.isArray(inst.items) ? inst.items : null;
   if (!items) {
-    problems.push('店堂里摆了什么读不出来，请重新从店里派生一份。');
+    problems.push('店堂里摆了什么读不出来，请照店里重新抄一份摆法。');
     items = [];
   }
   var cols = _al348Num(inst.cols), rows = _al348Num(inst.rows);
@@ -412,10 +421,10 @@ function assetlib348ValidateInstance(inst) {
       problems.push('这家店面多宽读不出来，先不查家具摆没摆出店堂。');
     }
   } catch (e) {
-    problems.push('这套摆法查不下去，请重新从店里派生一份。');
+    problems.push('这套摆法查不下去，请照店里重新抄一份摆法。');
   }
   if (inst.itemCount !== undefined && inst.itemCount !== items.length) {
-    problems.push('记下的件数和实际摆的对不上，请重新从店里派生一份。');
+    problems.push('记下的件数和实际摆的对不上，请照店里重新抄一份摆法。');
   }
   var signature = _al348Signature({
     templateKey: inst.templateKey || null, tierId: inst.tierId || null,
@@ -428,7 +437,7 @@ function assetlib348ValidateInstance(inst) {
     signatureMatches: typeof inst.signature === 'string' && inst.signature === signature,
   };
 }
-/* 全部门店各派生一份，并数清有多少家照同一套组合摆的：
+/* 全部门店各抄一份摆法，并数清有多少家照同一种样子摆的：
  * 一百家店照图册组合，组合的样数远少于店数，这就是不用
  * 一家存一整套屋子的凭据。只读不落键。 */
 function assetlib348Instances() {
@@ -437,7 +446,7 @@ function assetlib348Instances() {
     return { known: false, stores: [], storeCount: 0, truncated: false,
       distinctCombos: 0, sharedCombos: [], templateUse: {},
       furnitureKindsUsed: 0,
-      text: '门店的账暂缺，先不摆各家店的摆法。' };
+      text: '门店的账还没对上，先不摆各家店的摆法。' };
   }
   var cap = ASSETLIB348_PARAMS.instanceCap;
   var list = [];
@@ -450,7 +459,7 @@ function assetlib348Instances() {
   var bySig = Object.create(null), templateUse = {}, kinds = Object.create(null);
   list.forEach(function (inst) {
     (bySig[inst.signature] = bySig[inst.signature] || []).push(inst.storeId);
-    var tk = inst.templateKey || '暂缺';
+    var tk = inst.templateKey || '还没定';
     templateUse[tk] = (templateUse[tk] || 0) + 1;
     inst.items.forEach(function (it) { if (it.known) kinds[it.id] = true; });
   });
@@ -468,11 +477,11 @@ function assetlib348Instances() {
     templateUse: templateUse,
     furnitureKindsUsed: Object.keys(kinds).length,
     text: list.length
-      ? '共' + list.length + '家店，照图册摆出' + distinct +
-        '套组合样子' + (shared.length
-          ? '，其中' + shared.length + '套有好几家店照着摆'
+      ? '共' + list.length + '家店，店堂一共' + distinct +
+        '种样子' + (shared.length
+          ? '，其中' + shared.length + '种有好几家店照着摆'
           : '') + '；改一家只改这一家，别家照旧。'
-      : '还没有门店，开了店这里会摆出各家的摆法。',
+      : '还没有门店，先在地图上开一家店，再回这里看各家的摆法。',
   };
 }
 
@@ -484,9 +493,9 @@ function _al348Coord(store) {
   if (lat === 0 && lng === 0) return null;
   return { lat: lat, lng: lng };
 }
-function assetlib348LoadPlan(opts) {
+function assetlib348LoadPlan(opts, instancesOpt) {
   var o = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
-  var all = assetlib348Instances();
+  var all = (instancesOpt && Array.isArray(instancesOpt.stores)) ? instancesOpt : assetlib348Instances();
   var focusId = o.focusStoreId !== undefined ? o.focusStoreId : o.insideStoreId;
   var fromId = o.fromStoreId;
   var problems = [];
@@ -548,14 +557,12 @@ function assetlib348LoadPlan(opts) {
       itemsAcrossStores: totalItems,
     },
     text: !all.known
-      ? '门店的账暂缺，地图上先不摆自家门店。'
-      : '地图上' + map.length + '家店只摆招牌和店面轮廓' +
+      ? '门店的账还没对上，地图上先不摆自家门店。'
+      : '在地图上先看各家的招牌' +
         (interior
-          ? '，点进「' + interior.storeName + '」才把这一家店堂的' +
-            interior.itemCount + '件摆齐，出来就收起'
-          : '，点进哪家才把哪家店堂摆齐，出来就收起') +
-        (release.length ? '；换店前先收起「' + release[0].storeName + '」的店堂' : '') +
-        '，不用把' + totalItems + '件家具全摆在地图上。',
+          ? '，点进「' + interior.storeName + '」再看店堂里摆的' +
+            interior.itemCount + '件桌椅设备'
+          : '，点进哪家再看哪家的店堂') + '。',
   };
 }
 
@@ -564,7 +571,7 @@ function assetlib348NeighborCard(storeOrId) {
   var store = _al348ResolveStore(storeOrId);
   if (!store) {
     return { known: false, storeId: null,
-      text: '没找到这家店，周边街坊的样子暂缺。' };
+      text: '没找到这家店，周边街坊的样子还看不清。' };
   }
   var life = null;
   try {
@@ -573,7 +580,7 @@ function assetlib348NeighborCard(storeOrId) {
   if (!life) {
     return { known: false, storeId: store.id,
       storeName: String(store.name || '没名字的店'),
-      text: '这家店周边街坊的样子暂缺，先照图册把店堂摆好。' };
+      text: '这家店周边街坊的样子还看不清，先照图册把店堂摆好。' };
   }
   var mix = life.mix || {};
   return {
@@ -611,18 +618,17 @@ function assetlib348View(selectedId) {
   if (!sel) sel = all.stores[0] || null;
   return {
     registry: reg, instances: all, selected: sel,
-    loadPlan: assetlib348LoadPlan(sel ? { focusStoreId: sel.storeId } : {}),
+    loadPlan: assetlib348LoadPlan(sel ? { focusStoreId: sel.storeId } : {}, all),
     neighbor: sel ? assetlib348NeighborCard(sel.storeId)
-      : { known: false, storeId: null, text: '还没有门店，周边街坊的样子暂缺。' },
+      : { known: false, storeId: null, text: '还没有门店，先开一家店再看周边街坊。' },
   };
 }
 function assetlib348CardHTML(selectedId) {
   var v = assetlib348View(selectedId);
   var reg = v.registry;
   var html = '<div class="assetlib348-card">';
-  html += '<div style="font-weight:600">装修图册</div>';
-  html += '<div style="opacity:.75;font-size:12px">' +
-    '各家店的店面、门头、桌椅设备和墙面地面都从这本图册里挑，改一家不影响别家。</div>';
+  html += '<div style="opacity:.85;font-size:12px">' +
+    '各家店照这本图册挑样子，改一家不影响别家。</div>';
   reg.missing.forEach(function (t) {
     html += '<div style="opacity:.75;font-size:12px;margin:4px 0">' + _al348Esc(t) + '</div>';
   });
@@ -631,7 +637,7 @@ function assetlib348CardHTML(selectedId) {
   if (shells.length) {
     html += '<div style="opacity:.85;font-size:12px">' +
       shells.map(function (e) {
-        return _al348Esc(e.name) + '（' + _al348Esc(e.tierName || '分档暂缺') + '）';
+        return _al348Esc(e.name) + '（' + _al348Esc(e.tierName || '大小还没量清') + '）';
       }).join(' · ') + '</div>';
   }
   html += '<div style="margin:6px 0">' + _al348Esc(v.instances.text) + '</div>';
@@ -641,7 +647,7 @@ function assetlib348CardHTML(selectedId) {
       '<div>' + _al348Esc(inst.storeName) +
       (inst.storeId === (v.selected && v.selected.storeId) ? ' ▲' : '') + '</div>' +
       '<div style="opacity:.75;font-size:12px">' +
-      _al348Esc(inst.tierName || '店面大小暂缺') +
+      _al348Esc(inst.tierName || '店面大小还没量清') +
       (inst.areaSqm ? ' ' + inst.areaSqm + '㎡' : '') +
       ' · 摆了' + inst.itemCount + '件' +
       (inst.metrics ? ' · ' + inst.metrics.seats + '个座位 · 装修造价' +
@@ -659,10 +665,7 @@ function assetlib348CardHTML(selectedId) {
   html += '<div style="opacity:.85;font-size:12px;margin-top:6px">' +
     _al348Esc(v.loadPlan.text) + '</div>';
   html += '<div style="margin-top:8px"><div style="font-weight:600">周边街坊</div>' +
-    '<div style="opacity:.85;font-size:12px">' + _al348Esc(v.neighbor.text) + '</div>' +
-    (v.neighbor.known && v.neighbor.sourceText
-      ? '<div style="opacity:.65;font-size:12px">' + _al348Esc(v.neighbor.sourceText) + '</div>'
-      : '') + '</div>';
+    '<div style="opacity:.85;font-size:12px">' + _al348Esc(v.neighbor.text) + '</div></div>';
   html += '</div>';
   return html;
 }

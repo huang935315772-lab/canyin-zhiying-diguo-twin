@@ -180,19 +180,19 @@ function _pr348GroupCash() {
       isFinite(+GAME.state.money.cash)) ? Math.round(+GAME.state.money.cash) : null;
   } catch (e) { return null; }
 }
-function _pr348GroupSpend(amount, why, id) {
+function _pr348GroupSpend(amount, why, id, acct) {
   try {
     return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
       typeof GAME.mut.money.spend === 'function' &&
-      GAME.mut.money.spend(amount, why, { acct: 'misc',
+      GAME.mut.money.spend(amount, why, { acct: acct || 'misc',
         bizRef: { type: 'property348', id: String(id || '') }, memo: why }));
   } catch (e) { return false; }
 }
-function _pr348GroupEarn(amount, why, id) {
+function _pr348GroupEarn(amount, why, id, acct) {
   try {
     return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
       typeof GAME.mut.money.earn === 'function' &&
-      GAME.mut.money.earn(amount, why, { acct: 'misc',
+      GAME.mut.money.earn(amount, why, { acct: acct || 'misc',
         bizRef: { type: 'property348', id: String(id || '') }, memo: why }));
   } catch (e) { return false; }
 }
@@ -224,14 +224,17 @@ function _pr348PersonalMove(deltaYuan, kind, note) {
   } catch (e) {}
   return true;
 }
+function _pr348AcctOf(kind) {
+  return (kind === 'buy' || kind === 'sell') ? 'capex' : 'misc';
+}
 function _pr348OwnerPay(owner, amount, why, id, kind) {
   if (amount <= 0) return true;
-  return owner === 'group' ? _pr348GroupSpend(amount, why, id)
+  return owner === 'group' ? _pr348GroupSpend(amount, why, id, _pr348AcctOf(kind))
     : _pr348PersonalMove(-amount, kind || 'upkeep', why);
 }
 function _pr348OwnerReceive(owner, amount, why, id, kind) {
   if (amount <= 0) return true;
-  return owner === 'group' ? _pr348GroupEarn(amount, why, id)
+  return owner === 'group' ? _pr348GroupEarn(amount, why, id, _pr348AcctOf(kind))
     : _pr348PersonalMove(amount, kind || 'rent', why);
 }
 function _pr348OwnerCash(owner) {
@@ -304,10 +307,16 @@ function _pr348HasState() {
       !Array.isArray(GAME.state.cross.property348));
   } catch (e) { return false; }
 }
-function _pr348CleanFloor(raw, today) {
+function _pr348CleanFloor(raw, today, typeId) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   var use = _pr348Use(raw.use);
   if (!use) return null;
+  var allowedUses = PROPERTY348_ALLOWED[typeId] || [];
+  /* 综合体份额用途照原样留，其余类型只认允许的用途，坏档改回首选 */
+  if (allowedUses.length && allowedUses.indexOf(use.id) < 0) {
+    use = _pr348Use(allowedUses[0]);
+    if (!use) return null;
+  }
   var out = { use: use.id, tenant: null, listing: null };
   var t = raw.tenant;
   if (t && typeof t === 'object' && !Array.isArray(t) && typeof t.name === 'string' && t.name) {
@@ -343,6 +352,8 @@ function _pr348Clean(st) {
     out.stats[k] = Math.round(_pr348Num(stats[k], 0, 1e12, 0));
   });
   var flAssets = _pr348FlAssets();
+  var seenFlIds = Object.create(null);
+  var maxSeq = out.seq;
   var rawProps = (st.props && typeof st.props === 'object' && !Array.isArray(st.props)) ? st.props : {};
   Object.keys(rawProps).slice(0, 10000).forEach(function (key) {
     if (_pr348BadId(key)) return;
@@ -355,12 +366,15 @@ function _pr348Clean(st) {
     /* 个人房产原账在场却对不上号：房子已不在名下，清掉不
      * 收租；原账整本不在场时先留着，免得读档顺序洗掉。 */
     if (flId && flAssets && !_pr348FlById(flId)) return;
+    if (flId && seenFlIds[flId]) return; /* 同一处房子只认一条，防重复收租造钱 */
     if (r.owner === 'personal' && !flId) return; /* 个人房产必须挂原账 */
     if (r.owner === 'group' && flId) return; /* 集团房产不挂老板原账，防串账 */
+    var typeDef = _pr348Type(typeId);
+    var floorLimit = typeDef ? typeDef.floors : 1;
     var floors = [];
     if (Array.isArray(r.floors)) {
-      r.floors.slice(0, PROPERTY348_PARAMS.floorCap).forEach(function (f) {
-        var cf = _pr348CleanFloor(f, today);
+      r.floors.slice(0, floorLimit).forEach(function (f) {
+        var cf = _pr348CleanFloor(f, today, typeId);
         if (cf) floors.push(cf);
       });
     }
@@ -373,11 +387,14 @@ function _pr348Clean(st) {
       name: typeof r.name === 'string' && r.name ? String(r.name).slice(0, 40) : _pr348TypeLabel(typeId),
       city: typeof r.city === 'string' && r.city ? String(r.city).slice(0, 20) : null,
       buyDay: buyDay,
-      valueYuan: flId ? null : Math.round(_pr348Num(r.valueYuan, 0, 1e12, 0)),
-      monthCostYuan: flId ? null : Math.round(_pr348Num(r.monthCostYuan, 0, 10000000, 0)),
+      valueYuan: flId ? null : Math.round(_pr348Num(r.valueYuan, 0,
+        typeDef ? typeDef.priceYuan * 3 : 1e12, 0)),
+      monthCostYuan: flId ? null : Math.round(_pr348Num(r.monthCostYuan, 0,
+        typeDef ? typeDef.monthCostYuan * 3 : 10000000, 0)),
       status: status, floors: floors,
       condition: Math.round(_pr348Num(r.condition, 0, 100, 100)),
       arrearsYuan: Math.round(_pr348Num(r.arrearsYuan, 0, 1e10, 0)),
+      rentDueYuan: Math.round(_pr348Num(r.rentDueYuan, 0, 1e10, 0)),
       nextUpkeepDay: (isFinite(+r.nextUpkeepDay) && Math.round(+r.nextUpkeepDay) >= 1)
         ? Math.round(+r.nextUpkeepDay) : null,
       listDay: null, sellDueDay: null, sellPriceYuan: null, mortgage: null,
@@ -386,7 +403,7 @@ function _pr348Clean(st) {
     if (status === '出售中' && !flId) {
       var ld = Math.round(_pr348Num(r.listDay, 0, 100000, 0));
       var sd = Math.round(_pr348Num(r.sellDueDay, 0, 100000, 0));
-      var sp = Math.round(_pr348Num(r.sellPriceYuan, 0, 1e12, 0));
+      var sp = Math.round(_pr348Num(r.sellPriceYuan, 0, typeDef ? typeDef.priceYuan * 3 : 1e12, 0));
       if (ld >= 1 && ld <= today && sd > ld && sp > 0) {
         rec.listDay = ld; rec.sellDueDay = sd; rec.sellPriceYuan = sp;
       } else rec.status = '持有';
@@ -401,8 +418,16 @@ function _pr348Clean(st) {
           day: mDay, appId: _pr348BadId(m.appId) ? null : String(m.appId).slice(0, 40) };
       }
     }
+    if (flId) seenFlIds[flId] = true;
+    var seqHit = /^pr348-(\d+)$/.exec(key);
+    if (seqHit) maxSeq = Math.max(maxSeq, +seqHit[1]);
+    if (flId) {
+      var flSeqHit = /^fa-pr348-(\d+)$/.exec(flId);
+      if (flSeqHit) maxSeq = Math.max(maxSeq, +flSeqHit[1]);
+    }
     out.props[key] = rec;
   });
+  out.seq = maxSeq;
   if (Array.isArray(st.relatedOpen)) {
     st.relatedOpen.slice(0, 100).forEach(function (x) {
       if (!x || typeof x !== 'object' || _pr348BadId(x.id)) return;
@@ -506,7 +531,7 @@ function _pr348AllProps(peek) {
         city: a.city ? String(a.city).slice(0, 20) : null,
         buyDay: Math.round(_pr348Num(a.buyDay, 1, 100000, 1)),
         valueYuan: null, monthCostYuan: null, status: '持有',
-        floors: _pr348FlFloors(a, typeId), condition: 100, arrearsYuan: 0,
+        floors: _pr348FlFloors(a, typeId), condition: 100, arrearsYuan: 0, rentDueYuan: 0,
         nextUpkeepDay: null, listDay: null, sellDueDay: null,
         sellPriceYuan: null, mortgage: null,
       } });
@@ -555,7 +580,7 @@ function _pr348FloorView(rec, floor, idx) {
       _pr348Date(floor.listing.readyDay) + '前后有租客签约。';
   } else {
     band = { label: '▲ 黄·空置' };
-    note = market == null ? '周边行情暂缺，先把估值看清再定租金。'
+    note = market == null ? '周边行情还看不清，先把估值看清再定租金。'
       : '空着，周边同类每月约 ' + _pr348Money(market) + '，招租就能收钱。';
   }
   return { idx: idx, floorLabel: rec.type === 'complex' ? '份额' : ('第' + (idx + 1) + '层'),
@@ -584,9 +609,10 @@ function property348View() {
       ownerLabel: _pr348OwnerLabel(rec.owner), engaged: row.engaged,
       status: status, valueYuan: _pr348ValueOf(rec),
       monthCostYuan: _pr348MonthCostOf(rec), condition: rec.condition,
-      arrearsYuan: rec.arrearsYuan, floors: floors, floorTotal: floors.length,
+      arrearsYuan: rec.arrearsYuan, rentDueYuan: rec.rentDueYuan || 0, floors: floors, floorTotal: floors.length,
       vacantFloors: vacant, rentInYuan: rentIn, band: band,
       mortgage: rec.mortgage,
+      hasMortgageDebt: !!(rec.flId && _pr348FlById(rec.flId) && _pr348FlById(rec.flId).mortgageDebtId),
       sellDueDay: rec.sellDueDay, sellPriceYuan: rec.sellPriceYuan,
       allowedUses: (PROPERTY348_ALLOWED[rec.type] || []).map(function (u) {
         var x = _pr348Use(u); return { id: u, label: x ? x.label : u };
@@ -601,9 +627,9 @@ function property348View() {
     if (r.owner === 'group' && r.monthCostYuan != null) upkeep += r.monthCostYuan;
   });
   var missing = [];
-  if (!_pr348FlAssets()) missing.push('老板名下房产的账暂缺，先只摆集团房产；到创始人房产页看过一回，个人房产就会摆出来。');
-  if (_pr348PersonalYuan() == null) missing.push('老板个人银行账户暂缺，个人买房与收租先办不了。');
-  if (typeof bankApplyLoan !== 'function') missing.push('银行那边暂缺，抵押贷款先办不了。');
+  if (!_pr348FlAssets()) missing.push('老板名下房产的账还没对上，先只看集团房产；到创始人房产页看过一回，个人房产就会列出来。');
+  if (_pr348PersonalYuan() == null) missing.push('老板个人银行账户还没对上，个人买房与收租先办不了。');
+  if (typeof bankApplyLoan !== 'function') missing.push('银行那边还没对上，抵押贷款先办不了。');
   return { dateTxt: _pr348Date(today), engaged: !!peek,
     catalog: PROPERTY348_TYPES.map(function (t) {
       return { id: t.id, label: t.label, priceYuan: t.priceYuan, floors: t.floors,
@@ -646,7 +672,7 @@ function _pr348CommitRec(st, rec) {
 function _pr348CheckUsable(row) {
   if (!row) return _pr348Reject('none', '没找到这处房产，先把房产看清再办。');
   var status = _pr348StatusOf(row.rec);
-  if (status === '暂缺') return _pr348Reject('none', '这处房产的账暂缺，先把账看清再办。');
+  if (status === '暂缺') return _pr348Reject('none', '这处房产的账还没对上，先把账看清再办。');
   if (status === '已售') return _pr348Reject('state', '这处房产已经卖出去了。');
   if (status === '租着用') return _pr348Reject('state', '这处房产是租着用的，不是自家的，不能拿来出租买卖。');
   return null;
@@ -664,10 +690,10 @@ function property348Buy(typeId, owner, opts) {
   var cash = _pr348OwnerCash(owner);
   if (cash == null) {
     return _pr348Reject('none', owner === 'group'
-      ? '集团现金账暂缺，先把账看清再买。' : '老板个人银行账户暂缺，先把账户看清再买。');
+      ? '集团现金账还没对上，先把账看清再买。' : '老板个人银行账户还没对上，先把账户看清再买。');
   }
   if (owner === 'personal' && !_pr348FlAssets()) {
-    return _pr348Reject('none', '老板名下房产的账暂缺，先到创始人房产页看过一回再买个人房产。');
+    return _pr348Reject('none', '老板名下房产的账还没对上，先到创始人房产页看过一回再买个人房产。');
   }
   if (cash < price) {
     return _pr348Reject('cash', _pr348OwnerLabel(owner) + '的钱不够买「' + t.label +
@@ -678,8 +704,9 @@ function property348Buy(typeId, owner, opts) {
     if (gate) return gate;
   }
   var today = _pr348Day();
-  var peek0 = _pr348Peek();
-  var seq = (peek0 ? peek0.seq : 0) + 1;
+  var st = _pr348Ensure();
+  if (!st) { _pr348GateRollback(opts); return _pr348Reject('none', '账本还没摆好，先稍后再买。'); }
+  var seq = st.seq + 1;
   var name = t.label + '·' + seq + '号';
   var why = '买下' + name + '（' + _pr348OwnerLabel(owner) + '）';
   var paid = owner === 'group'
@@ -692,14 +719,12 @@ function property348Buy(typeId, owner, opts) {
     : _pr348PersonalMove(-price, 'buy', why);
   if (!paid) { _pr348GateRollback(opts); return _pr348Reject('cash', '这笔钱划不出去，房子没买成。'); }
   _pr348GateCommit(opts);
-  var st = _pr348Ensure();
-  if (!st) return _pr348Reject('none', '账本还没摆好，钱已划出，先到账上核对。');
   st.seq = Math.max(st.seq, seq);
   var rec = { id: 'pr348-' + seq, type: t.id, owner: owner, flId: null, name: name,
     city: typeof opts.city === 'string' && opts.city ? String(opts.city).slice(0, 20) : null,
     buyDay: today, valueYuan: price, monthCostYuan: t.monthCostYuan, status: '持有',
     floors: t.defaultUses.map(function (u) { return { use: u, tenant: null, listing: null }; }),
-    condition: 100, arrearsYuan: 0, nextUpkeepDay: today + 30,
+    condition: 100, arrearsYuan: 0, rentDueYuan: 0, nextUpkeepDay: today + 30,
     listDay: null, sellDueDay: null, sellPriceYuan: null, mortgage: null };
   if (owner === 'personal') {
     /* 登记进老板名下原账：净资产、每月物业费、估值涨跌都
@@ -749,17 +774,17 @@ function property348PlanFloor(id, floorIdx, useId, opts) {
   if (_pr348StatusOf(rec) === '出售中') return _pr348Reject('state', '这处房产正在挂牌出售，先撤牌再改用途。');
   var cost = PROPERTY348_PARAMS.planFloorCost;
   var cash = _pr348OwnerCash(rec.owner);
-  if (cash == null) return _pr348Reject('none', _pr348OwnerLabel(rec.owner) + '的账暂缺，先把账看清再改。');
+  if (cash == null) return _pr348Reject('none', _pr348OwnerLabel(rec.owner) + '的账还没对上，先把账看清再改。');
   if (cash < cost) {
     return _pr348Reject('cash', '改一层用途要 ' + _pr348Money(cost) + ' 改造钱，' +
       _pr348OwnerLabel(rec.owner) + '眼下只有 ' + _pr348Money(cash) + '。');
   }
   var today = _pr348Day();
+  var st = _pr348Ensure();
+  if (!st) return _pr348Reject('none', '账本还没摆好，先稍后再改。');
   if (!_pr348OwnerPay(rec.owner, cost, rec.name + '第' + (idx + 1) + '层改' + use.label + '用途改造', rec.id, 'upgrade')) {
     return _pr348Reject('cash', '这笔改造钱划不出去，用途没改成。');
   }
-  var st = _pr348Ensure();
-  if (!st) return _pr348Reject('none', '账本还没摆好，改造钱已划出，先到账上核对。');
   var live = st.props[rec.id] || _pr348CommitRec(st, JSON.parse(JSON.stringify(rec)));
   live.floors[idx].use = useId;
   var text = _pr348Date(today) + '，' + rec.name + '第' + (idx + 1) + '层改成' +
@@ -786,7 +811,7 @@ function property348LeaseOut(id, floorIdx, opts) {
   if (floor.listing) return _pr348Reject('state', '这一层已经在招租了，等租客上门。');
   if (_pr348StatusOf(rec) === '出售中') return _pr348Reject('state', '这处房产正在挂牌出售，先撤牌再招租。');
   var market = _pr348MarketRent(rec, floor);
-  if (market == null) return _pr348Reject('none', '这处房产估值暂缺，租金定不准，先把估值看清再招租。');
+  if (market == null) return _pr348Reject('none', '这处房产估值还没核清，租金定不准，先把估值看清再招租。');
   var ask = opts.rentYuan == null ? market : Math.round(+opts.rentYuan);
   if (!isFinite(ask) || ask <= 0 || ask > market * 3) {
     return _pr348Reject('none', '要价每月 ' + _pr348Money(isFinite(ask) ? ask : 0) +
@@ -893,23 +918,23 @@ function property348Repair(id, opts) {
   if (bad) return bad;
   var rec = w.row.rec;
   var value = _pr348ValueOf(rec);
-  if (value == null) return _pr348Reject('none', '这处房产估值暂缺，维修钱算不准。');
+  if (value == null) return _pr348Reject('none', '这处房产估值还没核清，维修钱算不准。');
   var fixCost = rec.condition >= 100 ? 0
     : Math.max(1000, Math.round((100 - rec.condition) * value * 0.0002 / 100) * 100);
   var cost = rec.arrearsYuan + fixCost;
   if (cost <= 0) return _pr348Reject('state', rec.name + '状况好好的，物业费也没欠，不用修。');
   var cash = _pr348OwnerCash(rec.owner);
-  if (cash == null) return _pr348Reject('none', _pr348OwnerLabel(rec.owner) + '的账暂缺，先把账看清再修。');
+  if (cash == null) return _pr348Reject('none', _pr348OwnerLabel(rec.owner) + '的账还没对上，先把账看清再修。');
   if (cash < cost) {
     return _pr348Reject('cash', '维修加付清欠费要 ' + _pr348Money(cost) + '，' +
       _pr348OwnerLabel(rec.owner) + '眼下只有 ' + _pr348Money(cash) + '。');
   }
   var today = _pr348Day();
+  var st = _pr348Ensure();
+  if (!st) return _pr348Reject('none', '账本还没摆好，先稍后再修。');
   if (!_pr348OwnerPay(rec.owner, cost, rec.name + '物业维修与付清欠费', rec.id, 'upkeep')) {
     return _pr348Reject('cash', '这笔维修钱划不出去，房子没修成。');
   }
-  var st = _pr348Ensure();
-  if (!st) return _pr348Reject('none', '账本还没摆好，维修钱已划出，先到账上核对。');
   var live = st.props[rec.id] || _pr348CommitRec(st, JSON.parse(JSON.stringify(rec)));
   live.arrearsYuan = 0;
   live.condition = 100;
@@ -931,15 +956,29 @@ function _pr348MortgageActive(rec) {
       var tag = 'property348:' + rec.id;
       var apps = Array.isArray(bank.applications) ? bank.applications : [];
       var loans = Array.isArray(bank.bankLoans) ? bank.bankLoans : [];
-      var hit = apps.some(function (a) {
-        return a && a.collateral && a.collateral.type === tag &&
-          a.status !== '已拒绝' && a.status !== '已放款';
-      }) || loans.some(function (ln) {
+      var loanHit = loans.some(function (ln) {
         return ln && ln.collateral && ln.collateral.type === tag &&
           (ln.status === 'active' || ln.status === 'overdue') && +ln.balance > 0;
       });
+      if (loanHit) return true;
+      if (rec.mortgage.appId) {
+        var app = null;
+        apps.forEach(function (a) {
+          if (a && String(a.id) === String(rec.mortgage.appId)) app = a;
+        });
+        if (app) {
+          if (app.status === '已取消' || app.status === '已拒绝') return false;
+          if (app.status === '已放款') return false; /* 放款后只认上面那笔贷款，还清即解押 */
+          return true;
+        }
+        /* 按申请号查无此押：递交后三天内先当在途，过了作废 */
+        return _pr348Day() - rec.mortgage.day <= 3;
+      }
+      var hit = apps.some(function (a) {
+        return a && a.collateral && a.collateral.type === tag &&
+          a.status !== '已拒绝' && a.status !== '已取消' && a.status !== '已放款';
+      });
       if (hit) return true;
-      /* 银行账在场却查无此押：申请被拒或贷款已还清，押记作废 */
       if (_pr348Day() - rec.mortgage.day > 3) return false;
     }
   } catch (e) {}
@@ -960,7 +999,7 @@ function property348Sell(id, opts) {
   var today = _pr348Day();
   if (rec.flId) {
     if (typeof fdrSell !== 'function') {
-      return _pr348Reject('none', '老板个人房产出售那条路暂缺，先到创始人房产页卖这处房子。');
+      return _pr348Reject('none', '这边先卖不了老板个人的房子，先到创始人房产页卖这处房子。');
     }
     var r = null;
     try { r = fdrSell(rec.flId, { urgent: !!opts.urgent }); } catch (e) { r = null; }
@@ -986,7 +1025,7 @@ function property348Sell(id, opts) {
     return _pr348Reject('state', rec.name + '已经挂牌出售了，等买家接手。');
   }
   var value = _pr348ValueOf(rec);
-  if (value == null || !(value > 0)) return _pr348Reject('none', '这处房产估值暂缺，卖价定不准。');
+  if (value == null || !(value > 0)) return _pr348Reject('none', '这处房产估值还没核清，卖价定不准。');
   var st = _pr348Ensure();
   if (!st) return _pr348Reject('none', '账本还没摆好，先稍后再卖。');
   var live = st.props[rec.id];
@@ -1029,7 +1068,7 @@ function property348CancelSell(id) {
   var today = _pr348Day();
   if (rec.flId) {
     if (typeof fdrCancelSell !== 'function') {
-      return _pr348Reject('none', '撤牌那条路暂缺，先到创始人房产页撤牌。');
+      return _pr348Reject('none', '这边先撤不了牌，先到创始人房产页撤牌。');
     }
     var r = null;
     try { r = fdrCancelSell(rec.flId); } catch (e) { r = null; }
@@ -1065,10 +1104,10 @@ function property348Mortgage(id, opts) {
     return _pr348Reject('state', rec.name + '已经押在银行了，一处房子不能押两回。');
   }
   if (typeof bankApplyLoan !== 'function') {
-    return _pr348Reject('none', '银行那边暂缺，抵押贷款先办不了。');
+    return _pr348Reject('none', '银行那边还没对上，抵押贷款先办不了。');
   }
   var value = _pr348ValueOf(rec);
-  if (value == null || !(value > 0)) return _pr348Reject('none', '这处房产估值暂缺，银行核不了抵押额度。');
+  if (value == null || !(value > 0)) return _pr348Reject('none', '这处房产估值还没核清，银行核不了抵押额度。');
   var cap = Math.floor(value * PROPERTY348_PARAMS.mortgageCapRatio);
   var amount = opts.amountYuan == null ? Math.floor(cap * 0.8) : Math.round(+opts.amountYuan);
   if (!isFinite(amount) || amount <= 0) return _pr348Reject('none', '先写清想贷多少。');
@@ -1090,6 +1129,8 @@ function property348Mortgage(id, opts) {
   }
   var gate = _pr348Gate(amount, opts, '拿' + rec.name + '抵押贷款 ' + _pr348Money(amount));
   if (gate) return gate;
+  var st = _pr348Ensure();
+  if (!st) { _pr348GateRollback(opts); return _pr348Reject('none', '账本还没摆好，先稍后再抵押。'); }
   var r = null;
   try {
     r = bankApplyLoan(bankId, 'mortgage', amount, 'fixed', termDays,
@@ -1101,8 +1142,6 @@ function property348Mortgage(id, opts) {
   }
   _pr348GateCommit(opts);
   var today = _pr348Day();
-  var st = _pr348Ensure();
-  if (!st) return _pr348Reject('none', '账本还没摆好，抵押申请已递交银行，先到银行页看进度。');
   var live = st.props[rec.id];
   live.mortgage = { bankId: bankId, amountYuan: amount, day: today,
     appId: r.application && r.application.id ? String(r.application.id) : null };
@@ -1137,17 +1176,23 @@ function property348Transfer(id, toOwner, opts) {
   }
   if (_pr348StatusOf(rec) === '出售中') return _pr348Reject('state', rec.name + '正在挂牌出售，先撤牌再互转。');
   if (_pr348MortgageActive(rec)) return _pr348Reject('state', rec.name + '还押在银行，先还清抵押贷款再互转。');
+  if (rec.flId) {
+    var flAsset0 = _pr348FlById(rec.flId);
+    if (flAsset0 && flAsset0.mortgageDebtId) {
+      return _pr348Reject('state', rec.name + '还背着房贷，先把房贷还清再互转，免得债跟房分了家。');
+    }
+  }
   if (rec.arrearsYuan > 0) {
     return _pr348Reject('state', rec.name + '还欠着物业费 ' + _pr348Money(rec.arrearsYuan) + '，先付清再互转。');
   }
   var value = _pr348ValueOf(rec);
-  if (value == null || !(value > 0)) return _pr348Reject('none', '这处房产估值暂缺，公平价定不准，不能白转。');
+  if (value == null || !(value > 0)) return _pr348Reject('none', '这处房产估值还没核清，公平价定不准，不能白转。');
   if (toOwner === 'personal' && !_pr348FlAssets()) {
-    return _pr348Reject('none', '老板名下房产的账暂缺，先到创始人房产页看过一回再转到个人名下。');
+    return _pr348Reject('none', '老板名下房产的账还没对上，先到创始人房产页看过一回再转到个人名下。');
   }
   var buyerCash = _pr348OwnerCash(toOwner);
   if (buyerCash == null) {
-    return _pr348Reject('none', _pr348OwnerLabel(toOwner) + '的账暂缺，先把账看清再互转。');
+    return _pr348Reject('none', _pr348OwnerLabel(toOwner) + '的账还没对上，先把账看清再互转。');
   }
   if (buyerCash < value) {
     return _pr348Reject('cash', '互转按估值 ' + _pr348Money(value) + ' 公平价成交，' +
@@ -1158,6 +1203,8 @@ function property348Transfer(id, toOwner, opts) {
     if (gate) return gate;
   }
   var today = _pr348Day();
+  var st = _pr348Ensure();
+  if (!st) { _pr348GateRollback(opts); return _pr348Reject('none', '账本还没摆好，先稍后再互转。'); }
   var why = rec.name + '公私互转（估值公平价）';
   if (!_pr348OwnerPay(toOwner, value, why, rec.id, 'buy')) {
     _pr348GateRollback(opts);
@@ -1170,8 +1217,6 @@ function property348Transfer(id, toOwner, opts) {
     return _pr348Reject('none', '卖方账户收不进这笔钱，互转没办成，钱已退回。');
   }
   _pr348GateCommit(opts);
-  var st = _pr348Ensure();
-  if (!st) return _pr348Reject('none', '账本还没摆好，互转的钱已付，先到账上核对。');
   var live = st.props[rec.id] || _pr348CommitRec(st, JSON.parse(JSON.stringify(rec)));
   var monthCost = _pr348MonthCostOf(rec);
   if (toOwner === 'group') {
@@ -1247,22 +1292,33 @@ function property348Tick() {
           endDay: today + term * 30, nextRentDay: today + 30, lastRaiseDay: null };
         var gotFirst = _pr348OwnerReceive(rec.owner, ask, rec.name + '第' + (idx + 1) + '层首月租金（' + name + '）', rec.id, 'rent');
         st.stats.leases++;
-        if (gotFirst) st.stats.rentCollectedYuan += ask;
+        if (gotFirst) { st.stats.rentCollectedYuan += ask; rec.rentDueYuan = 0; }
+        else {
+          /* 首月没进账：收租日退回今天，下回落账再收，应收记明 */
+          floor.tenant.nextRentDay = today;
+          rec.rentDueYuan = ask;
+        }
         changed++;
         _pr348Log(st, today, _pr348Date(today) + '，' + rec.name + '第' + (idx + 1) +
           '层租出去了，租客是' + name + '，每月租金 ' + _pr348Money(ask) +
-          '，首月租金已进' + (rec.owner === 'group' ? '集团现金' : '老板个人账户') +
+          (gotFirst
+            ? '，首月租金已进' + (rec.owner === 'group' ? '集团现金' : '老板个人账户')
+            : '，首月租金还没进账，先记着应收，下回再收') +
           '，租约到' + _pr348Date(floor.tenant.endDay) + '。');
       }
       /* 每月收租：只进房东那一处现金账，快进逐日不重收 */
       var tenant = floor.tenant;
       if (tenant) {
         var guard = 0;
-        while (tenant.nextRentDay <= today && tenant.nextRentDay <= tenant.endDay && guard++ < 60) {
-          if (_pr348OwnerReceive(rec.owner, tenant.rentYuan,
+        /* 首月签约时已收，往后每三十天收一回，到期那天不再多收一月 */
+        while (tenant.nextRentDay <= today && tenant.nextRentDay < tenant.endDay && guard++ < 60) {
+          if (!_pr348OwnerReceive(rec.owner, tenant.rentYuan,
             rec.name + '第' + (idx + 1) + '层租金（' + tenant.name + '）', rec.id, 'rent')) {
-            st.stats.rentCollectedYuan += tenant.rentYuan;
+            rec.rentDueYuan = tenant.rentYuan; /* 没进账不推进收租日，下回再收 */
+            break;
           }
+          st.stats.rentCollectedYuan += tenant.rentYuan;
+          rec.rentDueYuan = 0;
           tenant.nextRentDay += 30;
           changed++;
         }
@@ -1275,7 +1331,7 @@ function property348Tick() {
       }
     });
     /* 集团房产物业费逐月真扣；个人房产随家里开销走，不重扣 */
-    if (rec.owner === 'group' && rec.status === '持有' && rec.nextUpkeepDay != null) {
+    if (rec.owner === 'group' && (rec.status === '持有' || rec.status === '出售中') && rec.nextUpkeepDay != null) {
       var guard2 = 0;
       while (rec.nextUpkeepDay <= today && guard2++ < 60) {
         var cost = rec.monthCostYuan || 0;
@@ -1296,14 +1352,18 @@ function property348Tick() {
     /* 挂牌到期成交（集团房产；个人房产成交走原账那条路） */
     if (!rec.flId && rec.status === '出售中' && rec.sellDueDay != null && rec.sellDueDay <= today) {
       var proceeds = rec.sellPriceYuan || 0;
-      if (proceeds > 0 && _pr348OwnerReceive(rec.owner, proceeds, '出售' + rec.name, rec.id, 'sell')) {
+      var arrearsSettle = Math.min(rec.arrearsYuan || 0, proceeds);
+      var netProceeds = proceeds - arrearsSettle;
+      if (proceeds > 0 && _pr348OwnerReceive(rec.owner, netProceeds, '出售' + rec.name, rec.id, 'sell')) {
+        rec.arrearsYuan = 0;
         rec.status = '已售';
         rec.listDay = null; rec.sellDueDay = null; rec.sellPriceYuan = null;
         rec.floors.forEach(function (f) { f.tenant = null; f.listing = null; });
         st.stats.sales++;
         changed++;
         _pr348Log(st, today, _pr348Date(today) + '，' + rec.name + '卖出去了，到手 ' +
-          _pr348Money(proceeds) + ' 进了集团现金。');
+          _pr348Money(netProceeds) + ' 进了集团现金' +
+          (arrearsSettle > 0 ? '（欠的物业费 ' + _pr348Money(arrearsSettle) + ' 已在成交时结清）' : '') + '。');
       }
     }
   });
@@ -1340,7 +1400,7 @@ function _pr348SelStyle() {
 function property348CardHTML() {
   var v = property348View();
   var btn = _pr348BtnStyle(), sel = _pr348SelStyle();
-  var html = '<div class="property348-card" style="border:1px solid var(--line,#ddd);border-radius:14px;padding:14px;margin:10px 0">' +
+  var html = '<div class="property348-card" id="property348Card" style="border:1px solid var(--line,#ddd);border-radius:14px;padding:14px;margin:10px 0">' +
     '<div style="font-size:16px;font-weight:900">名下房产 · 出租与买卖</div>' +
     '<div style="font-size:12.5px;font-weight:700;line-height:1.8">' + _pr348Esc(v.dateTxt) +
     ' · 共 ' + v.totals.propTotal + ' 处房产，每月租金 ' +
@@ -1349,79 +1409,95 @@ function property348CardHTML() {
     _pr348Money(v.totals.groupValueYuan) + '，老板个人房产估值 ' +
     _pr348Money(v.totals.personalValueYuan) + '，两本账分开算。</div>';
   if (v.msg) {
-    html += '<div class="property348-msg" style="font-size:12.5px;font-weight:800;line-height:1.8">' +
+    html += '<div class="property348-msg" role="status" aria-live="polite" style="font-size:12.5px;font-weight:800;line-height:1.8">' +
       _pr348Esc(v.msg) + '</div>';
   }
   v.missing.forEach(function (m) {
-    html += '<div style="font-size:12.5px;font-weight:700;line-height:1.8">○ 暂缺 · ' +
+    html += '<div style="font-size:12.5px;font-weight:700;line-height:1.8">○ ' +
       _pr348Esc(m) + '</div>';
   });
-  /* 买一处 */
   html += '<div style="margin-top:10px"><div style="font-size:13px;font-weight:900">再买一处</div>' +
+    '<div style="font-size:12px;font-weight:700;line-height:1.8">挑一类、说清买到谁名下，点买下前会再跟你核对房名和价钱。</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">' +
-    '<select id="pr348Catalog" style="' + sel + '">' +
+    '<select id="pr348Catalog" aria-label="挑一类房产" style="' + sel + '">' +
     v.catalog.map(function (c) {
       return '<option value="' + _pr348Esc(c.id) + '">' + _pr348Esc(c.label) + ' · ' +
         _pr348Money(c.priceYuan) + ' · ' + c.floors + '层 · 每月物业 ' +
         _pr348Money(c.monthCostYuan) + '</option>';
     }).join('') + '</select>' +
-    '<select id="pr348Owner" style="' + sel + '">' +
+    '<select id="pr348Owner" aria-label="买到谁名下" style="' + sel + '">' +
     '<option value="group">买到集团名下</option>' +
     '<option value="personal">买到老板个人名下</option></select>' +
     '<button class="actBtn property348-btn" data-property348-buy="1" style="' + btn + '">买下这一处</button>' +
     '</div><div style="font-size:12px;font-weight:700;line-height:1.8">' +
     v.catalog.map(function (c) { return _pr348Esc(c.label) + '：' + _pr348Esc(c.desc); }).join(' ') +
     '集团的钱买集团的房，老板的钱买老板的房，不混账。</div></div>';
-  /* 每处房产 */
   html += '<div style="margin-top:12px"><div style="font-size:13px;font-weight:900">手里的房产</div>';
   if (!v.props.length) {
-    html += '<div style="font-size:12.5px;font-weight:700;line-height:1.8">手里还没有房产，买一处整栋或商铺，逐层出租收租。</div>';
+    html += '<div style="font-size:12.5px;font-weight:700;line-height:1.8">手里还没有房产。就在上面「再买一处」挑一处整栋或商铺，买下后逐层招租收租。</div>';
   }
-  v.props.forEach(function (p, pi) {
-    html += '<div class="property348-prop" style="border-top:1px solid var(--line,#eee);padding:10px 0">' +
+  v.props.forEach(function (p) {
+    var pid = _pr348Esc(String(p.id));
+    var dis = function (cond, why) {
+      return cond ? ' disabled title="' + _pr348Esc(why) + '" aria-label="' + _pr348Esc(why) + '"' : '';
+    };
+    html += '<div class="property348-prop" data-property348-prop="' + pid + '" style="border-top:1px solid var(--line,#eee);padding:10px 0">' +
       '<div style="font-size:13.5px;font-weight:900">' + _pr348Esc(p.band.label) + ' · ' +
       _pr348Esc(p.name) + '（' + _pr348Esc(p.typeLabel) + '，' + _pr348Esc(p.ownerLabel) + '）</div>' +
       '<div style="font-size:12.5px;font-weight:700;line-height:1.8">估值 ' +
-      (p.valueYuan == null ? '暂缺' : _pr348Money(p.valueYuan)) + '，每月物业 ' +
-      (p.monthCostYuan == null ? '暂缺' : _pr348Money(p.monthCostYuan)) +
-      (p.owner === 'personal' ? '（随家里每月开销一起付）' : '（从集团现金逐月扣）') +
+      (p.valueYuan == null ? '还没核清' : _pr348Money(p.valueYuan)) + '，每月物业 ' +
+      (p.monthCostYuan == null ? '还没核清' : _pr348Money(p.monthCostYuan)) +
+      (p.owner === 'personal' ? '（随家里每月开销一起付）' : '（从集团现金逐月扣，挂牌期间也照扣）') +
       '，每月租金 ' + (p.rentInYuan > 0 ? _pr348Money(p.rentInYuan) : '还没租出去') +
       '，房子状况 ' + p.condition + ' 分' +
       (p.arrearsYuan > 0 ? '，欠物业费 ' + _pr348Money(p.arrearsYuan) : '') +
+      (p.rentDueYuan > 0 ? '，有租金 ' + _pr348Money(p.rentDueYuan) + ' 还没进账' : '') +
       (p.mortgage ? '，已押在银行申请贷款 ' + _pr348Money(p.mortgage.amountYuan) : '') +
+      (p.hasMortgageDebt ? '，还背着房贷' : '') +
       '。</div>';
     p.floors.forEach(function (f) {
       html += '<div style="font-size:12.5px;font-weight:700;line-height:1.8">' +
         _pr348Esc(f.band.label) + ' · ' + _pr348Esc(f.floorLabel) + '（' +
         _pr348Esc(f.useLabel) + '）：' + _pr348Esc(f.note) + '</div>';
     });
-    html += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">' +
-      '<select id="pr348Floor' + pi + '" style="' + sel + '">' +
+    html += '<div style="font-size:12px;font-weight:700;line-height:1.8">先挑楼层，再招租、续租或谈涨租；要价空着就按周边行情。</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">' +
+      '<select class="pr348FloorSel" aria-label="挑一层" style="' + sel + '">' +
       p.floors.map(function (f) {
         return '<option value="' + f.idx + '">' + _pr348Esc(f.floorLabel) + '（' +
           _pr348Esc(f.useLabel) + '）</option>';
       }).join('') + '</select>' +
-      '<input id="pr348Rent' + pi + '" type="number" min="0" placeholder="每月要价，空着按行情" style="' + sel + ';width:170px">' +
-      '<button class="actBtn property348-btn" data-property348-lease="' + pi + '" style="' + btn + '">招租</button>' +
-      '<button class="actBtn property348-btn" data-property348-renew="' + pi + '" style="' + btn + '">续租一年</button>' +
-      '<button class="actBtn property348-btn" data-property348-raise="' + pi + '" style="' + btn + '">涨租 5%</button>' +
+      '<input class="pr348RentIn" type="number" min="0" aria-label="每月要价，空着按行情" placeholder="每月要价，空着按行情" style="' + sel + ';width:170px">' +
+      '<button class="actBtn property348-btn" data-property348-lease="' + pid + '" style="' + btn + '">招租</button>' +
+      '<button class="actBtn property348-btn" data-property348-renew="' + pid + '" style="' + btn + '">续租一年</button>' +
+      '<button class="actBtn property348-btn" data-property348-raise="' + pid + '" style="' + btn + '">涨租 5%</button>' +
       '</div>';
     if (p.allowedUses.length) {
       html += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">' +
-        '<select id="pr348Use' + pi + '" style="' + sel + '">' +
+        '<select class="pr348UseSel" aria-label="这一层改什么用途" style="' + sel + '">' +
         p.allowedUses.map(function (u) {
           return '<option value="' + _pr348Esc(u.id) + '">改成' + _pr348Esc(u.label) + '用途</option>';
         }).join('') + '</select>' +
-        '<button class="actBtn property348-btn" data-property348-plan="' + pi + '" style="' + btn +
+        '<button class="actBtn property348-btn" data-property348-plan="' + pid + '" style="' + btn +
         '">定这一层用途 · 改造 ' + _pr348Money(PROPERTY348_PARAMS.planFloorCost) + '</button></div>';
     }
     html += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">' +
-      '<button class="actBtn property348-btn" data-property348-repair="' + pi + '" style="' + btn + '">维修付清欠费</button>' +
-      '<button class="actBtn property348-btn" data-property348-sell="' + pi + '" style="' + btn + '">挂牌出售</button>' +
-      '<button class="actBtn property348-btn" data-property348-urgent="' + pi + '" style="' + btn + '">急售八二折</button>' +
-      '<button class="actBtn property348-btn" data-property348-cancel="' + pi + '" style="' + btn + '">撤牌不卖了</button>' +
-      '<button class="actBtn property348-btn" data-property348-mortgage="' + pi + '" style="' + btn + '">向银行抵押贷款</button>' +
-      '<button class="actBtn property348-btn" data-property348-transfer="' + pi + '" style="' + btn + '">' +
+      '<button class="actBtn property348-btn" data-property348-repair="' + pid + '" style="' + btn + '"' +
+        dis(p.condition >= 100 && !(p.arrearsYuan > 0), p.name + '状况好好的，物业费也没欠，不用修') + '>维修付清欠费</button>' +
+      '<button class="actBtn property348-btn property348-danger" data-property348-sell="' + pid + '" style="' + btn + '"' +
+        dis(p.status === '出售中', p.name + '已经挂牌出售了，等买家接手') + '>挂牌出售</button>' +
+      '<button class="actBtn property348-btn property348-danger" data-property348-urgent="' + pid + '" style="' + btn + '">急售八二折</button>' +
+      '<button class="actBtn property348-btn" data-property348-cancel="' + pid + '" style="' + btn + '"' +
+        dis(p.status !== '出售中', p.name + '没在挂牌出售，不用撤牌') + '>撤牌不卖了</button>' +
+      '<button class="actBtn property348-btn" data-property348-mortgage="' + pid + '" style="' + btn + '"' +
+        dis(p.owner !== 'group' || p.status === '出售中' || !!p.mortgage,
+          p.owner !== 'group' ? p.name + '在老板个人名下，先转到集团名下再抵押'
+            : p.status === '出售中' ? p.name + '正在挂牌出售，先撤牌再抵押'
+            : p.name + '已经押在银行了') + '>向银行抵押贷款</button>' +
+      '<button class="actBtn property348-btn" data-property348-transfer="' + pid + '" style="' + btn + '"' +
+        dis(p.status === '出售中' || p.hasMortgageDebt,
+          p.hasMortgageDebt ? p.name + '还背着房贷，先还清再互转'
+            : p.name + '正在挂牌出售，先撤牌再互转') + '>' +
       (p.owner === 'group' ? '按估值转到老板个人名下' : '按估值转到集团名下') + '</button>' +
       '</div></div>';
   });
@@ -1437,6 +1513,7 @@ function property348CardHTML() {
 function _pr348Confirm(text) {
   try { return typeof confirm === 'function' ? !!confirm(text) : false; } catch (e) { return false; }
 }
+var _pr348Busy = false;
 function property348Bind(box, redraw) {
   if (!box || !box.querySelectorAll) return;
   var val = function (sel) {
@@ -1444,35 +1521,49 @@ function property348Bind(box, redraw) {
     return el ? el.value : '';
   };
   var run = function (fn) {
-    var r = fn({});
-    if (r && r.needFounderConfirm && _pr348Confirm(r.msg + '\n确认要办吗？')) {
-      r = fn({ founderConfirmed: true });
-    }
-    if (r && !r.ok && r.msg) _pr348Msg = r.msg;
+    if (_pr348Busy) return;
+    _pr348Busy = true;
+    try {
+      var r = fn({});
+      if (r && r.needFounderConfirm && _pr348Confirm(r.msg + '\n确认要办吗？')) {
+        r = fn({ founderConfirmed: true });
+      }
+      if (r && !r.ok && r.msg) _pr348Msg = r.msg;
+    } finally { _pr348Busy = false; }
     if (typeof redraw === 'function') redraw();
   };
-  var propId = function (pi) {
+  var propOf = function (id) {
     var rows = property348View().props;
-    return rows[+pi] ? rows[+pi].id : null;
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i].id) === String(id)) return rows[i];
+    }
+    return null;
   };
   box.querySelectorAll('[data-property348-buy]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var typeId = val('#pr348Catalog'), owner = val('#pr348Owner');
+      var cat = null;
+      property348View().catalog.forEach(function (c) { if (c.id === typeId) cat = c; });
+      if (cat && !_pr348Confirm('买下「' + cat.label + '」，花 ' + _pr348Money(cat.priceYuan) +
+          '，买到' + (owner === 'group' ? '集团' : '老板个人') + '名下，确认吗？')) return;
       run(function (opts) { return property348Buy(typeId, owner, opts); });
     });
   });
   var bindEach = function (attr, fn) {
     box.querySelectorAll('[' + attr + ']').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        var pi = btn.getAttribute(attr);
-        var id = propId(pi);
-        var floorIdx = val('#pr348Floor' + pi);
-        run(function (opts) { return fn(id, floorIdx, pi, opts); });
+        if (btn.disabled) return;
+        var id = btn.getAttribute(attr);
+        var wrap = btn.closest ? btn.closest('[data-property348-prop]') : null;
+        var floorEl = wrap ? wrap.querySelector('.pr348FloorSel') : null;
+        var floorIdx = floorEl ? floorEl.value : 0;
+        run(function (opts) { return fn(id, floorIdx, wrap, opts); });
       });
     });
   };
-  bindEach('data-property348-lease', function (id, floorIdx, pi) {
-    var rent = val('#pr348Rent' + pi);
+  bindEach('data-property348-lease', function (id, floorIdx, wrap) {
+    var rentEl = wrap ? wrap.querySelector('.pr348RentIn') : null;
+    var rent = rentEl ? rentEl.value : '';
     return property348LeaseOut(id, floorIdx, rent ? { rentYuan: +rent } : {});
   });
   bindEach('data-property348-renew', function (id, floorIdx) {
@@ -1481,34 +1572,64 @@ function property348Bind(box, redraw) {
   bindEach('data-property348-raise', function (id, floorIdx) {
     return property348RaiseRent(id, floorIdx, 5, {});
   });
-  bindEach('data-property348-plan', function (id, floorIdx, pi) {
-    return property348PlanFloor(id, floorIdx, val('#pr348Use' + pi), {});
+  bindEach('data-property348-plan', function (id, floorIdx, wrap) {
+    var useEl = wrap ? wrap.querySelector('.pr348UseSel') : null;
+    return property348PlanFloor(id, floorIdx, useEl ? useEl.value : '', {});
   });
   bindEach('data-property348-repair', function (id) { return property348Repair(id, {}); });
   bindEach('data-property348-sell', function (id) { return property348Sell(id, {}); });
   bindEach('data-property348-urgent', function (id) {
-    if (!_pr348Confirm('急售立刻到账八二折，比慢慢卖少拿不少，确认吗？')) {
+    var p = propOf(id);
+    var amt = p && p.valueYuan ? Math.round(p.valueYuan * PROPERTY348_PARAMS.urgentFactor) : null;
+    if (!_pr348Confirm('急售「' + (p ? p.name : '这处房产') + '」立刻到账' +
+        (amt ? '约 ' + _pr348Money(amt) : '八二折') + '，比慢慢卖少拿不少，确认吗？')) {
       return { ok: false, msg: '' };
     }
     return property348Sell(id, { urgent: true });
   });
   bindEach('data-property348-cancel', function (id) { return property348CancelSell(id); });
-  bindEach('data-property348-mortgage', function (id, floorIdx, pi, opts) {
+  bindEach('data-property348-mortgage', function (id, floorIdx, wrap, opts) {
+    var p = propOf(id);
+    var amt = p && p.valueYuan
+      ? Math.floor(Math.floor(p.valueYuan * PROPERTY348_PARAMS.mortgageCapRatio) * 0.8) : null;
+    if (!_pr348Confirm('拿「' + (p ? p.name : '这处房产') + '」向银行抵押贷款' +
+        (amt ? '约 ' + _pr348Money(amt) : '') + '，批下来钱进集团现金、往后按银行账还款，确认吗？')) {
+      return { ok: false, msg: '' };
+    }
     return property348Mortgage(id, opts);
   });
-  bindEach('data-property348-transfer', function (id, floorIdx, pi, opts) {
-    var rows = property348View().props;
-    var p = rows[+pi];
-    return property348Transfer(id, p && p.owner === 'group' ? 'personal' : 'group', opts);
+  bindEach('data-property348-transfer', function (id, floorIdx, wrap, opts) {
+    var p = propOf(id);
+    if (!p) return { ok: false, msg: '没找到这处房产，先把房产看清再办。' };
+    var toOwner = p.owner === 'group' ? 'personal' : 'group';
+    if (!_pr348Confirm('把「' + p.name + '」按估值 ' +
+        (p.valueYuan ? _pr348Money(p.valueYuan) : '公平价') + ' 从' +
+        _pr348OwnerLabel(p.owner) + '转到' + _pr348OwnerLabel(toOwner) +
+        '，买方真付款，确认吗？')) {
+      return { ok: false, msg: '' };
+    }
+    return property348Transfer(id, toOwner, opts);
   });
 }
 function property348Mount(el) {
   if (!el || typeof document === 'undefined' || !document.createElement) return;
   var card = document.createElement('div');
   card.innerHTML = '<div id="property348Box"></div>';
-  el.insertBefore(card, el.firstChild);
+  el.appendChild(card);
   var box = card.querySelector('#property348Box');
   if (!box) return;
-  var draw = function () { box.innerHTML = property348CardHTML(); property348Bind(box, draw); };
+  var draw = function () {
+    var ae = document.activeElement;
+    var focusKey = ae && box.contains && box.contains(ae)
+      ? (ae.id || (ae.getAttribute && (ae.getAttribute('data-property348-lease') ||
+          ae.getAttribute('data-property348-sell') || ae.className))) : null;
+    box.innerHTML = property348CardHTML();
+    property348Bind(box, draw);
+    if (focusKey) {
+      var next = box.querySelector('#' + focusKey) ||
+        box.querySelector('.' + String(focusKey).split(' ')[0]);
+      if (next && next.focus) next.focus();
+    }
+  };
   draw();
 }

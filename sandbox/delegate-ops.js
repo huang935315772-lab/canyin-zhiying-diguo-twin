@@ -318,7 +318,7 @@ function _dlg347ManagerOf(store) {
     if (!emp) emp = emps.filter(function (e) { return e && e.name === name; })[0] || null;
   }
   if (!emp) return { name: name, ability: null, styleLabel: null, missing: 'roster',
-    note: '店长' + name + '不在总部名册里，本事暂缺，不编' };
+    note: '店长' + name + '不在总部名册里，本事还看不清' };
   var ability = isFinite(+emp.ability)
     ? Math.round(_dlg347Num(+emp.ability, 0, 100, 0)) : null;
   var styleRaw = typeof emp.style === 'string' ? emp.style : '';
@@ -327,8 +327,8 @@ function _dlg347ManagerOf(store) {
     : /steady|稳健|稳重/.test(styleRaw) ? '稳健' : null;
   return { name: name, ability: ability, styleLabel: styleLabel,
     missing: ability == null ? 'ability' : null,
-    note: '店长' + name + (ability == null ? '，本事暂缺，不编'
-      : '，本事 ' + ability + ' 分' + (styleLabel ? '，行事' + styleLabel : '，行事风格暂缺')) };
+    note: '店长' + name + (ability == null ? '，本事还看不清'
+      : '，本事 ' + ability + ' 分' + (styleLabel ? '，行事' + styleLabel : '，行事风格还看不清')) };
 }
 /* 区域读数：先读区域事业部那本账（按城市归区、区域
  * 经理在不在岗），不在场退读名册里区域经理人数，再
@@ -348,7 +348,7 @@ function _dlg347RegionOf(store) {
       if (typeof orgRegionView === 'function') {
         var v = orgRegionView();
         if (v && Array.isArray(v.regions)) {
-          byCity = {};
+          byCity = Object.create(null);
           v.regions.forEach(function (r) {
             if (!r || !Array.isArray(r.cities)) return;
             var onDuty = !!(r.manager && (r.manager.status === '在岗' || r.manager.status === '已任命'));
@@ -389,7 +389,7 @@ function _dlg347RegionOf(store) {
         : '区域经理眼下没人在岗，总部团队先兜着' };
   }
   return { regionName: null, onDuty: null, managerName: null, missing: 'region',
-    note: '区域经理在不在岗暂缺，不编' };
+    note: '区域经理在不在岗还看不清' };
 }
 /* 总部团队办事快慢既有那一截：汇报协作链首，不在场
  * 依次退读协调梯队、钱账、闭环、调整、盘点、编制、
@@ -516,11 +516,11 @@ function _dlg347Row(store, st, today) {
     : tierId === 'manager' && mgr.ability != null && mgr.ability < 55
       ? { id: 'yellow', label: '▲ 黄·店长弱' }
     : tierId === 'manager' && mgr.ability == null
-      ? { id: 'unknown', label: '○ 店长本事暂缺' }
+      ? { id: 'unknown', label: '○ 店长本事还看不清' }
     : tierId === 'region' && region.onDuty === false
       ? { id: 'red', label: '■ 红·没人带' }
     : tierId === 'region' && region.onDuty == null
-      ? { id: 'unknown', label: '○ 区域暂缺' }
+      ? { id: 'unknown', label: '○ 区域还没定' }
       : { id: 'green', label: '● 绿·有人管' };
   var who = tierId === 'self' ? '老板亲自盯着'
     : tierId === 'manager' ? mgr.note
@@ -602,13 +602,31 @@ function _dlg347Commit(fee, what, why, opts, storeId, apply) {
   }
   var blocked = _dlg347Gate(fee, opts, what);
   if (blocked) return blocked;
+  var hadState = _dlg347HasState();
+  var state = _dlg347Ensure();
+  if (!state) {
+    _dlg347GateRollback(opts);
+    return { ok: false, reason: 'state', cost: fee, msg: what + '没办成，账本还没摆好，钱一分没动，稍后再办。' };
+  }
   if (!_dlg347Spend(fee, why, storeId)) {
+    if (!hadState) { try { delete GAME.state.cross.delegate347; } catch (e) {} }
     _dlg347GateRollback(opts);
     return { ok: false, reason: 'cash', cost: fee, msg: what + '没办成，钱一分没动，稍后再办。' };
   }
   _dlg347GateCommit(opts);
-  var state = _dlg347Ensure();
-  var extra = apply(state) || {};
+  var extra;
+  try { extra = apply(state) || {}; } catch (e) {
+    /* 记账出岔子就把钱退回，不留先扣钱后没账的半截 */
+    try {
+      if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+          typeof GAME.mut.money.earn === 'function') {
+        GAME.mut.money.earn(fee, why + '退回', { acct: 'labor',
+          bizRef: { type: 'delegate347', id: String(storeId == null ? 'hq' : storeId) },
+          memo: why + '退回' });
+      }
+    } catch (e2) {}
+    return { ok: false, reason: 'state', cost: fee, msg: what + '没办成，钱已退回，稍后再办。' };
+  }
   state.stats.spentTotal += fee;
   _dlg347Log(state, _dlg347Day(), extra.text);
   _dlg347Msg = '✔ ' + extra.text;
@@ -697,7 +715,7 @@ function _dlg347BulkInner(opts) {
   var stores = _dlg347Stores();
   if (!stores.length) {
     return { ok: false, reason: 'none',
-      msg: '门店账暂缺，一家店都对不上，先不批量定档，钱一分没动。' };
+      msg: '一家店都对不上，先把门店看清再批量定档，钱一分没动。' };
   }
   var st = _dlg347Peek();
   var targets = [], skippedCooldown = 0, keptSelf = 0, already = 0;
@@ -789,7 +807,7 @@ function delegate347CardHTML() {
     '<div class="delegate347-box" style="' + boxStyle + '"><div class="delegate347-title" style="font-size:13px;font-weight:800">三档怎么分</div>' +
     tierLines + '</div>' +
     '<div class="delegate347-box" style="' + boxStyle + '"><div class="delegate347-title" style="font-size:13px;font-weight:800">每家店谁管</div>' +
-    (v.rows.length ? rowLines : _dlg347Line('○ 门店账暂缺，一家店都对不上，先不摆。')) + '</div>' +
+    (v.rows.length ? rowLines : _dlg347Line('○ 一家店都对不上，先在地图上开一家店，再回这里分工。')) + '</div>' +
     '<div class="delegate347-box" style="' + boxStyle + '"><div class="delegate347-title" style="font-size:13px;font-weight:800">亲手定档</div>' +
     '<div class="delegate347-actions"><select id="dlg347Store" class="delegate347-field" style="' +
     fieldStyle + '" aria-label="挑一家店">' + storeOpts + '</select>' +
@@ -844,9 +862,19 @@ function delegate347Mount(el) {
   if (!el || typeof document === 'undefined' || !document.createElement) return;
   var card = document.createElement('div');
   card.innerHTML = '<div id="delegate347Box"></div>';
-  el.insertBefore(card, el.firstChild);
+  el.appendChild(card);
   var box = card.querySelector('#delegate347Box');
   if (!box) return;
-  var draw = function () { box.innerHTML = delegate347CardHTML(); delegate347Bind(box, draw); };
+  var draw = function () {
+    var ae = document.activeElement;
+    var key = ae && box.contains && box.contains(ae)
+      ? (ae.id || (ae.getAttribute && Object.keys(ae.dataset || {})[0])) : null;
+    box.innerHTML = delegate347CardHTML();
+    delegate347Bind(box, draw);
+    if (key) {
+      var next = box.querySelector('#' + key);
+      if (next && next.focus) next.focus();
+    }
+  };
   draw();
 }

@@ -288,9 +288,9 @@ test('死按钮：<button> 全量分类清零（onclick/data/id/disabled/行委�
       if (tag.includes("' +") && /onclick|data-/.test(clean.slice(m.index, m.index + 240))) continue;
       if (/class="[^"]*\btgl\b/.test(tag)) continue; /* suite 壳 .tgl 委托切换 */
       const after = clean.slice(m.index + tag.length, m.index + tag.length + 24);
-      /* hq 部门表「工作台 →」与财务单店表「详情」：整行点击委托（deptTbl /
+      /* hq 部门表「进去看看 →」与财务单店表「详情」：整行点击委托（deptTbl /
        * data-fr-sid 行 addEventListener），按钮本身只是行内 affordance。 */
-      if (/^工作台|^详情/.test(after)) continue;
+      if (/^进去看看|^详情/.test(after)) continue;
       dead.push(`${rel}:${lineOf(clean, m.index)} ${tag.slice(0, 120)} :: ${after.slice(0, 24)}`);
     }
     /* 空 onclick / return false 假钮 */

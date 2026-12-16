@@ -346,7 +346,7 @@ function _or346Tasks() {
   return null;
 }
 function _or346Band(rate) {
-  return rate == null ? { id: 'unknown', label: '○ 暂缺' }
+  return rate == null ? { id: 'unknown', label: '○ 还看不清' }
     : rate >= 90 ? { id: 'green', label: '● 绿·准时' }
     : rate >= 70 ? { id: 'yellow', label: '▲ 黄·有点拖' }
     : { id: 'red', label: '■ 红·拖得多' };
@@ -395,17 +395,17 @@ function _or346Units(rhythmDesc) {
     var rate = (tasks && due > 0) ? Math.round((due - late) / due * 1000) / 10 : null;
     var band = vacant ? { id: 'red', label: '■ 红·没人牵头' } : _or346Band(rate);
     var head = !execs
-      ? '○ ' + c.name + '谁牵头暂缺，高管账还没摆出来'
+      ? '○ ' + c.name + '谁牵头还没定'
       : vacant
         ? '■ 红·没人牵头 ' + c.name + '负责人还空着，周报月报没人牵头交'
         : band.label + ' ' + c.name + '，' + leadName + '牵头';
     var timelyTxt = !tasks
-      ? '到期事项拖没拖暂缺'
-      : due === 0 ? '眼下没有到期事项，及时率暂缺'
+      ? '到期事项拖没拖还看不清'
+      : due === 0 ? '眼下没有到期事项，及时率还不用算'
       : '到期事项 ' + due + ' 件' + (late ? '，拖过期限 ' + late + ' 件' : '，没拖过期限') +
         '，及时率 ' + rate + '%';
     var note = head + '，' + rhythmDesc + '；' + timelyTxt +
-      (eff != null ? '；办事利索 ' + eff + ' 分' : '；班底读数暂缺') + '。';
+      (eff != null ? '；办事利索 ' + eff + ' 分' : '；班底强弱还看不清') + '。';
     return { id: c.id, name: c.name, leadName: leadName, vacant: vacant,
       eff: eff, due: due, late: late, rate: rate, band: band, note: note };
   });
@@ -488,14 +488,14 @@ function orgReportView() {
 function orgReportKpis() {
   var v = orgReportView();
   return [
-    ['上报及时率', v.timely.rate == null ? '暂缺'
+    ['上报及时率', v.timely.rate == null ? '还看不清'
       : v.timelyBand.label + '，' + v.timely.rate + '%',
-      !v.taskAvailable ? '督办账读不到就不编'
+      !v.taskAvailable ? '督办的事还没记全'
         : v.timely.due ? '到期事项 ' + v.timely.due + ' 件，拖过期限 ' + v.timely.late + ' 件'
         : '眼下没有到期事项'],
-    ['牵头到位', !v.execAvailable ? '高管账暂缺'
+    ['牵头到位', !v.execAvailable ? '谁牵头还没定'
       : v.leadReady.ready + '/' + v.leadReady.total + ' 个单元有人牵头',
-      !v.execAvailable ? '读不到就不编人'
+      !v.execAvailable ? '先去任命负责人'
         : v.leadReady.vacantNames.length
           ? v.leadReady.vacantNames.join('、') + '没人牵头'
           : '十二个单元周报月报都有人交'],
@@ -600,13 +600,29 @@ function _or346Commit(kind, pre, cost, what, why, opts, apply) {
   }
   var blocked = _or346Gate(cost, opts, what);
   if (blocked) return blocked;
+  var hadState = _or346HasState();
+  var state = _or346Ensure();
+  if (!state) {
+    _or346GateRollback(opts);
+    return { ok: false, reason: 'state', cost: cost, msg: what + '没办成，账本还没摆好，钱一分没动，稍后再办。' };
+  }
   if (!_or346Spend(cost, why)) {
+    if (!hadState) { try { delete GAME.state.cross.orgreport346; } catch (e) {} }
     _or346GateRollback(opts);
     return { ok: false, reason: 'cash', cost: cost, msg: what + '没办成，钱一分没动，稍后再办。' };
   }
   _or346GateCommit(opts);
-  var state = _or346Ensure();
-  var extra = apply(state) || {};
+  var extra;
+  try { extra = apply(state) || {}; } catch (e) {
+    try {
+      if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+          typeof GAME.mut.money.earn === 'function') {
+        GAME.mut.money.earn(cost, why + '退回', { acct: 'labor',
+          bizRef: { type: 'orgreport346', id: 'hq' }, memo: why + '退回' });
+      }
+    } catch (e2) {}
+    return { ok: false, reason: 'state', cost: cost, msg: what + '没办成，钱已退回，稍后再办。' };
+  }
   var def = _or346Kinds[kind];
   state[def.lastKey] = pre.today;
   state.stats[def.statKey]++;
@@ -635,7 +651,7 @@ function orgReportSetCadence(opts) {
   var info = _or346Units(tier.desc);
   if (!info.execAvailable) {
     return { ok: false, reason: 'missing',
-      msg: '高管账暂缺，十二个单元谁牵头交周报月报先看不清，不编，钱一分没动。' };
+      msg: '十二个单元谁牵头交周报月报还看不清，先任命了负责人再定，钱一分没动。' };
   }
   if (!info.leadReady.ready) {
     return { ok: false, reason: 'state',
@@ -679,7 +695,7 @@ function orgReportMorning(opts) {
   var info = _or346Units(_or346Tier('weekly').desc);
   if (!info.execAvailable) {
     return { ok: false, reason: 'missing',
-      msg: '高管账暂缺，各中心负责人是谁先看不清，不编人来开会，钱一分没动。' };
+      msg: '各中心负责人是谁还看不清，先任命了负责人再召集晨会，钱一分没动。' };
   }
   if (info.leadReady.ready < 2) {
     return { ok: false, reason: 'state',
@@ -758,17 +774,17 @@ function orgReportCardHTML() {
   /* 十二单元周报月报 */
   var summary;
   if (!v.execAvailable && !v.taskAvailable) {
-    summary = _or346Line('○ 高管账与督办账都暂缺，谁牵头交、交得及不及时先看不清，不编。');
+    summary = _or346Line('○ 谁牵头交、交得及不及时，眼下都还看不清，先去任命负责人。');
   } else {
     var leadTxt = !v.execAvailable
-      ? '○ 谁牵头暂缺'
+      ? '○ 谁牵头还没定'
       : '十二个单元里 ' + v.leadReady.ready + ' 个有人牵头交周报月报' +
         (v.leadReady.vacantNames.length
           ? '，' + v.leadReady.vacantNames.join('、') + '没人牵头' : '');
     var timelyTxt = !v.taskAvailable
-      ? '○ 上报及时率暂缺，督办账还没摆出来'
+      ? '○ 上报及时率还看不清，督办的事还没记全'
       : v.timely.rate == null
-        ? '○ 眼下没有到期事项，上报及时率暂缺'
+        ? '○ 眼下没有到期事项，及时率还不用算'
         : v.timelyBand.label + ' 上报及时率 ' + v.timely.rate +
           '%（到期事项 ' + v.timely.due + ' 件，拖过期限 ' + v.timely.late + ' 件' +
           (v.timely.unmappedDue
@@ -780,7 +796,7 @@ function orgReportCardHTML() {
   }
   var unitRows = v.units.map(function (u) { return _or346Line(u.note); }).join('');
   var cadenceBody = (v.cadence ? _or346Line(v.cadence.note)
-      : _or346MutLine('还没定档，先按周报每周五、月报每月五日摆出来看，老板亲手定一档管三十天。')) +
+      : _or346MutLine('还没定档，眼下先按周报每周五、月报每月五日走，老板亲手定一档管三十天。')) +
     '<div class="orgreport-actions"><select id="or346Tier" class="orgreport-field" style="' +
     fieldStyle + '" aria-label="汇报节奏档">' +
     v.tiers.map(function (t) {
@@ -853,9 +869,19 @@ function orgReportMount(el) {
   if (!el || typeof document === 'undefined' || !document.createElement) return;
   var card = document.createElement('div');
   card.innerHTML = '<div id="orgReportBox"></div>';
-  el.insertBefore(card, el.firstChild);
+  el.appendChild(card);
   var box = card.querySelector('#orgReportBox');
   if (!box) return;
-  var draw = function () { box.innerHTML = orgReportCardHTML(); orgReportBind(box, draw); };
+  var draw = function () {
+    var ae = document.activeElement;
+    var key = ae && box.contains && box.contains(ae)
+      ? (ae.id || (ae.getAttribute && Object.keys(ae.dataset || {})[0])) : null;
+    box.innerHTML = orgReportCardHTML();
+    orgReportBind(box, draw);
+    if (key) {
+      var next = box.querySelector('#' + key);
+      if (next && next.focus) next.focus();
+    }
+  };
   draw();
 }

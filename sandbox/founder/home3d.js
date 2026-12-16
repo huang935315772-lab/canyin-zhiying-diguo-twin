@@ -2116,7 +2116,7 @@ function openHomeDecor3D(assetId) {
   var entry = _homeEntryOf(assetId);
   var old = document.getElementById('homeDecorRoot');
   if (old) {
-    try { if (old._homeClose) old._homeClose(); else old.remove(); } catch (e2) {}
+    try { if (old._homeClose) old._homeClose(true); else old.remove(); } catch (e2) {}
   }
   var S = {
     assetId: assetId, plan: plan,
@@ -2207,7 +2207,7 @@ function openHomeDecor3D(assetId) {
         '<button class="hd3-btn on" data-act="interior">回到屋里</button>' +
         '<button class="hd3-btn" data-act="iso">等轴视角</button>' +
         '<button class="hd3-btn" data-act="top">俯视全屋</button>' +
-        '<button class="hd3-btn" data-act="roam">3D漫游</button>' +
+        '<button class="hd3-btn" data-act="roam">四处走走看看</button>' +
         '<button class="hd3-btn" data-act="close">关闭 ✕</button>' +
       '</div>' +
     '</div>' +
@@ -2478,6 +2478,13 @@ function openHomeDecor3D(assetId) {
     } else if (action === 'exterior' || action === 'interior') {
       S.propView = { view: action, floor: S.propView.floor };
     }
+    if (S.propView && S.propView.view === 'exterior') {
+      if (S.placingId) cancelPlacing();
+      if (S.selectedUid) {
+        S.selectedUid = null; refreshSelbar();
+        if (sceneApi) sceneApi.refreshSelection();
+      }
+    }
     applyPropView();
   }
   var _propCardEl = $('hd3PropCard');
@@ -2551,6 +2558,7 @@ function openHomeDecor3D(assetId) {
   function onKey(e) {
     if (S.closed) return;
     if (e.key === 'Escape') {
+      e.stopPropagation(); e.preventDefault();
       if (S.propView && S.propView.view === 'exterior') propViewNext('escape');
       else if (S.placingId) cancelPlacing();
       else if (S.selectedUid) {
@@ -2564,14 +2572,17 @@ function openHomeDecor3D(assetId) {
       removeSelected();
     }
   }
-  document.addEventListener('keydown', onKey);
-  function closeDecor() {
+  document.addEventListener('keydown', onKey, true);
+  function closeDecor(replacing) {
     if (S.closed) return;
     S.closed = true;
-    document.removeEventListener('keydown', onKey);
+    document.removeEventListener('keydown', onKey, true);
     if (toastTimer) clearTimeout(toastTimer);
     if (sceneApi) sceneApi.dispose();
     if (root.parentNode) root.parentNode.removeChild(root);
+    if (!replacing && typeof scene3d346ExitIfInside === 'function') {
+      try { scene3d346ExitIfInside('home', S.assetId); } catch (e) {}
+    }
   }
   root._homeClose = closeDecor;
   applyPropView();

@@ -632,7 +632,7 @@ function secHQ(B, tab) {
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
   const hqSum = hqRefSummary();
   const hqBonus = (hqSum.bonusPct > 0 ? '+' : '') + hqSum.bonusPct.toFixed(1) + '%';
-  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部' + (hqSum.tierName ? ' · ' + _hqRefEsc(hqSum.tierName) : '') + (hqSum.area ? ' · ' + hqSum.area + '㎡' : '') + '</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>总部运营效率 <b style="color:#fff">' + hqSum.effAvg + '%</b></span><span>办公加成 <b style="color:' + (hqSum.bonusPct < 0 ? '#FF9D9D' : '#7BC98F') + '">' + hqBonus + '</b></span><span>总部员工 <b style="color:#fff">' + hqSum.staff + ' / ' + (hqSum.staffCap || totHc) + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + (hqSum.budgetMonthlyWan || totBud) + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">覆盖门店 ' + hqSum.stores + ' 家 · 本市 ' + hqSum.storesGz + ' 家</span><button type="button" class="actBtn" id="hqDecorBtn" style="margin-left:14px">总部3D装修</button></div><div class="progWrap"><i style="width:' + Math.max(0, Math.min(100, Math.round(hqSum.fillRate * 100))) + '%"></i></div></div>' +
+  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部' + (hqSum.tierName ? ' · ' + _hqRefEsc(hqSum.tierName) : '') + (hqSum.area ? ' · ' + hqSum.area + '㎡' : '') + '</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>总部运营效率 <b style="color:#fff">' + hqSum.effAvg + '%</b></span><span>办公加成 <b style="color:' + (hqSum.bonusPct < 0 ? '#FF9D9D' : '#7BC98F') + '">' + hqBonus + '</b></span><span>总部员工 <b style="color:#fff">' + hqSum.staff + ' / ' + (hqSum.staffCap || totHc) + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + (hqSum.budgetMonthlyWan || totBud) + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">覆盖门店 ' + hqSum.stores + ' 家 · 本市 ' + hqSum.storesGz + ' 家</span><button type="button" class="actBtn" id="hqDecorBtn" style="margin-left:14px">进总部装修</button></div><div class="progWrap"><i style="width:' + Math.max(0, Math.min(100, Math.round(hqSum.fillRate * 100))) + '%"></i></div></div>' +
     '<div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1 1 520px;min-width:0"><div id="deptTbl"><div class="imm-empty" role="status" aria-live="polite">正在打开部门名单…</div></div></div>' +
     '<div style="flex:0 1 300px;min-width:250px">' + hqRefPanelHTML(hqSum) + '</div></div>' +
     hqRefStripHTML(hqSum);
@@ -650,8 +650,8 @@ function secHQ(B, tab) {
   if (typeof orgDynMount === 'function') orgDynMount(B);
   if (typeof orgLoopMount === 'function') orgLoopMount(B);
   if (typeof orgPeopleMount === 'function') orgPeopleMount(B);
-  if (typeof orgReportMount === 'function') orgReportMount(B);
   if (typeof delegate347Mount === 'function') delegate347Mount(B);
+  if (typeof orgReportMount === 'function') orgReportMount(B);
   if (typeof scene3d346Mount === 'function') scene3d346Mount(B);
   if (typeof assetlib348Mount === 'function') assetlib348Mount(B);
   if (typeof storeOrderMount === 'function') storeOrderMount(B);
@@ -674,7 +674,7 @@ function secHQ(B, tab) {
       { title: '效率', field: 'eff', hozAlign: 'center', width: 64, formatter: c => { const v = (typeof deptEffLive === 'function') ? deptEffLive(c.getRow().getData()) : c.getValue(); return '<b style="color:' + (v >= 92 ? '#7BC98F' : '#EAF2FB') + '">' + v + '</b>'; } },
       { title: '待审批', field: 'appr', hozAlign: 'center', width: 74, formatter: c => { const d = c.getRow().getData(); const n = (typeof APPR !== 'undefined' && APPR) ? APPR.filter(a => a.dept === d.name && a.status === '待审批').length : 0; return n ? '<b style="color:#F5C86B">' + n + ' 件</b>' : '<span style="color:var(--mut)">—</span>'; } },
       { title: '状态', width: 76, hozAlign: 'center', formatter: c => { const d = c.getRow().getData(); const warn = d.used > 75 || ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) < 80; return '<span class="pill' + (warn ? ' mid' : '') + '">' + (warn ? '关注' : '正常') + '</span>'; } },
-      { title: '操作', width: 92, hozAlign: 'center', formatter: () => '<button class="actBtn">工作台 →</button>' },
+      { title: '操作', width: 92, hozAlign: 'center', formatter: () => '<button class="actBtn">进去看看 →</button>' },
     ],
   }, null, function (el, seq) { _deptTblFailed = true; });
   const _hqDecorBtn = B.querySelector('#hqDecorBtn');

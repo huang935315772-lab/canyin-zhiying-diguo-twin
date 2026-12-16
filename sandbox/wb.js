@@ -1,7 +1,7 @@
 function leadRole(d) { if (!d || !d.lead) return d ? d.name + '总监' : ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return d.name + '总监'; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[0] : parts[1]; }
 function leadName(d) { if (!d || !d.lead) return ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return parts[0]; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[1] : parts[0]; }
 /* ================= 部门工作台 · 内部组织管理（16 项导航） ================= */
-const WBNAV = ['部门工作台', '组织架构', '招聘配置', '部门预算', '项目管理', '审批管理', '培训管理', '部门档案', '人员编制', '岗位管理', '工资预算', '绩效考核', '任务管理', '会议管理', '工作报告', '部门设置'];
+const WBNAV = ['部门总览', '组织架构', '招聘配置', '部门预算', '项目管理', '审批管理', '培训管理', '部门档案', '人员编制', '岗位管理', '工资预算', '绩效考核', '任务管理', '会议管理', '工作报告', '部门设置'];
 let wbNav = 0, wbMod = 0;
 const DEPT_VP_TITLE = { ceo: '办公室副主任' }; /* 副职头衔例外：CEO 办公室二把手不称副总监 */
 function vpTitle(d) { return (d && DEPT_VP_TITLE[d.id]) || '副总监'; }
@@ -96,7 +96,7 @@ function deptWorkbench(B, d, navIx, targetSp) {
 }
 function renderWb(el, B, d, x) {
   const nav = WBNAV[wbNav];
-  if (nav === '部门工作台') return wbHome(el, B, d);
+  if (nav === '部门总览') return wbHome(el, B, d);
   if (nav === '组织架构') return wbOrg(el, d, x);
   if (nav === '招聘配置') return wbHire(el, d, x);
   if (nav === '部门预算') return wbBudget(el, d, x);

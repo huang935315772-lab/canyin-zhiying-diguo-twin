@@ -49,7 +49,7 @@ test('开局零变化：只看标记与卡片不落键不动账', () => {
   expect(v.inside).toBeNull();
   expect(v.markers.stores.length).toBe(3);
   const html = ev(g, 'scene3d346CardHTML()');
-  expect(html).toContain('地图上的自家建筑');
+  expect(html).toContain('点一栋进去看看');
   expect(ev(g, "scene3d346ButtonHTML('store', 1)")).toContain('进店看看');
   expect(ev(g, 'scene3d346Inside()')).toBeNull();
   expect(snap(g)).toEqual(before);
@@ -63,16 +63,16 @@ test('标记派生读现账：门店坐标真读、总部房产位置暂缺不�
   const gz = m.stores.find(s => s.id === 1);
   expect(gz).toMatchObject({ kind: 'store', lat: 23.129, lng: 113.264, located: true, canEnter: true });
   const sz = m.stores.find(s => s.id === 2);
-  expect(sz.canEnter).toBe(true);                 // 停业店也能进店看看
+  expect(sz.canEnter).toBe(false);                // v3.49：停业店门关着，进店入口拦下明说
   expect(sz.label).toContain('没在营业');
   const hz = m.stores.find(s => s.id === 3);      // 没坐标的店明说暂缺
   expect(hz.located).toBe(false);
   expect(hz.lat).toBeNull();
   expect(hz.lng).toBeNull();
-  expect(hz.label).toContain('位置暂缺');
+  expect(hz.label).toContain('还没标到地图上');
   // 总部：城市读现账（广州），确切坐标现账没有就暂缺、不编
   expect(m.hq).toMatchObject({ kind: 'hq', id: 'hq', city: '广州', located: false, lat: null, lng: null, canEnter: true });
-  expect(m.hq.why).toContain('确切位置暂缺');
+  expect(m.hq.why).toContain('还没标到地图上');
   // 现账哪天有了总部坐标，自动标上
   ev(g, 'GAME.state.hq = { city: "广州", lat: 23.12, lng: 113.32 };');
   expect(J(g, 'scene3d346Markers().hq')).toMatchObject({ located: true, lat: 23.12, lng: 113.32 });
@@ -90,7 +90,7 @@ test('标记派生读现账：门店坐标真读、总部房产位置暂缺不�
   ev(g, 'delete GAME.state.founderLife;');
   const bare = J(g, 'scene3d346Markers()');
   expect(bare.homes).toEqual([]);
-  expect(bare.missing.join('')).toContain('名下房产的账暂缺');
+  expect(bare.missing.join('')).toContain('名下房产的账还没对上');
   expect(ev(g, 'GAME.state.cross.scene3d346')).toBeUndefined(); // 只看不落键
 });
 
@@ -178,7 +178,7 @@ test('坏档清洗与旧档兼容：赖在已卖房里/坐标越界/来访排未
   expect(J(g, 'scene3d346Exit()').returnTo.center).toEqual([113.33, 23.133]);
   ev(g, 'scene3d346Restore(undefined)');              // 旧档没有这一格
   expect(ev(g, 'GAME.state.cross.scene3d346')).toBeUndefined();
-  expect(ev(g, 'scene3d346CardHTML()')).toContain('地图上的自家建筑');
+  expect(ev(g, 'scene3d346CardHTML()')).toContain('点一栋进去看看');
 });
 
 test('Restore 强制覆盖防串档：上一局在屋里不带进这一局', () => {
@@ -204,9 +204,9 @@ test('卡片文案：三类建筑摆清、暂缺明说、按钮够大带进门�
     expect(html).not.toContain(bad);
   }
   expect(html).not.toMatch(/第\d+天/);
-  for (const word of ['地图上的自家建筑', '公司总部', '名下房产', '门店（共 3 家）',
-    '行无疆总部', '自住房', '天河大平层', '行无疆·广州1店', '位置暂缺',
-    '进总部看看', '进屋看看', '进店看看', '出来回到地图原处']) {
+  for (const word of ['点一栋进去看看', '公司总部', '名下房产', '门店（共 3 家）',
+    '行无疆总部', '自住房', '天河大平层', '行无疆·广州1店', '还没标到地图上',
+    '进总部看看', '进屋看看', '进店看看', '出来还回到地图原处']) {
     expect(html).toContain(word);
   }
   expect(html).toContain('min-height:44px');
@@ -219,5 +219,5 @@ test('卡片文案：三类建筑摆清、暂缺明说、按钮够大带进门�
   ev(g, 'GAME.state.stores.list = []; delete GAME.state.founderLife;');
   const empty = ev(g, 'scene3d346CardHTML()');
   expect(empty).toContain('还没有门店');
-  expect(empty).toContain('名下房产的账暂缺');
+  expect(empty).toContain('名下房产的账还没对上');
 });

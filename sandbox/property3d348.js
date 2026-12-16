@@ -108,6 +108,11 @@ var PROPERTY3D348_CATALOG_TYPE = {
   'house-flat': 'flat',
   'house-villa': 'villa',
   'house-shop': 'shop',
+  'prop348-commercial': 'complex',
+  'prop348-office': 'office',
+  'prop348-apartment': 'apartment',
+  'prop348-shop': 'shop',
+  'prop348-complex': 'complex',
 };
 
 /* ---------- 小工具 ---------- */
@@ -138,7 +143,9 @@ function _p348TypeOf(asset, opts) {
     return PROPERTY3D348_TYPES[want];
   }
   if (asset && asset.id === 'seed-home') return PROPERTY3D348_TYPES.seed;
-  var byCat = asset && PROPERTY3D348_CATALOG_TYPE[asset.catalogId];
+  var byCat = asset && typeof asset.catalogId === 'string' &&
+    Object.prototype.hasOwnProperty.call(PROPERTY3D348_CATALOG_TYPE, asset.catalogId)
+    ? PROPERTY3D348_CATALOG_TYPE[asset.catalogId] : null;
   if (byCat) return PROPERTY3D348_TYPES[byCat];
   return PROPERTY3D348_TYPES.seed;
 }
@@ -216,7 +223,7 @@ function property348Of(assetOrId, opts) {
     _p348CleanText(o.name, 28) || type.name;
   var city = _p348CleanText(asset && asset.city, 12) ||
     _p348CleanText(o.city, 12) || null;
-  if (!city) missing.push('所在城市暂缺');
+  if (!city) missing.push('所在城市还没定');
   var status = asset && typeof asset.status === 'string' ? asset.status : null;
   /* 层数：账上/调用方给了就照给的，坏数钳回寻常范围 */
   var floorsRaw = _p348Num(o.floors);
@@ -240,7 +247,7 @@ function property348Of(assetOrId, opts) {
     var seedKey = asset && asset.id ? String(asset.id) : name;
     var lo = podiumFloors + 2, hi = Math.max(lo, floors - 1);
     ownFloor = lo + (_p348Hash(seedKey) % Math.max(1, hi - lo + 1));
-    missing.push('自家在哪一层暂缺，先按中间一层亮着看');
+    missing.push('自家在哪一层还没记清，先按中间一层亮着看');
   }
   var widthM = type.widthM, depthM = type.depthM, floorH = type.floorH;
   var totalH = _p348R2(floors * floorH);
@@ -315,8 +322,7 @@ function property348Of(assetOrId, opts) {
     (wholeBuilding ? '整栋都是自家的。'
       : '自家在' + ownFloor + '层' +
         (ownFloorKnown ? '。' : '（账上没记确切楼层，先按这一层看）。')) +
-    (city ? '房子在' + city + '。' : '') +
-    (missing.length ? missing.join('；') + '。' : '');
+    (city ? '房子在' + city + '。' : '');
   return {
     assetId: asset && asset.id !== undefined ? asset.id : null,
     name: name, city: city, status: status,
@@ -531,7 +537,7 @@ function property3d348CardHTML(spec, state) {
   var st = property348ViewOf(state);
   var s = spec || property348Of(null, {});
   var hl = property348Highlight(s, st.view === 'exterior' ? st.floor : null);
-  var html = '<div class="property348-card">';
+  var html = '<div class="property348-card" id="property3d348Card">';
   html += '<div style="font-weight:600">' + _p348Esc(s.name) +
     ' · ' + _p348Esc(s.typeName) + ' · 共' + s.floors + '层</div>';
   html += '<div style="opacity:.75;font-size:12px">' + _p348Esc(s.desc) + '</div>';
@@ -548,9 +554,9 @@ function property3d348CardHTML(spec, state) {
         '" aria-pressed="' + (f.selected ? 'true' : 'false') +
         '" style="min-height:44px;padding:8px 12px;border-radius:10px;' +
         'cursor:pointer;text-align:left;' +
-        (f.selected ? 'outline:2px solid #c9a24b;font-weight:700;' : '') +
-        (f.dim ? 'opacity:.6;' : '') + '">' +
-        _p348Esc(f.tag) + '</button>';
+        (f.selected ? 'outline:2px solid #c9a24b;font-weight:700;text-decoration:underline;' : '') +
+        '">' +
+        _p348Esc(f.tag) + (f.selected ? ' · 正看着这一层' : '') + '</button>';
     }
     html += '</div>';
   } else {
@@ -572,8 +578,17 @@ function property3d348Mount(el, assetOrId, hooks) {
   card.className = 'miniCard glass';
   card.style.marginBottom = '12px';
   var redraw = function () {
+    var ae = document.activeElement;
+    var key = ae && card.contains && card.contains(ae) && ae.getAttribute
+      ? (ae.getAttribute('data-property348-floor') ||
+         ae.getAttribute('data-property348-view')) : null;
     card.innerHTML = '<h4>这栋楼</h4><div>' +
       property3d348CardHTML(spec, state) + '</div>';
+    if (key) {
+      var next = card.querySelector('[data-property348-floor="' + key + '"]') ||
+        card.querySelector('[data-property348-view="' + key + '"]');
+      if (next && next.focus) next.focus();
+    }
   };
   redraw();
   el.appendChild(card);
@@ -973,6 +988,9 @@ function property348Dispose(group) {
   if (!group || typeof group.traverse !== 'function') return false;
   var geos = [], mats = [];
   group.traverse(function (node) {
+    if (node.isInstancedMesh && node.dispose) {
+      try { node.dispose(); } catch (e) {}
+    }
     if (node.geometry && geos.indexOf(node.geometry) < 0) {
       geos.push(node.geometry);
     }

@@ -662,7 +662,7 @@ function orgRegionKpis() {
     ['区域编制', v.totals.staffingOnDuty + ' / ' + v.totals.staffingQuota + ' 人',
       '区域总经理、城市经理与督导三级岗'],
     ['区域组织成本', _org332Money(v.totals.costTotal) + ' / 月',
-      '工资、社保公积金与管理费派生摆数'],
+      '工资、社保公积金与管理费都算在里面'],
   ];
 }
 

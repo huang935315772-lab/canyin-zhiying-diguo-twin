@@ -122,10 +122,10 @@ function _s3d346StoreMarker(s) {
     kind: 'store', id: s.id, name: String(s.name || '没名字的店'),
     city: s.city ? String(s.city) : null,
     lat: coord ? coord.lat : null, lng: coord ? coord.lng : null,
-    located: !!coord, canEnter: true,
-    why: closed ? '这家店现在没在营业，进店看看也行，看看店面收拾得怎么样。' : '',
+    located: !!coord, canEnter: !closed,
+    why: closed ? '这家店现在没在营业，门关着，先不进店；等它重新开门再进去看看。' : '',
     label: (s.city ? String(s.city) + ' · ' : '') + (closed ? '没在营业' : '营业中') +
-      (coord ? '' : ' · 位置暂缺，还没标到地图上'),
+      (coord ? '' : ' · 还没标到地图上'),
   };
 }
 function _s3d346HqMarker() {
@@ -146,10 +146,10 @@ function _s3d346HqMarker() {
     kind: 'hq', id: 'hq', name: '行无疆总部', city: city,
     lat: coord ? coord.lat : null, lng: coord ? coord.lng : null,
     located: !!coord, canEnter: true,
-    why: coord ? '' : '总部' + (city ? '在' + city : '在哪座城暂缺') +
-      '，确切位置暂缺，还没标到地图上；从这张卡照样能进总部看看。',
-    label: (city ? city + ' · ' : '所在城市暂缺 · ') +
-      (coord ? '已标在地图上' : '位置暂缺，还没标到地图上'),
+    why: coord ? '' : '总部' + (city ? '在' + city : '在哪座城还没定') +
+      '，还没标到地图上；从这张卡照样能进总部看看。',
+    label: (city ? city + ' · ' : '所在城市还没定 · ') +
+      (coord ? '已标在地图上' : '还没标到地图上'),
   };
 }
 function _s3d346HomeMarker(a) {
@@ -166,7 +166,7 @@ function _s3d346HomeMarker(a) {
     lat: coord ? coord.lat : null, lng: coord ? coord.lng : null,
     located: !!coord, canEnter: can, why: why,
     label: String(a.status || '状态暂缺') +
-      (coord ? ' · 已标在地图上' : ' · 位置暂缺，还没标到地图上'),
+      (coord ? ' · 已标在地图上' : ' · 还没标到地图上'),
   };
 }
 /* 三类建筑标记一次派生：{ stores, hq, homes, missing[] }。
@@ -175,7 +175,7 @@ function scene3d346Markers() {
   var missing = [];
   var list = _s3d346StoreList();
   var stores = [];
-  if (!list) missing.push('门店的账暂缺，地图上先不摆自家门店。');
+  if (!list) missing.push('门店的账还没对上，地图上先不摆自家门店。');
   else {
     for (var i = 0; i < list.length; i++) {
       var s = list[i];
@@ -184,7 +184,7 @@ function scene3d346Markers() {
   }
   var assets = _s3d346HomeAssets();
   var homes = [];
-  if (!assets) missing.push('名下房产的账暂缺，先不摆自家房子。');
+  if (!assets) missing.push('名下房产的账还没对上，先不摆自家房子。');
   else {
     for (var j = 0; j < assets.length; j++) {
       var a = assets[j];
@@ -349,6 +349,19 @@ function scene3d346Exit() {
   return { ok: true, returnTo: back,
     msg: '从「' + name + '」出来了，回到地图原处。' };
 }
+/* 屋里关门时喊一声：正好在这一栋里就出来回地图原位，
+ * 不在这一栋里什么都不动。 */
+function scene3d346ExitIfInside(kind, id) {
+  var cur = scene3d346Inside();
+  if (!cur || cur.kind !== kind) return false;
+  if (id !== undefined && id !== null && String(cur.id) !== String(id)) return false;
+  var out = scene3d346Exit();
+  if (out.ok && out.returnTo && out.returnTo.center &&
+      typeof CITYREAL !== 'undefined' && CITYREAL.flyTo) {
+    try { CITYREAL.flyTo(out.returnTo.center[0], out.returnTo.center[1], out.returnTo.zoom, 52); } catch (e) {}
+  }
+  return !!out.ok;
+}
 /* 一屏总览读数（只读，不落键）：标记 + 现在在哪栋 + 暂缺明说。 */
 function scene3d346View() {
   var m = scene3d346Markers();
@@ -383,7 +396,7 @@ function scene3d346ButtonHTML(kind, id) {
     _s3d346EnterWord(marker.kind) + '</button>';
 }
 function _s3d346RowHTML(marker) {
-  var dot = marker.located ? '●' : '○';
+  var dot = marker.located ? '● 已标在地图上' : '○ 还没标到地图上';
   return '<div style="display:flex;align-items:center;gap:10px;padding:6px 0">' +
     '<div style="flex:1;min-width:0"><div>' + dot + ' ' + _s3d346Esc(marker.name) + '</div>' +
     '<div style="opacity:.75;font-size:12px">' + _s3d346Esc(marker.label) +
@@ -394,8 +407,7 @@ function scene3d346CardHTML() {
   var v = scene3d346View();
   var m = v.markers;
   var html = '<div class="scene3d-card">';
-  html += '<div style="font-weight:600">地图上的自家建筑</div>';
-  html += '<div style="opacity:.75;font-size:12px">点一栋进去看看，出来回到地图原处，选中的那栋还亮着。</div>';
+  html += '<div style="opacity:.85;font-size:12px">点一栋进去看看，出来还回到地图原处。</div>';
   if (v.inside) {
     html += '<div style="margin:8px 0">▲ 你正在「' + _s3d346Esc(v.inside.name) + '」里。' +
       '<button type="button" data-scene3d-exit="1" style="min-height:44px;padding:10px 16px;' +
@@ -407,13 +419,13 @@ function scene3d346CardHTML() {
   html += '<div style="font-weight:600;margin-top:8px">公司总部</div>' + _s3d346RowHTML(m.hq);
   html += '<div style="font-weight:600;margin-top:8px">名下房产</div>';
   if (!m.homes.length) {
-    html += '<div style="opacity:.75;font-size:12px">名下还没有房子，买了房这里会摆出来。</div>';
+    html += '<div style="opacity:.85;font-size:12px">名下还没有房子，去创始人房产页买了房，再回这里进屋看看。</div>';
   } else {
     m.homes.forEach(function (h) { html += _s3d346RowHTML(h); });
   }
   html += '<div style="font-weight:600;margin-top:8px">门店（共 ' + m.stores.length + ' 家）</div>';
   if (!m.stores.length) {
-    html += '<div style="opacity:.75;font-size:12px">还没有门店，开了店这里会摆出来。</div>';
+    html += '<div style="opacity:.85;font-size:12px">还没有门店，先在地图上开一家店，再回这里进店看看。</div>';
   } else {
     m.stores.slice(0, SCENE3D346_PARAMS.cardStoreCap).forEach(function (s) { html += _s3d346RowHTML(s); });
     if (m.stores.length > SCENE3D346_PARAMS.cardStoreCap) {
@@ -440,7 +452,18 @@ function scene3d346Mount(el) {
     var t = ev.target && ev.target.closest ? ev.target.closest('[data-scene3d-enter],[data-scene3d-exit]') : null;
     if (!t) return;
     var box = card.querySelector('#scene3d346Box');
-    var redraw = function () { if (box) box.innerHTML = scene3d346CardHTML(); };
+    var redraw = function () {
+      if (!box) return;
+      var ae = document.activeElement;
+      var key = ae && box.contains && box.contains(ae) && ae.getAttribute
+        ? (ae.getAttribute('data-scene3d-enter') || ae.getAttribute('data-scene3d-exit')) : null;
+      box.innerHTML = scene3d346CardHTML();
+      if (key) {
+        var next = box.querySelector('[data-scene3d-enter="' + key + '"]') ||
+          box.querySelector('[data-scene3d-exit]');
+        if (next && next.focus) next.focus();
+      }
+    };
     if (t.getAttribute('data-scene3d-exit')) {
       var out = scene3d346Exit();
       if (out.ok && out.returnTo && out.returnTo.center &&
@@ -462,22 +485,31 @@ function scene3d346Mount(el) {
     } catch (e) {}
     var r = scene3d346Enter(kind, id, view);
     if (!r.ok) { if (typeof toast === 'function') toast(r.msg || '这栋眼下进不去'); redraw(); return; }
-    redraw();
+    var opened = false;
     try {
       if (kind === 'store' && typeof openDecor3D === 'function') {
         var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && GAME.state.stores.list) || [];
         var store = null;
         for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) store = list[i];
         if (store && openDecor3D(store)) {
+          opened = true;
           var btn = document.querySelector('#decor3dRoot [data-act="viewOut"]');
           if (btn) btn.click();
         }
       } else if (kind === 'hq' && typeof openHqDecor3D === 'function') {
-        openHqDecor3D();
+        opened = openHqDecor3D() !== false;
       } else if (kind === 'home' && typeof openHomeDecor3D === 'function') {
-        openHomeDecor3D(id);
+        opened = openHomeDecor3D(id) !== false;
       }
-    } catch (e) {}
+    } catch (e) { opened = false; }
+    if (!opened) {
+      /* 门没打开就退回地图，不把人卡在「已进门」的状态里 */
+      scene3d346Exit();
+      if (typeof toast === 'function') {
+        toast('这栋眼下打不开，先回地图上看看，稍后再进。');
+      }
+    }
+    redraw();
   });
   return true;
 }

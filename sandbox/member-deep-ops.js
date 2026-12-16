@@ -797,7 +797,7 @@ function _md336ReviewOf(c) {
     fulfill: c.fulfill, totalCost: totalCost, net: net,
     roi: totalCost > 0 ? _md336Round(net / totalCost, 4) : null,
     verdict: verdict,
-    basisTxt: '多回来的人与客单按会员账平日口径估，增量毛利是多花的钱扣食材三成二后剩下的，是按平日估的数，不是逐单对出来的。',
+    basisTxt: '多回来的人和客单照会员平日的样子估，增量毛利扣了食材钱，活动办完再看实际回来多少。',
   };
 }
 function _md336Progress(c, day) {

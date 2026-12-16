@@ -527,6 +527,17 @@ function fin3BalanceSheet() {
   if (corpSec != null && corpSec > 0) {
     assetRows.push({ key: 'corpSec', label: '公司证券账户现金', amount: corpSec, note: '公司自己账户里还没买成证券的钱' });
   }
+  var groupProp = null;
+  try {
+    if (typeof property348GroupAssetYuan === 'function') {
+      var gp = +property348GroupAssetYuan();
+      if (isFinite(gp) && gp >= 0) groupProp = Math.round(gp);
+    }
+  } catch (e) { groupProp = null; }
+  if (groupProp != null && groupProp > 0) {
+    assetRows.push({ key: 'groupProperty', label: '集团名下房产估值', amount: groupProp,
+      note: '集团名下整栋与商铺按眼下估值算；老板个人名下的房子不算进公司家底，卖掉的也不算' });
+  }
   var assets = 0;
   assetRows.forEach(function (r) { if (r.amount != null) assets += r.amount; });
 
@@ -624,7 +635,7 @@ var _fin3AcctKind = {
 var _fin3AcctLabel = {
   rev_store: '门店卖货收钱', rev_dlv: '配送收钱', food: '买食材付钱', labor: '发工资付钱',
   rent: '交房租付钱', util: '水电燃气付钱', tax: '缴税付钱', refund: '退款付钱',
-  interest: '付利息', misc: '其他进出', capex: '置办家当付钱',
+  interest: '付利息', misc: '其他进出', capex: '置办家当与房产买卖',
   loan_in: '借钱进来', loan_out: '还钱出去',
 };
 function _fin3AcctNet(v) {

@@ -335,11 +335,11 @@ test('读不到明说暂缺：高管账与督办账不在场不编、两件事�
   expect(v.execAvailable).toBe(false);
   expect(v.leadReady.ready).toBeNull();
   expect(v.units[0].leadName).toBeNull();
-  expect(v.units[0].note).toContain('暂缺');
+  expect(v.units[0].note).toContain('谁牵头还没定');
   expect(ev(g, 'orgReportDelta()')).toBe(0);
   expect(ev(g, `orgReportSpeedFactor('ops')`)).toBe(1);
   const html = ev(g, 'orgReportCardHTML()');
-  expect(html).toContain('暂缺');
+  expect(html).toContain('谁牵头还没定');
   const r1 = J(g, `orgReportSetCadence({ tier: 'weekly' })`);
   expect(r1.ok).toBe(false);
   expect(r1.reason).toBe('missing');
@@ -355,7 +355,7 @@ test('读不到明说暂缺：高管账与督办账不在场不编、两件事�
   expect(v2.taskAvailable).toBe(false);
   expect(v2.timely.rate).toBeNull();
   expect(v2.missing).toContain('督办账');
-  expect(ev(g2, 'orgReportCardHTML()')).toContain('上报及时率暂缺');
+  expect(ev(g2, 'orgReportCardHTML()')).toContain('上报及时率还看不清');
   expect(J(g2, `orgReportSetCadence({ tier: 'weekly' })`).ok).toBe(true);
 });
 

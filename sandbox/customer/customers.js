@@ -1760,7 +1760,7 @@ function custDeepHTML() {
   /* 体验官 */
   var td = custTasterData();
   h += '<div style="font-weight:800;margin:14px 0 4px">体验官</div>' +
-    '<div style="font-size:12.5px;color:var(--mut);margin-bottom:8px">从常客里请几位当体验官，店员认得他们，他们按周来吃、把感受写回来，店里照着改。这和派生面孔去暗访查店长不是一回事。</div>';
+    '<div style="font-size:12.5px;color:var(--mut);margin-bottom:8px">从常客里请几位当体验官，店员认得他们，他们按周来吃、把感受写回来，店里照着改。这和请人暗访查店长不是一回事。</div>';
   var mine = td.tasters.filter(function (t) { return t.storeId === sel.id && t.status === '在任'; });
   if (!mine.length) h += '<div style="font-size:12.5px;color:var(--mut)">这家店还没请体验官。</div>';
   for (var ti = 0; ti < mine.length; ti++) {

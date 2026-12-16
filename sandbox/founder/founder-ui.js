@@ -370,7 +370,19 @@ function _fdrTabAssets(B, tab) {
     for (var _i348 = 0; _i348 < assets.length; _i348++) {
       if (assets[_i348] && assets[_i348].kind === 'house') { _house348 = assets[_i348]; break; }
     }
-    property3d348Mount(B, _house348, {});
+    if (_house348) {
+      var _note348 = document.createElement('div');
+      _note348.className = 'cpNote';
+      _note348.textContent = '下面这栋楼先看「' + (_house348.name || '名下房产') +
+        '」；想看别套房子，点那套房子的「进屋装修」，进屋后点「楼外看看」。';
+      B.appendChild(_note348);
+      property3d348Mount(B, _house348, {});
+    } else {
+      var _empty348 = document.createElement('div');
+      _empty348.className = 'cpNote';
+      _empty348.textContent = '名下还没有房子，买了房就能在这里看整栋楼、进屋布置。';
+      B.appendChild(_empty348);
+    }
   }
 }
 
