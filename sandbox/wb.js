@@ -173,6 +173,7 @@ function wbHome(el, B, d) {
   if (typeof popFlowMount === 'function') popFlowMount(el, d);
   if (typeof popNearMount === 'function') popNearMount(el, d);
   if (typeof popRoute342Mount === 'function') popRoute342Mount(el, d);
+  if (typeof popLife344Mount === 'function') popLife344Mount(el, d);
   wb280MemberCard(el, d);
   wb280RiskCard(el, d);
   wbQaInspCard(el, d);

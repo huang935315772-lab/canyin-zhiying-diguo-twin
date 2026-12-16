@@ -1462,6 +1462,8 @@ function storeOpsTrafficFactor(storeOrId, day) {
     try { if (typeof delivery342TrafficFactor === 'function') { var _dvF = delivery342TrafficFactor(store, d); if (typeof _dvF === 'number' && isFinite(_dvF) && _dvF > 0) f *= _dvF; } } catch (e) {}
     /* v3.43 加派收银/自助结账多带的来客只乘这一处（合算封顶已在模块内算好）；没办恒 1。 */
     try { if (typeof storeCheckout343TrafficFactor === 'function') { var _scoF = storeCheckout343TrafficFactor(store, d); if (typeof _scoF === 'number' && isFinite(_scoF) && _scoF > 0) f *= _scoF; } } catch (e) {}
+    /* v3.44 跨店借调/加派替班多带的来客只乘这一处（合算封顶已在模块内算好）；没办恒 1。 */
+    try { if (typeof storeCrew344TrafficFactor === 'function') { var _scwF = storeCrew344TrafficFactor(store, d); if (typeof _scwF === 'number' && isFinite(_scwF) && _scwF > 0) f *= _scwF; } } catch (e) {}
   } catch (e) {}
   /* v3.30 结伴下馆子：来客只经 popSocialCombinedTrafficFactor
    * 一处出口（已含街坊环境那截与群体套餐增量、共用封顶
@@ -1471,7 +1473,10 @@ function storeOpsTrafficFactor(storeOrId, day) {
     /* v3.42 路口招呼：popRoute342TrafficFactor 内部已含人流合算
      * 与试吃截、共用 0.94–1.06 总封顶只补差额，整段认它一处，
      * 不再另加试吃截防双计；模块不在场退回旧合算。 */
-    if (typeof popRoute342TrafficFactor === 'function') _popF = popRoute342TrafficFactor(store, d);
+    /* v3.44 社区便民日：popLife344TrafficFactor 内部已含路口招呼
+     * 合算、共用 0.94–1.06 总封顶只补差额，整段认它一处。 */
+    if (typeof popLife344TrafficFactor === 'function') _popF = popLife344TrafficFactor(store, d);
+    else if (typeof popRoute342TrafficFactor === 'function') _popF = popRoute342TrafficFactor(store, d);
     else {
       if (typeof popFlowCombinedTrafficFactor === 'function') _popF = popFlowCombinedTrafficFactor(store, d);
       else if (typeof popSocialCombinedTrafficFactor === 'function') _popF = popSocialCombinedTrafficFactor(store, d);

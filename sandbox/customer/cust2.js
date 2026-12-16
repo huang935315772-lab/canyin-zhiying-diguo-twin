@@ -343,7 +343,7 @@ var _CUST2_RESID_CROSS_KEYS = ['popops326', 'popsocial330', 'popflow332',
   'expiryops', 'mktledger330', 'mktfunnel332', 'coupon334', 'orderinv334',
   'popnear335', 'memberdeep336', 'orderreview336', 'rivalsent338',
   'equipsafe339', 'delivery342', 'poproute342', 'mktexpect343',
-  'storecheckout343']; /* v3.43 市场研究结论与收银安排明天生效，同登记。 */ /* v3.41 B 组补登记：设备大检修/食安自查那一截
+  'storecheckout343', 'poplife344', 'storecrew344', 'brand344']; /* v3.44 三摊同日安排明天生效，同登记。 */ /* v3.43 市场研究结论与收银安排明天生效，同登记。 */ /* v3.41 B 组补登记：设备大检修/食安自查那一截
    * 明天生效，今天预读过明天需求后安排，明天需求不得吃旧缓存。
    * v3.38–3.40 其余新摊无来客截（组织走部门办事速度、区域
    * 营销预算本身不招客、融资/创始人/并购整合不进来客账），
