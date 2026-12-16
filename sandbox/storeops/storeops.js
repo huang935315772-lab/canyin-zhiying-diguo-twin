@@ -1464,6 +1464,8 @@ function storeOpsTrafficFactor(storeOrId, day) {
     try { if (typeof storeCheckout343TrafficFactor === 'function') { var _scoF = storeCheckout343TrafficFactor(store, d); if (typeof _scoF === 'number' && isFinite(_scoF) && _scoF > 0) f *= _scoF; } } catch (e) {}
     /* v3.44 跨店借调/加派替班多带的来客只乘这一处（合算封顶已在模块内算好）；没办恒 1。 */
     try { if (typeof storeCrew344TrafficFactor === 'function') { var _scwF = storeCrew344TrafficFactor(store, d); if (typeof _scwF === 'number' && isFinite(_scwF) && _scwF > 0) f *= _scwF; } } catch (e) {}
+    /* v3.47 委托经营分工多带的来客只乘这一处（排班组之后只补差额，合算封顶已在模块内算好）；没分过工恒 1。 */
+    try { if (typeof delegate347Factor === 'function') { var _dlgF = delegate347Factor(store, d); if (typeof _dlgF === 'number' && isFinite(_dlgF) && _dlgF > 0) f *= _dlgF; } } catch (e) {}
   } catch (e) {}
   /* v3.30 结伴下馆子：来客只经 popSocialCombinedTrafficFactor
    * 一处出口（已含街坊环境那截与群体套餐增量、共用封顶

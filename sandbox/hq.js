@@ -651,6 +651,7 @@ function secHQ(B, tab) {
   if (typeof orgLoopMount === 'function') orgLoopMount(B);
   if (typeof orgPeopleMount === 'function') orgPeopleMount(B);
   if (typeof orgReportMount === 'function') orgReportMount(B);
+  if (typeof delegate347Mount === 'function') delegate347Mount(B);
   if (typeof scene3d346Mount === 'function') scene3d346Mount(B);
   if (typeof storeOrderMount === 'function') storeOrderMount(B);
   if (typeof fin3Mount === 'function') fin3Mount(B);
