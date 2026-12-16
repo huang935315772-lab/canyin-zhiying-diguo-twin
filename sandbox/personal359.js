@@ -78,8 +78,8 @@ var _personal359Params = {
   serviceMinYuan: 600,
   serviceMaxYuan: 8000,
   serviceCooldownDays: 90, /* 同一辆车九十天内只安排一次深度保养 */
-  listingCap: 32,
-  serviceCap: 32,
+  listingCap: 128,
+  serviceCap: 128,
   histCap: 24,
 };
 var _personal359Msg = '';
@@ -119,6 +119,17 @@ function _personal359Money(yuan) {
   return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('zh-CN');
 }
 function _personal359Y(c) { return Math.round((+c || 0)) / 100; }
+/* 名下资产读数封顶：估值买入价最高二十亿、每月打理费与
+ * 租金最高一百万，坏账塞个天文数不毒卡面与挂牌要价。 */
+function _personal359AssetYuan(c, capYuan) {
+  var n = +c;
+  if (!isFinite(n) || n <= 0) return 0;
+  return Math.min(capYuan, Math.round(n) / 100);
+}
+function _personal359BuyTxt(a, today) {
+  var d = Math.floor(+a.buyDay);
+  return (isFinite(d) && d >= 1 && d <= today) ? _personal359Date(d) : '';
+}
 function _personal359Round100(yuan) {
   return Math.max(100, Math.round(yuan / 100) * 100);
 }
@@ -249,13 +260,13 @@ function _personal359FlView() {
   return null;
 }
 function _personal359Assets(fl, kind) {
-  return (Array.isArray(fl.assets) ? fl.assets : []).filter(function (a) {
+  return (Array.isArray(fl.assets) ? fl.assets.slice(0, 1000) : []).filter(function (a) {
     return a && typeof a === 'object' && a.kind === kind && a.status !== '已售' &&
       !_personal359BadId(String(a.id || ''));
   });
 }
 function _personal359AssetById(fl, assetId) {
-  var all = Array.isArray(fl.assets) ? fl.assets : [];
+  var all = Array.isArray(fl.assets) ? fl.assets.slice(0, 1000) : [];
   for (var i = 0; i < all.length; i++) {
     if (all[i] && String(all[i].id) === assetId) return all[i];
   }
@@ -277,7 +288,7 @@ function _personal359Prop348ByFlId() {
       var flId = rec.flId == null ? '' : String(rec.flId);
       if (_personal359BadId(flId) || out[flId]) return;
       var rentInYuan = 0, tenantFloors = 0, listingFloors = 0, vacantFloors = 0;
-      (Array.isArray(rec.floors) ? rec.floors : []).forEach(function (f) {
+      (Array.isArray(rec.floors) ? rec.floors.slice(0, 200) : []).forEach(function (f) {
         if (!f || typeof f !== 'object') return;
         if (f.tenant && typeof f.tenant === 'object') {
           tenantFloors += 1;
@@ -288,7 +299,8 @@ function _personal359Prop348ByFlId() {
           vacantFloors += 1;
         }
       });
-      out[flId] = { rentInYuan: rentInYuan, tenantFloors: tenantFloors,
+      out[flId] = { rentInYuan: Math.min(10000000, rentInYuan),
+        tenantFloors: tenantFloors,
         listingFloors: listingFloors, vacantFloors: vacantFloors };
     });
   } catch (e) {}
@@ -299,22 +311,22 @@ function _personal359RentInThisMonthYuan(fl, today) {
   var dt = _personal359DateObj(today);
   var monthStart = today - (dt.getDate() - 1);
   var sumC = 0;
-  (Array.isArray(fl.ledger) ? fl.ledger : []).forEach(function (l) {
+  (Array.isArray(fl.ledger) ? fl.ledger.slice(-5000) : []).forEach(function (l) {
     if (!l || l.kind !== 'rent') return;
     var d = Math.floor(+l.day);
     if (!isFinite(d) || d < monthStart || d > today) return;
     var amt = +l.amountC;
-    if (isFinite(amt) && amt > 0) sumC += amt;
+    if (isFinite(amt) && amt > 0) sumC += Math.min(100000000000, amt);
   });
-  return _personal359Y(sumC);
+  return Math.min(1000000000, _personal359Y(sumC));
 }
 function _personal359AskRentYuan(asset) {
-  var valueYuan = _personal359Y(Math.max(0, +asset.valueC || 0));
+  var valueYuan = _personal359AssetYuan(asset.valueC, 2000000000);
   if (!(valueYuan > 0)) return null;
   return _personal359Round100(valueYuan * _personal359Params.rentYieldAnnual / 12);
 }
 function _personal359ServiceQuoteYuan(asset) {
-  var valueYuan = _personal359Y(Math.max(0, +asset.valueC || 0));
+  var valueYuan = _personal359AssetYuan(asset.valueC, 2000000000);
   var raw = valueYuan * _personal359Params.serviceRate;
   var clamped = Math.max(_personal359Params.serviceMinYuan,
     Math.min(_personal359Params.serviceMaxYuan, raw));
@@ -370,8 +382,8 @@ function personal359View() {
     var p348 = prop348[id] || null;
     var listing = listings[id] || null;
     var monthCostYuan = rentedUse
-      ? _personal359Y(Math.max(0, Math.round(+a.rentC || 0)))
-      : _personal359Y(Math.max(0, Math.round(+a.monthCostC || 0)));
+      ? _personal359AssetYuan(a.rentC, 1000000)
+      : _personal359AssetYuan(a.monthCostC, 1000000);
     var askRentYuan = _personal359AskRentYuan(a);
     var occupancy, occupancyTxt, canList = false, listReason = '';
     if (rentedUse) {
@@ -416,9 +428,9 @@ function personal359View() {
     }
     return {
       id: id, name: name, status: String(a.status || '持有'),
-      valueYuan: _personal359Y(Math.max(0, +a.valueC || 0)),
-      buyPriceYuan: _personal359Y(Math.max(0, +a.buyPriceC || 0)),
-      buyDateTxt: a.buyDay ? _personal359Date(Math.floor(+a.buyDay) || today) : '',
+      valueYuan: _personal359AssetYuan(a.valueC, 2000000000),
+      buyPriceYuan: _personal359AssetYuan(a.buyPriceC, 2000000000),
+      buyDateTxt: _personal359BuyTxt(a, today),
       monthCostYuan: monthCostYuan,
       costParts: _personal359CostParts(_personal359HouseParts),
       costNote: rentedUse ? '每月租金一笔。'
@@ -439,12 +451,13 @@ function personal359View() {
     var name = String(a.name || '没名字的车').slice(0, 40);
     var rentedUse = a.status === '租赁中';
     var selling = a.status === '出售中';
-    var valueYuan = _personal359Y(Math.max(0, +a.valueC || 0));
-    var buyPriceYuan = _personal359Y(Math.max(0, +a.buyPriceC || 0));
+    var valueYuan = _personal359AssetYuan(a.valueC, 2000000000);
+    var buyPriceYuan = _personal359AssetYuan(a.buyPriceC, 2000000000);
     var depMonthlyYuan = 0;
-    if (!rentedUse && typeof a.driftAnnual === 'number' && a.driftAnnual < 0) {
-      depMonthlyYuan = _personal359Y(Math.round(
-        Math.max(0, +a.valueC || 0) * (-a.driftAnnual) / 12));
+    if (!rentedUse && typeof a.driftAnnual === 'number' &&
+        isFinite(a.driftAnnual) && a.driftAnnual < 0) {
+      depMonthlyYuan = Math.round(
+        valueYuan * Math.min(0.5, -a.driftAnnual) / 12);
     }
     var svc = services[id] || null;
     var nextServiceDay = svc && svc.lastDay
@@ -461,10 +474,10 @@ function personal359View() {
     return {
       id: id, name: name, status: String(a.status || '持有'),
       valueYuan: valueYuan, buyPriceYuan: buyPriceYuan,
-      buyDateTxt: a.buyDay ? _personal359Date(Math.floor(+a.buyDay) || today) : '',
+      buyDateTxt: _personal359BuyTxt(a, today),
       monthCostYuan: rentedUse
-        ? _personal359Y(Math.max(0, Math.round(+a.rentC || 0)))
-        : _personal359Y(Math.max(0, Math.round(+a.monthCostC || 0))),
+        ? _personal359AssetYuan(a.rentC, 1000000)
+        : _personal359AssetYuan(a.monthCostC, 1000000),
       costParts: _personal359CostParts(_personal359CarParts),
       costNote: rentedUse ? '每月租金一笔。'
         : '油费或电费、保险、保养、停车合在一笔每月打理费里，账上暂未分开记，分项金额暂缺。',
@@ -560,6 +573,14 @@ function personal359ListRent(assetId) {
       msg: house && house.listReason ? house.listReason
         : '这套房子眼下不能挂牌出租，什么都没记。' };
   }
+  /* 挂牌台账记满了就整笔拒绝：先记后被上限挤掉，老板
+   * 以为挂上了其实没挂上。 */
+  var st0 = _personal359Peek();
+  if (st0 && !st0.listings[assetId] &&
+      Object.keys(st0.listings).length >= _personal359Params.listingCap) {
+    return { ok: false, reason: 'cap',
+      msg: '挂牌招租的房子已经记满了，先下架一套再挂这套，什么都没记。' };
+  }
   var st = _personal359Ensure();
   if (!st) return { ok: false, reason: 'state', msg: '眼下记不下这笔挂牌，过会儿再试。' };
   if (st.listings[assetId]) {
@@ -628,6 +649,14 @@ function personal359ServiceCar(assetId) {
     return { ok: false, reason: car ? car.status : 'asset',
       msg: (car && car.serviceReason ? car.serviceReason : '这辆车眼下安排不了保养。') +
         '钱一分没动。' };
+  }
+  /* 保养台账记满了就整笔拒绝：扣了钱却记不下冷却，
+   * 同一辆车就能连着安排、连着扣钱。 */
+  var st0 = _personal359Peek();
+  if (st0 && !st0.services[assetId] &&
+      Object.keys(st0.services).length >= _personal359Params.serviceCap) {
+    return { ok: false, reason: 'cap',
+      msg: '深度保养的车子已经记满了，这辆先缓一缓，钱一分没动。' };
   }
   if (typeof _fdrBankC !== 'function' || typeof _fdrBankAddC !== 'function' ||
       typeof fdrState !== 'function') {

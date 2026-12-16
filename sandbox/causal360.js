@@ -146,12 +146,13 @@ function _causal360Clean(st) {
     var supName = String(o.supName || '').slice(0, 40);
     if (!/^ZJ-\d{8}-\d{3,}$/.test(docNo) || !inv || !supName || seen[docNo]) return;
     if (o.kind !== 'lock') return;
-    if (o.storeId == null || o.storeId === '' ||
-        o.storeId === '__proto__' || o.storeId === 'constructor' ||
-        o.storeId === 'prototype') return;
+    if (!((typeof o.storeId === 'number' && isFinite(o.storeId)) ||
+        (typeof o.storeId === 'string' && o.storeId.length > 0 &&
+         o.storeId.length <= 64 && o.storeId !== '__proto__' &&
+         o.storeId !== 'constructor' && o.storeId !== 'prototype'))) return;
     seen[docNo] = true;
     var qty = Math.round(_causal360Num(o.qty, 1, 20000, 0));
-    var unit = _causal360Round2(_causal360Num(o.unitPrice, 0.01, 100000, 0));
+    var unit = _causal360Round2(_causal360Num(o.unitPrice, 0.01, 10000, 0));
     if (!(qty > 0) || !(unit > 0)) return;
     var day = Math.min(today, Math.round(_causal360Num(o.day, 0, 100000, 0)));
     entries.push({
@@ -160,13 +161,13 @@ function _causal360Clean(st) {
       storeName: String(o.storeName || '').slice(0, 40),
       inv: inv, supId: String(o.supId || '').slice(0, 40), supName: supName,
       qty: qty, unitPrice: unit,
-      marketPrice: _causal360Round2(_causal360Num(o.marketPrice, 0, 100000, 0)),
+      marketPrice: _causal360Round2(_causal360Num(o.marketPrice, 0, 10000, 0)),
       prevPrice: (o.prevPrice == null || !isFinite(+o.prevPrice)) ? null
-        : _causal360Round2(_causal360Num(o.prevPrice, 0, 100000, 0)),
+        : _causal360Round2(_causal360Num(o.prevPrice, 0, 10000, 0)),
       changePct: (o.changePct == null || !isFinite(+o.changePct)) ? null
         : _causal360Round2(_causal360Num(o.changePct, -1000, 1000, 0)),
       orderDocNo: String(o.orderDocNo || '').slice(0, 32),
-      totalYuan: Math.round(_causal360Num(o.totalYuan, 0, 100000000, 0)),
+      totalYuan: Math.round(_causal360Num(o.totalYuan, 0, 10000000, 0)),
       day: day,
       reviewDay: Math.min(day + _causal360Params.lockDays,
         Math.max(day, Math.round(_causal360Num(o.reviewDay, day,
@@ -279,7 +280,8 @@ function _causal360Outcome(entry, today, priceCache) {
   } else {
     var sv = _causal360SupplyView(entry.storeId, entry.inv);
     var main = _causal360MainOf(sv, entry.inv);
-    cur = (main && main.price != null) ? main.price : null;
+    cur = (main && main.price != null && isFinite(+main.price))
+      ? Math.min(10000, Math.max(0, +main.price)) : null;
     if (priceCache) priceCache[key] = cur;
   }
   var done = today > entry.reviewDay;
@@ -375,7 +377,8 @@ function causal360View(storeId, invName) {
     return base;
   }
   base.selInv = main.inv;
-  base.suggestedQty = Math.round(+sv.suggestedQty || 0);
+  base.suggestedQty = Math.max(0,
+    Math.min(20000, Math.round(+sv.suggestedQty || 0)));
   base.lock = sv.lock || null;
   base.cooldownLeft = Math.max(0, Math.round(+sv.cooldownLeft || 0));
   var cheapest = _causal360Cheapest(sv);
@@ -388,7 +391,9 @@ function causal360View(storeId, invName) {
   /* 落到哪笔账：全是现账数字的加减乘除，只拆不扣。 */
   var impact = null;
   if (main.price != null && main.prevPrice != null && base.suggestedQty > 0) {
-    var perUnit = _causal360Round2(main.price - main.prevPrice);
+    var perUnit = _causal360Round2(
+      Math.min(10000, Math.max(0, +main.price)) -
+      Math.min(10000, Math.max(0, +main.prevPrice)));
     var weekYuan = Math.round(perUnit * base.suggestedQty);
     var dailyYuan = (main.dailyUse > 0)
       ? Math.round(perUnit * main.dailyUse) : null;
@@ -575,6 +580,10 @@ function causal360Lock(storeId, opts) {
   var qty = Math.round(+opts.qty || 0);
   if (opts.qty != null && !(qty > 0)) {
     return reject('qty', '订多少份量得写个正数，钱一分没动。');
+  }
+  if (qty > 20000) {
+    return reject('maxqty',
+      '一单最多订 20000 份量，再多仓里放不下也容易坏，钱一分没动。');
   }
   if (!(qty > 0)) qty = Math.max(view.suggestedQty, quote.minQty || 0);
   /* 真动作只经采购单这一处出口：它拒绝就整笔不动，

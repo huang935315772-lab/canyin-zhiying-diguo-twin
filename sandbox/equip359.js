@@ -85,7 +85,7 @@ var _equip359Params = {
   scrapRemainYears: 0.5,  /* 剩寿命不足半年可报废 */
   scrapNetRate: 1.5,      /* 净值不高于残值一倍半可报废 */
   entryCap: 80,           /* 设备台账留最近这么多张凭证 */
-  assetCap: 400,
+  assetCap: 2000,
 };
 /* 业态主要设备常价与寿命（原值估算的底数，卡上明说估算） */
 var _equip359Base = {
@@ -116,6 +116,12 @@ function _equip359Round2(n) { return Math.round((+n || 0) * 100) / 100; }
 function _equip359BadId(id) {
   return id == null || id === '' || id === '__proto__' ||
     id === 'constructor' || id === 'prototype';
+}
+/* 店号只认短字符串或有限数字，对象数组塞进来一律不认。 */
+function _equip359OkStoreId(id) {
+  if (typeof id === 'number') return isFinite(id);
+  return typeof id === 'string' && id.length > 0 && id.length <= 64 &&
+    !_equip359BadId(id);
 }
 function _equip359Day() {
   try { return Math.floor(GAME.state.time.day); } catch (e) {}
@@ -162,11 +168,11 @@ function _equip359Clean(st) {
   var assets = {};
   var rawA = (st.assets && typeof st.assets === 'object' && !Array.isArray(st.assets))
     ? st.assets : {};
-  Object.keys(rawA).slice(0, 800).forEach(function (k) {
+  Object.keys(rawA).slice(0, 4000).forEach(function (k) {
     if (Object.keys(assets).length >= _equip359Params.assetCap) return;
     var o = rawA[k];
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
-    if (_equip359BadId(o.storeId)) return;
+    if (!_equip359OkStoreId(o.storeId)) return;
     var name = String(o.name || '').slice(0, 40);
     if (!name || _equip359BadId(name)) return;
     var key = _equip359Key(o.storeId, name);
@@ -177,11 +183,14 @@ function _equip359Clean(st) {
     };
     assets[key] = {
       storeId: o.storeId, name: name,
-      installDay: Math.min(today,
-        Math.round(_equip359Num(o.installDay, -20000, 100000, today))),
-      originalYuan: Math.round(_equip359Num(o.originalYuan, 0, 5000000, 0)),
+      installDay: Math.max(today - 5475, Math.min(today,
+        Math.round(_equip359Num(o.installDay, -20000, 100000, today)))),
+      /* 原值封顶十万：常价乘规模系数最高五万多，换新实付
+       * 同档；封顶放宽到五百万，坏档塞个大原值再报废，
+       * 残值回收就能凭空入账几十万。 */
+      originalYuan: Math.round(_equip359Num(o.originalYuan, 0, 100000, 0)),
       originalSrc: o.originalSrc === 'paid' ? 'paid' : 'est',
-      lifeYears: Math.round(_equip359Num(o.lifeYears, 1, 20, 8)),
+      lifeYears: Math.round(_equip359Num(o.lifeYears, 1, 12, 8)),
       status: o.status === 'scrapped' ? 'scrapped' : 'active',
       boost: _equip359Round1(_equip359Num(o.boost, 0, 60, 0)),
       boostDay: dayOr0(o.boostDay),
@@ -200,14 +209,14 @@ function _equip359Clean(st) {
     var docNo = String(o.docNo || '').slice(0, 32);
     var name = String(o.name || '').slice(0, 40);
     if (!docNo || !name || !kinds[o.kind] || seen[docNo] ||
-        _equip359BadId(o.storeId)) return;
+        !_equip359OkStoreId(o.storeId)) return;
     seen[docNo] = true;
     entries.push({
       id: String(o.id || docNo).slice(0, 32), docNo: docNo, kind: o.kind,
       storeId: o.storeId,
       storeName: String(o.storeName || '').slice(0, 40),
       name: name,
-      amountYuan: Math.round(_equip359Num(o.amountYuan, 0, 5000000, 0)),
+      amountYuan: Math.round(_equip359Num(o.amountYuan, 0, 100000, 0)),
       day: Math.min(today, Math.round(_equip359Num(o.day, 0, 100000, 0))),
       basis: String(o.basis || '').slice(0, 260),
     });
@@ -462,7 +471,7 @@ function equip359View(storeId) {
   base.store = { id: store.id, name: String(store.name || '没名字的店'),
     city: String(store.city || ''), kind: String(store.kind || '') };
   base.revenue = (typeof store.revenue === 'number' && isFinite(store.revenue))
-    ? Math.max(0, Math.round(store.revenue)) : null;
+    ? Math.min(10000000, Math.max(0, Math.round(store.revenue))) : null;
   var st = _equip359Peek();
   if (st) {
     base.entries = st.entries.filter(function (o) {

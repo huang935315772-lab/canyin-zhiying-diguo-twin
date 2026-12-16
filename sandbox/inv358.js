@@ -47,7 +47,8 @@
  * 格式仍为 1），懒种子：只看卡、选店选料都不落键，第一次
  * 真盘点或真报废才落键；旧档没有这一格照常打开，开局零
  * 变化。读档清洗只认白名单字段，原型键和多余格子写不进
- * 来，已报废量按凭证重建。文案只写游戏世界的事，日期一
+ * 来，盘点冷却与已报废量另存小账不靠凭证清单。文案只
+ * 写游戏世界的事，日期一
  * 律年月日，按钮不小于 44px，状态带字带形不只靠颜色。
  *
  * 集成（集成组）接线点：
@@ -104,6 +105,12 @@ function _inv358BadId(id) {
   return id == null || id === '' || id === '__proto__' ||
     id === 'constructor' || id === 'prototype';
 }
+/* 店号只认短字符串或有限数字，对象数组塞进来一律不认。 */
+function _inv358OkStoreId(id) {
+  if (typeof id === 'number') return isFinite(id);
+  return typeof id === 'string' && id.length > 0 && id.length <= 64 &&
+    !_inv358BadId(id);
+}
 function _inv358Day() {
   try { return Math.floor(GAME.state.time.day); } catch (e) {}
   try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
@@ -137,7 +144,8 @@ function _inv358HasState() {
   } catch (e) { return false; }
 }
 function _inv358Blank(today) {
-  return { v: 1, seq: 0, engagedDay: today, entries: [] };
+  return { v: 1, seq: 0, engagedDay: today, entries: [],
+    counts: {}, scrapped: {} };
 }
 /* 坏档清洗：只认白名单字段，货值按量与单价重算对平，未来
  * 日子收回今天，原型键和多余格子一律丢掉。只清洗已有状
@@ -152,7 +160,7 @@ function _inv358Clean(st) {
     var docNo = String(o.docNo || '').slice(0, 32);
     var inv = String(o.inv || '').slice(0, 40);
     var kind = (o.kind === 'count' || o.kind === 'scrap') ? o.kind : '';
-    if (!docNo || !inv || !kind || seen[docNo] || _inv358BadId(o.storeId)) return;
+    if (!docNo || !inv || !kind || seen[docNo] || !_inv358OkStoreId(o.storeId)) return;
     seen[docNo] = true;
     var qty = _inv358Round1(_inv358Num(o.qty, 0, _inv358Params.maxQty, 0));
     var unit = _inv358Round2(_inv358Num(o.unitPrice, 0, 100000, 0));
@@ -183,11 +191,53 @@ function _inv358Clean(st) {
     var m = /-(\d+)$/.exec(o.docNo);
     if (m) seqSeen = Math.max(seqSeen, +m[1]);
   });
+  /* 盘点冷却与已报废量另存小账，不靠凭证清单记：凭证只留
+   * 最近八十张，靠它记冷却与报废量，旧凭证被新凭证挤掉
+   * 后同一天能重盘、同一批能再报废一遍真扣仓。旧档没有
+   * 这两格，从凭证里重建；新档以小账为准、凭证只作下限。 */
+  var counts = {};
+  var rawCounts = (st.counts && typeof st.counts === 'object' &&
+    !Array.isArray(st.counts)) ? st.counts : {};
+  Object.keys(rawCounts).slice(0, 2000).forEach(function (k) {
+    if (Object.keys(counts).length >= 1000 || k.length > 120 ||
+        k.indexOf('|') < 1 || _inv358BadId(k)) return;
+    var d = Math.round(_inv358Num(rawCounts[k], 0, 100000, 0));
+    if (d > 0) counts[k] = Math.min(today, d);
+  });
+  var scrapped = {};
+  var rawScrapped = (st.scrapped && typeof st.scrapped === 'object' &&
+    !Array.isArray(st.scrapped)) ? st.scrapped : {};
+  Object.keys(rawScrapped).slice(0, 2000).forEach(function (k) {
+    if (Object.keys(scrapped).length >= 500 || k.length > 120 ||
+        _inv358BadId(k)) return;
+    var q = _inv358Round1(_inv358Num(rawScrapped[k], 0,
+      _inv358Params.maxQty, 0));
+    if (q > 0) scrapped[k] = q;
+  });
+  var entryScrapSum = {};
+  entries.forEach(function (o) {
+    if (o.kind === 'count') {
+      var ck = String(o.storeId) + '|' + o.inv;
+      if (o.day > 0 && !(counts[ck] >= o.day) &&
+          Object.keys(counts).length < 1000) counts[ck] = o.day;
+    } else if (o.kind === 'scrap' && o.batchId &&
+        o.batchId.indexOf('pool|') !== 0) {
+      entryScrapSum[o.batchId] =
+        _inv358Round1((entryScrapSum[o.batchId] || 0) + o.qty);
+    }
+  });
+  /* 小账与凭证量取大不叠加：新凭证记的是真扣仓的量，
+   * 小账记的是整批处置量，两边说的是同一批货。 */
+  Object.keys(entryScrapSum).forEach(function (k) {
+    if (!scrapped[k] && Object.keys(scrapped).length >= 500) return;
+    scrapped[k] = Math.min(_inv358Params.maxQty,
+      Math.max(scrapped[k] || 0, entryScrapSum[k]));
+  });
   return {
     v: 1,
     seq: Math.max(seqSeen, Math.round(_inv358Num(st.seq, 0, 1000000, entries.length))),
     engagedDay: Math.min(today, Math.round(_inv358Num(st.engagedDay, 0, 100000, 0))),
-    entries: entries,
+    entries: entries, counts: counts, scrapped: scrapped,
   };
 }
 function _inv358Peek() {
@@ -252,13 +302,15 @@ function _inv358Spot(inv, today) {
   try {
     if (typeof dishInvUnitPrice === 'function') {
       var p = +dishInvUnitPrice(inv, today);
-      if (isFinite(p) && p > 0) return { price: _inv358Round2(p), src: '行情' };
+      if (isFinite(p) && p > 0) {
+        return { price: _inv358Round2(Math.min(100000, p)), src: '行情' };
+      }
     }
   } catch (e) {}
   try {
     if (typeof SCMOPS_PRICE !== 'undefined' && SCMOPS_PRICE &&
         +SCMOPS_PRICE[inv] > 0) {
-      return { price: _inv358Round2(+SCMOPS_PRICE[inv]), src: '常价' };
+      return { price: _inv358Round2(Math.min(100000, +SCMOPS_PRICE[inv])), src: '常价' };
     }
   } catch (e) {}
   return { price: 0, src: '' };
@@ -299,16 +351,18 @@ function _inv358StockRow(inv) {
         var qm = String(row[1] == null ? '' : row[1]).match(/[\d,]+(?:\.\d+)?/);
         var dm = String(row[2] == null ? '' : row[2]).match(/[\d,]+(?:\.\d+)?/);
         return {
-          qty: qm ? +qm[0].replace(/,/g, '') : null,
-          dailyUse: dm ? +dm[0].replace(/,/g, '') : null,
+          qty: qm ? Math.min(_inv358Params.maxQty, +qm[0].replace(/,/g, '')) : null,
+          dailyUse: dm ? Math.min(100000, +dm[0].replace(/,/g, '')) : null,
           unit: qm ? String(row[1]).replace(/[\d,]+(?:\.\d+)?/, '').trim() : '',
           status: String(row[4] || ''), row: row,
         };
       }
       if (row && typeof row === 'object' && row.name === inv) {
         return {
-          qty: isFinite(+row.qty) ? Math.max(0, +row.qty) : null,
-          dailyUse: isFinite(+row.daily) ? Math.max(0, +row.daily) : null,
+          qty: isFinite(+row.qty)
+            ? Math.min(_inv358Params.maxQty, Math.max(0, +row.qty)) : null,
+          dailyUse: isFinite(+row.daily)
+            ? Math.min(100000, Math.max(0, +row.daily)) : null,
           unit: String(row.unit || ''), status: String(row.status || ''),
           row: row,
         };
@@ -338,7 +392,7 @@ function _inv358MainInv(today) {
     dish.recipe.forEach(function (r) {
       if (!r || !r.inv || !(+r.qty > 0)) return;
       var a = agg[r.inv] || (agg[r.inv] = { inv: String(r.inv), perRoundQty: 0, dishes: 0 });
-      a.perRoundQty = _inv358Round2(a.perRoundQty + (+r.qty));
+      a.perRoundQty = _inv358Round2(a.perRoundQty + Math.min(1000, +r.qty));
       a.dishes += 1;
     });
   });
@@ -374,16 +428,17 @@ function _inv358SupplyBatches(storeId, inv, today) {
   try {
     var sup = (typeof GAME !== 'undefined' && GAME.state && GAME.state.cross)
       ? GAME.state.cross.supply356 : null;
-    var orders = (sup && Array.isArray(sup.orders)) ? sup.orders : [];
+    var orders = (sup && Array.isArray(sup.orders)) ? sup.orders.slice(0, 2000) : [];
     orders.forEach(function (o) {
       if (!o || String(o.storeId) !== String(storeId) || o.inv !== inv) return;
       var arrive = Math.round(+o.arriveDay);
       if (!isFinite(arrive) || arrive > today) return; /* 还没到货不算仓里批次 */
+      arrive = Math.max(today - 3650, arrive); /* 远古日子收回界内，日期不写坏 */
       if (!(+o.qty > 0)) return;
       out.push({
-        id: 'sup|' + String(o.docNo || o.id || ''),
-        src: 'supply', docNo: String(o.docNo || ''),
-        supName: String(o.supName || ''),
+        id: 'sup|' + String(o.docNo || o.id || '').slice(0, 40),
+        src: 'supply', docNo: String(o.docNo || '').slice(0, 40),
+        supName: String(o.supName || '').slice(0, 40),
         inDay: arrive, qty: Math.min(_inv358Params.maxQty, +o.qty),
         unitPrice: _inv358Round2(_inv358Num(o.unitPrice, 0, 100000, 0)),
       });
@@ -392,15 +447,12 @@ function _inv358SupplyBatches(storeId, inv, today) {
   out.sort(function (a, b) { return a.inDay - b.inDay; });
   return out;
 }
-/* 已报废量按凭证重建：同一批报废过多少，这里扣多少。 */
+/* 已报废量读小账（清洗时已与凭证对平）：同一批报废过
+ * 多少，这里扣多少，凭证被挤掉也不恢复。 */
 function _inv358ScrappedByBatch(st) {
   var map = Object.create(null);
-  if (!st) return map;
-  st.entries.forEach(function (o) {
-    if (o.kind === 'scrap' && o.batchId) {
-      map[o.batchId] = _inv358Round1((map[o.batchId] || 0) + o.qty);
-    }
-  });
+  if (!st || !st.scrapped) return map;
+  Object.keys(st.scrapped).forEach(function (k) { map[k] = st.scrapped[k]; });
   return map;
 }
 /* 批次摆法（先进先出）：仓里未分批的排最先，其后采购单批次
@@ -424,7 +476,9 @@ function _inv358Batches(store, inv, main, stock, st, today) {
   }
   var cumBefore = 0;
   return raw.map(function (b, idx) {
-    var gone = scrapped[b.id] || 0;
+    /* 仓里未分批这批的量就是仓里现有量，报废时已真扣过，
+     * 这里再减已报废量就是同一批扣两遍、剩量写少。 */
+    var gone = b.src === 'pool' ? 0 : (scrapped[b.id] || 0);
     var remain = Math.max(0, _inv358Round1(b.qty - gone));
     var expiryDay = (b.inDay != null && shelf) ? b.inDay + shelf : null;
     var daysLeft = expiryDay != null ? expiryDay - today : null;
@@ -669,16 +723,21 @@ function inv358Count(storeId, invName, actualQty) {
   }
   actual = _inv358Round1(actual);
   var book = _inv358Round1(stock.qty);
-  if (actual > Math.max(book * 2, book + 1000)) {
+  /* 盘盈封顶：实盘最多比账面多一天的日耗（日耗暂缺时多
+   * 十份量）。盘盈是把账面改对，不是凭空添货；放宽到翻
+   * 倍或多一千份量，天天盘就能把仓盘满。 */
+  var surplusCap = Math.max(10, stock.dailyUse > 0 ? stock.dailyUse : 0);
+  if (actual > _inv358Params.maxQty || actual > book + surplusCap) {
     return _inv358Reject('qty', '实盘 ' + _inv358QtyTxt(actual) +
       ' 份量比账面 ' + _inv358QtyTxt(book) +
       ' 份量多出一大截，像是数错了，再数一遍，仓里和账上一分没动。');
   }
   var st0 = _inv358Peek();
-  var countedToday = st0 && st0.entries.some(function (o) {
-    return o.kind === 'count' && o.day === today &&
-      String(o.storeId) === String(store.id) && o.inv === invName;
-  });
+  var countedToday = st0 && (st0.counts[String(store.id) + '|' + invName] === today ||
+    st0.entries.some(function (o) {
+      return o.kind === 'count' && o.day === today &&
+        String(o.storeId) === String(store.id) && o.inv === invName;
+    }));
   if (countedToday) {
     return _inv358Reject('counted', store.name + '的' + invName +
       '今天已经盘过了，明天再盘，仓里和账上一分没动。');
@@ -705,6 +764,7 @@ function inv358Count(storeId, invName, actualQty) {
   var st = _inv358Ensure();
   if (st) {
     st.seq = Math.max(st.seq + 1, seq);
+    st.counts[String(store.id) + '|' + invName] = today;
     st.entries.unshift({
       id: 'inv358-' + seq, docNo: docNo, kind: 'count',
       storeId: store.id, storeName: String(store.name || ''),
@@ -747,9 +807,13 @@ function inv358Scrap(storeId, invName, batchId) {
     return _inv358Reject('shelf', invName +
       '保质多少天暂缺，临期判不了，这批先不能报废，仓里和账上一分没动。');
   }
-  var view = inv358View(store.id, invName);
+  /* 批次按要报废的这味料现算，不借视图选中的那味：不在
+   * 主要食材前几味的料，视图会落到另一味上，借它的批次
+   * 报废就会串料扣仓、串价记账。 */
+  var batches = _inv358Batches(store, invName, null,
+    _inv358StockRow(invName), _inv358Peek(), today);
   var batch = null;
-  view.batches.forEach(function (b) { if (b.id === String(batchId)) batch = b; });
+  batches.forEach(function (b) { if (b.id === String(batchId)) batch = b; });
   if (!batch) {
     return _inv358Reject('batch', '没认出这是哪一批货，这批可能已经处置完或还没到货，仓里和账上一分没动。');
   }
@@ -761,8 +825,13 @@ function inv358Scrap(storeId, invName, batchId) {
   var poolQty = (stock && stock.qty != null) ? _inv358Round1(stock.qty) : null;
   var qty = batch.atRiskQty;
   var deduct = poolQty == null ? 0 : Math.min(qty, poolQty);
+  /* 记进损耗台账的量只认仓里真扣掉的量：这批临期量比仓
+   * 里现有量还多时，多出的那截早已用掉，再记一遍损耗
+   * 就是同一批货亏两次。整批处置量另记小账，免得这批
+   * 往后又冒出来报废。仓里量暂缺时只登记批次量。 */
+  var entryQty = poolQty == null ? qty : deduct;
   var unit = batch.unitPrice || 0;
-  var value = unit > 0 ? Math.round(qty * unit) : 0;
+  var value = unit > 0 ? Math.round(entryQty * unit) : 0;
   var st0 = _inv358Peek();
   var seq = (st0 ? st0.seq : 0) + 1;
   var docNo = _inv358DocNo('BS', seq, today);
@@ -770,8 +839,10 @@ function inv358Scrap(storeId, invName, batchId) {
     ? '仓里还没分批登记的这批'
     : '采购单 ' + batch.docNo + ' 到货的这批（' + batch.inTxt + '进仓）';
   var basis = store.name + '报废' + invName + '：' + batchTxt + '，' +
-    batch.statusTxt + '，保质 ' + shelf + ' 天，报废 ' + _inv358QtyTxt(qty) +
-    ' 份量' +
+    batch.statusTxt + '，保质 ' + shelf + ' 天，报废 ' +
+    _inv358QtyTxt(entryQty) + ' 份量' +
+    (qty > entryQty ? '（这批临期量 ' + _inv358QtyTxt(qty) +
+      ' 份量，仓里只剩这些，其余早已用掉，不重复记损耗）' : '') +
     (unit > 0 ? '，按 ' + _inv358Price(unit) + ' 一份量算货值 ' +
       _inv358Money(value) : '，今天没行情价，货值暂缺') +
     '。食材的钱采购时已经付清，这回只记损耗台账，现金一分不动；' +
@@ -783,13 +854,17 @@ function inv358Scrap(storeId, invName, batchId) {
   var st = _inv358Ensure();
   if (st) {
     st.seq = Math.max(st.seq + 1, seq);
+    if (batch.src !== 'pool') {
+      st.scrapped[batch.id] = Math.min(_inv358Params.maxQty,
+        _inv358Round1((st.scrapped[batch.id] || 0) + qty));
+    }
     st.entries.unshift({
       id: 'inv358-' + seq, docNo: docNo, kind: 'scrap',
       storeId: store.id, storeName: String(store.name || ''),
       inv: invName, batchId: batch.id, batchTxt: batchTxt,
       bookQty: poolQty == null ? 0 : poolQty,
       actualQty: poolQty == null ? 0 : _inv358Round1(poolQty - deduct),
-      qty: qty, diffQty: -qty,
+      qty: entryQty, diffQty: -entryQty,
       unitPrice: unit, valueYuan: value, day: today, basis: basis,
     });
     _inv358Peek();
@@ -798,17 +873,18 @@ function inv358Scrap(storeId, invName, batchId) {
     if (typeof feedAdd === 'function') {
       feedAdd('供应链中心', '仓管老周',
         store.name + '把' + batchTxt + invName + '报废了 ' +
-        _inv358QtyTxt(qty) + ' 份量' +
+        _inv358QtyTxt(entryQty) + ' 份量' +
         (value > 0 ? '，货值 ' + _inv358Money(value) : '') +
         '（单号 ' + docNo + '），封存清运，不上桌。', '经营');
     }
   } catch (e) {}
-  _inv358Msg = '✓ 报废了：' + batchTxt + invName + ' ' + _inv358QtyTxt(qty) +
+  _inv358Msg = '✓ 报废了：' + batchTxt + invName + ' ' +
+    _inv358QtyTxt(entryQty) +
     ' 份量' + (value > 0 ? '，货值 ' + _inv358Money(value) : '') +
     '（单号 ' + docNo + '）。仓里现有量已经真扣，食材的钱采购时已经付清，只记损耗台账，现金一分没动。';
   return {
     ok: true, docNo: docNo, storeId: store.id, inv: invName,
-    batchId: batch.id, qty: qty, deductQty: deduct,
+    batchId: batch.id, qty: entryQty, batchQty: qty, deductQty: deduct,
     unitPrice: unit, valueYuan: value, basis: basis, msg: _inv358Msg,
   };
 }

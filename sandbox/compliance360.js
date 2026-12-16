@@ -84,7 +84,7 @@ var _compliance360Params = {
   dueSoonDays: 30,       /* 三十天内到期算挂着事 */
   dueWatchDays: 90,      /* 九十天内到期算留意 */
   entryCap: 80,          /* 合规台账留最近这么多张凭证 */
-  storeCap: 400,
+  storeCap: 2000,
 };
 var _compliance360Licenses = [
   { type: 'food', name: '食品经营许可证' },
@@ -109,6 +109,12 @@ function _compliance360Num(v, lo, hi, dft) {
 function _compliance360BadId(id) {
   return id == null || id === '' || id === '__proto__' ||
     id === 'constructor' || id === 'prototype';
+}
+/* 店号只认短字符串或有限数字，对象数组塞进来一律不认。 */
+function _compliance360OkStoreId(id) {
+  if (typeof id === 'number') return isFinite(id);
+  return typeof id === 'string' && id.length > 0 && id.length <= 64 &&
+    !_compliance360BadId(id);
 }
 function _compliance360Day() {
   try { return Math.floor(GAME.state.time.day); } catch (e) {}
@@ -162,11 +168,11 @@ function _compliance360Clean(st) {
   var stores = {};
   var rawS = (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores))
     ? st.stores : {};
-  Object.keys(rawS).slice(0, 800).forEach(function (k) {
+  Object.keys(rawS).slice(0, 4000).forEach(function (k) {
     if (Object.keys(stores).length >= _compliance360Params.storeCap) return;
     var o = rawS[k];
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
-    if (_compliance360BadId(o.storeId)) return;
+    if (!_compliance360OkStoreId(o.storeId)) return;
     var key = String(o.storeId);
     if (stores[key]) return;
     stores[key] = {
@@ -184,15 +190,18 @@ function _compliance360Clean(st) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
     var docNo = String(o.docNo || '').slice(0, 32);
     if (!docNo || !kinds[o.kind] || seen[docNo] ||
-        _compliance360BadId(o.storeId)) return;
+        !_compliance360OkStoreId(o.storeId)) return;
     seen[docNo] = true;
+    var eDay = Math.min(today,
+      Math.round(_compliance360Num(o.day, 0, 100000, 0)));
     entries.push({
       id: String(o.id || docNo).slice(0, 32), docNo: docNo, kind: o.kind,
       storeId: o.storeId,
       storeName: String(o.storeName || '').slice(0, 40),
-      amountYuan: Math.round(_compliance360Num(o.amountYuan, 0, 5000000, 0)),
-      day: Math.min(today, Math.round(_compliance360Num(o.day, 0, 100000, 0))),
-      nextDay: Math.round(_compliance360Num(o.nextDay, 0, 100000, 0)),
+      amountYuan: Math.round(_compliance360Num(o.amountYuan, 0, 10000, 0)),
+      day: eDay,
+      nextDay: Math.min(eDay + 180, Math.max(eDay,
+        Math.round(_compliance360Num(o.nextDay, eDay, eDay + 180, eDay)))),
       basis: String(o.basis || '').slice(0, 300),
     });
   });
@@ -302,12 +311,15 @@ function _compliance360License(store, def, today) {
   } catch (e) { law = null; }
   if (!law || typeof law !== 'object' || !Array.isArray(law.licenses)) return item;
   var lic = null;
-  law.licenses.forEach(function (l) {
+  law.licenses.slice(0, 5000).forEach(function (l) {
     if (l && typeof l === 'object' && l.type === def.type &&
         String(l.storeId) === String(store.id) && isFinite(+l.expiryDay)) lic = l;
   });
   if (!lic) return item;
-  var expiryDay = Math.round(+lic.expiryDay);
+  /* 到期日收在十年内：坏账塞个天文日子，日期会写坏、
+   * 还剩多少天也没法看。 */
+  var expiryDay = Math.max(today - 3650,
+    Math.min(today + 3650, Math.round(+lic.expiryDay)));
   var daysLeft = expiryDay - today;
   var status = String(lic.status || '').slice(0, 12);
   var fineDue = Math.round(_compliance360Num(lic.fineDue, 0, 5000000, 0));
@@ -358,7 +370,7 @@ function _compliance360Gov(store, health, rating, today) {
     raw = (typeof GAME !== 'undefined' && GAME.state && GAME.state.cross)
       ? GAME.state.cross.gov352 : null;
   } catch (e) { raw = null; }
-  var cases = (raw && Array.isArray(raw.cases)) ? raw.cases : [];
+  var cases = (raw && Array.isArray(raw.cases)) ? raw.cases.slice(0, 500) : [];
   var openKinds = {}, coolingKinds = {};
   cases.forEach(function (c) {
     if (!c || typeof c !== 'object' || String(c.storeId) !== String(store.id)) return;
@@ -372,7 +384,9 @@ function _compliance360Gov(store, health, rating, today) {
           '的事，眼下' + (statusNames[c.status] || '在办') +
           '，按认定结果把整改做完、等复查。',
       });
-    } else if (c.closedDay && today - Math.round(+c.closedDay) < 14) {
+    } else if (c.closedDay && Math.round(+c.closedDay) >= 1 &&
+        Math.round(+c.closedDay) <= today &&
+        today - Math.round(+c.closedDay) < 14) {
       coolingKinds[c.kind] = true;
     }
   });
@@ -467,17 +481,18 @@ function compliance360View(storeId) {
   var safe = _compliance360SafeView(store);
   if (safe) {
     base.riskScore = (typeof safe.riskScore === 'number' && isFinite(safe.riskScore))
-      ? safe.riskScore : null;
-    base.riskLevelName = String(safe.riskLevelName || '暂缺');
+      ? Math.round(_compliance360Num(safe.riskScore, 0, 100, 0)) : null;
+    base.riskLevelName = String(safe.riskLevelName || '暂缺').slice(0, 20);
     base.riskKnownCount = Math.round(_compliance360Num(safe.riskKnownCount, 0, 99, 0));
-    base.foodRisks = safe.risks.map(function (r) {
+    base.foodRisks = safe.risks.slice(0, 20).map(function (r) {
       var level = (r && r.known && typeof r.level === 'number' && isFinite(r.level))
         ? Math.max(0, Math.min(3, Math.round(r.level))) : null;
       return {
-        key: String((r && r.key) || ''), name: String((r && r.name) || '食安事项'),
+        key: String((r && r.key) || '').slice(0, 40),
+        name: String((r && r.name) || '食安事项').slice(0, 40),
         known: level != null, level: level,
         levelTxt: _compliance360LevelTxt(level),
-        text: String((r && r.text) || ''),
+        text: String((r && r.text) || '').slice(0, 300),
       };
     });
     var worst = null;
