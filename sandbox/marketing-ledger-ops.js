@@ -876,6 +876,20 @@ function _mklCouponClaim(storeId, day) {
   } catch (e) {}
   return null;
 }
+/* 会员那一笔认领（v3.36）：会员日/沉睡召回至多多招 1.5 个
+ * 百分点，归属排在联名、团购之后认同一批客人。会员深化
+ * 不在场时恒为零，活动账行为逐位不变。 */
+function _mklMemberDeepClaim(storeId, day) {
+  try {
+    if (typeof memberDeep336TrafficClaim === 'function') {
+      var md = +memberDeep336TrafficClaim(storeId, day);
+      if (isFinite(md) && md > 0) {
+        return { source: '会员', bonus: _mklRound(Math.min(0.015, md), 4) };
+      }
+    }
+  } catch (e) {}
+  return null;
+}
 /* 眼下这家店认下的活动（只读）：执行中、日子对上、店在名单里
  * 的活动按归属先后认一场，其余不重复算来客。 */
 function mktLedgerWinnerOf(storeOrId, day) {
@@ -905,12 +919,14 @@ function mktLedgerTrafficBonus(storeOrId, day) {
   var winner = mktLedgerWinnerOf(storeOrId, d);
   var storeId = (storeOrId && typeof storeOrId === 'object') ? storeOrId.id : storeOrId;
   var coupon = _mklCouponClaim(storeId, d);
-  if (!winner && !coupon) return 0;
+  var member = _mklMemberDeepClaim(storeId, d);
+  if (!winner && !coupon && !member) return 0;
   var existing = _mklExistingClaims(storeId, d);
   var existingSum = existing.reduce(function (s, x) { return s + x.bonus; }, 0);
   var claims = existing.slice();
   if (winner) claims.unshift({ source: winner.claim, bonus: winner.traffic });
   if (coupon) claims.push(coupon);
+  if (member) claims.push(member);
   var resolved = mktLedgerResolveClaims(claims);
   return _mklRound(Math.max(-0.35, Math.min(0.12, resolved.total - existingSum)), 4);
 }

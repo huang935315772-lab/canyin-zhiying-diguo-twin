@@ -1454,6 +1454,8 @@ function storeOpsTrafficFactor(storeOrId, day) {
     }
     /* v3.31 厨房帮厨与打包台共用 +2% 总上限（模块内只补差额）。 */
     if (typeof kitchen331TrafficFactor === 'function') { var _kF = kitchen331TrafficFactor(store, d); if (typeof _kF === 'number' && isFinite(_kF) && _kF > 0) f *= _kF; }
+    /* v3.36 逐单评价回访与打包台/帮厨/补货合算至多多 2%（模块内只补差额）。 */
+    try { if (typeof orderReview336TrafficFactor === 'function') { var _orF = orderReview336TrafficFactor(store, d); if (typeof _orF === 'number' && isFinite(_orF) && _orF > 0) f *= _orF; } } catch (e) {}
   } catch (e) {}
   /* v3.30 结伴下馆子：来客只经 popSocialCombinedTrafficFactor
    * 一处出口（已含街坊环境那截与群体套餐增量、共用封顶
