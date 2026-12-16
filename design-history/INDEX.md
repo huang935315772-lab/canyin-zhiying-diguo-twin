@@ -75,7 +75,11 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.56（2026-12-16 上线）
 上线内容：六套独立运营系统轮动第一套供应链采购第一步「门店采购单」（选店选料行情涨跌供应商比价下单锁价真扣公司现金食材科目一处出口）+社交恋爱第一步「心里有个人」（表达心意答复约会分手只扣个人账户）。测试 5427 项全过。
-快照目录：`v356/`（STORE-COST-SYSTEMS-DESIGN.md、SOCIAL-LIFE-DESIGN.md，与源文件 md5 一致）
+快照目录：`v356/`（STORE-COST-SYSTEMS-DESIGN.md、SOCIAL-LIFE-DESIGN.md、CITY-RENDERING-DESIGN.md，与源文件 md5 一致；城市分层渲染为用户同日长文定、设计先行归档待执行）
+
+| 文档 | 诞生 | 说明 |
+|---|---|---|
+| CITY-RENDERING-DESIGN.md | 2026-12-16（城市级分层渲染架构长文定） | 四层渲染（城市全景/区域/街道/重点室内）；空间分块 City World→District→Block 独立管理动态加载释放、MapLibre 底图 Three.js 分块 3D；人物五级表现身份模拟不消失只降频率精度；自由视角五种；大地图不等于低画质靠分块 LOD 资源流送渲染预算；与现有地图 L1-L3 双层渲染衔接表；含执行第一步最小可玩分块加载骨架+视角切换与五步落地、防双计口径 |
 
 ## 后续版本登记
 （每版上线在此追加：版本、日期、上线内容、快照文档清单；无变动注明）
