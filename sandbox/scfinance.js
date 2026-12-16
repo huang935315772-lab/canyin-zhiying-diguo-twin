@@ -2225,6 +2225,11 @@ function scfinanceV254Tick(day) {
   if (!s) return { ok: true, changed: false }; /* 没动过就零变化 */
   _scfHeal(s);
   var target = _scfNum(day) != null ? Math.floor(day) : _scfDay();
+  /* v3.41 B 组：补跑封顶（与 pace/overseas 同口径）——目标日
+   * 不越存档上限 36500，补跑窗至多 370 天，毒档负天文基线
+   * 不逐日磨到挂死。 */
+  target = Math.min(36500, target);
+  if (target - s.lastTickDay > 370) s.lastTickDay = target - 370;
   if (target <= s.lastTickDay) return { ok: true, changed: false };
   var changed = false;
   while (s.lastTickDay < target) {

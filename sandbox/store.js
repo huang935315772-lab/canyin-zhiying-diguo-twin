@@ -589,9 +589,12 @@ const GAME = (function () {
   }
 
   /* ---------------- 旧全局量代理：读写都走 GAME.state ---------------- */
-  pxGlobal('gDay', function () { return state.time.day; }, function (v) { v = Math.round(+v || 0); if (!isFinite(v)) return; if (v !== state.time.day) { state.time.day = v; bump(); emit('time', { day: v, min: state.time.min }); } });
-  pxGlobal('gMin', function () { return state.time.min; }, function (v) { v = +v || 0; if (!isFinite(v)) return; if (v !== state.time.min) { state.time.min = v; bump(); emit('time', { day: state.time.day, min: v }); } });
-  pxGlobal('speed', function () { return state.time.speed; }, function (v) { v = +v || 0; if (isFinite(v)) state.time.speed = v; });
+  /* v3.41 B 组：时钟直写口与 advanceDays/存档同界钳制——此前
+   * gDay/gMin/speed 直写天文数原样落状态，绕过快进封顶，
+   * 下一次日界补跑会被拖到挂死。正常直写逐位不变。 */
+  pxGlobal('gDay', function () { return state.time.day; }, function (v) { v = Math.round(+v || 0); if (!isFinite(v)) return; v = Math.max(1, Math.min(36500, v)); if (v !== state.time.day) { state.time.day = v; bump(); emit('time', { day: v, min: state.time.min }); } });
+  pxGlobal('gMin', function () { return state.time.min; }, function (v) { v = +v || 0; if (!isFinite(v)) return; v = Math.max(0, Math.min(1439, v)); if (v !== state.time.min) { state.time.min = v; bump(); emit('time', { day: state.time.day, min: v }); } });
+  pxGlobal('speed', function () { return state.time.speed; }, function (v) { v = +v || 0; if (isFinite(v)) state.time.speed = Math.max(0, Math.min(4, v)); });
   pxGlobal('GAME_CASH', function () { return state.money.cash; }, function (v) { v = Math.round(+v || 0); if (!isFinite(v) || Math.abs(v) > 1e12) return; var delta = v - state.money.cash; var entry = delta !== 0 ? ledgerPostOrNull({ acct: 'misc', amountC: delta * 100, bizRef: { type: 'legacy' }, memo: 'GAME_CASH 直写' }) : null; if (!entry) state.money.cash = v; if (!entry) bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
   pxGlobal('GAME_LOAN', function () { return state.money.loan; }, function (v) { v = Math.round(+v || 0); if (!isFinite(v) || Math.abs(v) > 1e12) return; state.money.loan = v; bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
   pxGlobal('GAME_STORES', function () { return state.stores.total; }, function (v) { v = Math.round(+v || 0); if (!isFinite(v)) return; state.stores.total = v; bump(); emit('stores', { total: state.stores.total, gz: state.stores.gz }); });

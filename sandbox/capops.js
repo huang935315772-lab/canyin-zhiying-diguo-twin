@@ -2407,6 +2407,11 @@ function capopsV255Tick(day) {
   _coHeal(s);
   var sync = _coSyncEquity(s); /* 待写回的持股变动在日界补记一次 */
   var target = _coNum(day) != null ? Math.floor(day) : _coDay();
+  /* v3.41 B 组：补跑封顶（与 pace/overseas 同口径）——目标日
+   * 不越存档上限 36500，补跑窗至多 370 天，毒档负天文基线
+   * 不逐日磨到挂死。 */
+  target = Math.min(36500, target);
+  if (target - s.lastTickDay > 370) s.lastTickDay = target - 370;
   if (target <= s.lastTickDay) return { ok: true, changed: !!(sync && sync.synced) };
   var changed = !!(sync && sync.synced);
   /* 有新股东但某一户关系账还没建（旧档或后入账的那一户）：

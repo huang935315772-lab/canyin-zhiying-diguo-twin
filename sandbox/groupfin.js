@@ -1271,6 +1271,11 @@ function groupfinV257Tick(day) {
   if (!s) return { ok: true, changed: false }; /* 没登记过就零变化 */
   _gfHeal(s);
   var target = _gfNum(day) != null ? Math.floor(day) : _gfDay();
+  /* v3.41 B 组：补跑封顶（与 pace/overseas 同口径）——目标日
+   * 不越存档上限 36500，补跑窗至多 370 天，毒档负天文基线
+   * 不逐日磨、也不逐期真扣天文期管理费。 */
+  target = Math.min(36500, target);
+  if (target - s.lastTickDay > 370) s.lastTickDay = target - 370;
   if (target <= s.lastTickDay) return { ok: true, changed: false };
   var charged = 0, arrearsAdded = 0, arrearsPaid = 0;
   var creditInterestPaid = 0, creditInterestArrearsAdded = 0;

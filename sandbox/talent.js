@@ -76,10 +76,33 @@ function deptAttrition(d) {
   const lowPay = es.filter(e => e.salary < _parseBand(((DEPT_POS[d.id] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.05).length / es.length;
   return Math.max(0.5, Math.min(6.5, +(0.9 + Math.max(0, wl - 100) * 0.06 + lowPay * 1.2 + (ratio < 0.85 ? 0.6 : 0)).toFixed(1)));
 }
+/* 部门办事速度单一出口的回退链：闭环→组织调整→组织管理页
+ * →编制→区域→高管，前一截内部已含后几截、合并封顶 ±5%，
+ * 只认最靠前在场的那一截。v3.41 B 组补上此前漏掉的组织
+ * 管理页一截（orgPageSpeedFactor），并收成一处免得两处
+ * 回退链再漂移。 */
+function _deptSpeedFactor(id) {
+  const fns = [
+    typeof orgLoopSpeedFactor === 'function' ? orgLoopSpeedFactor : null,
+    typeof orgDynSpeedFactor === 'function' ? orgDynSpeedFactor : null,
+    typeof orgPageSpeedFactor === 'function' ? orgPageSpeedFactor : null,
+    typeof orgStaffSpeedFactor === 'function' ? orgStaffSpeedFactor : null,
+    typeof orgRegionCombinedSpeedFactor === 'function' ? orgRegionCombinedSpeedFactor : null,
+    typeof orgExecSpeedFactor === 'function' ? orgExecSpeedFactor : null,
+  ];
+  for (const fn of fns) {
+    if (!fn) continue;
+    try {
+      const f = +fn(id);
+      if (isFinite(f) && f > 0) return f;
+    } catch (e) {}
+  }
+  return 1;
+}
 function deptEffLive(d) {
   if (!EMP) {
-    const f0 = (typeof orgLoopSpeedFactor === 'function') ? orgLoopSpeedFactor(d.id) : ((typeof orgDynSpeedFactor === 'function') ? orgDynSpeedFactor(d.id) : ((typeof orgStaffSpeedFactor === 'function') ? orgStaffSpeedFactor(d.id) : ((typeof orgRegionCombinedSpeedFactor === 'function') ? orgRegionCombinedSpeedFactor(d.id) : ((typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1))));
-    return Math.max(50, Math.min(98, Math.round(d.eff * ((typeof f0 === 'number' && isFinite(f0) && f0 > 0) ? f0 : 1))));
+    const f0 = _deptSpeedFactor(d.id);
+    return Math.max(50, Math.min(98, Math.round(d.eff * f0)));
   }
   const ab = deptAvgAbility(d), ratio = Math.min(1, deptStaffed(d.id) / d.hc), wl = deptAvgWorkload(d), at = deptAttrition(d);
   const es = deptEmps(d.id);
@@ -91,9 +114,9 @@ function deptEffLive(d) {
   const audDrag = (typeof auditOpsEffDrag === 'function') ? auditOpsEffDrag(d.id) : 0;
   /* v3.30 高管团队：负责人风格与培训只经部门办事速度这一处
    * 进效率（封顶正负百分之三已在高管那摊算好）；没调过恒 1。 */
-  const execF = (typeof orgLoopSpeedFactor === 'function') ? orgLoopSpeedFactor(d.id) : ((typeof orgDynSpeedFactor === 'function') ? orgDynSpeedFactor(d.id) : ((typeof orgStaffSpeedFactor === 'function') ? orgStaffSpeedFactor(d.id) : ((typeof orgRegionCombinedSpeedFactor === 'function') ? orgRegionCombinedSpeedFactor(d.id) : ((typeof orgExecSpeedFactor === 'function') ? orgExecSpeedFactor(d.id) : 1))));
+  const execF = _deptSpeedFactor(d.id);
   const effBase = Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod + audDrag;
-  return Math.max(50, Math.min(98, Math.round(effBase * ((typeof execF === 'number' && isFinite(execF) && execF > 0) ? execF : 1))));
+  return Math.max(50, Math.min(98, Math.round(effBase * execF)));
 }
 /* v2.73 员工满意度 → 门店来客（单一出口）；v2.74 细到单店；
  * v2.75 店员个体满意度补齐（employee/emp3.js 生成种子 68–77 分、

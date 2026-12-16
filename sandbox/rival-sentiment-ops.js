@@ -355,22 +355,30 @@ function _rs338Clean(st) {
   }
   st.seen = seen;
   var respSeen = Object.create(null);
-  st.responses = (Array.isArray(st.responses) ? st.responses : []).slice(0, 200)
+  /* 回应按日子先后记：上限留最近的，旧的先腾，不挤掉新回应 */
+  st.responses = (Array.isArray(st.responses) ? st.responses : []).slice(-400)
     .map(function (raw) {
       if (!_rs338IsObj(raw) || _rs338BadId(raw.id) || respSeen[raw.id]) return null;
       var kind = _rs338ActionId(raw.kind);
       if (!kind) return null;
       var day = Math.round(_rs338Num(raw.day, 1, today, 0));
       if (!(day > 0)) return null;
-      respSeen[raw.id] = true;
       var p = _rs338Params.actions[kind];
+      /* 没真花过钱的回应不认：不占冷却、不挡真回应 */
+      if (!(+raw.cost >= p.costBase)) return null;
+      respSeen[raw.id] = true;
       return {
         id: String(raw.id).slice(0, 40), kind: kind, day: day,
         endDay: day + p.days - 1,
         cost: Math.round(_rs338Num(raw.cost, 0, p.costCap, 0)),
         relief: _rs338Round(_rs338Num(raw.relief, 0, _rs338Params.dragCap, 0), 4),
       };
-    }).filter(Boolean).slice(0, _rs338Params.responseCap);
+    }).filter(Boolean).slice(-_rs338Params.responseCap);
+  /* 序号抬到已有回应号之上：坏档 seq 归零时新回应不撞号被去重吞掉 */
+  st.responses.forEach(function (r) {
+    var m = /^rs338-r(\d+)$/.exec(r.id);
+    if (m) st.seq = Math.max(st.seq, Math.round(+m[1]) || 0);
+  });
   var snapSeen = Object.create(null);
   st.snaps = (Array.isArray(st.snaps) ? st.snaps : []).slice(0, 400)
     .map(function (raw) {

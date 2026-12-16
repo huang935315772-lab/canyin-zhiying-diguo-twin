@@ -257,12 +257,21 @@ function _mgClean(st) {
   st.restrictedUntilDay = Math.round(_mgNum(st.restrictedUntilDay, 0, today + 365, 0));
   st.lastWarnDay = Math.min(today, Math.round(_mgNum(st.lastWarnDay, 0, 100000, 0)));
   var seenInq = Object.create(null);
-  st.inquiries = (Array.isArray(st.inquiries) ? st.inquiries : [])
+  var cleanedInq = (Array.isArray(st.inquiries) ? st.inquiries : [])
     .map(function (x) { return _mgCleanInquiry(x, today); })
     .filter(function (x) {
       if (!x || seenInq[x.id]) return false;
       seenInq[x.id] = true; return true;
-    }).slice(0, _mgParams.inquiryCap);
+    });
+  /* 上限先挤已了结的：还没回的函绝不被已回复/已受罚的顶掉 */
+  var openInq = cleanedInq.filter(function (x) { return x.status === 'open'; });
+  var closedInq = cleanedInq.filter(function (x) { return x.status !== 'open'; });
+  st.inquiries = openInq.concat(closedInq).slice(0, _mgParams.inquiryCap);
+  /* 序号抬到已有函号之上：坏档 seq 归零时新函不与旧函撞号被去重吞掉 */
+  st.inquiries.forEach(function (x) {
+    var m = /^MG\d+-(\d+)$/.exec(x.id);
+    if (m) st.seq = Math.max(st.seq, Math.round(+m[1]) || 0);
+  });
   var seenSrc = (st.seen && typeof st.seen === 'object' && !Array.isArray(st.seen)) ? st.seen : {};
   var seen = {};
   Object.keys(seenSrc).slice(-200).forEach(function (k) {
@@ -897,6 +906,15 @@ function _mgTriggers(st, day) {
 }
 function _mgIssueInquiries(st, day, out) {
   _mgTriggers(st, day).forEach(function (t) {
+    /* 满员先腾已了结的旧函：监管不会因为旧函记满就不再发函 */
+    while (st.inquiries.length >= _mgParams.inquiryCap) {
+      var closedIx = -1;
+      for (var ci = st.inquiries.length - 1; ci >= 0; ci--) {
+        if (st.inquiries[ci].status !== 'open') { closedIx = ci; break; }
+      }
+      if (closedIx < 0) break;
+      st.inquiries.splice(closedIx, 1);
+    }
     if (st.inquiries.length >= _mgParams.inquiryCap) return;
     st.seq += 1;
     var inq = { id: 'MG' + day + '-' + st.seq, kind: t.kind, sym: t.sym,

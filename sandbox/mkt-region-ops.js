@@ -194,7 +194,12 @@ function _mr340Clean(st) {
     }
   });
   var seenId = Object.create(null), seenLedger = Object.create(null);
-  out.apps = (Array.isArray(st.apps) ? st.apps : []).slice(0, 400)
+  /* 先滤掉明显无效的再数上限：无效申请排前面不挤掉真申请 */
+  out.apps = (Array.isArray(st.apps) ? st.apps : [])
+    .filter(function (a) {
+      return a && typeof a === 'object' && !Array.isArray(a)
+        && typeof a.id === 'string' && /^mr340-\d{1,7}$/.test(a.id);
+    }).slice(-400)
     .map(function (a) {
       if (!a || typeof a !== 'object' || Array.isArray(a)) return null;
       if (typeof a.id !== 'string' || !/^mr340-\d{1,7}$/.test(a.id) || seenId[a.id]) return null;
@@ -215,8 +220,9 @@ function _mr340Clean(st) {
         reason: String(a.reason || '').slice(0, 200),
         status: _mr340AppStatuses.indexOf(a.status) >= 0 ? a.status : '待审批',
         ledgerRequestId: ledgerId,
-        createdDay: Math.min(today, Math.round(_mr340Num(a.createdDay, 0, 100000, today))),
-        decidedDay: Math.round(_mr340Num(a.decidedDay, 0, 100000, 0)),
+        createdDay: Math.max(1, Math.min(today,
+          Math.round(_mr340Num(a.createdDay, 0, 100000, today)))),
+        decidedDay: Math.min(today, Math.round(_mr340Num(a.decidedDay, 0, 100000, 0))),
       };
     }).filter(Boolean);
   while (out.apps.length > _mr340Params.appCap) {
@@ -427,6 +433,9 @@ function _mr340SyncedApps(acc) {
     /* 申请批没批以活动账为准：那边占没占桶，这里照摆 */
     copy.status = lr ? lr.status : a.status;
     copy.ledgerFound = !!lr;
+    copy.ledgerAmount = lr ? Math.round(+lr.amount || 0) : null;
+    copy.ledgerChannel = lr ? lr.channel : null;
+    copy.ledgerStoreId = lr ? String(lr.storeId) : null;
     copy.regionName = (_mr340RegionDef(a.regionId) || {}).name || a.regionId;
     copy.channelName = _mr340Channels[a.channel] || a.channel;
     copy.createdTxt = _mr340Date(a.createdDay);
@@ -552,7 +561,8 @@ function mktRegionSetQuota(regionId, amount) {
     return { ok: false, reason: 'committed', msg: def.name + '已有 ' + _mr340Money(reg.committed) + ' 被活动和门店额度占住，额度不能收得比这还小，一分没动。' };
   }
   var newSum = acc.quotaSum - reg.quota + amt;
-  if (newSum > acc.bucketSum) {
+  /* 已超分时允许一截截收回来（合计在变小就放行），变差方向照拦 */
+  if (newSum > acc.bucketSum && newSum > acc.quotaSum) {
     return { ok: false, reason: 'pool', msg: '渠道桶合计只有 ' + _mr340Money(acc.bucketSum) + '，六大区额度合计分不下 ' + _mr340Money(newSum) + '；先把别的大区额度收回来，或去活动账把渠道桶分大些，一分没动。' };
   }
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) {
@@ -575,6 +585,10 @@ function mktRegionApply(opts) {
   opts = _mr340Opts(opts);
   var store = _mr340StoreById(opts.storeId);
   if (!store) return { ok: false, reason: 'none', msg: '没找着这家店，先看门店名单再申请，一分没动。' };
+  if (store.status && store.status !== '营业中') {
+    return { ok: false, reason: 'store', msg: String(store.name || '这家店')
+      + '眼下没在营业，本地营销预算先不申请；把店开起来再递，一分没动。' };
+  }
   var def = _mr340RegionOfCity(store.city);
   if (!def) {
     return { ok: false, reason: 'region', msg: String(store.name || '这家店') + '在' + String(store.city || '城市暂缺')
@@ -653,6 +667,14 @@ function mktRegionDecide(appId, opts) {
   }
   if (!app.ledgerFound) {
     return { ok: false, reason: 'ledger', msg: '营销活动账上没找着' + app.storeName + '这笔申请的记账，先核对活动账再定，一分没动。' };
+  }
+  /* 两本账对不上不批：台账金额/渠道/门店与活动账记的那笔须一致，
+   * 免得照小额过区域额度、真占桶时占走大额 */
+  if (app.ledgerAmount !== app.amount || app.ledgerChannel !== app.channel
+      || app.ledgerStoreId !== String(app.storeId)) {
+    return { ok: false, reason: 'ledger', msg: app.storeName
+      + '这笔申请在区域台账与营销活动账上对不上（金额、渠道或门店不一致），'
+      + '先把两本账核对清楚再定，一分没动。' };
   }
   if (app.status !== '待审批') {
     return { ok: false, reason: 'status', msg: '这笔申请已经' + app.status + '了，不能再改，一分没动。' };

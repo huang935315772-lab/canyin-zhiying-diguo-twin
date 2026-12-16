@@ -461,7 +461,8 @@ function _es339Clean(st) {
     if (!r || typeof r !== 'object' || Array.isArray(r) || _es339BadId(r.id) || seen[r.id]) return;
     if (!_es339KindOk(r.kind)) return;
     if (!_es339StoreKeyOk(r.storeId)) return; /* 名单上没有的店，轮次不算数、不占三家名额 */
-    if (!(+r.cost >= 800)) return; /* 没真花过钱的轮次不白给来客好处 */
+    /* 没真花过钱的轮次不白给来客好处：成本至少够这一轮的起步价 */
+    if (!(+r.cost >= P[r.kind].costBase)) return;
     var kp = P[r.kind];
     if (isFinite(+r.startDay) && +r.startDay < today - 60 - kp.days) return;
     var startDay = Math.round(_es339Num(r.startDay, today - 60, today + 7, today + 1));

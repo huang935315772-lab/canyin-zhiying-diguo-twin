@@ -2490,6 +2490,10 @@ function riskPayIncidentArrears() {
 /* ================= 日界推进（幂等） ================= */
 function riskmgmtV255Tick(day) {
   var target = _riskNum(day) != null ? Math.floor(day) : _riskDay();
+  /* v3.41 B 组：补跑封顶（与 pace/overseas 同口径）——目标日
+   * 不越存档上限 36500，补跑窗至多 370 天，毒档负天文基线
+   * 不逐日磨到挂死。 */
+  target = Math.min(36500, target);
   var s = _riskPeek();
   if (!s) {
     /* 没动过保险也照常过日子：只看日界当天有没有店出事，
@@ -2504,6 +2508,7 @@ function riskmgmtV255Tick(day) {
     return { ok: true, changed: true, incidents: appliedFirst };
   }
   _riskHeal(s);
+  if (target - s.lastTickDay > 370) s.lastTickDay = target - 370;
   if (target <= s.lastTickDay) {
     /* 日子没往前走也把到期的待审结了（旧档待审可能已经过期），
      * 结过就转已赔，重复调用零变化；出事不重复结算。 */

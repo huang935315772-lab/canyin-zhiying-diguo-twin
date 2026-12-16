@@ -195,9 +195,10 @@ function _od339Clean(st) {
   out.settleNotified = st.settleNotified ? 1 : 0;
   out.nextSeq = Math.round(_od339Num(st.nextSeq, 1, 100000, 1));
   var seenNames = {}, seenIds = {};
+  /* 先清洗再数上限：无效部门排在前面不挤掉真部门 */
   out.depts = (Array.isArray(st.depts) ? st.depts : [])
     .filter(function (d) { return d && typeof d === 'object' && !Array.isArray(d); })
-    .slice(0, ORG_DYN_PARAMS.maxDepts)
+    .slice(0, 400)
     .map(function (d) {
       var name = _od339CleanName(d.name);
       var id = (typeof d.id === 'string' && /^dept-\d{1,6}$/.test(d.id)) ? d.id : '';
@@ -212,12 +213,37 @@ function _od339Clean(st) {
           .map(_od339CleanName).filter(function (x) { return x; }),
       };
     })
-    .filter(function (d) { return !!d; });
+    .filter(function (d) { return !!d; })
+    .slice(0, ORG_DYN_PARAMS.maxDepts);
+  /* 序号抬到已有部门号之上：坏档 nextSeq 归零时新部门不撞号被去重吞掉 */
+  out.depts.forEach(function (d) {
+    var n = Math.round(+d.id.slice(5)) || 0;
+    if (n >= out.nextSeq) out.nextSeq = n + 1;
+  });
   var mergedAway = (st.mergedAway && typeof st.mergedAway === 'object' && !Array.isArray(st.mergedAway))
     ? st.mergedAway : {};
-  Object.keys(mergedAway).slice(0, 40).forEach(function (k) {
-    if (_od339UnitIdOk(k) && _od339UnitIdOk(mergedAway[k]) && k !== mergedAway[k]) {
-      out.mergedAway[k] = mergedAway[k];
+  /* 并入的目标得是眼下真有的摊子，被并的不能还摆在部门名单里，
+   * 两摊互并成环的都不认——假合并目标不撤摊、不白给并摊好处 */
+  var liveIds = {};
+  _od339Subs.forEach(function (s) { liveIds[s.id] = 1; });
+  out.depts.forEach(function (d) { liveIds[d.id] = 1; });
+  var deptIds = {};
+  out.depts.forEach(function (d) { deptIds[d.id] = 1; });
+  /* 沿合并链跟到最后：最后落到真有的摊子才算数（先并进自建
+   * 部门、那部门后来又并走的链照样认），成环或落空的丢掉 */
+  var resolvesLive = function (start) {
+    var seen = {}, cur = start;
+    while (cur && !liveIds[cur]) {
+      if (seen[cur] || !_od339UnitIdOk(cur)) return false;
+      seen[cur] = 1;
+      cur = mergedAway[cur];
+    }
+    return !!cur;
+  };
+  Object.keys(mergedAway).slice(0, 400).forEach(function (k) {
+    var into = mergedAway[k];
+    if (_od339UnitIdOk(k) && k !== into && !deptIds[k] && resolvesLive(into)) {
+      out.mergedAway[k] = into;
     }
   });
   var regions = (st.regions && typeof st.regions === 'object' && !Array.isArray(st.regions))
@@ -430,12 +456,14 @@ function orgDynDelta() {
   var today = _od339Day();
   var stores = _od339RegionStores();
   var d = 0;
-  d += Math.min(st.depts.length, ORG_DYN_PARAMS.maxDepts) * ORG_DYN_PARAMS.deptGain;
+  d += Math.min(st.depts.filter(function (x) { return !st.mergedAway[x.id]; }).length,
+    ORG_DYN_PARAMS.maxDepts) * ORG_DYN_PARAMS.deptGain;
   d += Math.min(_od339MergeCount(st), 12) * ORG_DYN_PARAMS.mergeGain;
   _od339Regions.forEach(function (r) {
     if (!st.regions[r.id]) return;
-    d += (stores[r.id] === 0) ? -ORG_DYN_PARAMS.regionIdleDrag
-      : ORG_DYN_PARAMS.regionGain;
+    /* 这片有没有店读不到时不摆好处也不拖累，明说暂缺的那截不进账 */
+    if (stores[r.id] === 0) d -= ORG_DYN_PARAMS.regionIdleDrag;
+    else if (stores[r.id] > 0) d += ORG_DYN_PARAMS.regionGain;
   });
   var moved = _od339Units(st).filter(function (u) { return u.moved; }).length;
   d += Math.min(moved * ORG_DYN_PARAMS.reportGain, ORG_DYN_PARAMS.reportGainCap);

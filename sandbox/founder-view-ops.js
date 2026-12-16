@@ -110,8 +110,13 @@ function _fvBooks(day) {
   var eq = (st && st.equityStruct && typeof st.equityStruct === 'object') ? st.equityStruct : null;
   var L = (st && st.listed && typeof st.listed === 'object' && !Array.isArray(st.listed)) ? st.listed : null;
   var sharesTotal = L ? Math.round(_fvNum(L.sharesTotal, 0, 1e12, 0)) : 0;
-  var listed = !!(L && L.listed && typeof L.code === 'string' && L.code && sharesTotal > 0);
-  var founderPct = eq ? _fvPct(eq.founderPct) : null;
+  var listDayRaw = L ? Math.round(_fvNum(L.listDay, 0, 100000, 0)) : 0;
+  /* 挂牌日在未来就不算已上市：不提前摆股数市值、不假上市 */
+  var listed = !!(L && L.listed && typeof L.code === 'string' && L.code && sharesTotal > 0
+    && !(listDayRaw > day));
+  /* 控股比例账缺就明说暂缺，不拿零冒充 */
+  var founderPct = (eq && typeof eq.founderPct === 'number' && isFinite(eq.founderPct))
+    ? _fvPct(eq.founderPct) : null;
   var founderShares = listed && founderPct != null
     ? Math.round(sharesTotal * founderPct / 100) : null;
   /* 股价认最近一根已发生的行情，没有行情认发行价，都没有就暂缺 */
@@ -327,6 +332,8 @@ function _fvCleanPlan(raw, kind, today) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   var setDay = Math.min(today, Math.round(_fvNum(raw.setDay, 0, 100000, 0)));
   if (!(setDay > 0)) return null;
+  /* 没真付过咨询费的计划不认：坏档自报计划不白盯解禁与分红 */
+  if (!(+raw.feeYuan >= _fvParams.feeYuan)) return null;
   if (kind === 'stake') {
     var direction = ['increase', 'decrease', 'watch'].indexOf(raw.direction) >= 0
       ? raw.direction : null;
@@ -366,6 +373,10 @@ function _fvClean(st) {
     stake: Math.min(today, Math.round(_fvNum(lastSet.stake, 0, 100000, 0))),
     dividend: Math.min(today, Math.round(_fvNum(lastSet.dividend, 0, 100000, 0))),
   };
+  /* 冷却从计划设定日算起：坏档把 lastSetDay 抹零绕不过三十天 */
+  ['stake', 'dividend'].forEach(function (k) {
+    if (st.plans[k]) st.lastSetDay[k] = Math.max(st.lastSetDay[k], st.plans[k].setDay);
+  });
   var firedSrc = (st.fired && typeof st.fired === 'object' && !Array.isArray(st.fired))
     ? st.fired : {};
   var fired = {};
@@ -754,10 +765,14 @@ function founderViewTick(day) {
   if (stake && books.listed) {
     if (books.founderUnlockDay != null) {
       var left = books.founderUnlockDay - target;
-      if (left >= 0 && left <= stake.leadDays) {
+      /* 快进一次跳过整个提醒窗口也补提醒一次，与逐日调一致；
+       * 计划是解禁之后才设的就不追认这一回 */
+      var winStart = Math.max(stake.setDay, books.founderUnlockDay - stake.leadDays);
+      if (stake.setDay <= books.founderUnlockDay && target >= winStart) {
         fire('unlock|' + books.founderUnlockDay + '|' + stake.setDay,
           '提醒：发起人股 ' + _fvDate(books.founderUnlockDay) + '解禁'
-          + (left === 0 ? '，就是今天' : '，还有 ' + left + ' 天')
+          + (left === 0 ? '，就是今天' : left > 0 ? '，还有 ' + left + ' 天'
+            : '，已经解禁了')
           + '。老板定的意向是'
           + (stake.direction === 'increase' ? '增持'
             : stake.direction === 'decrease' ? '减持' : '观望')

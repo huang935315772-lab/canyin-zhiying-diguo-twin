@@ -349,7 +349,9 @@ function _op338Clean(st) {
   out.lastAuditDay = (st.lastAuditDay == null || !isFinite(+st.lastAuditDay)) ? null
     : Math.min(today, Math.round(_op338Num(st.lastAuditDay, 0, 100000, 0)));
   var au = (st.audit && typeof st.audit === 'object' && !Array.isArray(st.audit)) ? st.audit : null;
-  if (au && isFinite(+au.startDay) && isFinite(+au.untilDay)) {
+  /* 没真花过盘点费的盘点不认：坏档自报一轮不白给办事好处 */
+  if (au && isFinite(+au.startDay) && +au.startDay >= 1 && isFinite(+au.untilDay)
+      && +au.cost >= ORG_PAGE_PARAMS.auditCost) {
     var startDay = Math.min(today, Math.round(_op338Num(au.startDay, 0, 100000, 0)));
     var untilDay = Math.round(_op338Num(au.untilDay, startDay,
       Math.min(startDay + ORG_PAGE_PARAMS.auditDays - 1,

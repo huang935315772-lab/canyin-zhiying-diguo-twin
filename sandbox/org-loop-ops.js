@@ -210,37 +210,40 @@ function _ol340Clean(st) {
     var name = _ol340CleanName(rec.name);
     if (!name || name.length < 2 || seenNames[name]) return;
     if (rec.source !== 'promote' && rec.source !== 'external') return;
+    var apptDay = Math.min(today, Math.round(_ol340Num(rec.day, 0, 100000, 0)));
     seenNames[name] = 1;
     out.appointments[c.id] = {
       name: name, source: rec.source,
       fromDept: rec.fromDept ? String(rec.fromDept).slice(0, 20) : '',
-      day: Math.min(today, Math.round(_ol340Num(rec.day, 0, 100000, 0))),
+      day: apptDay,
     };
   });
-  var pt = (st.perfTarget && typeof st.perfTarget === 'object' &&
-    !Array.isArray(st.perfTarget)) ? st.perfTarget : null;
-  if (pt && _ol340Tier(pt.tier) && _ol340UntilOrNull(pt.untilDay, today, ORG_LOOP_PARAMS.perfDays) != null) {
-    out.perfTarget = { tier: pt.tier,
-      day: Math.min(today, Math.round(_ol340Num(pt.day, 0, 100000, 0))),
-      untilDay: _ol340UntilOrNull(pt.untilDay, today, ORG_LOOP_PARAMS.perfDays),
-      notified: pt.notified ? 1 : 0 };
+  /* 目标/决议/整改的期限从起算日算起封顶：坏档把 untilDay 写到
+   * 天荒地老不能让早过期的那轮复活；起算日与办理记录对不上不认 */
+  var cleanRec = function (raw, days, lastDay) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    var day = Math.min(today, Math.round(_ol340Num(raw.day, 0, 100000, 0)));
+    if (!(day >= 1)) return null;
+    var until = _ol340UntilOrNull(raw.untilDay, today, days);
+    if (until == null) return null;
+    until = Math.min(until, day + days - 1);
+    return { day: day, untilDay: until, notified: raw.notified ? 1 : 0 };
+  };
+  var pt = cleanRec(st.perfTarget, ORG_LOOP_PARAMS.perfDays, out.lastPerfDay);
+  if (pt && _ol340Tier(st.perfTarget.tier)) {
+    out.perfTarget = { tier: st.perfTarget.tier, day: pt.day,
+      untilDay: pt.untilDay, notified: pt.notified };
   }
-  var mt = (st.meeting && typeof st.meeting === 'object' &&
-    !Array.isArray(st.meeting)) ? st.meeting : null;
-  if (mt && _ol340Topic(mt.topic) && _ol340UntilOrNull(mt.untilDay, today, ORG_LOOP_PARAMS.meetingDays) != null) {
-    out.meeting = { topic: mt.topic,
-      day: Math.min(today, Math.round(_ol340Num(mt.day, 0, 100000, 0))),
-      untilDay: _ol340UntilOrNull(mt.untilDay, today, ORG_LOOP_PARAMS.meetingDays),
-      notified: mt.notified ? 1 : 0 };
+  var mt = cleanRec(st.meeting, ORG_LOOP_PARAMS.meetingDays, out.lastMeetingDay);
+  if (mt && _ol340Topic(st.meeting.topic)) {
+    out.meeting = { topic: st.meeting.topic, day: mt.day,
+      untilDay: mt.untilDay, notified: mt.notified };
   }
-  var au = (st.audit && typeof st.audit === 'object' &&
-    !Array.isArray(st.audit)) ? st.audit : null;
-  if (au && _ol340UntilOrNull(au.untilDay, today, ORG_LOOP_PARAMS.auditDays) != null) {
-    out.audit = {
-      day: Math.min(today, Math.round(_ol340Num(au.day, 0, 100000, 0))),
-      untilDay: _ol340UntilOrNull(au.untilDay, today, ORG_LOOP_PARAMS.auditDays),
-      findings: Math.round(_ol340Num(au.findings, 0, ORG_LOOP_PARAMS.auditFindingsCap, 0)),
-      notified: au.notified ? 1 : 0 };
+  var au = cleanRec(st.audit, ORG_LOOP_PARAMS.auditDays, out.lastAuditDay);
+  if (au) {
+    out.audit = { day: au.day, untilDay: au.untilDay,
+      findings: Math.round(_ol340Num(st.audit.findings, 0, ORG_LOOP_PARAMS.auditFindingsCap, 0)),
+      notified: au.notified };
   }
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
   out.stats = {
@@ -355,7 +358,8 @@ function _ol340Units(st) {
   var units = _ol340Centers.map(function (c) {
     var e = byId[c.id];
     var appt = st ? st.appointments[c.id] : null;
-    if (appt) {
+    /* 高管账上已有在任负责人的，任命记录不顶掉真人（坏档自报不算数） */
+    if (appt && !(e && !e.vacant && e.name)) {
       return { id: c.id, name: c.name, vacant: false, appointed: true,
         leadName: appt.name, source: appt.source, fromDept: appt.fromDept,
         appointedTxt: _ol340Date(appt.day),
@@ -607,7 +611,10 @@ function orgLoopDelta() {
   if (!st) return 0;
   var today = _ol340Day();
   var d = 0;
-  d += Math.min(Object.keys(st.appointments).length, 12) * ORG_LOOP_PARAMS.appointGain;
+  var unitsNow = _ol340Units(st);
+  d += Math.min(unitsNow.available
+    ? unitsNow.units.filter(function (u) { return u.appointed; }).length : 0, 12)
+    * ORG_LOOP_PARAMS.appointGain;
   var target = _ol340PerfTargetView(st, _ol340PerfRows());
   if (target && target.met != null) {
     d += target.met ? ORG_LOOP_PARAMS.perfGains[target.tier]

@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.40';
+var TWIN_GAME_VERSION = 'v3.41';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1776,6 +1776,24 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof maIntegRestore === 'function') maIntegRestore(g && g.cross ? _saveClone(g.cross.mainteg340) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'mainteg340'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof mktRegionRestore === 'function') mktRegionRestore(g && g.cross ? _saveClone(g.cross.mktregion340) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'mktregion340'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
+  /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
+   * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会
+   * 把上一局那一格串进这一局（顶层未知键已有 B9 清理，cross
+   * 内层此前漏了）。存档 cross 里没有的子键一律清掉；twin-only
+   * 旧档只保留企业六格（proj/meet/reg/arch/task/warn）。 */
+  try {
+    var _saveCrossKeep = { proj: 1, meet: 1, reg: 1, arch: 1, task: 1, warn: 1 };
+    if (g && _saveIsObj(g.cross)) {
+      Object.keys(g.cross).forEach(function (k) { _saveCrossKeep[k] = 1; });
+    }
+    var _saveCrossRemoved = 0;
+    Object.keys(GAME.state.cross).forEach(function (k) {
+      if (!Object.prototype.hasOwnProperty.call(_saveCrossKeep, k)) {
+        try { delete GAME.state.cross[k]; _saveCrossRemoved++; } catch (e) {}
+      }
+    });
+    if (_saveCrossRemoved) notePartial('cross-unknown-keys-cleared');
+  } catch (e) {}
   /* ④b 补跑基线跨度封顶：各域 _day/_tickDay 与今天差超 370 天
    * 对齐今天，不让下一次日推进逐日重放远古跨度挂死。 */
   if (_saveAlignBaselines(savedDay)) notePartial('baseline-aligned');

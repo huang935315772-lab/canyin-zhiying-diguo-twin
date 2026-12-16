@@ -170,12 +170,21 @@ function _miClean(st) {
   var today = _miDay();
   var out = _miBlank(Math.min(today, Math.round(_miNum(st.engagedDay, 0, 100000, 0))));
   var src = (st.deals && typeof st.deals === 'object' && !Array.isArray(st.deals)) ? st.deals : {};
-  Object.keys(src).slice(0, 60).forEach(function (key) {
-    if (!_miKeyOk(key)) return;
+  /* 先认桩号再数上限：无效桩号排前面不挤掉真桩的记录 */
+  Object.keys(src).slice(0, 400).filter(_miKeyOk).slice(0, 60).forEach(function (key) {
     var row = _miCleanDeal(src[key], today);
     if (row) out.deals[key] = row;
   });
   var stats = (st.stats && typeof st.stats === 'object' && !Array.isArray(st.stats)) ? st.stats : {};
+  /* 从没亲手推进/测过（统计为零）却自报进度与减值的坏档不认 */
+  if (!(+stats.pushes > 0)) {
+    Object.keys(out.deals).forEach(function (k) {
+      _miDims.forEach(function (d) { out.deals[k].boost[d.id] = 0; });
+    });
+  }
+  if (!(+stats.tests > 0)) {
+    Object.keys(out.deals).forEach(function (k) { out.deals[k].impairAccum = 0; });
+  }
   out.stats = {
     pushes: Math.round(_miNum(stats.pushes, 0, 100000, 0)),
     pushSpent: Math.round(_miNum(stats.pushSpent, 0, _miParams.moneyCap, 0)),
@@ -256,22 +265,30 @@ function _miTakeoverDeals(today) {
       }
     });
     var startDay = r.controlledDay || disclosed20 || r.lastOfferDay || r.lastBlockDay || null;
+    startDay = startDay ? Math.round(_miNum(startDay, 0, 100000, 0)) : null;
     var premiumPct = (r.lastOffer && r.lastOffer.premiumPct > 0)
       ? r.lastOffer.premiumPct : r.blockPremiumPct;
-    var goodwillGross = (r.blockCost > 0 && premiumPct > 0)
-      ? Math.round(r.blockCost * premiumPct / (100 + premiumPct)) : null;
+    premiumPct = premiumPct > 0 ? _miNum(premiumPct, 0, 1000, 0) : null;
+    var blockCost = r.blockCost > 0
+      ? Math.round(_miNum(r.blockCost, 0, _miParams.moneyCap, 0)) : null;
+    var goodwillGross = (blockCost > 0 && premiumPct > 0)
+      ? Math.round(blockCost * premiumPct / (100 + premiumPct)) : null;
     return {
       key: 'tk:' + r.sym, source: 'takeover', sourceTxt: '举牌持股',
       name: r.name, sectorName: r.sectorName, kind: r.kind,
-      stakePct: r.stakePct, controlled: !!r.controlled,
-      startDay: startDay, cost: r.blockCost > 0 ? r.blockCost : null,
-      premiumPct: premiumPct > 0 ? premiumPct : null,
+      stakePct: _miNum(r.stakePct, 0, 100, 0), controlled: !!r.controlled,
+      startDay: startDay, cost: blockCost,
+      premiumPct: premiumPct,
       goodwillGross: goodwillGross,
       goodwillTxt: goodwillGross == null
         ? '买入成本账暂缺，商誉先摆暂缺，不编数。'
-        : '按买入成本 ' + _miMoneyShort(r.blockCost) + ' 里溢价 '
+        : '按买入成本 ' + _miMoneyShort(blockCost) + ' 里溢价 '
           + _miRound(premiumPct, 1) + '% 那一截算。',
-      revYi: r.revYi, growthPct: r.growthPct, marginPct: r.marginPct,
+      revYi: r.revYi > 0 ? _miNum(r.revYi, 0, 100000, 0) : null,
+      growthPct: isFinite(+r.growthPct) && r.growthPct != null
+        ? _miNum(r.growthPct, -100, 1000, 0) : null,
+      marginPct: isFinite(+r.marginPct) && r.marginPct != null
+        ? _miNum(r.marginPct, -100, 100, 0) : null,
       changePct: r.changePct, blockValue: r.blockValue,
       floatPnl: r.blockFloatPnl,
     };
@@ -295,16 +312,19 @@ function _miAcquireDeals() {
     holdings.forEach(function (h) { if (h && h.dealId === d.id) holding = h; });
     var snap = (d.brandSnapshot && typeof d.brandSnapshot === 'object') ? d.brandSnapshot : null;
     var name = d.targetName || (snap && snap.name) || String(d.targetRef || d.id);
-    var cost = +d.priceC > 0 ? Math.round(+d.priceC / 100) : null;
+    var cost = +d.priceC > 0
+      ? Math.round(_miNum(+d.priceC / 100, 0, _miParams.moneyCap, 0)) : null;
     var refMid = null;
     if (Array.isArray(d.refRangeC) && +d.refRangeC[0] > 0 && +d.refRangeC[1] > 0) {
-      refMid = Math.round((+d.refRangeC[0] + +d.refRangeC[1]) / 2 / 100);
+      refMid = Math.round(_miNum((+d.refRangeC[0] + +d.refRangeC[1]) / 2 / 100,
+        0, _miParams.moneyCap, 0));
     }
     var goodwillGross = (cost != null && refMid != null)
       ? Math.max(0, cost - refMid) : null;
-    var revYi = (snap && +snap.trueRevC > 0) ? _miRound(+snap.trueRevC / 10000000000, 2) : null;
+    var revYi = (snap && +snap.trueRevC > 0)
+      ? _miRound(_miNum(+snap.trueRevC / 10000000000, 0, 100000, 0), 2) : null;
     var marginPct = (snap && +snap.trueRevC > 0 && isFinite(+snap.trueEbitdaC))
-      ? _miRound(+snap.trueEbitdaC / +snap.trueRevC * 100, 1) : null;
+      ? _miRound(_miNum(+snap.trueEbitdaC / +snap.trueRevC * 100, -100, 100, 0), 1) : null;
     return {
       key: 'acq:' + d.id, source: 'acquire', sourceTxt: '收购交割',
       name: String(name).slice(0, 40), sectorName: '餐饮门店', kind: d.outcome || '已交割',
@@ -391,7 +411,16 @@ function _miDealView(deal, st, today) {
   };
 }
 function _miDeals(today, st) {
+  /* 同一桩只进一遍账（重复记录不双计商誉）；起算日在未来的
+   * 还没交割/没走到那一步，不提前进台账、不能提前花整合费 */
+  var seen = Object.create(null);
   return _miTakeoverDeals(today).concat(_miAcquireDeals())
+    .filter(function (d) {
+      if (!d || seen[d.key]) return false;
+      if (d.startDay && d.startDay > today) return false;
+      seen[d.key] = true;
+      return true;
+    })
     .map(function (d) { return _miDealView(d, st, today); })
     .sort(function (a, b) { return b.stakePct - a.stakePct; });
 }
