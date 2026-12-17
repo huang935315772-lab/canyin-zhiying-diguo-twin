@@ -155,6 +155,7 @@ var _ing382SelTrack = '';  /* 卡上点选的赛道，只存页面变量 */
 var _ing382SelInv = '';    /* 卡上点选的食材，只存页面变量 */
 var _ing382Msg = '';
 var _ing382Confirm = '';   /* 先问一句时记下店与赛道，只记在眼前 */
+var _ing382ShowAllStores = false; /* 选店展开全部，只存页面变量 */
 
 /* ---------- 小工具 ---------- */
 function _ing382Esc(s) {
@@ -320,6 +321,22 @@ function _ing382JournalVerified() {
   });
   return hits;
 }
+/* 流水覆盖得到这天没有：总账在场且这天没被滚动淘汰，
+ * 真核对过的必在流水里留凭证；对不上凭证的记录是假
+ * 的，不留、不设冷却。总账不在场或这天已被淘汰，验
+ * 不了，不拿它卡记录（v3.85 深查补齐，与其它台账同
+ * 口径；此前假记录能顶掉真冷却）。 */
+function _ing382JournalCovered(day) {
+  var st = _ing382State();
+  var money = st && _ing382IsObj(st.money) ? st.money : null;
+  if (!money || !Array.isArray(money.journal)) return false;
+  try {
+    if (typeof LEDGER === 'undefined' || !LEDGER ||
+        typeof LEDGER.post !== 'function') return false;
+  } catch (e) { return false; }
+  var dropped = +money.journalDroppedDay;
+  return !(isFinite(dropped) && dropped >= day);
+}
 /* 坏档清洗：只认白名单字段。记录须店号样子对、赛道在
  * 十二个里、调用味数为正、缺口不超过调用、工时费照调
  * 用味数重算对平、核对前现金够付、单号样子对且单号里
@@ -384,6 +401,9 @@ function _ing382Clean(st) {
       }
     }
   });
+  entries = entries.filter(function (e) {
+    return e.verified || !_ing382JournalCovered(e.day);
+  });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
@@ -399,12 +419,11 @@ function _ing382Clean(st) {
   entries.forEach(function (e) {
     var key = _ing382CoolKey(e);
     var cur = latestByKey[key];
-    /* 同店同赛道最近一笔先认流水对得上的，同日假记录
-     * 顶着大单号也抢不走真记录的冷却日子。 */
-    if (!cur || (e.verified && !cur.verified) ||
-        (e.verified === cur.verified &&
-          (e.day > cur.day ||
-            (e.day === cur.day && e.seqNo > cur.seqNo)))) {
+    /* 同店同赛道最近一笔按日子最新认（v3.85 深查：此前
+     * 先认流水对得上的旧记录，更新的真核对反被挤掉、
+     * 冷却日子倒退；假记录已由流水覆盖过滤挡在门外）。 */
+    if (!cur || e.day > cur.day ||
+        (e.day === cur.day && e.seqNo > cur.seqNo)) {
       latestByKey[key] = e;
     }
   });
@@ -835,6 +854,10 @@ function ingredient382View(storeId, trackRef, invName) {
       return { id: String(s.id), name: String(s.name || '门店').slice(0, 60),
         open: _ing382Open(s) };
     }),
+    allStores: stores.map(function (s) {
+      return { id: String(s.id), name: String(s.name || '门店').slice(0, 60),
+        open: _ing382Open(s) };
+    }),
     tracks: [], track: null, storeTrack: null,
     plan: null, generalCats: [], summary: null,
     invNames: [], selInv: '', sel: null, chain: [], step: null,
@@ -1031,6 +1054,26 @@ function _ing382PayCompany(total, why, bizId) {
           memo: why }));
   } catch (e) { return false; }
 }
+/* 付了钱记录却没留住时的退回出口（v3.85 深查）：照原
+ * 金额退回公司现金、摘要写清退回与单号，不冒充干预
+ * 凭证；退不回去就明说，不装没事。 */
+function _ing382RefundCompany(total, docNo, bizId) {
+  try {
+    var why = '办事费退回（单号 ' + docNo + '）';
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.earn === 'function' &&
+      GAME.mut.money.earn(total, why,
+        { acct: 'misc', bizRef: { type: 'ingredient382', id: bizId },
+          memo: why }));
+  } catch (e) { return false; }
+}
+/* 付钱后验记录存活：照白名单再收一遍后这张单还在，
+ * 才算真办成；不在就是快照越界被清洗丢掉，须退钱。 */
+function _ing382RecordAlive(docNo) {
+  var st = _ing382Peek();
+  return !!(st && Array.isArray(st.entries) &&
+    st.entries.some(function (e) { return e.docNo === docNo; }));
+}
 function ingredient382Check(storeId, trackRef, confirmed) {
   var store = _ing382StoreById(storeId);
   if (!store) {
@@ -1128,6 +1171,16 @@ function ingredient382Check(storeId, trackRef, confirmed) {
     day: today, basis: basis, seqNo: seq, verified: true,
   });
   _ing382Peek(); /* 照白名单再收一遍，次数与日子现算 */
+  if (!_ing382RecordAlive(docNo)) {
+    var refunded = _ing382RefundCompany(step.feeYuan, docNo, store.id + '|' + track.key);
+    undoKey();
+    _ing382Confirm = '';
+    return _ing382Reject('settle',
+      refunded
+        ? '这一回的账没能记稳，办事费已退回公司现金，先不办，稍后再试。'
+        : '这一回的账没能记稳，办事费退回也失败了，先别重复办，核对公司现金流水（单号 ' + docNo + '）再说。',
+      { storeId: String(store.id), trackKey: track.key });
+  }
   _ing382Confirm = '';
   _ing382SelStore = String(store.id);
   _ing382SelTrack = track.key;
@@ -1231,7 +1284,23 @@ function ingredient382CardHTML() {
       '门店名单暂缺，选店先空着，不编哪家店。</div>';
   }
   html += '<div style="display:flex;flex-wrap:wrap;min-width:0">';
-  view.stores.forEach(function (s) {
+  var storesShown = (_ing382ShowAllStores && view.allStores)
+    ? view.allStores : view.stores;
+  if (view.allStores && view.allStores.length > view.stores.length) {
+    html += '<div style="' + _ing382SubStyle() + ';padding:2px 0">' +
+      (_ing382ShowAllStores
+        ? '一共 ' + view.allStores.length + ' 家店，全摆出来了。'
+        : '先摆前 ' + view.stores.length + ' 家店，还有 ' +
+          (view.allStores.length - view.stores.length) +
+          ' 家没摆出来。') + '</div>';
+    html += '<button type="button" data-ing382-act="moreStores" style="' +
+      _ing382BtnStyle(false, _ing382ShowAllStores) + '">' +
+      (_ing382ShowAllStores
+        ? '收起，只看前 ' + view.stores.length + ' 家店'
+        : '展开全部 ' + view.allStores.length + ' 家店，挨个都能选') +
+      '</button>';
+  }
+  storesShown.forEach(function (s) {
     var active = !!(view.store && s.id === view.store.id);
     html += '<button type="button" data-ing382-act="selStore|' + enc(s.id) +
       '" aria-pressed="' + (active ? 'true' : 'false') + '" style="' +
@@ -1331,6 +1400,13 @@ function ingredient382CardHTML() {
       (active ? '● ' : '◆ ') + _ing382Esc(inv) + '</button>';
   });
   html += '</div>';
+  if (view.summary && view.summary.builtCount > view.invNames.length) {
+    html += '<div style="' + _ing382SubStyle() + ';padding:2px 0">' +
+      '现账一共 ' + view.summary.builtCount + ' 味，先摆 ' +
+      view.invNames.length + ' 味，还有 ' +
+      (view.summary.builtCount - view.invNames.length) +
+      ' 味没摆出来。</div>';
+  }
   if (view.sel) {
     html += '<div style="' + _ing382HeadStyle() + '">☰ ' +
       _ing382Esc(view.sel.inv) + '的五层级</div>';
@@ -1375,7 +1451,8 @@ function ingredient382CardHTML() {
       'overflow-wrap:anywhere">真要照' + _ing382Esc(view.track.name) +
       '赛道核对吗？工时费 ' + _ing382Money(view.step.feeYuan) +
       ' 真扣公司现金一处。</span>';
-    html += '<button type="button" data-ing382-act="yes" style="' +
+    html += '<button type="button" data-ing382-act="yes|' +
+      enc(view.store.id) + '|' + enc(view.track.key) + '" style="' +
       _ing382BtnStyle(false, true) + '">¥ 就这样办</button>';
     html += '<button type="button" data-ing382-act="no" style="' +
       _ing382BtnStyle(false, false) + '">✦ 再想想</button>';
@@ -1398,6 +1475,11 @@ function ingredient382CardHTML() {
   if (!view.history.length) {
     html += '<div style="' + _ing382SubStyle() + ';padding:2px 0">' +
       '还没有核对流水，亲手核对一回，这里就会留单号。</div>';
+  }
+  if (view.history.length > 6) {
+    html += '<div style="' + _ing382SubStyle() + ';padding:2px 0">' +
+      '流水一共 ' + view.history.length + ' 笔，先摆最近 6 笔，还有 ' +
+      (view.history.length - 6) + ' 笔更早的没摆出来。</div>';
   }
   view.history.slice(0, 6).forEach(function (e) {
     html += '<div style="' + _ing382SubStyle() + ';padding:2px 0">' +
@@ -1427,7 +1509,11 @@ function ingredient382Bind(root, rerender) {
       };
       var view = ingredient382View();
       var r = null;
-      if (parts[0] === 'selStore') {
+      if (act === 'moreStores') {
+        _ing382ShowAllStores = !_ing382ShowAllStores;
+        done('');
+        return;
+      } else if (parts[0] === 'selStore') {
         _ing382SelStore = decode(parts[1]);
         _ing382Confirm = '';
         done('');
@@ -1445,8 +1531,18 @@ function ingredient382Bind(root, rerender) {
       } else if (act === 'ask' && view.store && view.track) {
         r = ingredient382Check(view.store.id, view.track.key);
         if (!r || !r.needConfirm) _ing382Confirm = '';
-      } else if (act === 'yes' && view.store && view.track) {
-        r = ingredient382Check(view.store.id, view.track.key, true);
+      } else if (parts[0] === 'yes') {
+        /* 确认钮带着店与赛道（v3.85 深查）：须与先问一句时
+         * 记下的那家店那条赛道对上才真办，旧钮/串店不付钱。 */
+        var yesStore = decode(parts[1]);
+        var yesTrack = decode(parts[2]);
+        if (!yesStore || !yesTrack ||
+            _ing382Confirm !== yesStore + ':' + yesTrack) {
+          _ing382Confirm = '';
+          done('先认清是哪家店、哪条赛道再确认，钱一分没动。');
+          return;
+        }
+        r = ingredient382Check(yesStore, yesTrack, true);
         _ing382Confirm = '';
       } else if (act === 'no') {
         _ing382Confirm = '';

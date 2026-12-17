@@ -115,6 +115,7 @@ var _ch384aKindNames = { retain: '留人谈话', rush: '加急补招' };
 var _ch384aSelId = '';    /* 卡上点选的门店，只存页面变量 */
 var _ch384aMsg = '';
 var _ch384aConfirm = '';  /* 先问一句时记下种类与门店，只记在眼前 */
+var _ch384aShowAll = false; /* 排行展开全部家店，只存页面变量 */
 
 /* ---------- 小工具 ---------- */
 function _ch384aEsc(s) {
@@ -1169,6 +1170,26 @@ function _ch384aPayCompany(total, why, storeId) {
           memo: why }));
   } catch (e) { return false; }
 }
+/* 付了钱记录却没留住时的退回出口（v3.85 深查）：照原
+ * 金额退回公司现金、摘要写清退回与单号，不冒充干预
+ * 凭证；退不回去就明说，不装没事。 */
+function _ch384aRefundCompany(total, docNo, bizId) {
+  try {
+    var why = '办事费退回（单号 ' + docNo + '）';
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.earn === 'function' &&
+      GAME.mut.money.earn(total, why,
+        { acct: 'misc', bizRef: { type: 'chain384a', id: bizId },
+          memo: why }));
+  } catch (e) { return false; }
+}
+/* 付钱后验记录存活：照白名单再收一遍后这张单还在，
+ * 才算真办成；不在就是快照越界被清洗丢掉，须退钱。 */
+function _ch384aRecordAlive(docNo) {
+  var st = _ch384aPeek();
+  return !!(st && Array.isArray(st.entries) &&
+    st.entries.some(function (e) { return e.docNo === docNo; }));
+}
 
 /* ---------- 亲手干预：留人谈话 / 加急补招（两步确认） ---------- */
 function chain384aHelp(storeId, kindName, confirmed, opts) {
@@ -1280,7 +1301,6 @@ function chain384aHelp(storeId, kindName, confirmed, opts) {
       '这一回的钱没能付出去，干预没办成，钱一分没动，稍后再试。',
       { storeId: row.id, kind: kind });
   }
-  _ch384aGateCommit(gateOpts);
   st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
   st.entries.unshift({
     id: 'chain384a-' + seq, docNo: docNo, kind: kind,
@@ -1296,6 +1316,18 @@ function chain384aHelp(storeId, kindName, confirmed, opts) {
     day: today, basis: basis, seqNo: seq, verified: true,
   });
   _ch384aPeek(); /* 照白名单再收一遍，次数与日子现算 */
+  if (!_ch384aRecordAlive(docNo)) {
+    var refunded = _ch384aRefundCompany(step.totalYuan, docNo, row.rawId);
+    _ch384aGateRollback(gateOpts);
+    undoKey();
+    _ch384aConfirm = '';
+    return _ch384aReject('settle',
+      refunded
+        ? '这一回的账没能记稳，办事费已退回公司现金，先不办，稍后再试。'
+        : '这一回的账没能记稳，办事费退回也失败了，先别重复办，核对公司现金流水（单号 ' + docNo + '）再说。',
+      { storeId: row.id, kind: kind });
+  }
+  _ch384aGateCommit(gateOpts);
   _ch384aConfirm = '';
   _ch384aSelId = row.id;
   try {
@@ -1403,7 +1435,23 @@ function chain384aCardHTML() {
     html += '<div style="' + _ch384aSubStyle() + ';padding:2px 0">' +
       '门店名单暂缺，排行先空着，不编哪家有人想走。</div>';
   }
-  view.rows.forEach(function (r) {
+  /* 排行先摆前几家店，其余说清还有多少、点开都能选
+   * （v3.85 深查：此前排在后面的一家都选不着）。 */
+  var rowsShown = (_ch384aShowAll && view.allRows) ? view.allRows : view.rows;
+  if (view.allRows && view.allRows.length > view.rows.length) {
+    html += '<div style="' + _ch384aSubStyle() + ';padding:2px 0">' +
+      (_ch384aShowAll
+        ? '一共 ' + view.allRows.length + ' 家店，全摆出来了。'
+        : '先摆前 ' + view.rows.length + ' 家店，还有 ' +
+          (view.allRows.length - view.rows.length) +
+          ' 家店没摆出来。') + '</div>';
+    html += '<button type="button" data-ch384a-act="more" style="' +
+      _ch384aBtnStyle(false, _ch384aShowAll) + '">' +
+      (_ch384aShowAll ? '收起，只看前 ' + view.rows.length + ' 家店'
+        : '展开全部 ' + view.allRows.length + ' 家店，挨个都能选') +
+      '</button>';
+  }
+  rowsShown.forEach(function (r) {
     var active = r.id === view.selId;
     html += '<div style="box-sizing:border-box;min-width:0;padding:5px 0;' +
       'border-top:1px solid rgba(216,178,106,.28)">';
@@ -1485,6 +1533,11 @@ function chain384aCardHTML() {
   html += '<div style="' + _ch384aHeadStyle() + '">☰ 一个月回看</div>';
   html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
     _ch384aEsc(view.review.text) + '</div>';
+  if (view.history.length > 6) {
+    html += '<div style="' + _ch384aSubStyle() + ';padding:2px 0">' +
+      '流水一共 ' + view.history.length + ' 笔，先摆最近 6 笔，还有 ' +
+      (view.history.length - 6) + ' 笔更早的没摆出来。</div>';
+  }
   view.history.slice(0, 6).forEach(function (e) {
     html += '<div style="' + _ch384aSubStyle() + ';padding:2px 0">' +
       _ch384aEsc(e.text) + '</div>';
@@ -1509,7 +1562,11 @@ function chain384aBind(root, rerender) {
       var decode = function (v) {
         try { return decodeURIComponent(v || ''); } catch (e) { return v || ''; }
       };
-      if (parts[0] === 'sel') {
+      if (act === 'more') {
+        _ch384aShowAll = !_ch384aShowAll;
+        done('');
+        return;
+      } else if (parts[0] === 'sel') {
         _ch384aSelId = decode(parts[1]);
         _ch384aConfirm = '';
         done('');

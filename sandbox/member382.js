@@ -992,6 +992,36 @@ function _mem382PayCompany(total, why, kind) {
           memo: why }));
   } catch (e) { return false; }
 }
+/* 快照界与清洗同口径（v3.85 深查）：毛利率/利润越界
+ * 记暂缺，不让整笔记录付了钱又被清洗丢掉。 */
+function _mem382SnapGross(v) {
+  return (typeof v === 'number' && isFinite(v) && v > -1000 && v <= 100)
+    ? v : null;
+}
+function _mem382SnapProfit(v) {
+  return (typeof v === 'number' && isFinite(v) &&
+    v > -100000001 && v <= 100000000) ? Math.round(v) : null;
+}
+/* 付了钱记录却没留住时的退回出口（v3.85 深查）：照原
+ * 金额退回公司现金、摘要写清退回与单号，不冒充干预
+ * 凭证；退不回去就明说，不装没事。 */
+function _mem382RefundCompany(total, docNo, bizId) {
+  try {
+    var why = '办事费退回（单号 ' + docNo + '）';
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.earn === 'function' &&
+      GAME.mut.money.earn(total, why,
+        { acct: 'misc', bizRef: { type: 'member382', id: bizId },
+          memo: why }));
+  } catch (e) { return false; }
+}
+/* 付钱后验记录存活：照白名单再收一遍后这张单还在，
+ * 才算真办成；不在就是快照越界被清洗丢掉，须退钱。 */
+function _mem382RecordAlive(docNo) {
+  var st = _mem382Peek();
+  return !!(st && Array.isArray(st.entries) &&
+    st.entries.some(function (e) { return e.docNo === docNo; }));
+}
 
 /* ---------- 亲手干预：备回店小礼 / 稳住出品与回访（两步确认） ---------- */
 function member382Help(kindName, confirmed, opts) {
@@ -1094,7 +1124,6 @@ function member382Help(kindName, confirmed, opts) {
       '这一回的钱没能付出去，干预没办成，钱一分没动，稍后再试。',
       { kind: kind });
   }
-  _mem382GateCommit(gateOpts);
   st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
   st.entries.unshift({
     id: 'member382-' + seq, docNo: docNo, kind: kind,
@@ -1106,13 +1135,25 @@ function member382Help(kindName, confirmed, opts) {
     ticketBefore: view.stores.ticket, ordersBefore: view.stores.orders,
     dailyRevBefore: view.stores.dailyRev,
     concessionMonthBefore: view.book.concessionMonth,
-    grossPctBefore: view.profit ? view.profit.grossPct : null,
-    profitBefore: view.profit ? view.profit.profitYuan : null,
+    grossPctBefore: _mem382SnapGross(view.profit ? view.profit.grossPct : null),
+    profitBefore: _mem382SnapProfit(view.profit ? view.profit.profitYuan : null),
     baseYuan: step.baseYuan, subYuan: step.subYuan,
     totalYuan: step.totalYuan,
     day: today, basis: basis, seqNo: seq, verified: true,
   });
   _mem382Peek(); /* 照白名单再收一遍，次数与日子现算 */
+  if (!_mem382RecordAlive(docNo)) {
+    var refunded = _mem382RefundCompany(step.totalYuan, docNo, kind);
+    _mem382GateRollback(gateOpts);
+    undoKey();
+    _mem382Confirm = '';
+    return _mem382Reject('settle',
+      refunded
+        ? '这一回的账没能记稳，办事费已退回公司现金，先不办，稍后再试。'
+        : '这一回的账没能记稳，办事费退回也失败了，先别重复办，核对公司现金流水（单号 ' + docNo + '）再说。',
+      { kind: kind });
+  }
+  _mem382GateCommit(gateOpts);
   _mem382Confirm = '';
   try {
     if (typeof feedAdd === 'function') {
@@ -1145,8 +1186,8 @@ function member382Help(kindName, confirmed, opts) {
     ticketBefore: view.stores.ticket, ordersBefore: view.stores.orders,
     dailyRevBefore: view.stores.dailyRev,
     concessionMonthBefore: view.book.concessionMonth,
-    grossPctBefore: view.profit ? view.profit.grossPct : null,
-    profitBefore: view.profit ? view.profit.profitYuan : null,
+    grossPctBefore: _mem382SnapGross(view.profit ? view.profit.grossPct : null),
+    profitBefore: _mem382SnapProfit(view.profit ? view.profit.profitYuan : null),
     baseYuan: step.baseYuan, subYuan: step.subYuan,
     totalYuan: step.totalYuan,
     dateTxt: _mem382Date(today), basis: basis, msg: _mem382Msg,
@@ -1269,6 +1310,11 @@ function member382CardHTML() {
   html += '<div style="' + _mem382HeadStyle() + '">☰ 一个月回看</div>';
   html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
     _mem382Esc(view.review.text) + '</div>';
+  if (view.history.length > 6) {
+    html += '<div style="' + _mem382SubStyle() + ';padding:2px 0">' +
+      '流水一共 ' + view.history.length + ' 笔，先摆最近 6 笔，还有 ' +
+      (view.history.length - 6) + ' 笔更早的没摆出来。</div>';
+  }
   view.history.slice(0, 6).forEach(function (e) {
     html += '<div style="' + _mem382SubStyle() + ';padding:2px 0">' +
       _mem382Esc(e.text) + '</div>';

@@ -86,6 +86,18 @@ try {
   // 注意：无头 Chromium 下页面约 3fps，Tabulator 初始化慢，用 60s 上限等行出现
   await page.evaluate(() => document.querySelector('#rail button[data-k="hq"]').click());
   await page.waitForTimeout(3000);
+  // v3.82–v3.84 新卡都在总部页摆出来（v3.85 冒烟补新卡）
+  const newCards = await page.evaluate(() => {
+    const ids = ['supplier382Box', 'member382Box', 'ingredient382Box',
+      'chain383aBox', 'chain383bBox', 'asset383Box',
+      'chain384aBox', 'chain384bBox', 'asset384Box'];
+    return ids.map(id => {
+      const e = document.getElementById(id);
+      return id + ':' + (e ? (e.textContent || '').trim().length : -1);
+    });
+  });
+  check('总部新卡 v3.82–v3.84 九卡齐备有内容',
+    newCards.every(x => Number(x.split(':')[1]) > 50), newCards.join(' '));
   await page.waitForFunction(() => document.querySelectorAll('#deptTbl .tabulator-row').length > 0, null, { timeout: 60000 });
   // Tabulator 行用 Playwright 真实点击会卡在动作检查上（虚拟 DOM 重渲染），改用 DOM click 走 #deptTbl 的委托监听（项目既定做法）
   await page.evaluate(() => document.querySelector('#deptTbl .tabulator-row').click());

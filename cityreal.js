@@ -840,6 +840,31 @@
     clearTimeout(loadHideTimer);
     loadHideTimer = setTimeout(() => { if (loadEl) loadEl.classList.remove('on'); }, 260);
   }
+  // v3.85 低帧自动降档：软件渲染或帧率持续很低时，车辆/行人
+  // 动画与调色降频、像素比收一档，先保街区瓦片加载与画面
+  // 完整；瓦片没加载完不静默藏进度，明说还在加载/加载不顺。
+  let perfLow = false, perfFps = 0, perfRenderer = '', loadErrors = 0, loadWaits = 0;
+  function perfDetectSoftware() {
+    try {
+      const cv = document.createElement('canvas');
+      const gl = cv.getContext('webgl2') || cv.getContext('webgl');
+      if (!gl) return false;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      perfRenderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : '';
+      return /swiftshader|llvmpipe|software|angle \(google/i.test(perfRenderer);
+    } catch (e) { return false; }
+  }
+  function perfSetLow(why) {
+    if (perfLow) return;
+    perfLow = true;
+    try { if (map && map.setPixelRatio) map.setPixelRatio(1); } catch (e) {}
+    try { if (map && map.triggerRepaint) map.triggerRepaint(); } catch (e) {}
+    if (!loadDone) loadShow('这台机器画图吃力，已放慢街上动静，先把街区加载完整', Math.max(loadPct, 30));
+  }
+  function tilesLoadedNow() {
+    try { return !!(map && map.areTilesLoaded && map.areTilesLoaded()); }
+    catch (e) { return false; }
+  }
   let hour = 10, day = 214, wxIdx = 0, wxTimer = 0, wxHold = 0, tempBase = 24, isNight = false, flashT = 0, lightningAt = 6;
   let segments = [], cars = [], markers = [];
   let minorSegs = [], peds = [], poiList = [], poisInView = 0, poisRendered = 0, poiMarkers = [], storePins = [], congestionSegs = [], lastPhase = '', sheetTimer = 0;
@@ -2636,21 +2661,38 @@
     map = new maplibregl.Map({
       container: 'crMap', style: makeStyle(cityCfg.key, DAY),
       center: initCenter, zoom: initZoom, pitch: initPitch, bearing: initBearing, attributionControl: { compact: true },
-      maxZoom: 16.5, minZoom: 3.6, maxPitch: 68, antialias: true, fadeDuration: 0, maxTileCacheSize: 220, pixelRatio: Math.min(window.devicePixelRatio || 1, window.innerWidth <= 820 ? 1.5 : 2)
+      maxZoom: 16.5, minZoom: 3.6, maxPitch: 68, antialias: !perfDetectSoftware(), fadeDuration: 0, maxTileCacheSize: 220, preserveDrawingBuffer: !!perfDetectSoftware(), pixelRatio: perfDetectSoftware() ? 1 : Math.min(window.devicePixelRatio || 1, window.innerWidth <= 820 ? 1.5 : 2)
     });
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showCompass: true }), 'bottom-right');
     // 首屏加载进度：每次建图都重新起一轮，由真实加载事件推进，idle 收尾；15 秒兜底，不一直挡地图
-    loadTiles = 0; loadPct = 0; loadDone = false;
+    loadTiles = 0; loadPct = 0; loadDone = false; loadErrors = 0; loadWaits = 0;
     clearTimeout(loadTimer); clearTimeout(loadHideTimer);
     loadShow('正在准备城市街道', 8);
-    loadTimer = setTimeout(() => { loadHide(); }, 15000);
+    if (perfDetectSoftware()) perfSetLow('software');
+    // 瓦片没齐不静默藏进度：到时先明说、再等一轮并催重画；
+    // 等满四轮仍不齐也留提示卡说明先看已加载部分（卡不挡操作）。
+    const loadWaitTick = () => {
+      if (loadDone) return;
+      if (tilesLoadedNow()) { loadHide(); return; }
+      loadWaits++;
+      if (loadWaits <= 4) {
+        loadShow(loadErrors >= 3
+          ? '有些街区加载不顺，先看已加载的部分，正在自动再试'
+          : '街区还在加载，先看已加载的部分', Math.max(loadPct, 68));
+        try { if (map && map.triggerRepaint) map.triggerRepaint(); } catch (e) {}
+        loadTimer = setTimeout(loadWaitTick, 15000);
+      } else {
+        loadShow('有些街区还没加载出来，先看已加载的部分，挪动地图会自动再试', Math.max(loadPct, 68));
+      }
+    };
+    loadTimer = setTimeout(loadWaitTick, 15000);
     map.on('styledata', () => { if (!loadDone) loadShow('正在加载城市道路与建筑', 30); });
     map.on('sourcedata', e => { if (loadDone) return; if (e.sourceId === 'basemap' && e.isSourceLoaded) loadShow('正在加载城市道路与建筑', 68); else if (e.sourceId === 'natmap' && e.isSourceLoaded) loadShow('正在加载全国城市', 45); });
     // 注意：本版 MapLibre 的瓦片加载事件 dataType 是 'source'（tile/coord 挂在事件上），不是 'tile'
     map.on('data', e => { if (loadDone) return; if (e.dataType === 'source' && e.tile) { loadTiles++; if (loadTiles < 5 || loadTiles % 3 === 0) loadShow('已加载 ' + loadTiles + ' 片街区', Math.min(92, 30 + loadTiles * 2)); } });
     map.on('load', () => { if (!loadDone) loadShow('正在加载地图', 85); });
     map.on('idle', () => { loadHide(); });
-    map.on('error', () => { if (!loadDone && loadSubEl) loadSubEl.textContent = '地图加载较慢，请稍候…'; });
+    map.on('error', () => { loadErrors++; if (!loadDone && loadSubEl) loadSubEl.textContent = loadErrors >= 3 ? '有些街区加载不顺，先看已加载的部分，正在自动再试' : '地图加载较慢，请稍候…'; });
     let setupDone = false;
     const myMap = map;
     const setupBorn = Date.now();
@@ -3033,7 +3075,7 @@
     const n = kind === 'rain' || kind === 'storm' ? 130 : kind === 'snow' ? 90 : 0;
     for (let i = 0; i < n; i++) particles.push({ x: Math.random() * wxCanvas.width, y: Math.random() * wxCanvas.height, s: 0.5 + Math.random() * 0.9, o: Math.random() * 6.28 });
   }
-  let lastT = 0, frame = 0;
+  let lastT = 0, frame = 0, perfFrameMs = 0, perfSlowFrames = 0, perfLastT = 0;
   let extClock = false, vehT = 0;
   window.addEventListener('resize', () => { queueTradeCardPos(); syncBlockNote(); });
   document.addEventListener('visibilitychange', () => {
@@ -3045,7 +3087,18 @@
     if (!isOpen || document.hidden) { raf = 0; return; }
     raf = requestAnimationFrame(loop);
     const dt = Math.min((t - lastT) / 1000 || 0.016, 0.05); lastT = t; frame++;
-    vehT += dt; const vehStep = vehT >= 0.085; const vdt = vehStep ? vehT : 0; if (vehStep) vehT = 0;
+    // 帧率实测：连续慢帧就降档（动画/调色/setData 降频）
+    if (perfLastT && t > perfLastT) {
+      const ms = t - perfLastT;
+      perfFrameMs = perfFrameMs ? perfFrameMs * 0.9 + ms * 0.1 : ms;
+      perfFps = perfFrameMs > 0 ? Math.round(1000 / perfFrameMs * 10) / 10 : 0;
+      if (!perfLow && frame > 60) {
+        if (perfFrameMs > 125) { if (++perfSlowFrames >= 30) perfSetLow('fps'); }
+        else perfSlowFrames = 0;
+      }
+    }
+    perfLastT = t;
+    vehT += dt; const vehStep = vehT >= (perfLow ? 2.5 : 0.085); const vdt = vehStep ? vehT : 0; if (vehStep) vehT = 0;
     if (!extClock) { hour += dt * 0.5; if (hour >= 24) { hour -= 24; day++; refreshCalendar(); refreshHeat(); } }
     const wx = WXS[wxIdx];
     wxTimer += dt; if (wxHold > 0) wxHold -= dt;
@@ -3069,7 +3122,7 @@
         dispHour = ((dispHour + step) % 24 + 24) % 24;
       }
     }
-    if (map && Math.abs(dispHour - lastCycleH) > 0.025 && t - lastCycleAt >= 80) { lastCycleH = dispHour; lastCycleAt = t; applyCycle(); }
+    if (map && Math.abs(dispHour - lastCycleH) > 0.025 && t - lastCycleAt >= (perfLow ? 4000 : 80)) { lastCycleH = dispHour; lastCycleAt = t; applyCycle(); }
     const night = curDark > 0.5;
     if (map && night !== isNight) isNight = night;
     // traffic
@@ -3121,7 +3174,7 @@
       }
     }
     // pedestrians (update every 2nd vehStep ~170ms)
-    if (map && peds.length && vehStep && (frame & 1) === 0) {
+    if (map && peds.length && vehStep && (frame & (perfLow ? 15 : 1)) === 0) {
       const lv = pedLevelNow();
       const walkF = envNow().ped < 0.8 ? 0.82 : 1; // 雨雪天脚步放慢
       const convRate = pedConvNow().rate; // v2.42 几成路人分流入店
@@ -3139,7 +3192,7 @@
       if (src) src.setData({ type: 'FeatureCollection', features: layers.street ? onStreet.map(pd => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(pd.seg, pd.d) }, properties: { color: pd.pause > 0 ? '#C9A227' : pd.color } })) : [] });
     }
     if (map && riders.length && vehStep) stepRiders(vdt);
-    if (map) { dynT += dt; if (dynT > 1.2) { dynT = 0; spawnRiders(); refreshHeat(); refreshStreet(); try { if (map.getLayer('heat')) map.setPaintProperty('heat', 'heatmap-intensity', 0.25 + actF() * 1.2); if (map.getLayer('activity')) { map.setPaintProperty('activity', 'circle-opacity', layers.heat ? 0.04 + actF() * 0.11 : 0); map.setPaintProperty('activity', 'circle-radius', 24 + actF() * 22 + Math.sin(t / 900) * 5); } if (map.getLayer('fest')) map.setPaintProperty('fest', 'circle-opacity', curHoliday ? 0.3 + 0.16 * (0.5 + 0.5 * Math.sin(t / 520)) : 0); } catch (e) {} } }
+    if (map) { dynT += dt; if (dynT > (perfLow ? 12 : 1.2)) { dynT = 0; spawnRiders(); refreshHeat(); refreshStreet(); try { if (map.getLayer('heat')) map.setPaintProperty('heat', 'heatmap-intensity', 0.25 + actF() * 1.2); if (map.getLayer('activity')) { map.setPaintProperty('activity', 'circle-opacity', layers.heat ? 0.04 + actF() * 0.11 : 0); map.setPaintProperty('activity', 'circle-radius', 24 + actF() * 22 + Math.sin(t / 900) * 5); } if (map.getLayer('fest')) map.setPaintProperty('fest', 'circle-opacity', curHoliday ? 0.3 + 0.16 * (0.5 + 0.5 * Math.sin(t / 520)) : 0); } catch (e) {} } }
     // phase-change hooks: store status + congestion refresh
     const phNow = phaseOf(hour);
     if (phNow !== lastPhase) { lastPhase = phNow; if (map) { applyStoreStatus(); updateCongestion(); } }
@@ -3486,6 +3539,7 @@
     },
     state() { const z = map ? map.getZoom() : null; return { hour, dispHour: dispHour == null ? hour : +dispHour.toFixed(3), dark: +curDark.toFixed(3), wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, poiDim: poiDimCount, poiDensHi, poiDensVHi, poiDensMax, glow: !!layers.glow, d3: !!layers.d3, alerts: alertQueue.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, skyline: skylineCount, crowns: crownCount, bridges: bridgeCount, reflect: reflectCount, traffic: +trafficLevel().toFixed(3), congestion: +congestionNow().toFixed(3), detourCars: detourCarsOn(), carsOnRoad: cars.filter(c => c.tier <= trafficLevel()).length, pedLevel: +pedLevelNow().toFixed(3), pedsOn: peds.filter(p => p.tier <= pedLevelNow()).length, pedConvRate: pedConvNow().rate, pedsEntered: pedsEnteredOn(), arrivedToday: pedConvNow().arrived, wxWarnTomorrow: (() => { try { const D = dyn(); const w = D && D.wxWarning ? D.wxWarning(day + 1, { lat: curLat }) : null; return w ? w.weather : null; } catch (e) { return null; } })(), ridersByPhase: riders.reduce((a, r) => { a[r.phase] = (a[r.phase] || 0) + 1; return a; }, {}), riderDelivered: riderStats.delivered, riderOnTime: riderStats.delivered ? +(riderStats.onTime / riderStats.delivered).toFixed(3) : null, streetScore: streetNow().score, streetSign: +streetNow().sign.toFixed(3), vacantShown: streetNow().vacantShown, env: envNow(), trees: treeCount, canopies: canopyCount, lamps: lampCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
     _map() { return map; },
+    perf() { return { low: perfLow, fps: perfFps, renderer: perfRenderer, tilesLoaded: tilesLoadedNow(), loadTiles: loadTiles, loadErrors: loadErrors, loadWaits: loadWaits, loadDone: loadDone }; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },
     clearHi() { clearHi(); }, refreshPins() { applyStoreStatus(); },
