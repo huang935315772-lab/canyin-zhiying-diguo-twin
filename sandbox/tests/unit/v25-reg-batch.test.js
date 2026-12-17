@@ -557,7 +557,7 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.26，进行中危机按�
   expect(ev(a, '__w.ok')).toBe(true);
   const raw = JSON.parse(stA._map['twin_save_v1']);
   expect(raw.format).toBe(1);
-  expect(raw.gameVersion).toBe('v3.69');
+  expect(raw.gameVersion).toBe('v3.70');
   expect(raw.savedDay).toBe(258);
   // 降级为 v2.4 导出档：版本号改回 v2.4，删掉 v2.4 才有的 byCity（老档口径）
   raw.gameVersion = 'v2.4';
@@ -579,7 +579,7 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.26，进行中危机按�
   expect(ev(b, '__r.restored')).toBe(true);
   expect(ev(b, '__r.format')).toBe(1);
   expect(ev(b, 'TWIN_SAVE_FORMAT')).toBe(1);
-  expect(ev(b, 'TWIN_GAME_VERSION')).toBe('v3.69');
+  expect(ev(b, 'TWIN_GAME_VERSION')).toBe('v3.70');
   // ① 进行中危机窗口按剩余天数恢复，不立即判到期
   const caseAfter = caseById(b, m.id);
   expect(caseAfter).toBeTruthy();
@@ -603,10 +603,10 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.26，进行中危机按�
   // ③ 版本显示 v2.26、手动保存 toast 为「· v2.26」；④ 格式仍为 1
   ev(b, `globalThis.__w2 = twinSaveManual(__st);`);
   expect(ev(b, '__w2.ok')).toBe(true);
-  expect(ev(b, '__w2.gameVersion')).toBe('v3.69');
+  expect(ev(b, '__w2.gameVersion')).toBe('v3.70');
   expect(ev(b, '__w2.format')).toBe(1);
   const savedNow = JSON.parse(ev(b, '__raw'));
-  expect(savedNow.gameVersion).toBe('v3.69');
+  expect(savedNow.gameVersion).toBe('v3.70');
   expect(savedNow.format).toBe(1);
   expect(savedNow.savedDay).toBe(258);
   expect(ev(b, `globalThis.__toasts.some(t => t.indexOf('· ' + TWIN_GAME_VERSION) >= 0)`)).toBe(true); // toast 读 TWIN_GAME_VERSION，断言跟常量走、不写死版本号

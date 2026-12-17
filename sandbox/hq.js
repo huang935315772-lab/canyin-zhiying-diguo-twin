@@ -710,6 +710,8 @@ function secHQ(B, tab) {
       try { if (typeof marketing368Mount === 'function') marketing368Mount(_marketing368Box); } catch (e) {}
       var _wealth368Box = document.createElement('div'); _wealth368Box.id = 'wealth368Box'; B.appendChild(_wealth368Box);
       try { if (typeof wealth368Mount === 'function') wealth368Mount(_wealth368Box); } catch (e) {}
+      var _org370Box = document.createElement('div'); _org370Box.id = 'org370Box'; B.appendChild(_org370Box);
+      try { if (typeof org370Mount === 'function') org370Mount(_org370Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -719,6 +721,8 @@ function secHQ(B, tab) {
   if (typeof delivery342Mount === 'function') delivery342Mount(B);
   if (typeof storeCheckout343Mount === 'function') storeCheckout343Mount(B);
   if (typeof storeCrew344Mount === 'function') storeCrew344Mount(B);
+  /* v3.70 总部长页拆分第一步：所有卡挂完后页顶摆分组条。 */
+  try { if (typeof hqsplit370Mount === 'function') hqsplit370Mount(B); } catch (e) {}
   mountTable('#deptTbl', {
     listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [

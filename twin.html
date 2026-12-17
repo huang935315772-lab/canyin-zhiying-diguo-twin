@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.69）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.70）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -37256,6 +37256,8 @@ function secHQ(B, tab) {
       try { if (typeof marketing368Mount === 'function') marketing368Mount(_marketing368Box); } catch (e) {}
       var _wealth368Box = document.createElement('div'); _wealth368Box.id = 'wealth368Box'; B.appendChild(_wealth368Box);
       try { if (typeof wealth368Mount === 'function') wealth368Mount(_wealth368Box); } catch (e) {}
+      var _org370Box = document.createElement('div'); _org370Box.id = 'org370Box'; B.appendChild(_org370Box);
+      try { if (typeof org370Mount === 'function') org370Mount(_org370Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -37265,6 +37267,8 @@ function secHQ(B, tab) {
   if (typeof delivery342Mount === 'function') delivery342Mount(B);
   if (typeof storeCheckout343Mount === 'function') storeCheckout343Mount(B);
   if (typeof storeCrew344Mount === 'function') storeCrew344Mount(B);
+  /* v3.70 总部长页拆分第一步：所有卡挂完后页顶摆分组条。 */
+  try { if (typeof hqsplit370Mount === 'function') hqsplit370Mount(B); } catch (e) {}
   mountTable('#deptTbl', {
     listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [
@@ -112700,6 +112704,1056 @@ function wealth368Mount(el, rerender) {
   return true;
 }
 /* ================= 个人与财富中心结束 v3.68 ================= */
+/* ================= 部门办事进度（sandbox/org370.js）v3.70 =================
+ * 总部总览新增「部门办事进度」卡第一步：十四个中心办事
+ * 快慢一屏看清，哪件待审批卡得最久排在前面，老板还能亲
+ * 手催一催一个部门。
+ *   ① 每部门一屏摆现账：待审批件数（读审批现账 APPR，
+ *      按 a.dept 对部门名、a.status 为「待审批」数，与总
+ *      部页眉待审批汇总同一口径）、月预算与预算消耗（读
+ *      DEPTS 的 budget 万与 used 百分比）、办事效率（先
+ *      读 deptEffLive 现账，读不到退回 DEPTS 的 eff）、
+ *      负责人（leadName 现账）、编制。哪本账读不到就明
+ *      说暂缺，不编数：审批现账还没摆上桌时待审批件数
+ *      暂缺，不拿零冒充；本卡只看不替审批现账落种子，
+ *      总部总览页眉先数过待审批汇总，摆到这张卡时现账
+ *      已经在桌上。
+ *   ② 卡得最久的待办排前：审批单上没有单独的提交日子
+ *      一格，提交日子读它流转记录里最早一笔写下的年月
+ *      日（history 的 time）；记录里认不出日子、或日子
+ *      写在往后的，明说提交日子暂缺、排在有日子的后
+ *      面，不编日子。部门行按本部门最久那件待办排前，
+ *      另列全公司卡得最久的几件：哪件、哪个部门、谁提
+ *      的、多少钱、卡了多少日子、眼下等谁点头。
+ *   ③ 亲手动作：催办一个部门。真扣公司现金 ¥200，只经
+ *      GAME.mut.money.spend 一处出口、科目 misc、挂部门
+ *      号、催办单号写进流水摘要留凭证；这 ¥200 是请人
+ *      赶工、加急送件的花费。同部门隔七天再催下一回。
+ *      没认出部门、待审批现账暂缺、这个部门眼下没有待
+ *      办、隔的日子没到、公司现金不够，一律整笔不动—
+ *      —不扣钱、不落键、不留半张凭证。催办只记本卡记
+ *      录并留一周后回看对照（催时这个部门待办几件、眼
+ *      下几件，少了多了照实摆），不另给办事效率添好
+ *      处：效率仍由各部门自己的人手与安排说了算，同一
+ *      份好处不算两遍。
+ *   ④ 回看近一个月催办记录：近一个月催过几回、花了多
+ *      少、每回催的哪个部门、催时待办几件眼下几件，摆
+ *      在一起对照；没催过就明说。
+ * 状态挂 GAME.state.cross.org370（随全量克隆进存档，格
+ * 式仍为 1），懒种子：只看卡、看进度都不落键，第一次
+ * 真催办才落键；旧档没有这一格照常打开，开局零变化。
+ * 读档清洗只认白名单字段：催办记录须部门认得出、金额
+ * 正是 ¥200、单号样子对且单号里的日子与记录日子对得
+ * 上、日子不在往后，重复单号只留一笔；先按日子新旧排
+ * 好再留最近六十笔，流水里对得上单号的先留，假记录挤
+ * 不掉真记录；同部门上回催办日子与次数一律由留下的记
+ * 录现算，单独塞进来的假日子不算数、堵不了真催办。文
+ * 案只写游戏世界里的事，日期一律年月日，按钮不小于
+ * 44px、带字带形，深玻璃面板浮在城市之上。
+ * 集成（集成组）：
+ *   - 拼版清单加本文件一块，并同步 twin 仓库 sandbox/
+ *     镜像再拼版；排在 hq.js、wb.js、talent.js、appr.js
+ *     之后（部门名单、负责人、办事效率、审批现账都守卫
+ *     读取，未拼入也不报错：读不到明说暂缺，催办会被婉
+ *     拒、零副作用）；
+ *   - 挂载：总部总览 hq.js secHQ 总览段照同款加独立容
+ *     器一行，排在组织几张卡之后、财富卡那格附近：
+ *       var _org370Box = document.createElement('div');
+ *       _org370Box.id = 'org370Box'; B.appendChild(_org370Box);
+ *       try { if (typeof org370Mount === 'function')
+ *         org370Mount(_org370Box); } catch (e) {}
+ *     或摆 org370CardHTML() 后 org370Bind(box, 重画函数)
+ *     绑按钮。只读数据调 org370View()，动作调
+ *     org370Urge(部门id)（也认部门名），或统一走
+ *     org370Act('urge', 部门id)；
+ *   - 日界：不需要。隔的日子、一周后回看都是看卡时按日
+ *     子现算；
+ *   - 读档后调 org370Restore(存档里的 cross.org370，旧
+ *     档传 undefined 清残留)，与其它卡的 Restore 同处调
+ *     用。
+ * 函数名查重：org370 / _org370 前缀在 sandbox 内无重名
+ * （2026-12-17 grep 核过，node_modules 除外）。 */
+var _org370Params = {
+  urgeCostYuan: 200,     /* 催办一回真扣公司现金 */
+  urgeCoolDays: 7,       /* 同部门隔这么久再催下一回 */
+  reviewDays: 7,         /* 催后一周回看对照 */
+  windowDays: 30,        /* 回看近一个月催办记录 */
+  entryCap: 60,          /* 催办记录留最近这么多笔 */
+  stuckCap: 6,           /* 卡得最久的待办列这么多件 */
+};
+var _org370Msg = '';
+
+/* ---------- 小工具 ---------- */
+function _org370Esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>\"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _org370Num(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _org370Day() {
+  try {
+    var d = +GAME.state.time.day;
+    if (isFinite(d) && d >= 1 && d <= 100000) return Math.floor(d);
+  } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+  catch (e) { return 214; }
+}
+/* 日历锚点：第 1 天 = 2026年5月4日（store.js 唯一来源） */
+function _org370Date(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _org370Ymd(day) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(day); } catch (e) {}
+  return dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') +
+    String(dt.getDate()).padStart(2, '0');
+}
+/* 年月日换回日子数：锚点 2026年5月4日为第 1 天 */
+function _org370DayOfYmd(y, m, d) {
+  var ms = Date.UTC(y, m - 1, d) - Date.UTC(2026, 4, 4);
+  if (!isFinite(ms)) return null;
+  var day = Math.round(ms / 86400000) + 1;
+  return (day >= 1 && day <= 100000) ? day : null;
+}
+function _org370Money(yuan) {
+  var n = Math.round(+yuan || 0);
+  return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('zh-CN');
+}
+function _org370Cash() {
+  try {
+    var c = GAME.state.money.cash;
+    return (typeof c === 'number' && isFinite(c)) ? Math.round(c) : null;
+  } catch (e) { return null; }
+}
+function _org370Reject(reason, msg, extra) {
+  var r = { ok: false, reason: reason, msg: msg };
+  if (extra) Object.keys(extra).forEach(function (k) { r[k] = extra[k]; });
+  _org370Msg = msg;
+  return r;
+}
+
+/* ---------- 读现账（只读，不落键、不改原账） ---------- */
+function _org370Depts() {
+  try {
+    if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) {
+      return DEPTS.filter(function (d) {
+        return d && typeof d === 'object' && d.id && d.name;
+      });
+    }
+  } catch (e) {}
+  return [];
+}
+function _org370DeptOf(idOrName) {
+  if (idOrName == null || idOrName === '') return null;
+  var hit = null;
+  _org370Depts().forEach(function (d) {
+    if (String(d.id) === String(idOrName) || String(d.name) === String(idOrName)) {
+      hit = d;
+    }
+  });
+  return hit;
+}
+function _org370Lead(d) {
+  try {
+    if (typeof leadName === 'function') {
+      var n = leadName(d);
+      if (n) return String(n);
+    }
+  } catch (e) {}
+  var lead = String((d && d.lead) || '');
+  if (!lead) return '';
+  var parts = lead.split('·').map(function (s) { return s.trim(); });
+  if (parts.length < 2) return parts[0];
+  return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[1] : parts[0];
+}
+function _org370Eff(d) {
+  var eff = null;
+  try {
+    if (typeof deptEffLive === 'function') eff = deptEffLive(d);
+  } catch (e) { eff = null; }
+  if (typeof eff !== 'number' || !isFinite(eff)) eff = d ? d.eff : null;
+  if (typeof eff !== 'number' || !isFinite(eff)) return null;
+  return Math.round(_org370Num(eff, 0, 100, 0));
+}
+/* 审批现账：摆上桌了才读；还没摆上桌返回 null 明说暂
+ * 缺，本卡不替它落种子、只看不改。 */
+function _org370Appr() {
+  try {
+    if (typeof APPR !== 'undefined' && Array.isArray(APPR)) return APPR;
+  } catch (e) {}
+  return null;
+}
+/* 提交日子：审批单没有单独一格，读流转记录里最早一笔
+ * 写下的年月日；认不出、或写在往后的，返回 null。 */
+function _org370SubmittedDay(a, today) {
+  var best = null;
+  var scan = function (t) {
+    var m = /(\d{4})年(\d{1,2})月(\d{1,2})日/.exec(String(t || ''));
+    if (!m) return;
+    var day = _org370DayOfYmd(+m[1], +m[2], +m[3]);
+    if (day == null || day > today) return;
+    if (best == null || day < best) best = day;
+  };
+  if (a && Array.isArray(a.history)) {
+    a.history.slice(0, 200).forEach(function (h) { if (h) scan(h.time); });
+  }
+  if (a && Array.isArray(a.levels)) {
+    a.levels.slice(0, 20).forEach(function (l) { if (l) scan(l.time); });
+  }
+  return best;
+}
+function _org370WaitingWho(a) {
+  if (!a || !Array.isArray(a.levels)) return '';
+  var cur = null;
+  a.levels.forEach(function (l) {
+    if (!cur && l && l.status === 'current') cur = l;
+  });
+  if (!cur) return '';
+  return [cur.role, cur.name].filter(Boolean).join(' ');
+}
+/* 待审批现账一处算清：每部门件数、最久那件、全公司卡
+ * 得最久的几件，卡面与催办都认这一份。 */
+function _org370Pending(today) {
+  var list = _org370Appr();
+  if (!list) return null;
+  var byDeptName = {};
+  var stuck = [];
+  var total = 0, noDate = 0;
+  list.slice(0, 20000).forEach(function (a) {
+    if (!a || typeof a !== 'object' || a.status !== '待审批') return;
+    total++;
+    var deptName = String(a.dept || '');
+    var subDay = _org370SubmittedDay(a, today);
+    var age = subDay == null ? null : today - subDay;
+    if (age == null) noDate++;
+    var row = byDeptName[deptName] ||
+      (byDeptName[deptName] = { count: 0, oldestAge: null, oldestTitle: '' });
+    row.count++;
+    if (age != null && (row.oldestAge == null || age > row.oldestAge)) {
+      row.oldestAge = age;
+      row.oldestTitle = String(a.title || '一件待办').slice(0, 60);
+    }
+    stuck.push({
+      no: String(a.no || ''), title: String(a.title || '一件待办').slice(0, 60),
+      deptName: deptName, applicant: String(a.applicant || '').slice(0, 30),
+      amountYuan: (typeof a.amount === 'number' && isFinite(a.amount) && a.amount > 0)
+        ? Math.round(Math.min(a.amount, 1000000000)) : 0,
+      submittedDay: subDay,
+      submittedTxt: subDay == null ? '' : _org370Date(subDay),
+      ageDays: age,
+      waitingWho: _org370WaitingWho(a),
+    });
+  });
+  stuck.sort(function (x, y) {
+    var ax = x.ageDays == null ? -1 : x.ageDays;
+    var ay = y.ageDays == null ? -1 : y.ageDays;
+    if (ay !== ax) return ay - ax;
+    return y.amountYuan - x.amountYuan;
+  });
+  return { total: total, noDate: noDate, byDeptName: byDeptName, stuck: stuck };
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _org370HasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
+      GAME.state.cross.org370 &&
+      typeof GAME.state.cross.org370 === 'object' &&
+      !Array.isArray(GAME.state.cross.org370));
+  } catch (e) { return false; }
+}
+function _org370Blank(today) {
+  return { v: 1, seq: 0, engagedDay: today, depts: {}, entries: [] };
+}
+/* 流水里对得上单号的催办记录：单号写进摘要、金额正是
+ * 催办那 ¥200，清洗留记录时这类先留。 */
+function _org370JournalDocNos() {
+  var seen = Object.create(null);
+  var journal = null;
+  try {
+    journal = (typeof GAME !== 'undefined' && GAME.state && GAME.state.money)
+      ? GAME.state.money.journal : null;
+  } catch (e) { journal = null; }
+  if (!Array.isArray(journal)) return seen;
+  journal.slice(0, 20000).forEach(function (e) {
+    if (!e || typeof e !== 'object') return;
+    if (Math.round(+e.amountC || 0) !== -_org370Params.urgeCostYuan * 100) return;
+    var m = /CB-\d{8}-\d{3,}/.exec(String(e.memo || ''));
+    if (m) seen[m[0]] = true;
+  });
+  return seen;
+}
+/* 坏档清洗：只认白名单字段。记录须部门认得出、金额正
+ * 是 ¥200、单号样子对且单号里的日子与记录日子对得上、
+ * 日子不在往后；重复单号只留一笔。先排好新旧再留最近
+ * 六十笔，流水对得上的先留，假记录挤不掉真记录；部门
+ * 上回催办日子与次数由留下的记录现算，单独塞的假日子
+ * 不算数。只清洗已有状态，不给旧档添格。 */
+function _org370Clean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _org370Day();
+  var depts = _org370Depts();
+  var deptById = Object.create(null);
+  depts.forEach(function (d) { deptById[String(d.id)] = d; });
+  var verified = _org370JournalDocNos();
+  var seen = Object.create(null);
+  var entries = [];
+  (Array.isArray(st.entries) ? st.entries : []).slice(0, 20000)
+    .forEach(function (o) {
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+      if (o.kind !== 'urge') return;
+      var dept = deptById[String(o.deptId || '')];
+      if (!dept) return;
+      if (Math.round(+o.amountYuan || 0) !== _org370Params.urgeCostYuan) return;
+      var day = Math.round(_org370Num(o.day, 0, 100000, 0));
+      if (!(day >= 1) || day > today) return;
+      var docNo = String(o.docNo || '');
+      var m = /^CB-(\d{8})-(\d{3,})$/.exec(docNo);
+      if (!m || m[1] !== _org370Ymd(day) || seen[docNo]) return;
+      seen[docNo] = true;
+      entries.push({
+        id: 'org370-' + (+m[2]), docNo: docNo, kind: 'urge',
+        deptId: String(dept.id), deptName: String(dept.name),
+        lead: _org370Lead(dept),
+        amountYuan: _org370Params.urgeCostYuan, day: day,
+        pendingBefore: Math.round(_org370Num(o.pendingBefore, 0, 10000, 0)),
+        seqNo: +m[2],
+        verified: !!verified[docNo],
+      });
+    });
+  entries.sort(function (a, b) {
+    if (a.verified !== b.verified) return a.verified ? -1 : 1;
+    if (b.day !== a.day) return b.day - a.day;
+    return b.seqNo - a.seqNo;
+  });
+  entries = entries.slice(0, _org370Params.entryCap);
+  entries.sort(function (a, b) {
+    if (b.day !== a.day) return b.day - a.day;
+    return b.seqNo - a.seqNo;
+  });
+  var deptRecs = {};
+  var seq = 0;
+  entries.forEach(function (e) {
+    seq = Math.max(seq, e.seqNo);
+    var rec = deptRecs[e.deptId] ||
+      (deptRecs[e.deptId] = { deptId: e.deptId, lastUrgeDay: 0, urgeCount: 0 });
+    rec.urgeCount++;
+    if (e.day > rec.lastUrgeDay) rec.lastUrgeDay = e.day;
+  });
+  return {
+    v: 1, seq: seq,
+    engagedDay: Math.min(today,
+      Math.round(_org370Num(st.engagedDay, 0, 100000, 0))),
+    depts: deptRecs, entries: entries,
+  };
+}
+function _org370Peek() {
+  if (!_org370HasState()) return null;
+  try {
+    var clean = _org370Clean(GAME.state.cross.org370);
+    if (clean) GAME.state.cross.org370 = clean;
+    return clean;
+  } catch (e) { return null; }
+}
+function _org370Ensure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_org370HasState()) GAME.state.cross.org370 = _org370Blank(_org370Day());
+  return _org370Peek();
+}
+/* 读档后以存档为准：传存档里的 org370，旧档传
+ * undefined 删掉残留，不串档。 */
+function org370Restore(saved) {
+  if (arguments.length === 0) return _org370Peek();
+  _org370Msg = '';
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.org370 = _org370Clean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.org370;
+  }
+  return _org370Peek();
+}
+
+/* ---------- 回看对照：催时待办对眼下待办 ---------- */
+function _org370EntryView(e, today, pending) {
+  var now = null;
+  if (pending) {
+    var row = pending.byDeptName[e.deptName];
+    now = row ? row.count : 0;
+  }
+  var reviewDay = e.day + _org370Params.reviewDays;
+  var diff = now == null ? null : now - e.pendingBefore;
+  var text = _org370Date(e.day) + '催过' + e.deptName + '，花了' +
+    _org370Money(e.amountYuan) + '（单号 ' + e.docNo + '），催时待办' +
+    e.pendingBefore + '件';
+  if (now == null) {
+    text += '；眼下待审批的账暂缺，变化先对照不了。';
+  } else if (today < reviewDay) {
+    text += '，眼下' + now + '件；' + _org370Date(reviewDay) +
+      '满一周再回看对照。';
+  } else {
+    text += '，一周后回看眼下' + now + '件，' +
+      (diff < 0 ? '少了' + (-diff) + '件'
+        : diff > 0 ? '多了' + diff + '件' : '件数没变') +
+      '；催办只记这笔记录，办事快慢仍看部门自己的人手与安排。';
+  }
+  return {
+    docNo: e.docNo, deptId: e.deptId, deptName: e.deptName, lead: e.lead,
+    amountYuan: e.amountYuan, day: e.day, dateTxt: _org370Date(e.day),
+    pendingBefore: e.pendingBefore, pendingNow: now, diff: diff,
+    reviewDay: reviewDay, reviewTxt: _org370Date(reviewDay),
+    reviewed: today >= reviewDay, text: text,
+  };
+}
+
+/* ---------- 只读现状 ---------- */
+function org370View() {
+  var P = _org370Params;
+  var today = _org370Day();
+  var depts = _org370Depts();
+  var pending = _org370Pending(today);
+  var st = _org370Peek();
+  var missing = [];
+  if (!depts.length) missing.push('部门名单的账还没对上，各中心办事进度先看不了。');
+  if (depts.length && !pending) {
+    missing.push('待审批的账暂缺，每部门待办几件先看不了，不拿零冒充。');
+  }
+  if (pending && pending.noDate > 0) {
+    missing.push('有' + pending.noDate +
+      '件待办认不出提交日子，提交日子暂缺，排在有日子的后面，不编日子。');
+  }
+  var rows = depts.map(function (d) {
+    var p = pending ? pending.byDeptName[String(d.name)] : null;
+    var budgetWan = (typeof d.budget === 'number' && isFinite(d.budget) && d.budget >= 0)
+      ? Math.round(_org370Num(d.budget, 0, 1000000, 0) * 10) / 10 : null;
+    var usedPct = (typeof d.used === 'number' && isFinite(d.used))
+      ? Math.round(_org370Num(d.used, 0, 999, 0)) : null;
+    var rec = st && st.depts ? st.depts[String(d.id)] : null;
+    var lastUrgeDay = rec ? rec.lastUrgeDay : 0;
+    var nextUrgeDay = lastUrgeDay ? lastUrgeDay + P.urgeCoolDays : 0;
+    var canUrge = !!(pending && p && p.count > 0 &&
+      !(nextUrgeDay > today));
+    return {
+      id: String(d.id), name: String(d.name), lead: _org370Lead(d),
+      hc: (typeof d.hc === 'number' && isFinite(d.hc) && d.hc >= 0)
+        ? Math.floor(Math.min(d.hc, 100000)) : null,
+      budgetWan: budgetWan, usedPct: usedPct,
+      usedWan: (budgetWan == null || usedPct == null) ? null
+        : Math.round(budgetWan * usedPct / 10) / 10,
+      eff: _org370Eff(d),
+      pending: pending ? (p ? p.count : 0) : null,
+      oldestAgeDays: p ? p.oldestAge : null,
+      oldestTitle: p ? p.oldestTitle : '',
+      urgeCount: rec ? rec.urgeCount : 0,
+      lastUrgeDay: lastUrgeDay,
+      lastUrgeTxt: lastUrgeDay ? _org370Date(lastUrgeDay) : '',
+      nextUrgeDay: nextUrgeDay,
+      nextUrgeTxt: nextUrgeDay > today ? _org370Date(nextUrgeDay) : '',
+      canUrge: canUrge,
+      urgeWhy: !pending ? '待审批的账暂缺，先不催'
+        : !(p && p.count > 0) ? '眼下没有待办，不用催'
+        : nextUrgeDay > today
+          ? '上回刚在' + _org370Date(lastUrgeDay) + '催过，' +
+            _org370Date(nextUrgeDay) + '之后再催'
+          : '现在就可以催',
+    };
+  });
+  /* 卡得最久的部门排前：最久待办日子长在前，件数多在
+   * 前，效率低在前；没待办的排后面。 */
+  rows.sort(function (a, b) {
+    var aa = a.oldestAgeDays == null ? -1 : a.oldestAgeDays;
+    var ab = b.oldestAgeDays == null ? -1 : b.oldestAgeDays;
+    if (ab !== aa) return ab - aa;
+    var pa = a.pending || 0, pb = b.pending || 0;
+    if (pb !== pa) return pb - pa;
+    return (a.eff == null ? 999 : a.eff) - (b.eff == null ? 999 : b.eff);
+  });
+  var stuck = pending ? pending.stuck.slice(0, P.stuckCap) : [];
+  var entries = st ? st.entries.map(function (e) {
+    return _org370EntryView(e, today, pending);
+  }) : [];
+  var recent = entries.filter(function (e) {
+    return e.day > today - P.windowDays && e.day <= today;
+  });
+  var recentCost = recent.reduce(function (n, e) { return n + e.amountYuan; }, 0);
+  var reviewText = recent.length
+    ? '近一个月催过' + recent.length + '回，一共花了' +
+      _org370Money(recentCost) + '；每回催时待办几件、眼下几件都在下面对照。'
+    : '近一个月还没催过哪个部门；哪件待办卡得久，就催它所在的部门。';
+  var text = !depts.length
+    ? '部门名单的账还没对上，这里先看不了；账对上了，各中心待办、预算、效率与负责人会一屏摆出来。'
+    : depts.length + '个中心眼下待审批共' +
+      (pending ? pending.total + '件' : '暂缺') +
+      '，卡得最久的排在前面；催办一回花' + _org370Money(P.urgeCostYuan) +
+      '，同部门隔七天再催，催后一周回看待办少了没有。';
+  return {
+    known: depts.length > 0, day: today, dateTxt: _org370Date(today),
+    cashYuan: _org370Cash(), urgeCostYuan: P.urgeCostYuan,
+    pendingTotal: pending ? pending.total : null,
+    pendingNoDate: pending ? pending.noDate : null,
+    depts: rows, stuck: stuck,
+    review: { recent: recent, recentCount: recent.length,
+      recentCostYuan: recentCost, text: reviewText },
+    history: entries,
+    missing: missing, text: text,
+  };
+}
+
+/* ---------- 亲手动作：催办一个部门 ---------- */
+function _org370Spend(dept, amount, why) {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.spend === 'function' &&
+      GAME.mut.money.spend(amount, why,
+        { acct: 'misc', bizRef: { type: 'dept', id: dept.id }, memo: why }));
+  } catch (e) { return false; }
+}
+function org370Urge(deptId) {
+  var P = _org370Params;
+  var today = _org370Day();
+  var dept = _org370DeptOf(deptId);
+  if (!dept) {
+    return _org370Reject('dept',
+      '没认出这是哪个部门，先选一个中心再催，钱一分没动。');
+  }
+  var pending = _org370Pending(today);
+  if (!pending) {
+    return _org370Reject('missing',
+      '待审批的账暂缺，这个部门待办几件还看不清，先不催，钱一分没动。');
+  }
+  var row = pending.byDeptName[String(dept.name)];
+  var count = row ? row.count : 0;
+  if (!(count > 0)) {
+    return _org370Reject('noPending',
+      dept.name + '眼下没有待审批的件，不用催，钱一分没动。',
+      { deptId: String(dept.id), pending: 0 });
+  }
+  var st0 = _org370Peek();
+  var rec0 = st0 && st0.depts ? st0.depts[String(dept.id)] : null;
+  if (rec0 && rec0.lastUrgeDay &&
+      rec0.lastUrgeDay + P.urgeCoolDays > today) {
+    return _org370Reject('urgeCooldown',
+      dept.name + '上回刚在' + _org370Date(rec0.lastUrgeDay) + '催过，' +
+        _org370Date(rec0.lastUrgeDay + P.urgeCoolDays) +
+        '之后再催，催得太勤人家也忙不过来，钱一分没动。',
+      { deptId: String(dept.id), pending: count });
+  }
+  var cash = _org370Cash();
+  if (cash == null || cash < P.urgeCostYuan) {
+    return _org370Reject('cash',
+      '催办' + dept.name + '要花' + _org370Money(P.urgeCostYuan) +
+        '，公司现金眼下' +
+        (cash == null ? '对不上' : '只有' + _org370Money(cash)) +
+        '，不够付，先缓一缓，钱一分没动。',
+      { deptId: String(dept.id), pending: count, cost: P.urgeCostYuan });
+  }
+  var seq = (st0 ? st0.seq : 0) + 1;
+  var docNo = 'CB-' + _org370Ymd(today) + '-' + String(seq).padStart(3, '0');
+  var why = '催办单 ' + docNo + '：' + dept.name + '催办待审批事项';
+  if (!_org370Spend(dept, P.urgeCostYuan, why)) {
+    return _org370Reject('settle',
+      '催办的钱没能付出去，这回没催成，钱一分没动，稍后再试。');
+  }
+  var st = _org370Ensure();
+  if (!st) {
+    return _org370Reject('state',
+      '催办的钱已经付出去，记录却没记下，过会儿再来看。',
+      { docNo: docNo });
+  }
+  st.seq = Math.max(st.seq + 1, seq);
+  st.entries.unshift({
+    id: 'org370-' + seq, docNo: docNo, kind: 'urge',
+    deptId: String(dept.id), deptName: String(dept.name),
+    lead: _org370Lead(dept), amountYuan: P.urgeCostYuan, day: today,
+    pendingBefore: count, seqNo: seq, verified: true,
+  });
+  _org370Peek();
+  var lead = _org370Lead(dept);
+  var reviewDay = today + P.reviewDays;
+  try {
+    if (typeof feedAdd === 'function') {
+      feedAdd(dept.name, lead || '部门负责人',
+        '老板催办了' + dept.name + '：待审批' + count + '件请抓紧办，花了' +
+          _org370Money(P.urgeCostYuan) + '（单号 ' + docNo + '），' +
+          _org370Date(reviewDay) + '回看待办少了没有。', '组织');
+    }
+  } catch (e) {}
+  _org370Msg = '✓ 已催办' + dept.name + (lead ? '（' + lead + '）' : '') +
+    '：花了' + _org370Money(P.urgeCostYuan) + '（单号 ' + docNo +
+    '），催时待办' + count + '件，' + _org370Date(reviewDay) +
+    '满一周回看对照。催办只记这笔记录，不另给办事效率添好处。';
+  return {
+    ok: true, docNo: docNo, deptId: String(dept.id),
+    deptName: String(dept.name), lead: lead, cost: P.urgeCostYuan,
+    pendingBefore: count, reviewDay: reviewDay,
+    reviewTxt: _org370Date(reviewDay), msg: _org370Msg,
+  };
+}
+/* 统一动作入口：卡片按钮与别处调用都走这里 */
+function org370Act(act, arg) {
+  if (act === 'urge') return org370Urge(arg);
+  return { ok: false, reason: 'act', msg: '这件事先不做，办事进度慢慢看。' };
+}
+
+/* ---------- 卡片：部门办事进度（只看不落键） ---------- */
+function _org370BtnStyle(disabled) {
+  return 'min-height:44px;padding:8px 14px;margin:4px 6px 4px 0;' +
+    'border-radius:999px;border:1px solid rgba(216,178,106,.65);' +
+    'background:linear-gradient(165deg,rgba(46,74,84,.92),rgba(28,48,58,.92));' +
+    'color:#F3EAD8;font-weight:700;cursor:' +
+    (disabled ? 'default' : 'pointer') +
+    ';opacity:' + (disabled ? '.55' : '1');
+}
+function _org370HeadStyle() {
+  return 'margin-top:10px;font-weight:700;color:#E8C87E';
+}
+function _org370SubStyle() {
+  return 'opacity:.82;font-size:12px;color:#D8E2DC';
+}
+function org370CardHTML() {
+  var view = org370View();
+  var html = '<div class="org370-card" style="' +
+    'background:linear-gradient(165deg,rgba(20,36,44,.92),' +
+    'rgba(24,42,50,.88) 58%,rgba(18,32,40,.92));' +
+    'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);' +
+    'border:1px solid rgba(216,178,106,.45);' +
+    'border-left:4px solid #C99A3C;border-radius:16px;' +
+    'padding:12px;color:#F3EAD8">';
+  html += '<div style="' + _org370SubStyle() + '">' +
+    '各中心办事快慢摆在桌上：待办几件、预算花到哪儿、效率多少、谁负责，都在下面。' +
+    '哪件卡得久就催它所在的部门，催一回花' +
+    _org370Money(view.urgeCostYuan) + '，一周后回看待办少了没有。' +
+    '</div>';
+  if (_org370Msg) {
+    html += '<div role="status" style="margin:6px 0">' +
+      _org370Esc(_org370Msg) + '</div>';
+  }
+  html += '<div style="margin:6px 0">' + _org370Esc(view.text) +
+    (view.cashYuan == null ? ''
+      : '公司现金眼下' + _org370Money(view.cashYuan) + '。') + '</div>';
+  view.missing.forEach(function (m) {
+    html += '<div style="' + _org370SubStyle() + ';padding:2px 0">' +
+      _org370Esc(m) + '</div>';
+  });
+  if (!view.known) {
+    html += '</div>';
+    return html;
+  }
+  /* 卡得最久的待办排前 */
+  html += '<div style="' + _org370HeadStyle() + '">⏳ 卡得最久的待办</div>';
+  if (!view.stuck.length) {
+    html += '<div style="margin:4px 0">' +
+      (view.pendingTotal == null
+        ? '待审批的账暂缺，哪件卡得久先看不了。'
+        : '● 眼下没有待审批的件，各中心手头都清了。') + '</div>';
+  }
+  view.stuck.forEach(function (s, i) {
+    html += '<div style="padding:4px 0;border-top:1px solid rgba(216,178,106,.28)">' +
+      '<b>' + (i + 1) + '. ' + _org370Esc(s.title) + '</b>' +
+      ' <span style="' + _org370SubStyle() + '">' +
+      _org370Esc(s.deptName) +
+      (s.applicant ? ' · ' + _org370Esc(s.applicant) + '提的' : '') +
+      (s.amountYuan > 0 ? ' · ' + _org370Money(s.amountYuan) : '') +
+      (s.ageDays == null
+        ? ' · 提交日子暂缺'
+        : ' · ' + _org370Esc(s.submittedTxt) + '交的，卡了' + s.ageDays + '天') +
+      (s.waitingWho ? ' · 等' + _org370Esc(s.waitingWho) + '点头' : '') +
+      '</span></div>';
+  });
+  /* 每部门一屏：待办、预算消耗、效率、负责人 */
+  html += '<div style="' + _org370HeadStyle() + '">◆ 各中心办事进度</div>';
+  view.depts.forEach(function (d) {
+    var mark = d.pending == null ? '?'
+      : d.pending === 0 ? '●'
+      : (d.oldestAgeDays != null && d.oldestAgeDays >= 7) ? '✕' : '▲';
+    html += '<div style="padding:5px 0;border-top:1px solid rgba(216,178,106,.28)">' +
+      '<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">' +
+      '<span>' + mark + ' <b>' + _org370Esc(d.name) + '</b>' +
+      ' <span style="' + _org370SubStyle() + '">负责人' +
+      _org370Esc(d.lead || '暂缺') +
+      (d.hc == null ? '' : ' · 编制' + d.hc + '人') + '</span></span>' +
+      '<span style="font-weight:700;color:#E8C87E;white-space:nowrap">' +
+      (d.pending == null ? '待办暂缺' : '待办' + d.pending + '件') +
+      (d.oldestAgeDays != null && d.pending > 0
+        ? ' · 最久卡了' + d.oldestAgeDays + '天' : '') +
+      '</span></div>' +
+      '<div style="' + _org370SubStyle() + ';padding:2px 0">' +
+      '月预算' + (d.budgetWan == null ? '暂缺' : '¥' + d.budgetWan + '万') +
+      '，已消耗' + (d.usedPct == null ? '暂缺'
+        : d.usedPct + '%' + (d.usedWan == null ? '' : '（约¥' + d.usedWan + '万）')) +
+      ' · 办事效率' + (d.eff == null ? '暂缺' : d.eff) +
+      (d.lastUrgeTxt ? ' · 上回' + _org370Esc(d.lastUrgeTxt) + '催过' : '') +
+      ' · ' + _org370Esc(d.urgeWhy) + '。</div>' +
+      '<button type="button" data-org370-urge="' + _org370Esc(d.id) + '"' +
+      (d.canUrge ? '' : ' disabled') + ' style="' +
+      _org370BtnStyle(!d.canUrge) + '">⏰ 催办' + _org370Esc(d.name) +
+      ' · ' + _org370Money(view.urgeCostYuan) + '</button></div>';
+  });
+  /* 回看近一个月催办记录 */
+  html += '<div style="' + _org370HeadStyle() + '">☰ 回看近一个月催办</div>';
+  html += '<div style="margin:4px 0">' +
+    _org370Esc(view.review.text) + '</div>';
+  view.review.recent.forEach(function (e) {
+    html += '<div style="' + _org370SubStyle() + ';padding:2px 0">' +
+      _org370Esc(e.text) + '</div>';
+  });
+  html += '</div>';
+  return html;
+}
+function org370Bind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    _org370Msg = m || '';
+    if (typeof rerender === 'function') rerender();
+    else if (root) { root.innerHTML = org370CardHTML(); org370Bind(root); }
+  };
+  root.querySelectorAll('[data-org370-urge]').forEach(function (b) {
+    if (b._org370Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+    b._org370Bound = true;
+    b.addEventListener('click', function () {
+      var r = org370Urge(b.getAttribute('data-org370-urge'));
+      done(r && r.msg);
+    });
+  });
+}
+/* 总部总览挂载：整张卡摆到眼前，催完重画。 */
+function org370Mount(el, rerender) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return false;
+  var card = document.createElement('div');
+  card.className = 'miniCard glass';
+  card.style.marginBottom = '12px';
+  card.innerHTML = '<h4>部门办事进度</h4><div id="org370Box"></div>';
+  el.appendChild(card);
+  var box = card.querySelector ? card.querySelector('#org370Box') : null;
+  if (!box) return false;
+  var draw = function () {
+    box.innerHTML = org370CardHTML();
+    org370Bind(box, typeof rerender === 'function' ? rerender : draw);
+  };
+  draw();
+  return true;
+}
+/* ================= 部门办事进度结束 v3.70 ================= */
+/* ================= 总部分组查看（sandbox/hqsplit370.js）v3.70 =================
+ * 总部总览这一页卡越摆越多，一路往下翻半天找不到想看的
+ * 那张。这一版先在页顶摆一条分组条：全部 / 经营门店 /
+ * 财务税务 / 合规监管 / 人事组织 / 街坊生活，点哪一摊
+ * 就只摆哪一摊的卡，其他的先收起来；点「全部」就全都
+ * 回来。每颗按钮上写清这一摊有几张，正在看的那一摊带
+ * 字标明，不只靠颜色认。
+ *   · 归类先认卡的容器名（secHQ 里各 Box 的 id），认不
+ *     出再看卡的标题里写的是哪一摊的事；两样都认不出
+ *     的卡不硬塞进某一摊，一直摆着、不会被藏起来，免
+ *     得要紧的卡找不着——总部概览与部门名单就属这类，
+ *     哪一摊都看得见。
+ *   · 只看不改账：点分组只是把卡摆出来或收起来，不动
+ *     任何一笔钱、不改任何经营数，也不往存档里记东西；
+ *     重新打开总部页，一律从「全部」看起。
+ *   · 按钮不小于 44px、带字带形，分组条自己会换行，
+ *     窄了也不挤、不压下面的卡。
+ * 集成（集成组）：
+ *   - 拼版清单加本文件一块，并同步 twin 仓库 sandbox/
+ *     镜像再拼版；排在 hq.js 之后即可，本文件不读游戏
+ *     状态、未拼入也不影响总部页照常打开；
+ *   - 挂载：secHQ 里所有卡都挂完之后（kitchenMount 等
+ *     最后一批挂载之后、mountTable 之前或之后均可）加
+ *     一行 hqsplit370Mount(B)，分组条自己摆到总部页顶
+ *     部；重复调用不会摆出第二条。想单独核对归类可调
+ *     hqsplit370GroupOf(id, title)，想自己摆条可调
+ *     hqsplit370BarHTML(counts, current) 配
+ *     hqsplit370Bind(bar, B)，只数卡数调
+ *     hqsplit370Counts(B)，摆哪一摊调
+ *     hqsplit370Apply(B, group)。
+ * 函数名查重：hqsplit370 / _hqsplit370 前缀在 sandbox 内
+ * 无重名（2026-12-17 grep 核过）。 */
+var _hqsplit370Groups = [
+  { key: 'all', label: '全部', mark: '☰' },
+  { key: 'ops', label: '经营门店', mark: '▣' },
+  { key: 'fin', label: '财务税务', mark: '◆' },
+  { key: 'reg', label: '合规监管', mark: '⚖' },
+  { key: 'people', label: '人事组织', mark: '✦' },
+  { key: 'life', label: '街坊生活', mark: '♡' },
+];
+var _hqsplit370Current = 'all';
+/* secHQ 里已知的卡容器名（去掉尾巴 Box、小写）归哪一摊。
+ * 因果那几张按它讲的事归：天气、扩张、建设传到店里归
+ * 经营门店，街坊的钱归街坊生活，食安传到账上归合规
+ * 监管。 */
+var _hqsplit370Known = {
+  utility354: 'ops', utility354list: 'ops',
+  supply356: 'ops', inv358: 'ops', equip359: 'ops',
+  causal360: 'ops', causal362: 'ops', causal364: 'ops',
+  causal366: 'ops', marketing368: 'ops',
+  cost354: 'fin', unitecon355: 'fin', funds363: 'fin',
+  tax363: 'fin', tax367: 'fin',
+  compliance360: 'reg', reg364: 'reg', reg366: 'reg',
+  causal367: 'reg',
+  employee362: 'people',
+  causal363: 'life', family367: 'life',
+  residents368: 'life', wealth368: 'life',
+};
+/* 哪一摊都得看得见的卡：总部概览里的装修入口、部门
+ * 名单、去处目录与分组条自己，永不收起来。 */
+var _hqsplit370KeepIds = {
+  depttbl: true, v365dir: true, hqsplit370bar: true,
+};
+/* 标题里认摊的词，先认要紧的：食安监管排最前，免得
+ * 「食安传到账上」被账字带去财务那摊；人事排在经营
+ * 前头，免得「门店员工」被门店二字带走。 */
+var _hqsplit370TitleWords = [
+  ['reg', ['食品安全', '食安', '市场监管', '监管', '合规',
+    '消防', '许可证', '抽检', '处罚', '投诉处理', '巡查']],
+  ['fin', ['税务', '申报', '纳税', '发票', '资金结算',
+    '成本结构', '一单的账', '账单', '账簿', '财务', '银行',
+    '贷款', '预算', '现金流', '利润表', '资产负债']],
+  ['people', ['员工', '人事', '组织', '部门', '招聘', '绩效',
+    '编制', '汇报', '督导', '区域事业部', '人才', '高管']],
+  ['life', ['街坊', '居民', '家人', '家庭', '一起过日子',
+    '个人与财富', '邻里', '日子', '个人生活']],
+  ['ops', ['门店', '采购', '库存', '设备', '营销', '活动值不值',
+    '配送', '厨房', '订单', '水电', '供应商', '客流', '天气',
+    '扩张', '建设', '传到店里', '传回店里', '巡店', '排队']],
+];
+
+function hqsplit370Groups() {
+  return _hqsplit370Groups.map(function (g) {
+    return { key: g.key, label: g.label, mark: g.mark };
+  });
+}
+function _hqsplit370IsGroup(key) {
+  return _hqsplit370Groups.some(function (g) { return g.key === key; });
+}
+function _hqsplit370NormId(id) {
+  return String(id == null ? '' : id).trim().toLowerCase()
+    .replace(/box$/, '');
+}
+/* 这张卡归哪一摊：先认容器名，再认标题；都认不出回
+ * 'other'，意思是没归进这几摊、一直摆着。 */
+function hqsplit370GroupOf(id, title) {
+  var nid = _hqsplit370NormId(id);
+  if (nid && _hqsplit370KeepIds[nid]) return 'other';
+  if (nid && _hqsplit370Known[nid]) return _hqsplit370Known[nid];
+  if (nid) {
+    if (/^(tax|funds|fin|cash|cost)/.test(nid)) return 'fin';
+    if (/^(reg|compliance|gov|law|audit)/.test(nid)) return 'reg';
+    if (/^(employee|org|hr|talent|people)/.test(nid)) return 'people';
+    if (/^(family|resident|wealth|life|social|marry)/.test(nid)) return 'life';
+    if (/^(supply|inv\d|equip|utility|marketing|store|kitchen|delivery|order|causal)/.test(nid)) return 'ops';
+  }
+  var t = String(title == null ? '' : title);
+  for (var i = 0; i < _hqsplit370TitleWords.length; i++) {
+    var words = _hqsplit370TitleWords[i][1];
+    for (var j = 0; j < words.length; j++) {
+      if (t.indexOf(words[j]) >= 0) return _hqsplit370TitleWords[i][0];
+    }
+  }
+  return 'other';
+}
+function _hqsplit370Children(root) {
+  if (!root) return [];
+  if (Array.isArray(root)) return root.slice();
+  var kids = root.children || root.childNodes;
+  if (kids && typeof kids.length === 'number') {
+    var out = [];
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i] && (kids[i].nodeType == null || kids[i].nodeType === 1)) {
+        out.push(kids[i]);
+      }
+    }
+    return out;
+  }
+  return [];
+}
+function _hqsplit370TitleOf(card) {
+  try {
+    if (card.querySelector) {
+      var h = card.querySelector('h4');
+      if (h && h.textContent && String(h.textContent).trim()) {
+        return String(h.textContent).trim();
+      }
+    }
+  } catch (e) {}
+  if (card.dataset && card.dataset.title) return String(card.dataset.title);
+  try {
+    if (card.getAttribute) {
+      var dt = card.getAttribute('data-title');
+      if (dt) return String(dt);
+    }
+  } catch (e) {}
+  var txt = String(card.textContent == null ? '' : card.textContent);
+  return txt.split('\n')[0].trim().slice(0, 60);
+}
+function _hqsplit370Protected(card) {
+  var nid = _hqsplit370NormId(card && card.id);
+  if (nid && _hqsplit370KeepIds[nid]) return true;
+  try {
+    if (card.querySelector &&
+        (card.querySelector('#deptTbl') ||
+         card.querySelector('#hqDecorBtn'))) return true;
+  } catch (e) {}
+  return false;
+}
+/* 空着的容器不算一张卡：挂载没来时留下的空盒子不计数、
+ * 也不摆弄，免得按钮上的张数对不上眼前看到的卡。 */
+function _hqsplit370IsEmpty(card) {
+  if (String(card.textContent == null ? '' : card.textContent).trim()) {
+    return false;
+  }
+  if (card.children && card.children.length) return false;
+  if (card.innerHTML && String(card.innerHTML).trim()) return false;
+  return true;
+}
+function _hqsplit370Cards(root) {
+  return _hqsplit370Children(root).filter(function (card) {
+    if (!card) return false;
+    var tag = String(card.tagName == null ? '' : card.tagName).toLowerCase();
+    if (tag === 'script' || tag === 'style') return false;
+    var nid = _hqsplit370NormId(card.id);
+    if (nid === 'hqsplit370bar' || nid === 'v365dir') return false;
+    return !_hqsplit370IsEmpty(card);
+  }).map(function (card) {
+    var group = _hqsplit370Protected(card)
+      ? 'other'
+      : hqsplit370GroupOf(card.id, _hqsplit370TitleOf(card));
+    return { card: card, group: group };
+  });
+}
+function hqsplit370Counts(root) {
+  var counts = { all: 0, ops: 0, fin: 0, reg: 0, people: 0, life: 0, other: 0 };
+  _hqsplit370Cards(root).forEach(function (it) {
+    counts.all += 1;
+    counts[it.group] += 1;
+  });
+  return counts;
+}
+/* 摆哪一摊：这一摊的卡与没归类的卡摆出来，其余收起
+ * 来；「全部」全都摆回来。收起前记下卡原先的样子，
+ * 摆回来时原样恢复。回摆出与收起的张数。 */
+function hqsplit370Apply(root, group) {
+  var g = _hqsplit370IsGroup(group) ? group : 'all';
+  _hqsplit370Current = g;
+  var shown = 0, hidden = 0;
+  var counts = { all: 0, ops: 0, fin: 0, reg: 0, people: 0, life: 0, other: 0 };
+  _hqsplit370Cards(root).forEach(function (it) {
+    counts.all += 1;
+    counts[it.group] += 1;
+    var show = g === 'all' || it.group === g || it.group === 'other';
+    var card = it.card;
+    if (!card.style) card.style = {};
+    if (card._hqsplit370Display == null) {
+      card._hqsplit370Display = card.style.display || '';
+    }
+    if (show) {
+      card.style.display = card._hqsplit370Display;
+      shown += 1;
+    } else {
+      card.style.display = 'none';
+      hidden += 1;
+    }
+  });
+  return { group: g, shown: shown, hidden: hidden,
+    total: counts.all, counts: counts };
+}
+function _hqsplit370Esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;',
+      '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _hqsplit370BtnStyle(on) {
+  return 'min-height:44px;min-width:44px;box-sizing:border-box;' +
+    'max-width:100%;padding:8px 14px;border-radius:999px;cursor:pointer;' +
+    'font-weight:800;font-size:13px;line-height:1.35;' +
+    'white-space:normal;overflow-wrap:anywhere;text-align:center;' +
+    (on
+      ? 'border:1px solid rgba(245,200,107,.95);' +
+        'background:linear-gradient(165deg,#F5C86B,#D9A441);color:#17352B'
+      : 'border:1px solid rgba(216,178,106,.65);' +
+        'background:linear-gradient(165deg,rgba(46,74,84,.92),rgba(28,48,58,.92));' +
+        'color:#F3EAD8');
+}
+function hqsplit370BarHTML(counts, current) {
+  var c = counts || {};
+  var cur = _hqsplit370IsGroup(current) ? current : 'all';
+  var html = '<div style="box-sizing:border-box;max-width:100%;' +
+    'display:flex;flex-wrap:wrap;gap:8px;align-items:center;' +
+    'background:linear-gradient(165deg,rgba(20,36,44,.92),' +
+    'rgba(24,42,50,.88) 58%,rgba(18,32,40,.92));' +
+    'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);' +
+    'border:1px solid rgba(216,178,106,.45);border-radius:16px;' +
+    'padding:10px 12px;color:#F3EAD8">';
+  html += '<div style="box-sizing:border-box;max-width:100%;flex:1 1 100%;' +
+    'font-size:12.5px;line-height:1.6;overflow-wrap:anywhere">' +
+    '<b style="color:#E8C87E">☰ 总部这一页，想看哪一摊点哪一摊</b>' +
+    '　卡多翻着累，先挑一摊看；没归进这几摊的卡一直摆着，' +
+    '不会藏起来。点「全部」就都回来。</div>';
+  _hqsplit370Groups.forEach(function (g) {
+    var on = g.key === cur;
+    var n = +c[g.key] || 0;
+    html += '<button type="button" data-hqsplit370-group="' + g.key + '"' +
+      ' aria-pressed="' + (on ? 'true' : 'false') + '"' +
+      ' style="' + _hqsplit370BtnStyle(on) + '">' +
+      _hqsplit370Esc(g.mark + ' ' + g.label + ' · ' + n + ' 张' +
+        (on ? ' · 正在看' : '')) + '</button>';
+  });
+  html += '</div>';
+  return html;
+}
+function hqsplit370Bind(bar, root) {
+  if (!bar || !bar.querySelectorAll || !root) return false;
+  var btns = bar.querySelectorAll('[data-hqsplit370-group]');
+  if (!btns || !btns.length) return false;
+  Array.prototype.forEach.call(btns, function (b) {
+    if (b._hqsplit370Bound) return;
+    b._hqsplit370Bound = true;
+    b.addEventListener('click', function () {
+      var g = b.getAttribute
+        ? b.getAttribute('data-hqsplit370-group') : '';
+      var r = hqsplit370Apply(root, g);
+      bar.innerHTML = hqsplit370BarHTML(r.counts, r.group);
+      hqsplit370Bind(bar, root);
+    });
+  });
+  return true;
+}
+/* 总部页顶部摆分组条：secHQ 所有卡挂完后调用。重新
+ * 打开总部页从「全部」看起，不记上回看的是哪一摊。 */
+function hqsplit370Mount(B) {
+  if (!B || typeof document === 'undefined' || !document.createElement) {
+    return false;
+  }
+  try {
+    if (B.querySelector && B.querySelector('#hqsplit370Bar')) return false;
+  } catch (e) {}
+  _hqsplit370Current = 'all';
+  var bar = document.createElement('div');
+  bar.id = 'hqsplit370Bar';
+  if (!bar.style) { try { bar.style = {}; } catch (e) {} }
+  bar.style.boxSizing = 'border-box';
+  bar.style.maxWidth = '100%';
+  bar.style.marginBottom = '12px';
+  bar.innerHTML = hqsplit370BarHTML(hqsplit370Counts(B), 'all');
+  if (B.insertBefore && B.firstChild) B.insertBefore(bar, B.firstChild);
+  else if (B.appendChild) B.appendChild(bar);
+  else return false;
+  hqsplit370Bind(bar, B);
+  return true;
+}
+/* ================= 总部分组查看结束 v3.70 ================= */
 /* ================= 创始人巡店（sandbox/patrol-ops.js）v3.26 =================
  * 老板亲手选一家门店、亲自跑一趟：把宏观的帝国账落到一家店的
  * 现场——门口排没排队、客人给几分、后厨设备转得顺不顺、排班
@@ -143329,6 +144383,112 @@ function v369Install() {
 }
 v369Install();
 /* ================= 界面深查修复与零重叠结束 v3.69 ================= */
+/* ================= 地图纵深与总部分组零重叠 v3.70（sandbox/ui-deep-v370.js） =================
+ * 一、地图纵深纯视觉层：只作用于现有地图容器（#crStage/#crMap/
+ *     #center 与地图标记、控件），画布滤镜再进一档，舞台加一层
+ *     柔光暗角（天光在上、地面沉在下），标记地名描边加深，
+ *     让建筑、水岸、绿带、路灯光晕在明亮底图上分得开层次。
+ *     柔光层不接点击，不挡拖图与点标记。
+ * 二、零重叠加固：总部分组条与去处目录两条粘顶条定高叠放、
+ *     不压卡（锚点卡预留粘顶高度）；抽屉与地图弹层四边钳制；
+ *     1280 窄宽下右面板与底卡不横溢。
+ * 纯视觉层：不改经营数值、不落存档键、不新增文案。 */
+var V370_CSS = [
+  /* —— 地图纵深：画布滤镜（接 v3.68 的 1.24/1.10/1.045 再进一档） —— */
+  '#crMap canvas{filter:saturate(1.26) contrast(1.11) brightness(1.05)}',
+  /* 舞台柔光暗角：上缘天光、下缘地面阴影、四角微沉，纵深靠光影分层 */
+  '#crStage::after{content:"";position:absolute;inset:0;z-index:1;' +
+    'pointer-events:none;background:' +
+    'linear-gradient(180deg,rgba(255,236,190,.10) 0%,rgba(255,236,190,0) 22%,' +
+    'rgba(10,24,44,0) 68%,rgba(10,24,44,.16) 100%),' +
+    'radial-gradient(120% 90% at 50% 42%,rgba(0,0,0,0) 62%,rgba(8,18,36,.18) 100%)}',
+  /* 主界面地图区同样的天光与内阴影，区县条与图层按钮浮在柔光之上 */
+  '#center{box-shadow:inset 0 0 110px rgba(20,40,70,.20),' +
+    'inset 0 46px 60px -30px rgba(255,226,170,.35)}',
+  '#center::after{content:"";position:absolute;inset:0;z-index:1;' +
+    'pointer-events:none;background:' +
+    'linear-gradient(180deg,rgba(255,236,190,.08) 0%,rgba(255,236,190,0) 26%,' +
+    'rgba(10,24,44,0) 72%,rgba(10,24,44,.12) 100%)}',
+  '#districts,#mapTools{z-index:3}',
+  /* 标记与地名描边：亮底图上字不糊、牌不飘 */
+  '.cr-pin .lb{text-shadow:0 1px 2px rgba(4,12,26,.65);' +
+    'box-shadow:0 2px 8px rgba(4,12,26,.5),inset 0 1px 0 rgba(255,243,214,.35)}',
+  '.cr-place{text-shadow:0 1px 2px rgba(4,12,26,.7)}',
+  '.cr-nat .nl{text-shadow:0 1px 2px rgba(4,12,26,.6)}',
+  '.cr-poi{box-shadow:0 1px 4px rgba(10,24,44,.35),' +
+    'inset 0 1px 0 rgba(255,255,255,.45)}',
+  '.cr-station .nm{box-shadow:0 1px 4px rgba(10,24,44,.35)}',
+  /* 地图控件四边钳制：署名不溢出舞台，缩放钮够大好点且不压弹层 */
+  '#crStage .maplibregl-ctrl-attrib{max-width:calc(100% - 16px);' +
+    'box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '#crStage .maplibregl-ctrl-bottom-right{right:8px;bottom:8px;max-width:calc(100% - 16px)}',
+  '#crStage .maplibregl-ctrl-group button{width:36px;height:36px}',
+  /* —— 零重叠：去处目录定高单行横滚，分组条粘在其下，不压卡 —— */
+  '#v365Dir{flex-wrap:nowrap!important;overflow-x:auto;overflow-y:hidden;' +
+    'max-width:100%;scrollbar-width:none}',
+  '#v365Dir::-webkit-scrollbar{display:none}',
+  '#v365Dir button{flex:0 0 auto}',
+  '#hqsplit370Bar{position:sticky;top:49px;z-index:7;display:flex;' +
+    'flex-wrap:wrap;gap:6px;align-items:center;max-width:100%;' +
+    'box-sizing:border-box;padding:8px 12px;margin:0 0 12px;' +
+    'background:rgba(13,30,54,.94);border:1px solid rgba(245,200,107,.35);' +
+    'border-radius:12px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}',
+  '#hqsplit370Bar::-webkit-scrollbar{display:none}',
+  '#hqsplit370Bar button{flex:0 0 auto;min-height:44px;max-width:100%;' +
+    'box-sizing:border-box;white-space:nowrap}',
+  '#hqsplit370Bar button:focus-visible{outline:2px solid #F5C86B;outline-offset:2px}',
+  /* 锚点落点预留两条粘顶条的高度，跳过去卡头不被条压住 */
+  '#sheetBody [id]{scroll-margin-top:132px}',
+  /* —— 抽屉与弹层四边钳制复核 —— */
+  '#sheetWrap{padding:16px;box-sizing:border-box}',
+  '#sheet{max-width:min(1120px,calc(100vw - 32px));' +
+    'max-height:calc(100dvh - 32px);box-sizing:border-box}',
+  '#crSheet{max-width:calc(100% - 20px);max-height:calc(100% - 24px);' +
+    'overflow-y:auto;overflow-x:hidden;box-sizing:border-box;scrollbar-gutter:stable}',
+  '#toast{max-width:calc(100vw - 32px);box-sizing:border-box}',
+  '#popBox{max-width:100%;box-sizing:border-box;min-width:0}',
+  /* —— 1280 窄宽：右面板与底卡不横溢 —— */
+  '@media (min-width:961px) and (max-width:1280px){' +
+    '#twin{max-width:100vw;box-sizing:border-box}' +
+    '#cityPanel{max-width:100%;box-sizing:border-box;overflow-x:hidden;min-width:0}' +
+    '#bottom{max-width:100%;box-sizing:border-box;min-width:0;' +
+    'grid-template-columns:minmax(0,1.35fr) minmax(0,1.15fr) minmax(0,1fr) minmax(0,.92fr)}' +
+    '#bottom .bcard,#bottom #oppCard{min-width:0;max-width:100%;box-sizing:border-box}}',
+  /* 减少动态：柔光与雾层不渐变、标记不脉冲、粘顶条不平滑滚 */
+  '@media (prefers-reduced-motion: reduce){' +
+    '#crAtmo,#crFog,#toast{transition:none!important}' +
+    '.cr-pin .bdg.queue{animation:none!important}' +
+    '#v365Dir,#hqsplit370Bar,#sheetBody{scroll-behavior:auto}}',
+].join('\n');
+function v370Guard() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var el = document.getElementById && document.getElementById('v370-style');
+    if (el && el.textContent === V370_CSS) return false;
+    return v370Install();
+  } catch (e) { return false; }
+}
+var _v370Watching = false;
+function v370Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = document.getElementById && document.getElementById('v370-style');
+    if (old) { old.textContent = V370_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'v370-style';
+      el.textContent = V370_CSS;
+      document.head.appendChild(el);
+    }
+    if (!_v370Watching && typeof setInterval === 'function') {
+      _v370Watching = true;
+      setInterval(v370Guard, 1500);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+v370Install();
+/* ================= 地图纵深与总部分组零重叠结束 v3.70 ================= */
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -154371,7 +155531,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.69';
+var TWIN_GAME_VERSION = 'v3.70';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -156105,6 +157265,8 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof residents368Restore === 'function') residents368Restore(g && g.cross ? _saveClone(g.cross.residents368) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'residents368'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof marketing368Restore === 'function') marketing368Restore(g && g.cross ? _saveClone(g.cross.marketing368) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'marketing368'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof wealth368Restore === 'function') wealth368Restore(g && g.cross ? _saveClone(g.cross.wealth368) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'wealth368'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  /* v3.70 部门办事进度台账以存档为准强制覆盖，旧档无键清残留。 */
+  try { if (typeof org370Restore === 'function') org370Restore(g && g.cross ? _saveClone(g.cross.org370) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'org370'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会

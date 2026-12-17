@@ -122,3 +122,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.69（2026-12-17 上线）
 上线内容：全面深查+UI深优重点 v3.66–v3.68，修复 12 组（存档勾稽、只看不改账、设置页版本、拼版门禁、左栏区县气泡底卡日历零重叠、总部目录直达新卡）。快照目录：`v369/`（VIRTUAL-POPULATION-DESIGN.md、MARKETING-ENGINE-DESIGN.md、PERSONAL-FINANCE-DESIGN.md、ENTREPRENEUR-LIFE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md）。设计文档历史永久保留不删除。
+
+## v3.70（2026-12-17 上线）
+上线内容：总部长页拆分第一步分组查看（56卡分五摊）+组织主线部门办事进度+地图纵深柔光暗角与零重叠加固。快照目录：`v370/`（ORG-ARCHITECTURE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
