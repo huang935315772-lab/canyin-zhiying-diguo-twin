@@ -249,16 +249,18 @@ function _ch390bJournalVerified() {
     if (!kind) return;
     var m = /(?:JC|BL)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
-    var hM = / 迟到(\d+)分钟 缺货(\d+)份（单号 /.exec(memo);
+    var hM = new RegExp('^' + _ch390bKindNames[kind] +
+      ' ([\\s\\S]+) 迟到(\\d+)分钟 缺货(\\d+)份（单号 ' + m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
     if (!biz || biz.type !== 'chain390b' || biz.id == null) return;
     hits.push({
       docNo: m[0], kind: kind,
+      storeName: hM ? hM[1] : null,
       day: Math.floor(_ch390bNum(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_ch390bNum(e.amountC, -10000000000000, 0, 0) / 100),
-      lateMin: hM ? +hM[1] : null,
-      stockout: hM ? +hM[2] : null,
+      lateMin: hM ? +hM[2] : null,
+      stockout: hM ? +hM[3] : null,
       bizId: String(biz.id),
     });
   });
@@ -373,25 +375,38 @@ function _ch390bClean(st) {
   hits.forEach(function (h) {
     (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
   });
-  entries.forEach(function (e) { e._sortKey = JSON.stringify(e); });
+  var claimOk = function (h, e) {
+    return h.docNo === e.docNo && h.day === e.day &&
+          h.amountYuan === e.totalYuan &&
+          h.bizId === e.storeId && h.kind === e.kind &&
+          h.storeName === e.storeName &&
+          h.lateMin === e.lateMinBefore &&
+          h.stockout === e.stockoutBefore;
+  };
+  entries.forEach(function (e) {
+    e._sortKey = JSON.stringify(e);
+    e._full = (hitsByDoc[e.docNo] || []).some(function (h) {
+      return claimOk(h, e);
+    });
+  });
+  /* 同单号先认与流水全对平的那笔，假记录抢不走凭证 */
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    if (a._full !== b._full) return a._full ? -1 : 1;
     return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
   }).forEach(function (e) {
     var bucket = hitsByDoc[e.docNo] || [];
     for (var i = 0; i < bucket.length; i++) {
-      if (bucket[i].docNo === e.docNo && bucket[i].day === e.day &&
-          bucket[i].amountYuan === e.totalYuan &&
-          bucket[i].bizId === e.storeId && bucket[i].kind === e.kind &&
-          bucket[i].lateMin === e.lateMinBefore &&
-          bucket[i].stockout === e.stockoutBefore) {
+      if (claimOk(bucket[i], e)) {
         bucket.splice(i, 1);
         e.verified = true;
         break;
       }
     }
   });
-  entries.forEach(function (e) { delete e._sortKey; });
+  entries.forEach(function (e) {
+    delete e._sortKey; delete e._full;
+  });
   entries = entries.filter(function (e) {
     return e.verified || !_ch390bJournalCovered(e.day);
   });
@@ -417,6 +432,8 @@ function _ch390bClean(st) {
       latestByStore[e.storeId] = e;
     }
   });
+  var latestCap = Math.max(P.entryCap * 4,
+    Object.keys(latestByStore).length);
   var kept = [];
   var keptSet = new Set();
   var keptDays = Object.create(null);
@@ -425,7 +442,7 @@ function _ch390bClean(st) {
     (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
   };
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap * 4) return;
+    if (kept.length >= latestCap) return;
     if (latestByStore[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
@@ -730,6 +747,12 @@ function _ch390bStep(row, kind, today, cash) {
       '是白花钱，日常排车就够了';
   } else if (row.dailyRevYuan == null) {
     why = row.name + '的日营收暂缺，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (row.dailyRevYuan != null && !(row.dailyRevYuan > 0)) {
+    why = row.name + '的日营收还没记清，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (!(cost.totalYuan > 0)) {
+    why = row.name + '这一回的办事花费还没算清，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (/[<>]/.test(row.kitchenName || '')) {
+    why = row.name + '送货的中央厨房名字还没记清，先把厨房账核细了再办，免得闭着眼睛花钱';
   } else if (row.nextDay > today) {
     why = '上回' + row.lastTxt + '刚给这家店办过，' +
       row.nextTxt + '之后再办下一回';
@@ -1181,7 +1204,8 @@ function chain390bHelp(storeId, kindName, confirmed, opts) {
   }
   var view0 = chain390bView(storeId);
   var row0 = view0.sel;
-  if (!row0 || String(row0.id) !== String(storeId)) {
+  if (!row0 || (String(row0.id) !== String(storeId) &&
+      row0.name !== String(storeId))) {
     return _ch390bReject('store',
       '门店名单上没认出这家店，先选一家再办，钱一分没动。');
   }
@@ -1197,7 +1221,7 @@ function chain390bHelp(storeId, kindName, confirmed, opts) {
         totalYuan: step ? step.totalYuan : 0 });
   }
   if (confirmed !== true) {
-    _ch390bConfirm = kind + ':' + row.id;
+    _ch390bConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch390bSelId = row.id;
     return _ch390bReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？最近一趟货' +
@@ -1219,6 +1243,20 @@ function chain390bHelp(storeId, kindName, confirmed, opts) {
         waste: row.waste, arriveMin: row.arriveMin,
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
+  }
+  var askedKey = kind + ':' + row.id + ':';
+  if (_ch390bConfirm.indexOf(askedKey) === 0 &&
+      +_ch390bConfirm.slice(askedKey.length) !== step.totalYuan) {
+    var askedYuan = +_ch390bConfirm.slice(askedKey.length);
+    _ch390bConfirm = askedKey + step.totalYuan;
+    _ch390bSelId = row.id;
+    return _ch390bReject('confirm',
+      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
+      _ch390bMoney(askedYuan) + '，眼下一共 ' +
+      _ch390bMoney(step.totalYuan) +
+      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      { needConfirm: true, storeId: row.id, kind: kind,
+        askedYuan: askedYuan, totalYuan: step.totalYuan });
   }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
@@ -1476,7 +1514,7 @@ function chain390bCardHTML() {
       '</div>';
     _ch390bKinds.forEach(function (kind) {
       var step = view.steps[kind];
-      var confirming = _ch390bConfirm === kind + ':' + sel.id;
+      var confirming = _ch390bConfirm.indexOf(kind + ':' + sel.id + ':') === 0;
       html += '<div style="display:flex;flex-wrap:wrap;min-width:0">';
       if (confirming) {
         html += '<span style="flex:1 1 220px;min-width:0;margin:4px 0;' +
@@ -1550,7 +1588,7 @@ function chain390bBind(root, rerender) {
       } else if (parts[0] === 'yes') {
         r = chain390bHelp(decode(parts[2]), parts[1], true,
           { founderConfirmed: true });
-        _ch390bConfirm = '';
+        if (!r || !r.needConfirm) _ch390bConfirm = '';
       } else if (act === 'no') {
         _ch390bConfirm = '';
         done('先不办，钱还留在公司现金里，这家店照原样等货。');

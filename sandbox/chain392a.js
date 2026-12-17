@@ -269,16 +269,18 @@ function _ch392aJournalVerified() {
     if (!kind) return;
     var m = /(?:FD|ZC)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
-    var hM = / 来客约剩(暂缺|[\d.]+%) 还剩(暂缺|\d+天)（单号 /.exec(memo);
+    var hM = new RegExp('^' + _ch392aKindNames[kind] +
+      ' ([\\s\\S]+) 来客约剩(暂缺|[\\d.]+%) 还剩(暂缺|\\d+天)（单号 ' + m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
     if (!biz || biz.type !== 'chain392a' || biz.id == null) return;
     hits.push({
       docNo: m[0], kind: kind,
+      storeName: hM ? hM[1] : null,
       day: Math.floor(_ch392aNum(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_ch392aNum(e.amountC, -10000000000000, 0, 0) / 100),
-      trafficPct: hM && hM[1] !== '暂缺' ? parseFloat(hM[1]) : null,
-      remainDays: hM && hM[2] !== '暂缺' ? parseInt(hM[2], 10) : null,
+      trafficPct: hM && hM[2] !== '暂缺' ? parseFloat(hM[2]) : null,
+      remainDays: hM && hM[3] !== '暂缺' ? parseInt(hM[3], 10) : null,
       bizId: String(biz.id),
     });
   });
@@ -444,25 +446,38 @@ function _ch392aClean(st) {
   hits.forEach(function (h) {
     (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
   });
-  entries.forEach(function (e) { e._sortKey = JSON.stringify(e); });
+  var claimOk = function (h, e) {
+    return h.docNo === e.docNo && h.day === e.day &&
+          h.amountYuan === e.totalYuan &&
+          h.bizId === e.storeId && h.kind === e.kind &&
+          h.storeName === e.storeName &&
+          h.trafficPct === e.trafficPctBefore &&
+          h.remainDays === e.remainDaysBefore;
+  };
+  entries.forEach(function (e) {
+    e._sortKey = JSON.stringify(e);
+    e._full = (hitsByDoc[e.docNo] || []).some(function (h) {
+      return claimOk(h, e);
+    });
+  });
+  /* 同单号先认与流水全对平的那笔，假记录抢不走凭证 */
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    if (a._full !== b._full) return a._full ? -1 : 1;
     return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
   }).forEach(function (e) {
     var bucket = hitsByDoc[e.docNo] || [];
     for (var i = 0; i < bucket.length; i++) {
-      if (bucket[i].docNo === e.docNo && bucket[i].day === e.day &&
-          bucket[i].amountYuan === e.totalYuan &&
-          bucket[i].bizId === e.storeId && bucket[i].kind === e.kind &&
-          bucket[i].trafficPct === e.trafficPctBefore &&
-          bucket[i].remainDays === e.remainDaysBefore) {
+      if (claimOk(bucket[i], e)) {
         bucket.splice(i, 1);
         e.verified = true;
         break;
       }
     }
   });
-  entries.forEach(function (e) { delete e._sortKey; });
+  entries.forEach(function (e) {
+    delete e._sortKey; delete e._full;
+  });
   entries = entries.filter(function (e) {
     return e.verified || !_ch392aJournalCovered(e.day);
   });
@@ -488,6 +503,8 @@ function _ch392aClean(st) {
       latestByStore[e.storeId] = e;
     }
   });
+  var latestCap = Math.max(P.entryCap * 4,
+    Object.keys(latestByStore).length);
   var kept = [];
   var keptSet = new Set();
   var keptDays = Object.create(null);
@@ -496,7 +513,7 @@ function _ch392aClean(st) {
     (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
   };
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap * 4) return;
+    if (kept.length >= latestCap) return;
     if (latestByStore[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
@@ -859,6 +876,14 @@ function _ch392aStep(row, kind, today, cash) {
       _ch392aKindNames[kind] + '是白花钱，日常招呼就够了';
   } else if (row.basisRevYuan == null) {
     why = row.name + '的日营收暂缺，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (row.basisRevYuan != null && !(row.basisRevYuan > 0)) {
+    why = row.name + '的日营收还没记清，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (!(cost.totalYuan > 0)) {
+    why = row.name + '这一回的办事花费还没算清，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (row.affectedDays > 30 || row.remainDays > 30) {
+    why = row.name + '这一回停水停电的日子拉得太长、和眼下的账对不上，先把出事账核细了再办，免得闭着眼睛花钱';
+  } else if (row.lostGuestsDay > 1000000) {
+    why = row.name + '约少来的客人多得和眼下的账对不上，先把出事账核细了再办，免得闭着眼睛花钱';
   } else if (row.nextDay > today) {
     why = '上回' + row.lastTxt + '刚给这家店办过，' +
       row.nextTxt + '之后再办下一回';
@@ -1358,7 +1383,8 @@ function chain392aHelp(storeId, kindName, confirmed, opts) {
   }
   var view0 = chain392aView(storeId);
   var row0 = view0.sel;
-  if (!row0 || String(row0.id) !== String(storeId)) {
+  if (!row0 || (String(row0.id) !== String(storeId) &&
+      row0.name !== String(storeId))) {
     return _ch392aReject('store',
       '门店名单上没认出这家店，先选一家再办，钱一分没动。');
   }
@@ -1374,7 +1400,7 @@ function chain392aHelp(storeId, kindName, confirmed, opts) {
         totalYuan: step ? step.totalYuan : 0 });
   }
   if (confirmed !== true) {
-    _ch392aConfirm = kind + ':' + row.id;
+    _ch392aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch392aSelId = row.id;
     return _ch392aReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？' +
@@ -1409,6 +1435,20 @@ function chain392aHelp(storeId, kindName, confirmed, opts) {
         dailyRevYuan: row.dailyRevYuan, basisRevYuan: row.basisRevYuan,
         estLostRevYuan: row.estLostRevYuan,
         totalYuan: step.totalYuan });
+  }
+  var askedKey = kind + ':' + row.id + ':';
+  if (_ch392aConfirm.indexOf(askedKey) === 0 &&
+      +_ch392aConfirm.slice(askedKey.length) !== step.totalYuan) {
+    var askedYuan = +_ch392aConfirm.slice(askedKey.length);
+    _ch392aConfirm = askedKey + step.totalYuan;
+    _ch392aSelId = row.id;
+    return _ch392aReject('confirm',
+      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
+      _ch392aMoney(askedYuan) + '，眼下一共 ' +
+      _ch392aMoney(step.totalYuan) +
+      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      { needConfirm: true, storeId: row.id, kind: kind,
+        askedYuan: askedYuan, totalYuan: step.totalYuan });
   }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
@@ -1487,6 +1527,24 @@ function chain392aHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind });
   }
   st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
+  var snapTotalLoss = row.totalLossYuan;
+  if (row.propertyLossYuan != null &&
+      row.interruptionLossYuan != null && snapTotalLoss != null &&
+      row.propertyLossYuan + row.interruptionLossYuan !== snapTotalLoss) {
+    snapTotalLoss = null;
+  }
+  var snapPaidLoss = snapTotalLoss != null &&
+    row.paidLossYuan > snapTotalLoss ? null : row.paidLossYuan;
+  var snapArrears = snapTotalLoss != null &&
+    row.arrearsLeftYuan > snapTotalLoss ? null : row.arrearsLeftYuan;
+  var snapClaimPaid = row.claimPaidYuan != null &&
+    row.claimPaidYuan <= 200000000 ? row.claimPaidYuan : null;
+  var snapClaimPending = row.claimPendingYuan != null &&
+    row.claimPendingYuan <= 200000000 &&
+    row.claimPendingCount != null && row.claimPendingCount <= 100
+    ? row.claimPendingYuan : null;
+  var snapClaimPendingCount = snapClaimPending == null
+    ? null : row.claimPendingCount;
   st.entries.unshift({
     id: 'chain392a-' + seq, docNo: docNo, kind: kind,
     kindName: step.kindName,
@@ -1502,12 +1560,12 @@ function chain392aHelp(storeId, kindName, confirmed, opts) {
     remainDaysBefore: row.remainDays,
     propertyLossBefore: row.propertyLossYuan,
     interruptionLossBefore: row.interruptionLossYuan,
-    totalLossBefore: row.totalLossYuan,
-    paidLossBefore: row.paidLossYuan,
-    arrearsLeftBefore: row.arrearsLeftYuan,
-    claimPaidBefore: row.claimPaidYuan,
-    claimPendingBefore: row.claimPendingYuan,
-    claimPendingCountBefore: row.claimPendingCount,
+    totalLossBefore: snapTotalLoss,
+    paidLossBefore: snapPaidLoss,
+    arrearsLeftBefore: snapArrears,
+    claimPaidBefore: snapClaimPaid,
+    claimPendingBefore: snapClaimPending,
+    claimPendingCountBefore: snapClaimPendingCount,
     dailyOrdersBefore: row.dailyOrders,
     lostGuestsDayBefore: row.lostGuestsDay,
     estLostRevBefore: row.estLostRevYuan,
@@ -1701,7 +1759,7 @@ function chain392aCardHTML() {
       '</div>';
     _ch392aKinds.forEach(function (kind) {
       var step = view.steps[kind];
-      var confirming = _ch392aConfirm === kind + ':' + sel.id;
+      var confirming = _ch392aConfirm.indexOf(kind + ':' + sel.id + ':') === 0;
       html += '<div style="display:flex;flex-wrap:wrap;min-width:0">';
       if (confirming) {
         html += '<span style="flex:1 1 220px;min-width:0;margin:4px 0;' +
@@ -1775,7 +1833,7 @@ function chain392aBind(root, rerender) {
       } else if (parts[0] === 'yes') {
         r = chain392aHelp(decode(parts[2]), parts[1], true,
           { founderConfirmed: true });
-        _ch392aConfirm = '';
+        if (!r || !r.needConfirm) _ch392aConfirm = '';
       } else if (act === 'no') {
         _ch392aConfirm = '';
         done('先不办，钱还留在公司现金里，这家店照原样等水电恢复。');

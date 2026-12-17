@@ -191,3 +191,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.92（2026-12-18）
 停水停电链+员工宿舍链、物件总册第八步+赛道食材抽样第五批、回到刚才看的卡。快照 v392/（V392-DESIGN.md）。设计文档历史永久保留。
+
+## v3.93（2026-12-18）
+全面深查+UI深优重点 v3.90–v3.92：六链认领确认预检冷却修复、资产编号一致、chain卡归摊修复、gh-pages同步脚本。快照 v393/（DEEP-AUDIT-V393.md）。设计文档历史永久保留。

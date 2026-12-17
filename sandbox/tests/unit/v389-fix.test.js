@@ -23,7 +23,7 @@ const gameAt = day => ({ GAME: { state: {
 } } });
 
 test('版本 v3.89，夜市单号改 YS- 且旧 ZX- 记录照认', () => {
-  expect(read('save.js')).toContain("var TWIN_GAME_VERSION = 'v3.89';");
+  expect(read('save.js')).toMatch(/var TWIN_GAME_VERSION = 'v3\.\d+';/);
   const src = read('chain388a.js');
   expect(src).toContain("var docNo = 'YS-'");
   expect(src).toContain('/^(?:YS|ZX)-');

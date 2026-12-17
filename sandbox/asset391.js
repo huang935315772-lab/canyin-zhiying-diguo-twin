@@ -336,6 +336,7 @@ function _a391StockNames(st) {
   var items = st && _a391Obj(st.inventory) ? _a391Arr(st.inventory.items) : null;
   if (!items) return null;
   var seen = Object.create(null), out = [];
+  out.truncated = items.length > ASSET391_PARAMS.rowCap;
   items.slice(0, ASSET391_PARAMS.rowCap).forEach(function (row) {
     var name = null;
     if (Array.isArray(row)) name = row[0];
@@ -424,17 +425,23 @@ function _a391Gather() {
       if (!_a391Obj(row) || !_a391BookOf(row.key) || got[row.key]) return;
       if (!Array.isArray(row.entries)) return;
       var book = _a391BookOf(row.key);
+      var sliced = row.entries.slice(0, ASSET391_PARAMS.rowCap);
+      var cleaned = sliced
+        .map(function (e) { return _a391CleanEntry(book, e); })
+        .filter(Boolean);
       got[row.key] = {
-        status: typeof row.status === 'string' ? row.status : 'registered',
-        entries: row.entries.slice(0, ASSET391_PARAMS.rowCap)
-          .map(function (e) { return _a391CleanEntry(book, e); })
-          .filter(Boolean),
+        status: (row.entries.length > ASSET391_PARAMS.rowCap ||
+            cleaned.length < sliced.length)
+          ? 'partial'
+          : typeof row.status === 'string' ? row.status : 'registered',
+        entries: cleaned,
       };
     });
   };
   /* 先收上一轮核对齐的九册（含前三批食材），哪册没对
    * 上再往前几册补，补不到的明说暂缺。 */
   try { if (typeof asset390Books === 'function') take(asset390Books); } catch (e) {}
+  try { if (typeof asset388Books === 'function') take(asset388Books); } catch (e) {}
   try { if (typeof asset387Books === 'function') take(asset387Books); } catch (e) {}
   try { if (typeof asset386Books === 'function') take(asset386Books); } catch (e) {}
   try { if (typeof asset384Books === 'function') take(asset384Books); } catch (e) {}
@@ -475,8 +482,41 @@ function _a391Collect() {
   var foodByName = Object.create(null);
   foodEntries.forEach(function (e) {
     var nk = _a391NormName(e.name);
-    if (!foodByName[nk]) foodByName[nk] = e;
+    var cur = foodByName[nk];
+    /* 同名多件统一优先序：抽样登记的先于现账的、
+     * 批次早的先于晚的，三张卡认同一件。 */
+    if (!cur || (e.sample && !cur.sample) ||
+        (e.sample && cur.sample &&
+          (e.batch || 1) < (cur.batch || 1))) foodByName[nk] = e;
     if (e.unit === '味') e.count = null;
+  });
+  /* 同一味食材跨卡同一编号：不管哪一批抽样登记的，
+   * 现账那件都照抽样编号（抽样已登记的沿用原编号
+   * 优先），三张卡统一这一优先序。 */
+  var otherSamples = [
+      (typeof ASSET387_SAMPLE !== 'undefined' ? ASSET387_SAMPLE : null),
+      (typeof ASSET388_SAMPLE !== 'undefined' ? ASSET388_SAMPLE : null),
+      (typeof ASSET390_SAMPLE !== 'undefined' ? ASSET390_SAMPLE : null),
+      (typeof ASSET392_SAMPLE !== 'undefined' ? ASSET392_SAMPLE : null)
+  ];
+  otherSamples.forEach(function (list) {
+    if (!Array.isArray(list)) return;
+    list.forEach(function (sm) {
+      var e = foodByName[_a391NormName(sm.name)];
+      if (!e || e.sample) return;
+      var canon = 'xw-' + foodBook.code + '-' + sm.cat + '-' +
+        sm.slug + '-001';
+      if (e.id === canon) return;
+      if (!seenIds[canon]) {
+        if (e.id && !foodEntries.some(function (x) {
+          return x !== e && x.id === e.id;
+        })) delete seenIds[e.id];
+        e.id = canon; seenIds[canon] = true;
+      } else {
+        var nid = _a391MakeId(foodBook.code, sm.cat, sm.slug, seenIds);
+        if (nid) e.id = nid;
+      }
+    });
   });
   var statusText = function (name) {
     var inStock = stockNames === null ? null : !!stockSet[name];
@@ -577,7 +617,8 @@ function _a391Collect() {
     if (book.key === 'food') {
       entries = foodEntries;
       status = (got.food && got.food.status !== 'partial' &&
-          stockNames !== null && recipeUse !== null)
+          stockNames !== null && !stockNames.truncated &&
+          recipeUse !== null && !recipeUse.truncated)
         ? 'registered' : 'partial';
     } else if (got[book.key]) {
       entries = got[book.key].entries;
@@ -855,7 +896,7 @@ function _a391SampleOf(col) {
       dishCount: col.recipeUse.dishCount,
       unresolved: col.recipeUse.unresolved || 0,
       truncated: !!col.recipeUse.truncated ||
-        col.stockNames.length >= ASSET391_PARAMS.rowCap,
+        !!col.stockNames.truncated,
       text: '门店照在售菜单调用' + calledNames.length + '味，仓里登记了' +
         col.stockNames.length + '味；菜单用到、仓里还没登记的有' +
         missingNames.length + '味' +
@@ -870,7 +911,7 @@ function _a391SampleOf(col) {
           ? '；另有' + col.recipeUse.unresolved +
             '处配方没写清味名或用量，没算进调用' : '') +
         (col.recipeUse.truncated ||
-            col.stockNames.length >= ASSET391_PARAMS.rowCap
+            col.stockNames.truncated
           ? '；账上行数多，这回只翻了前' + ASSET391_PARAMS.rowCap +
             '行，其余没摆进来' : '') +
         '。缺口只摆出来看，不在这册里补账。',
