@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.78';
+var TWIN_GAME_VERSION = 'v3.79';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1867,6 +1867,8 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof dish376Restore === 'function') dish376Restore(g && g.cross ? _saveClone(g.cross.dish376) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'dish376'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof people378Restore === 'function') people378Restore(g && g.cross ? _saveClone(g.cross.people378) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'people378'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof credit378Restore === 'function') credit378Restore(g && g.cross ? _saveClone(g.cross.credit378) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'credit378'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof rent379Restore === 'function') rent379Restore(g && g.cross ? _saveClone(g.cross.rent379) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'rent379'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof cannibal379Restore === 'function') cannibal379Restore(g && g.cross ? _saveClone(g.cross.cannibal379) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'cannibal379'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会

@@ -149,3 +149,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.78（2026-12-17 上线）
 上线内容：五链做深两条跨系统完整链（人手不够怎么传到账上+信用怎么传到钱袋子）+总部分组第六步待办徽标哪摊有事+零重叠加固。快照目录：`v378/`（STORE-OPERATIONS-ENGINE-DESIGN.md、ECONOMIC-FINANCIAL-ENGINE-DESIGN.md、ORG-ARCHITECTURE-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
+
+## v3.79（2026-12-17 上线）
+上线内容：五链做深两条跨系统完整链（房租到期怎么传到账上+新店开业怎么分走老店的客）+总部分组第七步本摊先看这三张+零重叠加固。快照目录：`v379/`（STORE-OPERATIONS-ENGINE-DESIGN.md、ECONOMIC-FINANCIAL-ENGINE-DESIGN.md、ORG-ARCHITECTURE-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
