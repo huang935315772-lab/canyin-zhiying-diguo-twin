@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.74）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.75）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -37326,6 +37326,10 @@ function secHQ(B, tab) {
       try { if (typeof wealth372Mount === 'function') wealth372Mount(_wealth372Box); } catch (e) {}
       var _supply374Box = document.createElement('div'); _supply374Box.id = 'supply374Box'; B.appendChild(_supply374Box);
       try { if (typeof supply374Mount === 'function') supply374Mount(_supply374Box); } catch (e) {}
+      var _member375Box = document.createElement('div'); _member375Box.id = 'member375Box'; B.appendChild(_member375Box);
+      try { if (typeof member375Mount === 'function') member375Mount(_member375Box); } catch (e) {}
+      var _org375Box = document.createElement('div'); _org375Box.id = 'org375Box'; B.appendChild(_org375Box);
+      try { if (typeof org375Mount === 'function') org375Mount(_org375Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -119628,6 +119632,2307 @@ function supply374Mount(el, rerender) {
   return true;
 }
 /* ================= 哪样食材最容易断供结束 v3.74 ================= */
+/* ================= 场景清单导出（sandbox/render-seam375.js）v3.75 =================
+ * 渲染接缝预留（设计见 design-history/v375/UE5-RENDER-ROADMAP.md）：
+ * 现有 JS+MapLibre+Three.js 渲染不变；这里只留一层只读抽象，
+ * 把「城市里有什么、在哪、长什么样」导出成一份与渲染器无关
+ * 的场景清单（manifest），将来 UE5 独立客户端或 Electron 外层
+ * 读同一份清单建场景，经营模拟仍是唯一事实源。
+ *   ① 只读：导出不写 GAME/SIM/存档，不落键，不改任何数值，
+ *      开局零变化；清单现算现给，不另存一份账。
+ *   ② 统一对象 ID：门店/总部/房产沿用经营账里的 id，地图、
+ *      3D 场景、未来 UE5 场景共用同一 id，不另编一套。
+ *   ③ 坐标转换单点：经纬度→本地米制（以清单原点为基准，
+ *      x 东、y 北、z 上，单位米），转换只此一处，UE5 侧
+ *      再换算厘米与左手系，不混用经纬度与世界坐标。
+ *   ④ 资产管线：清单只列资产逻辑名与格式（glTF/GLB），
+ *      不内嵌模型；Blender 出 GLB、Three.js 与 UE5 共用
+ *      同一批资产文件，许可信息随清单走。
+ * 界面不出现本文件任何文案（无挂载卡），只供导出接口调用。
+ * 集成（集成组）：拼版清单加本文件一块（supply374 之后、
+ * member375 之前均可，无依赖顺序要求），同步镜像再拼版。
+ */
+var RENDER_SEAM375_VERSION = 1;
+/* 本地米制原点：广州天河一带（与开局城市一致），清单内写明，
+   换城市时调用方传 origin 覆盖，不写死在转换里。 */
+var RENDER_SEAM375_ORIGIN = { lng: 113.3245, lat: 23.1372 };
+var RENDER_SEAM375_EARTH_R = 6371008.8;
+function renderSeam375LngLatToLocal(lng, lat, origin) {
+  var o = origin || RENDER_SEAM375_ORIGIN;
+  var dLng = (Number(lng) - o.lng) * Math.PI / 180;
+  var dLat = (Number(lat) - o.lat) * Math.PI / 180;
+  if (!isFinite(dLng) || !isFinite(dLat)) return null;
+  return {
+    x: +(dLng * RENDER_SEAM375_EARTH_R * Math.cos(o.lat * Math.PI / 180)).toFixed(2),
+    y: +(dLat * RENDER_SEAM375_EARTH_R).toFixed(2),
+    z: 0
+  };
+}
+function renderSeam375LocalToLngLat(x, y, origin) {
+  var o = origin || RENDER_SEAM375_ORIGIN;
+  if (!isFinite(Number(x)) || !isFinite(Number(y))) return null;
+  return {
+    lng: +(o.lng + (Number(x) / (RENDER_SEAM375_EARTH_R * Math.cos(o.lat * Math.PI / 180))) * 180 / Math.PI).toFixed(7),
+    lat: +(o.lat + (Number(y) / RENDER_SEAM375_EARTH_R) * 180 / Math.PI).toFixed(7)
+  };
+}
+/* 资产逻辑名登记：只列名字/格式/用途/许可，不读文件、不加载。
+   正式资产逐版往这里登记，Three.js 现用与 UE5 将来共用。 */
+var RENDER_SEAM375_ASSETS = [
+  { id: 'store-counter', kind: 'furniture', format: 'glb', source: 'blender', license: 'self' },
+  { id: 'store-table-chair', kind: 'furniture', format: 'glb', source: 'blender', license: 'self' }
+];
+function renderSeam375Assets() {
+  return RENDER_SEAM375_ASSETS.map(function (a) { return { id: a.id, kind: a.kind, format: a.format, source: a.source, license: a.license }; });
+}
+/* 场景清单：只读现账。读不到的格子明说缺失（null），不编坐标。 */
+function renderSeam375Manifest(origin) {
+  var o = origin || RENDER_SEAM375_ORIGIN;
+  var out = {
+    manifestVersion: RENDER_SEAM375_VERSION,
+    gameVersion: (typeof TWIN_GAME_VERSION !== 'undefined' ? TWIN_GAME_VERSION : null),
+    saveFormat: 1,
+    coordinateSystem: { type: 'local-meters', origin: { lng: o.lng, lat: o.lat }, axes: 'x-east,y-north,z-up', unit: 'm' },
+    objects: [],
+    assets: renderSeam375Assets()
+  };
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && GAME.state.stores.list) || [];
+    list.forEach(function (s) {
+      if (!s) return;
+      var lng = Number(s.lng), lat = Number(s.lat);
+      out.objects.push({
+        id: String(s.id != null ? s.id : ''),
+        kind: 'store',
+        name: s.name || null,
+        lngLat: (isFinite(lng) && isFinite(lat)) ? { lng: lng, lat: lat } : null,
+        local: (isFinite(lng) && isFinite(lat)) ? renderSeam375LngLatToLocal(lng, lat, o) : null,
+        areaSqm: isFinite(Number(s.area)) ? Number(s.area) : null
+      });
+    });
+  } catch (e) { /* 只读导出失败不影响游戏 */ }
+  return out;
+}
+/* 渲染器注册接缝：现有渲染不注册也照常跑；将来 UE5 桥接层
+   注册自己的 present(manifest) 即可，经营层不感知渲染器。 */
+var _renderSeam375Presenters = {};
+function renderSeam375RegisterPresenter(name, fn) {
+  if (!name || typeof fn !== 'function') return false;
+  _renderSeam375Presenters[String(name)] = fn;
+  return true;
+}
+function renderSeam375Present(name, origin) {
+  var fn = _renderSeam375Presenters[String(name)];
+  if (!fn) return null;
+  return fn(renderSeam375Manifest(origin));
+}
+/* ================= 场景清单导出结束 v3.75 ================= */
+/* ================= 老客回没回来（sandbox/member375.js）v3.75 =================
+ * 会员第二步：品牌营销中心把老客按等级摆开看——哪一等
+ * 还常来、哪一等睡着了、哪一等太久没来怕是要走，近一
+ * 个月回来的人比再往前一个月多还是少，一眼看清；老板
+ * 亲手回访一批睡着的老客，店长挨个打电话、备一份小
+ * 礼，钱真从公司现金出、留单号凭证。
+ *   ① 分层只读现账：每等在册多少人读会员账等级人数，
+ *      睡着多少、太久没来多少、睡了多久、以前找回来过
+ *      多少读沉睡批次，流失预警还压着多少读预警批次，
+ *      还常来的人是在册减睡着与太久没来的；复购率读配
+ *      送账上现成的数，储值与积分读会员账。哪本账不在
+ *      场、哪一格读不到就明说暂缺，不拿种子数、估算数
+ *      冒充，也不替会员账落键。近月对照读会员日记录与
+ *      认真请老会员的期数：近一个月回来多少、找过多少，
+ *      对再往前一个月；没有带日子的记录就明说对照暂缺。
+ *   ② 亲手动作一件：回访一批老客。选一等、选回访一百
+ *      人还是三百人（不超过这一等睡着的人），先问一
+ *      句、确认了才真回访。店长排班打电话的工时加每人
+ *      一份小礼拆开列，钱只从公司现金一处出（misc 科
+ *      目），单号凭证留一笔。效果只记在这一笔台账里：
+ *      回访时这一等睡着多少、太久没来多少、复购率多
+ *      少，往后回看与眼下对照。不造任何好处：不添来客、
+ *      不记营收、不改会员账，回来的人照常走门店的账，
+ *      同一截客人不在两处算。
+ *   ③ 防重复打扰：同一等隔十四天再回访下一回；认真请
+ *      老会员正办着、沉睡召回正办着时不再另回访，同一
+ *      批睡着的人不找两遍。这一等睡着的人太少、现金不
+ *      够、会员账暂缺，整笔不动并明说为什么。大额另过
+ *      既有重大事项核对，没确认之前一分钱不动。
+ *   ④ 回看对照只读现账：近一个月与再往前一个月回访过
+ *      几回、共花多少；每回回访时睡着多少人、眼下睡着
+ *      多少人，摆在一起对照，只看变化、不把变化都算到
+ *      回访头上。不另记一份账。
+ * 状态挂 GAME.state.cross.member375（随全量克隆进存档，
+ * 格式仍为 1），懒种子：只看卡、看分层、选等级都不落
+ * 键，第一次真确认回访才落键；旧档没有这一格照常打
+ * 开，开局零变化。读档清洗只认白名单字段：记录须种类
+ * 对、等级与批量档位对、人数在规矩之内且不超过回访时
+ * 睡着的人、工时与小礼照规矩重算对平、单号样子对且单
+ * 号里的日子与记录日子对得上、日子不在往后，重复单号
+ * 只留一笔；先按日子新旧排好再留最近六十笔，公司流水
+ * 里对得上凭证的先留，假记录挤不掉真记录；同一等挨得
+ * 比十四天还近的后到记录不留；每等上回回访日子与次数
+ * 一律由留下的记录现算，单独塞进来的假日子不算数、堵
+ * 不了真回访。文案只写游戏世界里的事，日期一律年月
+ * 日，按钮不小于 44px、带字带形，深玻璃面板浮在城市
+ * 之上；行与按钮都能折行、不写死不换行，窄处也不重叠
+ * 不裁切。
+ * 集成（集成组）：
+ *   - 拼版清单加本文件一块，并同步 twin 仓库 sandbox/
+ *     镜像再拼版；排在 supply374.js 之后、org375.js 之
+ *     前（会员账、配送账、召回账都守卫读取，未拼入也
+ *     不报错：读不到明说暂缺，回访会被婉拒、零副作
+ *     用）。区块头尾标记见文件首尾两行；加块时同步把
+ *     前一区块 supply374 的 end 改成本文件区块头，本
+ *     文件区块 end 写 org375 的区块头；
+ *   - 挂载：总部总览 hq.js 里 supply374Box 之后加独立
+ *     容器 member375Box，再 member375Mount(容器) 一行
+ *     （第二个参数可给整页重画回调，不给则卡内自重
+ *     画）；或 member375CardHTML() 摆卡 +
+ *     member375Bind(root, rerender) 绑按钮；
+ *   - 读档后调 member375Restore(存档里的
+ *     cross.member375，旧档传 undefined 清残留），与
+ *     supply374Restore 同处调用，save.js 照 supply374
+ *     那一行同法加一行 member375（函数不在场时走
+ *     _saveForceSubkey 兜底）。只读看现状调
+ *     member375View()（可传等级选一等）。动作入口：
+ *     member375Visit(等级, 100 或 300) 先问一句、
+ *     member375Visit(等级, 100 或 300, true) 确认真回
+ *     访，或统一走 member375Act('visit', { tier: 等级,
+ *     batch: 100 }, confirmed)。等级用 normal / silver
+ *     / gold / black，也认中文名。
+ * 函数名查重：member375 / _mem375 前缀在 sandbox 内无
+ * 重名（2026-12-17 grep 核过，node_modules 除外）。 */
+var _mem375Params = {
+  batches: [100, 300],    /* 回访一批一百人还是三百人 */
+  coolDays: 14,           /* 同一等隔这么久再回访下一回 */
+  windowDays: 30,         /* 回看对照：近一个月对再往前一个月 */
+  entryCap: 60,           /* 回访记录留最近这么多笔 */
+  minPool: 50,            /* 这一等睡着的人少于这么多不值得专门回访 */
+  baseYuan: 800,          /* 店长排班挨个打电话的工时 */
+  perYuan: { normal: 6, silver: 10, gold: 16, black: 25 }, /* 每人小礼与招呼 */
+};
+var _mem375Tiers = ['normal', 'silver', 'gold', 'black'];
+var _mem375TierNames = { normal: '注册会员', silver: '银卡会员',
+  gold: '金卡会员', black: '黑金会员' };
+var _mem375SelTier = '';  /* 卡上点选的等级，只存页面变量 */
+var _mem375Msg = '';
+var _mem375Confirm = '';  /* 先问一句时记下等级与批量，只记在眼前 */
+
+/* ---------- 小工具 ---------- */
+function _mem375Esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _mem375Num(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _mem375Round1(n) { return Math.round((+n || 0) * 10) / 10; }
+function _mem375Day() {
+  try {
+    var d = +GAME.state.time.day;
+    if (isFinite(d) && d >= 1 && d <= 100000) return Math.floor(d);
+  } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+  catch (e) { return 214; }
+}
+/* 日历锚点：第 1 天 = 2026年5月4日（store.js 唯一来源） */
+function _mem375Date(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _mem375Ymd(day) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(day); } catch (e) {}
+  return dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') +
+    String(dt.getDate()).padStart(2, '0');
+}
+function _mem375Money(yuan) {
+  var n = Math.round(+yuan || 0);
+  return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('zh-CN');
+}
+function _mem375People(n) {
+  return Math.round(+n || 0).toLocaleString('zh-CN') + ' 人';
+}
+function _mem375State() {
+  try {
+    return (typeof GAME !== 'undefined' && GAME && GAME.state &&
+      typeof GAME.state === 'object') ? GAME.state : null;
+  } catch (e) { return null; }
+}
+function _mem375IsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+/* 账上读到的数：是有限非负数才认，读不到返回 null（暂缺，不编） */
+function _mem375ReadNum(v, cap) {
+  var n = +v;
+  if (v == null || !isFinite(n) || n < 0) return null;
+  return Math.min(n, cap == null ? 1000000000000 : cap);
+}
+function _mem375Cash() {
+  var st = _mem375State();
+  var c = st && st.money ? st.money.cash : null;
+  return (typeof c === 'number' && isFinite(c)) ? c : null;
+}
+function _mem375Reject(reason, msg, extra) {
+  var r = { ok: false, reason: reason, msg: msg };
+  if (extra) Object.keys(extra).forEach(function (k) { r[k] = extra[k]; });
+  _mem375Msg = msg;
+  return r;
+}
+function _mem375TierId(v) {
+  if (_mem375Tiers.indexOf(v) >= 0) return v;
+  var hit = null;
+  _mem375Tiers.forEach(function (t) {
+    if (_mem375TierNames[t] === v) hit = t;
+  });
+  return hit;
+}
+function _mem375Cost(tier, people) {
+  var gift = people * _mem375Params.perYuan[tier];
+  return { baseYuan: _mem375Params.baseYuan, giftYuan: gift,
+    totalYuan: _mem375Params.baseYuan + gift };
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _mem375HasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
+      GAME.state.cross.member375 &&
+      typeof GAME.state.cross.member375 === 'object' &&
+      !Array.isArray(GAME.state.cross.member375));
+  } catch (e) { return false; }
+}
+function _mem375Blank(today) {
+  var tiers = {};
+  try { Object.setPrototypeOf(tiers, null); } catch (e) {}
+  return { v: 1, seq: 0, engagedDay: today, tiers: tiers, entries: [] };
+}
+/* 下一张单号的序号：至多九位，旧记录序号顶到上限时挑
+ * 一个眼下没占用的小序号，单号样子始终认得出。 */
+function _mem375NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
+/* 公司流水里对得上凭证的回访：单号、日子、金额都对得
+ * 上，摘要是回访出口写下的那句，还认得出回访的哪一
+ * 等；清洗留记录时这类先留。流水整本扫，不先截断。 */
+function _mem375JournalVerified() {
+  var hits = [];
+  var st = _mem375State();
+  var journal = st && st.money ? st.money.journal : null;
+  if (!Array.isArray(journal)) return hits;
+  journal.forEach(function (e) {
+    if (!e || typeof e !== 'object') return;
+    var memo = String(e.memo || '');
+    if (memo.indexOf('老客回访') < 0) return;
+    var m = /HF-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
+    if (!m) return;
+    var tierM = /老客回访 (.+?) \d/.exec(memo);
+    hits.push({
+      docNo: m[0],
+      day: Math.floor(_mem375Num(e.day, 0, 100000, 0)),
+      amountYuan: Math.round(-_mem375Num(e.amountC, -10000000000000, 0, 0) / 100),
+      tierName: tierM ? tierM[1] : '',
+    });
+  });
+  return hits;
+}
+/* 坏档清洗：只认白名单字段。记录须种类对、等级与批量
+ * 档位对、人数在规矩之内且不超过回访时睡着的人、工时
+ * 与小礼照规矩重算正好对平、单号样子对且单号里的日子
+ * 与记录日子对得上、日子不在往后。合格记录先全筛出来
+ * 再排新旧截断，前面堆多少垃圾也挤不掉真记录；重复单
+ * 号在流水验真排序之后才去重，同单号优先留流水对得上
+ * 的那笔。同一等挨得比十四天还近的后到记录不留；每等
+ * 上回回访日子与次数由留下的记录现算，单独塞的假日子
+ * 不算数。只清洗已有状态，不给旧档添格。 */
+function _mem375Clean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _mem375Day();
+  var P = _mem375Params;
+  var hits = _mem375JournalVerified();
+  var entries = [];
+  (Array.isArray(st.entries) ? st.entries : [])
+    .forEach(function (o) {
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+      if (o.kind !== 'visit') return;
+      var tier = _mem375TierId(o.tier);
+      if (!tier) return;
+      var batch = Math.round(_mem375Num(o.batch, 0, 100000, 0));
+      if (P.batches.indexOf(batch) < 0) return;
+      var people = Math.round(_mem375Num(o.people, 0, 100000, 0));
+      if (!(people >= P.minPool) || people > batch) return;
+      var cost = _mem375Cost(tier, people);
+      if (Math.round(_mem375Num(o.baseYuan, 0, 1e12, 0)) !== cost.baseYuan ||
+          Math.round(_mem375Num(o.giftYuan, 0, 1e12, 0)) !== cost.giftYuan ||
+          Math.round(_mem375Num(o.totalYuan, 0, 1e12, 0)) !== cost.totalYuan) return;
+      var sleepBefore = Math.round(_mem375Num(o.sleepBefore, -1, 50000000, -1));
+      var lostBefore = Math.round(_mem375Num(o.lostBefore, -1, 50000000, -1));
+      var activeBefore = Math.round(_mem375Num(o.activeBefore, -1, 50000000, -1));
+      if (!(sleepBefore >= people) || !(lostBefore >= 0) ||
+          !(activeBefore >= 0)) return;
+      var repBefore = (o.repurchaseBefore == null) ? null
+        : _mem375Round1(_mem375Num(o.repurchaseBefore, -1, 100, -1));
+      if (repBefore != null && !(repBefore >= 0)) return;
+      var day = Math.round(_mem375Num(o.day, 0, 100000, 0));
+      if (!(day >= 1) || day > today) return;
+      var docNo = String(o.docNo || '');
+      var m = /^HF-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _mem375Ymd(day)) return;
+      entries.push({
+        id: 'member375-' + (+m[2]), docNo: docNo, kind: 'visit',
+        tier: tier, tierName: _mem375TierNames[tier],
+        batch: batch, people: people,
+        baseYuan: cost.baseYuan, giftYuan: cost.giftYuan,
+        totalYuan: cost.totalYuan,
+        sleepBefore: sleepBefore, lostBefore: lostBefore,
+        activeBefore: activeBefore, repurchaseBefore: repBefore,
+        day: day, basis: String(o.basis || '').slice(0, 240),
+        seqNo: +m[2], verified: false,
+      });
+    });
+  /* 公司流水一笔只认一笔记录：按单号先后认领，还认回访
+   * 的哪一等，假记录抢不到真记录那笔流水。 */
+  entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
+    .forEach(function (e) {
+      for (var i = 0; i < hits.length; i++) {
+        if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
+            hits[i].amountYuan === e.totalYuan &&
+            (!hits[i].tierName || hits[i].tierName === e.tierName)) {
+          hits.splice(i, 1);
+          e.verified = true;
+          break;
+        }
+      }
+    });
+  entries.sort(function (a, b) {
+    if (a.verified !== b.verified) return a.verified ? -1 : 1;
+    if (b.day !== a.day) return b.day - a.day;
+    return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
+  });
+  var kept = [];
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap) return;
+    var clash = kept.some(function (k) {
+      return k.tier === e.tier && Math.abs(k.day - e.day) < P.coolDays;
+    });
+    if (!clash) kept.push(e);
+  });
+  entries = kept;
+  entries.sort(function (a, b) {
+    if (b.day !== a.day) return b.day - a.day;
+    return b.seqNo - a.seqNo;
+  });
+  var tierRecs = {};
+  try { Object.setPrototypeOf(tierRecs, null); } catch (e) {}
+  var seq = 0;
+  entries.forEach(function (e) {
+    seq = Math.max(seq, e.seqNo);
+    var rec = tierRecs[e.tier] ||
+      (tierRecs[e.tier] = { tier: e.tier, lastDay: 0, count: 0 });
+    rec.count++;
+    if (e.day > rec.lastDay) rec.lastDay = e.day;
+  });
+  return {
+    v: 1, seq: seq,
+    engagedDay: Math.min(today,
+      Math.round(_mem375Num(st.engagedDay, 0, 100000, 0))),
+    tiers: tierRecs, entries: entries,
+  };
+}
+function _mem375Peek() {
+  if (!_mem375HasState()) return null;
+  try {
+    var clean = _mem375Clean(GAME.state.cross.member375);
+    if (clean) GAME.state.cross.member375 = clean;
+    return clean;
+  } catch (e) { return null; }
+}
+function _mem375Ensure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_mem375HasState()) GAME.state.cross.member375 = _mem375Blank(_mem375Day());
+  return _mem375Peek();
+}
+/* 读档后以存档为准：传存档里的 member375，旧档传
+ * undefined 删掉残留，不串档。 */
+function member375Restore(saved) {
+  if (arguments.length === 0) return _mem375Peek();
+  _mem375Msg = ''; _mem375Confirm = ''; _mem375SelTier = '';
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.member375 =
+      _mem375Clean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.member375;
+  }
+  return _mem375Peek();
+}
+
+/* ---------- 读现账（只读，不落键、不替会员账落键） ---------- */
+/* 会员账原样窥视：等级人数、沉睡批次、流失预警、储值、
+ * 积分、会员日记录、认真请老会员的期数。账不在场返回
+ * null，绝不调会补种子的入口。 */
+function _mem375Book() {
+  var st = _mem375State();
+  var m = st && _mem375IsObj(st.member) ? st.member : null;
+  var book = {
+    known: !!m, total: null, storedBalance: null,
+    pointsOutstanding: null, concessionMonth: null,
+    tiers: _mem375Tiers.map(function (t) {
+      return { tier: t, name: _mem375TierNames[t], count: null,
+        sleep: null, lost: null, active: null, churnWatch: null,
+        avgSleepDays: null, returnedTotal: null, lastRecallDay: 0 };
+    }),
+    tierTotal: null, sleepTotal: null, lostTotal: null,
+    activeTotal: null, churnWatchTotal: null,
+    openWinback: null, memberDayHistory: null, winbackCampaigns: null,
+    missing: [],
+  };
+  if (!m) {
+    book.missing = ['会员总数', '等级人数', '沉睡会员', '流失预警', '储值余额', '积分'];
+    return book;
+  }
+  book.total = _mem375ReadNum(m.total, 50000000);
+  if (_mem375IsObj(m.stored)) {
+    book.storedBalance = _mem375ReadNum(m.stored.balance, 100000000000);
+  }
+  if (_mem375IsObj(m.points)) {
+    var issued = _mem375ReadNum(m.points.issued);
+    var redeemed = _mem375ReadNum(m.points.redeemed);
+    var expired = _mem375ReadNum(m.points.expired);
+    if (issued != null && redeemed != null && expired != null) {
+      book.pointsOutstanding = Math.max(0, Math.round(issued - redeemed - expired));
+    }
+  }
+  if (_mem375IsObj(m.concession)) {
+    book.concessionMonth = _mem375ReadNum(m.concession.monthYuan, 10000000000);
+  }
+  var byTier = _mem375IsObj(m.byTier) ? m.byTier : null;
+  var tierSum = 0, tierKnown = 0;
+  book.tiers.forEach(function (row) {
+    row.count = byTier ? _mem375ReadNum(byTier[row.tier], 50000000) : null;
+    if (row.count != null) {
+      row.count = Math.round(row.count);
+      tierSum += row.count; tierKnown++;
+    }
+  });
+  if (tierKnown === _mem375Tiers.length) book.tierTotal = tierSum;
+  if (Array.isArray(m.sleep)) {
+    var sleepSum = 0, lostSum = 0;
+    book.tiers.forEach(function (row) {
+      row.sleep = 0; row.lost = 0; row.returnedTotal = 0;
+      row._wDays = 0; row._w = 0;
+    });
+    m.sleep.slice(0, 1000).forEach(function (b) {
+      if (!_mem375IsObj(b) || !_mem375TierId(b.tier)) return;
+      var row = null;
+      book.tiers.forEach(function (r) { if (r.tier === b.tier) row = r; });
+      var count = _mem375ReadNum(b.count, 50000000);
+      var lost = _mem375ReadNum(b.lost, 50000000);
+      if (count != null) {
+        row.sleep += Math.round(count); sleepSum += Math.round(count);
+        var sd = _mem375ReadNum(b.sleepDays, 3650);
+        if (sd != null && count > 0) { row._wDays += sd * count; row._w += count; }
+      }
+      if (lost != null) { row.lost += Math.round(lost); lostSum += Math.round(lost); }
+      var ret = _mem375ReadNum(b.returnedTotal, 50000000);
+      if (ret != null) row.returnedTotal += Math.round(ret);
+      var lrd = Math.round(_mem375Num(b.lastRecallDay, 0, 100000, 0));
+      if (lrd > row.lastRecallDay) row.lastRecallDay = lrd;
+    });
+    book.tiers.forEach(function (row) {
+      row.sleep = Math.min(row.sleep, 50000000);
+      row.lost = Math.min(row.lost, 50000000);
+      row.avgSleepDays = row._w > 0 ? Math.round(row._wDays / row._w) : null;
+      delete row._wDays; delete row._w;
+    });
+    book.sleepTotal = Math.min(sleepSum, 50000000);
+    book.lostTotal = Math.min(lostSum, 50000000);
+  }
+  if (Array.isArray(m.churnWatch)) {
+    var watchSum = 0;
+    book.tiers.forEach(function (row) { row.churnWatch = 0; });
+    m.churnWatch.slice(0, 1000).forEach(function (t) {
+      if (!_mem375IsObj(t) || !_mem375TierId(t.tier)) return;
+      if (t.state && t.state !== '待处理' && t.state !== '处理中') return;
+      var count = _mem375ReadNum(t.count, 50000000);
+      if (count == null) return;
+      book.tiers.forEach(function (r) {
+        if (r.tier === t.tier) r.churnWatch += Math.round(count);
+      });
+      watchSum += Math.round(count);
+    });
+    book.churnWatchTotal = Math.min(watchSum, 50000000);
+  }
+  if (book.tierTotal != null && book.sleepTotal != null) {
+    var activeSum = 0;
+    book.tiers.forEach(function (row) {
+      row.active = Math.max(0, row.count - (row.sleep || 0) - (row.lost || 0));
+      activeSum += row.active;
+    });
+    book.activeTotal = activeSum;
+  }
+  if (_mem375IsObj(m.deep)) {
+    if (_mem375IsObj(m.deep.memberDay) &&
+        Array.isArray(m.deep.memberDay.history)) {
+      book.memberDayHistory = m.deep.memberDay.history;
+    }
+    if (_mem375IsObj(m.deep.winback) &&
+        Array.isArray(m.deep.winback.campaigns)) {
+      book.winbackCampaigns = m.deep.winback.campaigns;
+      book.openWinback = m.deep.winback.campaigns.filter(function (c) {
+        return _mem375IsObj(c) && c.state === 'open';
+      }).length;
+    }
+  }
+  if (book.total == null) book.missing.push('会员总数');
+  if (book.tierTotal == null) book.missing.push('等级人数');
+  if (book.sleepTotal == null) book.missing.push('沉睡会员');
+  if (book.churnWatchTotal == null) book.missing.push('流失预警');
+  if (book.storedBalance == null) book.missing.push('储值余额');
+  if (book.pointsOutstanding == null) book.missing.push('积分');
+  return book;
+}
+/* 复购率读配送账现成的数：账不在场明说暂缺，不拿锚点
+ * 数冒充眼下的复购。 */
+function _mem375Repurchase() {
+  var st = _mem375State();
+  var d = st && _mem375IsObj(st.delivery) ? st.delivery : null;
+  var stats = d && _mem375IsObj(d.stats) ? d.stats : null;
+  if (!stats || typeof stats.repurchase !== 'number' ||
+      !isFinite(stats.repurchase)) return null;
+  return _mem375Round1(Math.max(0, Math.min(100, stats.repurchase)));
+}
+/* 沉睡召回正办着没有：读那本账的在办期数，只窥视。 */
+function _mem375OpenRecall(today) {
+  var st = _mem375State();
+  var deep = st && _mem375IsObj(st.cross) ? st.cross.memberdeep336 : null;
+  if (!_mem375IsObj(deep) || !Array.isArray(deep.campaigns)) return 0;
+  return deep.campaigns.filter(function (c) {
+    return _mem375IsObj(c) && c.kind === 'recall' &&
+      isFinite(+c.startDay) && isFinite(+c.endDay) &&
+      today >= +c.startDay && today <= +c.endDay;
+  }).length;
+}
+/* 近月对照：会员日多回来的人、认真请老会员找过的人，
+ * 近一个月对再往前一个月。记录不在场返回 null 明说暂
+ * 缺；记录在场但一期没办，零就是实数。 */
+function _mem375Recent(book, today) {
+  var P = _mem375Params;
+  var bucket = function (rows, dayOf, numOf, fromDay, toDay) {
+    var count = 0, people = 0;
+    rows.forEach(function (r) {
+      if (!_mem375IsObj(r)) return;
+      var day = Math.round(_mem375Num(dayOf(r), 0, 100000, 0));
+      if (!(day > fromDay && day <= toDay)) return;
+      count++;
+      var n = _mem375ReadNum(numOf(r), 50000000);
+      if (n != null) people += Math.round(n);
+    });
+    return { runs: count, people: people };
+  };
+  var md = null, wb = null;
+  if (book.memberDayHistory) {
+    var mdRows = book.memberDayHistory.filter(function (h) {
+      return _mem375IsObj(h) && !h.skipped;
+    });
+    md = {
+      recent: bucket(mdRows, function (r) { return r.day; },
+        function (r) { return r.people; }, today - P.windowDays, today),
+      earlier: bucket(mdRows, function (r) { return r.day; },
+        function (r) { return r.people; },
+        today - P.windowDays * 2, today - P.windowDays),
+    };
+  }
+  if (book.winbackCampaigns) {
+    wb = {
+      recent: bucket(book.winbackCampaigns,
+        function (r) { return r.startDay; },
+        function (r) { return r.targeted; }, today - P.windowDays, today),
+      earlier: bucket(book.winbackCampaigns,
+        function (r) { return r.startDay; },
+        function (r) { return r.targeted; },
+        today - P.windowDays * 2, today - P.windowDays),
+    };
+  }
+  var parts = [];
+  if (md) {
+    parts.push('近一个月会员日多回来约 ' + _mem375People(md.recent.people) +
+      '，再往前一个月约 ' + _mem375People(md.earlier.people));
+  }
+  if (wb) {
+    parts.push('近一个月认真请老会员开过 ' + wb.recent.runs + ' 期、找过约 ' +
+      _mem375People(wb.recent.people) + '，再往前一个月开过 ' +
+      wb.earlier.runs + ' 期、找过约 ' + _mem375People(wb.earlier.people));
+  }
+  return {
+    memberDay: md, winback: wb,
+    text: parts.length ? parts.join('；') + '。'
+      : '会员日与认真请老会员带日子的记录暂缺，近一个月和再往前一个月先对照不了，不编回来多少。',
+  };
+}
+function _mem375TierLevel(row) {
+  if (row.count == null || row.sleep == null) {
+    return { key: 'unknown', label: '看不清', mark: '？' };
+  }
+  var share = row.count > 0 ? (row.sleep + (row.lost || 0)) / row.count : 0;
+  if (share >= 0.35) return { key: 'urgent', label: '睡走了一大截', mark: '▲' };
+  if (share >= 0.2) return { key: 'watch', label: '睡着的不少', mark: '▲' };
+  return { key: 'ok', label: '还认店', mark: '●' };
+}
+function _mem375TierView(row, book, today, st) {
+  var level = _mem375TierLevel(row);
+  var rec = st && st.tiers ? st.tiers[row.tier] : null;
+  var lastDay = rec ? rec.lastDay : 0;
+  var nextDay = lastDay ? lastDay + _mem375Params.coolDays : 0;
+  var reasons = [];
+  if (row.count == null) reasons.push('这一等在册多少人暂缺');
+  else reasons.push('在册 ' + _mem375People(row.count));
+  if (row.sleep == null) reasons.push('睡着多少人暂缺');
+  else {
+    reasons.push('睡着 ' + _mem375People(row.sleep) +
+      (row.avgSleepDays != null ? '，平均睡了约 ' + row.avgSleepDays + ' 天' : '') +
+      '，太久没来 ' + _mem375People(row.lost || 0));
+  }
+  if (row.active != null) reasons.push('还常来的约 ' + _mem375People(row.active));
+  if (row.churnWatch == null) reasons.push('流失预警压着多少暂缺');
+  else if (row.churnWatch > 0) {
+    reasons.push('流失预警还压着 ' + _mem375People(row.churnWatch) + '，再不招呼怕是要走');
+  } else reasons.push('流失预警眼下没压着人');
+  if (row.returnedTotal) {
+    reasons.push('以前找回来过约 ' + _mem375People(row.returnedTotal));
+  }
+  if (row.lastRecallDay && today - row.lastRecallDay < 45) {
+    reasons.push('这一等' + _mem375Date(row.lastRecallDay) + '刚被找过，别反复打扰');
+  }
+  if (lastDay) {
+    reasons.push('上回' + _mem375Date(lastDay) + '亲手回访过' +
+      (nextDay > today ? '，' + _mem375Date(nextDay) + '之后再回访' : ''));
+  }
+  return {
+    tier: row.tier, name: row.name, count: row.count,
+    sleep: row.sleep, lost: row.lost, active: row.active,
+    churnWatch: row.churnWatch, avgSleepDays: row.avgSleepDays,
+    returnedTotal: row.returnedTotal,
+    sleepShare: (row.count > 0 && row.sleep != null)
+      ? Math.round((row.sleep + (row.lost || 0)) / row.count * 1000) / 10 : null,
+    level: level.key, levelLabel: level.label, mark: level.mark,
+    visitCount: rec ? rec.count : 0,
+    lastDay: lastDay, lastTxt: lastDay ? _mem375Date(lastDay) : '',
+    nextDay: nextDay, nextTxt: nextDay > today ? _mem375Date(nextDay) : '',
+    reasons: reasons,
+  };
+}
+/* 回访一批的账：照这一等睡着的人封顶，工时与小礼拆
+ * 开。能不能回访、为什么不能，都在这里说清。 */
+function _mem375Step(row, batch, today, cash, busy) {
+  var P = _mem375Params;
+  var people = row.sleep != null ? Math.min(batch, row.sleep) : 0;
+  var cost = people ? _mem375Cost(row.tier, people)
+    : { baseYuan: 0, giftYuan: 0, totalYuan: 0 };
+  var why = '';
+  if (row.count == null || row.sleep == null) {
+    why = '这一等在册与睡着的人数暂缺，先把会员账记细了再回访，免得闭着眼睛找人';
+  } else if (row.sleep < P.minPool) {
+    why = '这一等睡着的只有 ' + _mem375People(row.sleep) +
+      '，太少了不值得专门回访，等睡下来的人多些再找';
+  } else if (busy.openWinback > 0) {
+    why = '认真请老会员正办着，同一批睡着的人不找两遍，等那期结完再回访';
+  } else if (busy.openRecall > 0) {
+    why = '沉睡召回正办着，同一批睡着的人不找两遍，等那期办完再回访';
+  } else if (row.nextDay > today) {
+    why = '上回' + row.lastTxt + '刚回访过这一等，' + row.nextTxt +
+      '之后再回访，免得反复打扰老客';
+  } else if (cash == null) why = '公司现金的账还没对上，先不回访';
+  else if (cash < cost.totalYuan) {
+    why = '回访这一批要花 ' + _mem375Money(cost.totalYuan) +
+      '，公司现金只有 ' + _mem375Money(cash) + '，还差 ' +
+      _mem375Money(cost.totalYuan - cash);
+  }
+  return {
+    batch: batch, people: people, perYuan: P.perYuan[row.tier],
+    baseYuan: cost.baseYuan, giftYuan: cost.giftYuan,
+    totalYuan: cost.totalYuan,
+    canVisit: !why, why: why || '现在就可以回访',
+  };
+}
+/* ---------- 回看对照：回访时睡着多少对眼下睡着多少 ---------- */
+function _mem375EntryView(e, rowByTier) {
+  var row = rowByTier[e.tier];
+  var nowSleep = row ? row.sleep : null;
+  var text = _mem375Date(e.day) + '回访了' + e.tierName + ' ' +
+    _mem375People(e.people) + '（单号 ' + e.docNo + '），花了' +
+    _mem375Money(e.totalYuan) + '；回访时这一等睡着 ' +
+    _mem375People(e.sleepBefore) + '、太久没来 ' +
+    _mem375People(e.lostBefore);
+  if (nowSleep == null) text += '；眼下这一等睡着多少暂缺，变化先对照不了。';
+  else text += '，眼下睡着 ' + _mem375People(nowSleep) +
+    '。变化只对照，不都算到回访头上。';
+  return {
+    docNo: e.docNo, tier: e.tier, tierName: e.tierName,
+    people: e.people, batch: e.batch, totalYuan: e.totalYuan,
+    day: e.day, dateTxt: _mem375Date(e.day),
+    sleepBefore: e.sleepBefore, sleepNow: nowSleep,
+    lostBefore: e.lostBefore, activeBefore: e.activeBefore,
+    repurchaseBefore: e.repurchaseBefore, text: text,
+  };
+}
+
+/* ---------- 只读现状 ---------- */
+function member375View(tierName) {
+  var P = _mem375Params;
+  var today = _mem375Day();
+  var cash = _mem375Cash();
+  var st = _mem375Peek();
+  var book = _mem375Book();
+  var repurchase = _mem375Repurchase();
+  var busy = {
+    openWinback: book.openWinback || 0,
+    openRecall: _mem375OpenRecall(today),
+  };
+  var missing = [];
+  if (cash == null) missing.push('公司现金的账还没对上，回访要花多少、够不够付先看不了。');
+  if (!book.known) {
+    missing.push('会员账暂缺，老客回没回来先看不了；会员账记上等级人数与沉睡批次，这里就会摆出来。');
+  } else if (book.missing.length) {
+    missing.push('会员账上' + book.missing.join('、') +
+      '暂缺，读到多少摆多少，不拿估算数充数。');
+  }
+  if (repurchase == null) missing.push('复购率暂缺，配送账还没记到这一格，先不编。');
+  var rows = book.tiers.map(function (r) {
+    return _mem375TierView(r, book, today, st);
+  });
+  var rowByTier = Object.create(null);
+  rows.forEach(function (r) { rowByTier[r.tier] = r; });
+  var want = _mem375TierId(tierName) || _mem375TierId(_mem375SelTier);
+  var sel = want ? rowByTier[want] : null;
+  if (!sel) {
+    /* 默认看睡走份额最高的那一等 */
+    sel = rows.slice().sort(function (a, b) {
+      return (b.sleepShare == null ? -1 : b.sleepShare) -
+        (a.sleepShare == null ? -1 : a.sleepShare);
+    })[0] || null;
+  }
+  var recent = _mem375Recent(book, today);
+  var review = _mem375Review(st, rowByTier, today);
+  var known = book.tierTotal != null && book.sleepTotal != null;
+  var text;
+  if (!book.known) {
+    text = '会员账还没对上，老客回没回来这里先看不了，不编分层。';
+  } else if (known) {
+    text = '在册会员 ' + _mem375People(book.tierTotal) + '，还常来的约 ' +
+      _mem375People(book.activeTotal) + '，睡着 ' +
+      _mem375People(book.sleepTotal) + '，太久没来 ' +
+      _mem375People(book.lostTotal) +
+      (book.churnWatchTotal != null
+        ? '，流失预警还压着 ' + _mem375People(book.churnWatchTotal) : '') +
+      (repurchase != null ? '；近三十天复购率 ' + repurchase + '%' : '') +
+      (cash == null ? '。' : '。公司现金眼下 ' + _mem375Money(cash) + '。');
+  } else {
+    text = '会员账只读到一部分，分层先照读到的摆，暂缺的都在下面明说。';
+  }
+  return {
+    known: known, day: today, dateTxt: _mem375Date(today),
+    cashYuan: cash, repurchase: repurchase,
+    total: book.total, tierTotal: book.tierTotal,
+    sleepTotal: book.sleepTotal, lostTotal: book.lostTotal,
+    activeTotal: book.activeTotal, churnWatchTotal: book.churnWatchTotal,
+    storedBalance: book.storedBalance,
+    pointsOutstanding: book.pointsOutstanding,
+    concessionMonth: book.concessionMonth,
+    openWinback: busy.openWinback, openRecall: busy.openRecall,
+    rows: rows, selTier: sel ? sel.tier : '', sel: sel,
+    steps: sel ? P.batches.map(function (b) {
+      return _mem375Step(sel, b, today, cash, busy);
+    }) : [],
+    recent: recent, history: review.history, review: review,
+    missing: missing, text: text,
+  };
+}
+function _mem375Review(st, rowByTier, today) {
+  var P = _mem375Params;
+  var history = st ? st.entries.map(function (e) {
+    return _mem375EntryView(e, rowByTier);
+  }) : [];
+  var bucket = function (fromDay, toDay) {
+    var rows = history.filter(function (e) {
+      return e.day > fromDay && e.day <= toDay;
+    });
+    return {
+      count: rows.length,
+      people: rows.reduce(function (n, e) { return n + e.people; }, 0),
+      totalYuan: rows.reduce(function (n, e) { return n + e.totalYuan; }, 0),
+    };
+  };
+  var recent = bucket(today - P.windowDays, today);
+  var earlier = bucket(today - P.windowDays * 2, today - P.windowDays);
+  var text = recent.count
+    ? '近一个月亲手回访过' + recent.count + '回、找过 ' +
+      _mem375People(recent.people) + '，共花' +
+      _mem375Money(recent.totalYuan) + '；再往前一个月回访过' +
+      earlier.count + '回，共花' + _mem375Money(earlier.totalYuan) +
+      '。每回回访时睡着多少、眼下睡着多少都在下面对照。'
+    : '近一个月还没亲手回访过老客' +
+      (earlier.count
+        ? '；再往前一个月回访过' + earlier.count + '回，共花' +
+          _mem375Money(earlier.totalYuan) + '。'
+        : '；哪一等睡走了一大截，就亲手回访一批。');
+  return { recent: recent, earlier: earlier, text: text, history: history };
+}
+
+/* ---------- 大额核对（与其它部门同一道门） ---------- */
+function _mem375Gate(fee, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try {
+    gate = governanceMajorExecuteGate('invest', fee, opts,
+      { boardCheck: true, boardConsume: true });
+  } catch (e) {
+    return { ok: false, reason: 'gate', cost: fee,
+      msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，钱一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: fee,
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要花 ' +
+      _mem375Money(fee) + '，没确认之前一分钱不动。',
+  };
+}
+function _mem375GateRollback(opts) {
+  try {
+    if (typeof governanceMajorGateRollback === 'function') {
+      governanceMajorGateRollback(opts);
+    }
+  } catch (e) {}
+}
+function _mem375GateCommit(opts) {
+  try {
+    if (typeof governanceMajorGateCommit === 'function') {
+      governanceMajorGateCommit(opts);
+    }
+  } catch (e) {}
+}
+/* 公司现金一处出口：回访只从这里走，misc 科目。付不
+ * 出去整笔不动。 */
+function _mem375PayCompany(total, why, tier) {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.spend === 'function' &&
+      GAME.mut.money.spend(total, why,
+        { acct: 'misc', bizRef: { type: 'member375', id: tier }, memo: why }));
+  } catch (e) { return false; }
+}
+
+/* ---------- 亲手动作：回访一批老客（两步确认） ---------- */
+function member375Visit(tierName, batch, confirmed, opts) {
+  var P = _mem375Params;
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var stepBatch = Math.round(+batch || 0);
+  if (P.batches.indexOf(stepBatch) < 0) {
+    return _mem375Reject('batch',
+      '回访一批就这两档：一百人、三百人，选一档再回访，钱一分没动。');
+  }
+  var tier = _mem375TierId(tierName);
+  if (!tier) {
+    return _mem375Reject('tier',
+      '没认出回访哪一等老客，先从分层里选一等再回访，钱一分没动。');
+  }
+  var today = _mem375Day();
+  var view = member375View(tier);
+  var row = view.sel;
+  var busy = { openWinback: view.openWinback, openRecall: view.openRecall };
+  var step = _mem375Step(row, stepBatch, today, view.cashYuan, busy);
+  if (!step.canVisit) {
+    return _mem375Reject('visit',
+      row.name + '这一批先回访不了：' + step.why + '，钱一分没动。',
+      { tier: tier, batch: stepBatch, people: step.people,
+        totalYuan: step.totalYuan });
+  }
+  if (confirmed !== true) {
+    _mem375Confirm = tier + ':' + stepBatch;
+    _mem375SelTier = tier;
+    return _mem375Reject('confirm',
+      '真要回访' + row.name + ' ' + _mem375People(step.people) +
+      '吗？这一等在册 ' + _mem375People(row.count) + '、睡着 ' +
+      _mem375People(row.sleep) + '、太久没来 ' +
+      _mem375People(row.lost || 0) +
+      '。店长排班挨个打电话的工时 ' + _mem375Money(step.baseYuan) +
+      '、每人一份小礼 ' + _mem375Money(step.perYuan) + ' 共 ' +
+      _mem375Money(step.giftYuan) + '，一共 ' +
+      _mem375Money(step.totalYuan) +
+      '，钱从公司现金出。回访只记这一笔，回来的人照常走门店的账，这里不添来客也不记营收。想好了再确认，什么都还没变。',
+      { needConfirm: true, tier: tier, batch: stepBatch,
+        people: step.people, totalYuan: step.totalYuan });
+  }
+  var gateOpts = {
+    confirm: true, founderConfirmed: opts.founderConfirmed === true,
+  };
+  var gate = _mem375Gate(step.totalYuan, gateOpts, '这一批回访');
+  if (gate) { _mem375Msg = gate.msg; return gate; }
+  /* 确认了才落键；回访不成把新格收走，整笔零副作用 */
+  var hadKey = _mem375HasState();
+  var st = _mem375Ensure();
+  var undoKey = function () {
+    if (!hadKey) {
+      try { delete GAME.state.cross.member375; } catch (e) {}
+    }
+  };
+  if (!st) {
+    _mem375GateRollback(gateOpts);
+    return _mem375Reject('state', '眼下记不下这一笔，过会儿再试，钱一分没动。');
+  }
+  /* 动手前再对一遍分层与现金，对不上整笔不动 */
+  var fresh = member375View(tier);
+  var freshRow = fresh.sel;
+  var freshStep = freshRow ? _mem375Step(freshRow, stepBatch, today,
+    fresh.cashYuan,
+    { openWinback: fresh.openWinback, openRecall: fresh.openRecall }) : null;
+  if (!freshRow || freshRow.tier !== tier || !freshStep.canVisit ||
+      freshStep.people !== step.people ||
+      freshStep.totalYuan !== step.totalYuan) {
+    undoKey();
+    _mem375GateRollback(gateOpts);
+    return _mem375Reject('visit',
+      row.name + '眼下的账和刚才对不上，先不回访，钱一分没动。',
+      { tier: tier, batch: stepBatch });
+  }
+  row = freshRow;
+  step = freshStep;
+  st = _mem375Peek() || st;
+  var seq = _mem375NextSeq(st);
+  var docNo = 'HF-' + _mem375Ymd(today) + '-' + String(seq).padStart(3, '0');
+  var basis = row.name + '在册 ' + _mem375People(row.count) + '、睡着 ' +
+    _mem375People(row.sleep) + '、太久没来 ' + _mem375People(row.lost || 0) +
+    '、还常来的约 ' + _mem375People(row.active) + '（' + row.levelLabel +
+    '）' + (fresh.repurchase != null
+      ? '，近三十天复购率 ' + fresh.repurchase + '%' : '') +
+    '；亲手回访 ' + _mem375People(step.people) + '，工时 ' +
+    _mem375Money(step.baseYuan) + '、小礼 ' + _mem375Money(step.giftYuan) +
+    '，钱从公司现金出，回来的人照常走门店的账。';
+  var why = '老客回访 ' + row.name + ' ' + step.people + ' 人（单号 ' +
+    docNo + '）';
+  if (!_mem375PayCompany(step.totalYuan, why, tier)) {
+    undoKey();
+    _mem375GateRollback(gateOpts);
+    return _mem375Reject('settle',
+      '这一批回访的钱没能付出去，回访没办成，钱一分没动，稍后再试。',
+      { tier: tier, batch: stepBatch });
+  }
+  _mem375GateCommit(gateOpts);
+  st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
+  st.entries.unshift({
+    id: 'member375-' + seq, docNo: docNo, kind: 'visit',
+    tier: tier, tierName: row.name, batch: stepBatch,
+    people: step.people, baseYuan: step.baseYuan,
+    giftYuan: step.giftYuan, totalYuan: step.totalYuan,
+    sleepBefore: row.sleep, lostBefore: row.lost || 0,
+    activeBefore: row.active, repurchaseBefore: fresh.repurchase,
+    day: today, basis: basis, seqNo: seq, verified: true,
+  });
+  _mem375Peek(); /* 照白名单再收一遍，次数与日子现算 */
+  _mem375Confirm = '';
+  _mem375SelTier = tier;
+  try {
+    if (typeof feedAdd === 'function') {
+      feedAdd('品牌营销中心', '品牌总监孙悦',
+        '亲手回访了' + row.name + ' ' + _mem375People(step.people) +
+        '，花了 ' + _mem375Money(step.totalYuan) + '（单号 ' + docNo +
+        '）；回访时这一等睡着 ' + _mem375People(row.sleep) +
+        '，回来的人照常走门店的账。', '经营');
+    }
+  } catch (e) {}
+  _mem375Msg = '✓ ' + _mem375Date(today) + '，回访了' + row.name + ' ' +
+    _mem375People(step.people) + '（单号 ' + docNo + '），花了 ' +
+    _mem375Money(step.totalYuan) + '（工时 ' +
+    _mem375Money(step.baseYuan) + '、小礼 ' +
+    _mem375Money(step.giftYuan) +
+    '）；回访时这一等睡着 ' + _mem375People(row.sleep) +
+    '，往后回看与眼下对照。同一等隔十四天再回访下一回。';
+  return {
+    ok: true, docNo: docNo, tier: tier, tierName: row.name,
+    batch: stepBatch, people: step.people,
+    baseYuan: step.baseYuan, giftYuan: step.giftYuan,
+    totalYuan: step.totalYuan,
+    sleepBefore: row.sleep, lostBefore: row.lost || 0,
+    activeBefore: row.active, repurchaseBefore: fresh.repurchase,
+    dateTxt: _mem375Date(today), basis: basis, msg: _mem375Msg,
+  };
+}
+/* 统一动作入口：卡片按钮与别处调用都走这里 */
+function member375Act(act, arg, confirmed) {
+  if (act === 'visit') {
+    var a = arg && typeof arg === 'object' ? arg : {};
+    return member375Visit(a.tier, a.batch, confirmed === true,
+      { founderConfirmed: confirmed === true });
+  }
+  return { ok: false, reason: 'act', msg: '这件事先不做，分层慢慢看。' };
+}
+
+/* ---------- 卡片：老客回没回来（只看不落键） ---------- */
+function _mem375BtnStyle(disabled, active) {
+  return 'box-sizing:border-box;max-width:100%;min-height:44px;' +
+    'padding:8px 14px;margin:4px 6px 4px 0;white-space:normal;' +
+    'overflow-wrap:anywhere;text-align:center;' +
+    'border-radius:999px;border:1px solid rgba(216,178,106,.65);' +
+    'background:' + (active
+      ? 'linear-gradient(165deg,rgba(96,74,34,.95),rgba(74,56,26,.95))'
+      : 'linear-gradient(165deg,rgba(46,74,84,.92),rgba(28,48,58,.92))') +
+    ';color:#F3EAD8;font-weight:700;cursor:' +
+    (disabled ? 'default' : 'pointer') +
+    ';opacity:' + (disabled ? '.55' : '1');
+}
+function _mem375HeadStyle() {
+  return 'margin-top:10px;font-weight:700;color:#E8C87E;overflow-wrap:anywhere';
+}
+function _mem375SubStyle() {
+  return 'opacity:.82;font-size:12px;color:#D8E2DC;overflow-wrap:anywhere';
+}
+function _mem375Row(label, amountTxt, note) {
+  return '<div style="box-sizing:border-box;display:flex;flex-wrap:wrap;' +
+    'justify-content:space-between;gap:4px 12px;min-width:0;' +
+    'padding:4px 0;border-top:1px solid rgba(216,178,106,.28)">' +
+    '<span style="flex:1 1 160px;min-width:0;overflow-wrap:anywhere">' +
+    _mem375Esc(label) +
+    (note ? ' <span style="' + _mem375SubStyle() + '">' +
+      _mem375Esc(note) + '</span>' : '') +
+    '</span><span style="flex:0 1 auto;min-width:0;text-align:right;' +
+    'font-weight:700;overflow-wrap:anywhere;color:#E8C87E">' +
+    _mem375Esc(amountTxt) + '</span></div>';
+}
+function member375CardHTML() {
+  var view = member375View();
+  var html = '<div class="member375-card" style="' +
+    'box-sizing:border-box;min-width:0;overflow-wrap:anywhere;' +
+    'background:linear-gradient(165deg,rgba(20,36,44,.92),' +
+    'rgba(24,42,50,.88) 58%,rgba(18,32,40,.92));' +
+    'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);' +
+    'border:1px solid rgba(216,178,106,.45);' +
+    'border-left:4px solid #C99A3C;border-radius:16px;' +
+    'padding:12px;color:#F3EAD8">';
+  html += '<div style="' + _mem375SubStyle() + '">' +
+    '品牌总监孙悦把老客按等级摆开看：哪一等还常来、哪一等睡着了、哪一等怕是要走；' +
+    '哪一等睡走了一大截，就亲手回访一批。' +
+    '</div>';
+  if (_mem375Msg) {
+    html += '<div role="status" style="margin:6px 0;overflow-wrap:anywhere">' +
+      _mem375Esc(_mem375Msg) + '</div>';
+  }
+  html += '<div style="margin:6px 0;overflow-wrap:anywhere">' +
+    _mem375Esc(view.text) + '</div>';
+  html += '<div style="' + _mem375HeadStyle() + '">● 老客分层</div>';
+  view.rows.forEach(function (r) {
+    var active = r.tier === view.selTier;
+    html += '<div style="box-sizing:border-box;min-width:0;padding:5px 0;' +
+      'border-top:1px solid rgba(216,178,106,.28)">';
+    html += _mem375Row(r.mark + ' ' + r.name,
+      r.sleep == null ? '睡着多少暂缺'
+        : '睡着 ' + _mem375People(r.sleep) + ' · ' + r.levelLabel,
+      r.count == null ? '在册多少暂缺'
+        : '在册 ' + _mem375People(r.count) +
+          (r.active != null ? '，还常来的约 ' + _mem375People(r.active) : '') +
+          (r.sleepShare != null ? '，睡走约 ' + r.sleepShare + '%' : ''));
+    html += '<div style="' + _mem375SubStyle() + ';padding:2px 0">' +
+      _mem375Esc(r.reasons.join('；')) + '。</div>';
+    html += '<button type="button" data-mem375-act="sel:' + r.tier +
+      '" aria-pressed="' + (active ? 'true' : 'false') + '" style="' +
+      _mem375BtnStyle(false, active) + '">' +
+      (active ? '● 正在看这一等' : '◆ 看这一等') + ' · ' +
+      _mem375Esc(r.name) + '</button>';
+    html += '</div>';
+  });
+  if (view.storedBalance != null || view.pointsOutstanding != null) {
+    html += '<div style="' + _mem375SubStyle() + ';padding:2px 0">' +
+      _mem375Esc('卡里还压着储值 ' +
+        (view.storedBalance == null ? '暂缺' : _mem375Money(view.storedBalance)) +
+        '、没用掉的积分 ' +
+        (view.pointsOutstanding == null
+          ? '暂缺' : view.pointsOutstanding.toLocaleString('zh-CN') + ' 分') +
+        '，都是欠老客的，回访时心里有数。') + '</div>';
+  }
+  view.missing.forEach(function (m) {
+    html += '<div style="' + _mem375SubStyle() + ';padding:2px 0">' +
+      _mem375Esc(m) + '</div>';
+  });
+  html += '<div style="' + _mem375HeadStyle() + '">☰ 近一个月对照</div>';
+  html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
+    _mem375Esc(view.recent.text) + '</div>';
+  /* 回访一批老客 */
+  if (view.sel) {
+    var sel = view.sel;
+    html += '<div style="' + _mem375HeadStyle() + '">¥ 回访一批 · ' +
+      _mem375Esc(sel.name) + '</div>';
+    html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
+      '店长挨个打电话、备一份小礼，钱从公司现金出；回访只记这一笔，回来的人照常走门店的账，不添来客也不记营收。' +
+      '</div>';
+    html += '<div style="display:flex;flex-wrap:wrap;min-width:0">';
+    view.steps.forEach(function (s) {
+      var key = sel.tier + ':' + s.batch;
+      var label = s.batch === 100 ? '回访一百人' : '回访三百人';
+      if (_mem375Confirm === key) {
+        html += '<span style="flex:1 1 220px;min-width:0;margin:4px 0;' +
+          'overflow-wrap:anywhere">真要' + label + '（' +
+          _mem375Esc(sel.name) + '）吗？一共 ' +
+          _mem375Money(s.totalYuan) + '，钱从公司现金出。</span>';
+        html += '<button type="button" data-mem375-act="yes:' + sel.tier +
+          ':' + s.batch + '" style="' + _mem375BtnStyle(false, true) +
+          '">¥ 就这样回访</button>';
+        html += '<button type="button" data-mem375-act="no" style="' +
+          _mem375BtnStyle(false, false) + '">✦ 再想想</button>';
+      } else {
+        html += '<button type="button" data-mem375-act="ask:' + sel.tier +
+          ':' + s.batch + '"' + (s.canVisit ? '' : ' disabled') +
+          ' style="' + _mem375BtnStyle(!s.canVisit, false) + '">¥ ' +
+          label + ' · ' + _mem375Money(s.totalYuan) + '</button>';
+      }
+    });
+    html += '</div>';
+    view.steps.forEach(function (s) {
+      html += '<div style="' + _mem375SubStyle() + ';padding:2px 0">' +
+        (s.batch === 100 ? '回访一百人' : '回访三百人') + '：实际找 ' +
+        _mem375People(s.people) + '，工时 ' + _mem375Money(s.baseYuan) +
+        '、小礼 ' + _mem375Money(s.giftYuan) + '；' +
+        _mem375Esc(s.why) + '。</div>';
+    });
+  }
+  /* 回看对照 */
+  html += '<div style="' + _mem375HeadStyle() + '">☰ 回看近一个月回访</div>';
+  html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
+    _mem375Esc(view.review.text) + '</div>';
+  view.history.slice(0, 6).forEach(function (e) {
+    html += '<div style="' + _mem375SubStyle() + ';padding:2px 0">' +
+      _mem375Esc(e.text) + '</div>';
+  });
+  html += '</div>';
+  return html;
+}
+function member375Bind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    _mem375Msg = m || '';
+    if (typeof rerender === 'function') rerender();
+    else if (root) { root.innerHTML = member375CardHTML(); member375Bind(root); }
+  };
+  root.querySelectorAll('[data-mem375-act]').forEach(function (b) {
+    if (b._mem375Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+    b._mem375Bound = true;
+    b.addEventListener('click', function () {
+      var act = String(b.getAttribute('data-mem375-act') || '');
+      var r = null;
+      var parts = act.split(':');
+      if (parts[0] === 'sel') {
+        _mem375SelTier = parts[1] || '';
+        _mem375Confirm = '';
+        done('');
+        return;
+      } else if (parts[0] === 'ask') {
+        r = member375Visit(parts[1], +parts[2]);
+        if (!r || !r.needConfirm) _mem375Confirm = '';
+      } else if (parts[0] === 'yes') {
+        r = member375Visit(parts[1], +parts[2], true,
+          { founderConfirmed: true });
+        _mem375Confirm = '';
+      } else if (act === 'no') {
+        _mem375Confirm = '';
+        done('先不回访，钱还留在公司现金里，老客照常来。');
+        return;
+      }
+      done(r && r.msg);
+    });
+  });
+}
+/* 总部总览挂载：整张卡摆到眼前，办完事重画。 */
+function member375Mount(el, rerender) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return false;
+  var card = document.createElement('div');
+  card.className = 'miniCard glass';
+  card.style.marginBottom = '12px';
+  card.innerHTML = '<h4>老客回没回来</h4><div id="member375CardBox"></div>';
+  el.appendChild(card);
+  var box = card.querySelector ? card.querySelector('#member375CardBox') : null;
+  if (!box) return false;
+  var draw = function () {
+    box.innerHTML = member375CardHTML();
+    member375Bind(box, typeof rerender === 'function' ? rerender : draw);
+  };
+  draw();
+  return true;
+}
+/* ================= 老客回没回来结束 v3.75 ================= */
+/* ================= 接班人够不够（sandbox/org375.js）v3.75 =================
+ * 组织第二步：人力资源中心把每个中心的关键岗位摆开
+ * 看——负责人是谁、底下有几个人接得上、最能打的后备是
+ * 谁、哪几个中心只靠一个人顶着，一眼看清；老板亲手安
+ * 排一轮带教，负责人带着后备跟岗练一个月，钱真从公司
+ * 现金出、留单号凭证。
+ *   ① 梯队只读现账：每个中心在职多少人、负责人是谁、
+ *      后备几人（副总监、办公室副主任、经理、主管里在
+ *      职的）、后备里最能打的是谁（能力、绩效、年资读
+ *      名册）、已指定的接班人是谁，读总部名册与各中心
+ *      名单；储备店长数运营中心区域经理、运营督导与店
+ *      长教练。名册不在场就明说暂缺，不编人数、不编姓
+ *      名，也不替名册落键。缺口照眼下账面分三档：后备
+ *      一个没有是没人接得上，后备只剩一人或最能打的还
+ *      嫩是只靠一人顶着，其余是有人接得上；为什么排在
+ *      这里逐条写明。
+ *   ② 亲手动作一件：安排带教一轮。选一个中心，先问一
+ *      句、确认了才真安排。负责人带最能打的三名后备跟
+ *      岗练一个月，排班与课程的底钱加每名后备的带教钱
+ *      拆开列，钱只从公司现金一处出（labor 科目，与人
+ *      力账同账），单号凭证留一笔。效果只记在这一笔台
+ *      账里：带教时后备几人、最能打的能力多少、缺口是
+ *      哪一档，往后回看与眼下对照。不造任何好处：不涨
+ *      能力分、不改办事快慢、不动名册，后备往后真接不
+ *      接得上照名册自己的账走，同一截好处不在两处算。
+ *   ③ 防重复带教：同一中心隔三十天再带教下一轮；培养
+ *      计划正办着时不再另安排，同一批骨干不带两遍。负
+ *      责人还空着、后备一个没有没人可带、现金不够、名
+ *      册暂缺，整笔不动并明说为什么。大额另过既有重大
+ *      事项核对，没确认之前一分钱不动。
+ *   ④ 回看对照只读现账：近一个月与再往前一个月安排过
+ *      几轮带教、共花多少；每轮带教时后备几人、眼下后
+ *      备几人，摆在一起对照，只看变化、不把变化都算到
+ *      带教头上。不另记一份账。
+ * 状态挂 GAME.state.cross.org375（随全量克隆进存档，格
+ * 式仍为 1），懒种子：只看卡、看梯队、选中心都不落
+ * 键，第一次真确认带教才落键；旧档没有这一格照常打
+ * 开，开局零变化。读档清洗只认白名单字段：记录须种类
+ * 对、中心认得出、带教的后备一到三人且名单对得上、底
+ * 钱与带教钱照规矩重算对平、单号样子对且单号里的日子
+ * 与记录日子对得上、日子不在往后，重复单号只留一笔；
+ * 先按日子新旧排好再留最近六十笔，公司流水里对得上凭
+ * 证的先留，假记录挤不掉真记录；同一中心挨得比三十天
+ * 还近的后到记录不留；每中心上回带教日子与次数一律由
+ * 留下的记录现算，单独塞进来的假日子不算数、堵不了真
+ * 带教。文案只写游戏世界里的事，日期一律年月日，按钮
+ * 不小于 44px、带字带形，深玻璃面板浮在城市之上；行
+ * 与按钮都能折行、不写死不换行，窄处也不重叠不裁切。
+ * 集成（集成组）：
+ *   - 拼版清单加本文件一块，并同步 twin 仓库 sandbox/
+ *     镜像再拼版；排在 member375.js 之后、patrol-ops.js
+ *     之前（名册、各中心名单、培养计划账都守卫读取，
+ *     未拼入也不报错：读不到明说暂缺，带教会被婉拒、
+ *     零副作用）。区块头尾标记见文件首尾两行；加块时
+ *     同步把前一区块 member375 的 end 改成本文件区块
+ *     头，本文件区块 end 写 patrol-ops 的区块头；
+ *   - 挂载：总部总览 hq.js 里 member375Box 之后加独立
+ *     容器 org375Box，再 org375Mount(容器) 一行（第二
+ *     个参数可给整页重画回调，不给则卡内自重画）；或
+ *     org375CardHTML() 摆卡 + org375Bind(root,
+ *     rerender) 绑按钮；
+ *   - 读档后调 org375Restore(存档里的 cross.org375，旧
+ *     档传 undefined 清残留），与 member375Restore 同处
+ *     调用，save.js 照 supply374 那一行同法加一行
+ *     org375（函数不在场时走 _saveForceSubkey 兜底）。
+ *     只读看现状调 org375View()（可传中心编号选一个中
+ *     心）。动作入口：org375Mentor(中心编号) 先问一
+ *     句、org375Mentor(中心编号, true) 确认真带教，或
+ *     统一走 org375Act('mentor', { dept: 中心编号 },
+ *     confirmed)。
+ * 函数名查重：org375 / _org375 前缀在 sandbox 内无重名
+ * （2026-12-17 grep 核过，node_modules 除外）。 */
+var _org375Params = {
+  coolDays: 30,           /* 同一中心隔这么久再带教下一轮 */
+  windowDays: 30,         /* 回看对照：近一个月对再往前一个月 */
+  entryCap: 60,           /* 带教记录留最近这么多笔 */
+  menteeCap: 3,           /* 一轮最多带这么多名后备 */
+  baseYuan: 6000,         /* 排班与课程的底钱 */
+  perYuan: 4000,          /* 每名后备一个月的带教钱 */
+  tenderAbility: 65,      /* 最能打的后备能力低于这条线算还嫩 */
+  topRows: 8,             /* 卡上摆缺口最紧的这么多中心 */
+};
+/* 十四个中心（与总部名单同编号；名字眼下以总部名单为
+ * 准，这里只作名单不在场时的兜底与清洗认中心用） */
+var _org375Depts = [
+  { id: 'ceo', name: 'CEO 办公室' }, { id: 'ops', name: '运营管理中心' },
+  { id: 'scm', name: '供应链中心' }, { id: 'mkt', name: '品牌营销中心' },
+  { id: 'fin', name: '财务管理中心' }, { id: 'hr', name: '人力资源中心' },
+  { id: 'it', name: '信息技术中心' }, { id: 'exp', name: '拓展建设中心' },
+  { id: 'qa', name: '质量安全中心' }, { id: 'law', name: '法务合规中心' },
+  { id: 'aud', name: '审计风控中心' }, { id: 'str', name: '战略数据中心' },
+  { id: 'cs', name: '客户服务中心' }, { id: 'dlv', name: '配送管理中心' },
+];
+var _org375CoreLevels = ['副总监', '办公室副主任', '经理', '主管'];
+var _org375ReserveSlots = ['区域经理', '运营督导', '店长教练'];
+var _org375GapLabels = ['没人接得上', '只靠一人顶着', '后备还嫩',
+  '有人接得上', '看不清'];
+var _org375SelDept = '';  /* 卡上点选的中心，只存页面变量 */
+var _org375Msg = '';
+var _org375Confirm = '';  /* 先问一句时记下中心，只记在眼前 */
+
+/* ---------- 小工具 ---------- */
+function _org375Esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _org375Num(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _org375Day() {
+  try {
+    var d = +GAME.state.time.day;
+    if (isFinite(d) && d >= 1 && d <= 100000) return Math.floor(d);
+  } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+  catch (e) { return 214; }
+}
+/* 日历锚点：第 1 天 = 2026年5月4日（store.js 唯一来源） */
+function _org375Date(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _org375Ymd(day) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(day); } catch (e) {}
+  return dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') +
+    String(dt.getDate()).padStart(2, '0');
+}
+function _org375Money(yuan) {
+  var n = Math.round(+yuan || 0);
+  return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('zh-CN');
+}
+function _org375State() {
+  try {
+    return (typeof GAME !== 'undefined' && GAME && GAME.state &&
+      typeof GAME.state === 'object') ? GAME.state : null;
+  } catch (e) { return null; }
+}
+function _org375IsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+function _org375ReadNum(v, cap) {
+  var n = +v;
+  if (v == null || !isFinite(n) || n < 0) return null;
+  return Math.min(n, cap == null ? 1000000000000 : cap);
+}
+function _org375Cash() {
+  var st = _org375State();
+  var c = st && st.money ? st.money.cash : null;
+  return (typeof c === 'number' && isFinite(c)) ? c : null;
+}
+function _org375Reject(reason, msg, extra) {
+  var r = { ok: false, reason: reason, msg: msg };
+  if (extra) Object.keys(extra).forEach(function (k) { r[k] = extra[k]; });
+  _org375Msg = msg;
+  return r;
+}
+function _org375Dept(id) {
+  for (var i = 0; i < _org375Depts.length; i++) {
+    if (_org375Depts[i].id === id) return _org375Depts[i];
+  }
+  return null;
+}
+function _org375Cost(mentees) {
+  var teach = mentees * _org375Params.perYuan;
+  return { baseYuan: _org375Params.baseYuan, teachYuan: teach,
+    totalYuan: _org375Params.baseYuan + teach };
+}
+function _org375NameOk(s) {
+  return typeof s === 'string' && s.length >= 1 && s.length <= 40 &&
+    !/[\x00-\x1f\x7f]/.test(s) &&
+    s !== '__proto__' && s !== 'constructor' && s !== 'prototype';
+}
+
+/* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
+function _org375HasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
+      GAME.state.cross.org375 &&
+      typeof GAME.state.cross.org375 === 'object' &&
+      !Array.isArray(GAME.state.cross.org375));
+  } catch (e) { return false; }
+}
+function _org375Blank(today) {
+  var depts = {};
+  try { Object.setPrototypeOf(depts, null); } catch (e) {}
+  return { v: 1, seq: 0, engagedDay: today, depts: depts, entries: [] };
+}
+function _org375NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
+/* 公司流水里对得上凭证的带教：单号、日子、金额都对得
+ * 上，摘要是带教出口写下的那句，还认得出带的哪个中
+ * 心；清洗留记录时这类先留。流水整本扫，不先截断。 */
+function _org375JournalVerified() {
+  var hits = [];
+  var st = _org375State();
+  var journal = st && st.money ? st.money.journal : null;
+  if (!Array.isArray(journal)) return hits;
+  journal.forEach(function (e) {
+    if (!e || typeof e !== 'object') return;
+    var memo = String(e.memo || '');
+    if (memo.indexOf('安排带教') < 0) return;
+    var m = /DJ-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
+    if (!m) return;
+    var deptM = /安排带教 (.+?) \d/.exec(memo);
+    hits.push({
+      docNo: m[0],
+      day: Math.floor(_org375Num(e.day, 0, 100000, 0)),
+      amountYuan: Math.round(-_org375Num(e.amountC, -10000000000000, 0, 0) / 100),
+      deptName: deptM ? deptM[1] : '',
+    });
+  });
+  return hits;
+}
+/* 坏档清洗：只认白名单字段。记录须种类对、中心认得
+ * 出、带教后备一到三人且名单对得上、底钱与带教钱照规
+ * 矩重算正好对平、单号样子对且单号里的日子与记录日子
+ * 对得上、日子不在往后。合格记录先全筛出来再排新旧截
+ * 断，前面堆多少垃圾也挤不掉真记录；重复单号在流水验
+ * 真排序之后才去重，同单号优先留流水对得上的那笔。同
+ * 一中心挨得比三十天还近的后到记录不留；每中心上回带
+ * 教日子与次数由留下的记录现算，单独塞的假日子不算
+ * 数。只清洗已有状态，不给旧档添格。 */
+function _org375Clean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _org375Day();
+  var P = _org375Params;
+  var hits = _org375JournalVerified();
+  var entries = [];
+  (Array.isArray(st.entries) ? st.entries : [])
+    .forEach(function (o) {
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+      if (o.kind !== 'mentor') return;
+      var dept = _org375Dept(String(o.dept || ''));
+      if (!dept) return;
+      var deptName = String(o.deptName || '').slice(0, 40);
+      if (!_org375NameOk(deptName)) return;
+      var mentorName = String(o.mentorName || '').slice(0, 40);
+      if (!_org375NameOk(mentorName)) return;
+      if (!Array.isArray(o.menteeNames)) return;
+      var menteeNames = o.menteeNames.slice(0, P.menteeCap + 1)
+        .map(function (n) { return String(n || '').slice(0, 40); });
+      if (!(menteeNames.length >= 1) ||
+          menteeNames.length > P.menteeCap ||
+          !menteeNames.every(_org375NameOk)) return;
+      var mentees = Math.round(_org375Num(o.mentees, 0, 100, 0));
+      if (mentees !== menteeNames.length) return;
+      var cost = _org375Cost(mentees);
+      if (Math.round(_org375Num(o.baseYuan, 0, 1e12, 0)) !== cost.baseYuan ||
+          Math.round(_org375Num(o.teachYuan, 0, 1e12, 0)) !== cost.teachYuan ||
+          Math.round(_org375Num(o.totalYuan, 0, 1e12, 0)) !== cost.totalYuan) return;
+      var backupsBefore = Math.round(_org375Num(o.backupsBefore, -1, 100000, -1));
+      if (!(backupsBefore >= mentees)) return;
+      var topAbilityBefore = (o.topAbilityBefore == null) ? null
+        : Math.round(_org375Num(o.topAbilityBefore, -1, 100, -1));
+      if (topAbilityBefore != null && !(topAbilityBefore >= 0)) return;
+      var gapBefore = String(o.gapBefore || '');
+      if (_org375GapLabels.indexOf(gapBefore) < 0) return;
+      var day = Math.round(_org375Num(o.day, 0, 100000, 0));
+      if (!(day >= 1) || day > today) return;
+      var docNo = String(o.docNo || '');
+      var m = /^DJ-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _org375Ymd(day)) return;
+      entries.push({
+        id: 'org375-' + (+m[2]), docNo: docNo, kind: 'mentor',
+        dept: dept.id, deptName: deptName, mentorName: mentorName,
+        menteeNames: menteeNames, mentees: mentees,
+        baseYuan: cost.baseYuan, teachYuan: cost.teachYuan,
+        totalYuan: cost.totalYuan,
+        backupsBefore: backupsBefore,
+        topAbilityBefore: topAbilityBefore, gapBefore: gapBefore,
+        day: day, basis: String(o.basis || '').slice(0, 240),
+        seqNo: +m[2], verified: false,
+      });
+    });
+  entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
+    .forEach(function (e) {
+      for (var i = 0; i < hits.length; i++) {
+        if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
+            hits[i].amountYuan === e.totalYuan &&
+            (!hits[i].deptName || hits[i].deptName === e.deptName)) {
+          hits.splice(i, 1);
+          e.verified = true;
+          break;
+        }
+      }
+    });
+  entries.sort(function (a, b) {
+    if (a.verified !== b.verified) return a.verified ? -1 : 1;
+    if (b.day !== a.day) return b.day - a.day;
+    return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
+  });
+  var kept = [];
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap) return;
+    var clash = kept.some(function (k) {
+      return k.dept === e.dept && Math.abs(k.day - e.day) < P.coolDays;
+    });
+    if (!clash) kept.push(e);
+  });
+  entries = kept;
+  entries.sort(function (a, b) {
+    if (b.day !== a.day) return b.day - a.day;
+    return b.seqNo - a.seqNo;
+  });
+  var deptRecs = {};
+  try { Object.setPrototypeOf(deptRecs, null); } catch (e) {}
+  var seq = 0;
+  entries.forEach(function (e) {
+    seq = Math.max(seq, e.seqNo);
+    var rec = deptRecs[e.dept] ||
+      (deptRecs[e.dept] = { dept: e.dept, lastDay: 0, count: 0 });
+    rec.count++;
+    if (e.day > rec.lastDay) rec.lastDay = e.day;
+  });
+  return {
+    v: 1, seq: seq,
+    engagedDay: Math.min(today,
+      Math.round(_org375Num(st.engagedDay, 0, 100000, 0))),
+    depts: deptRecs, entries: entries,
+  };
+}
+function _org375Peek() {
+  if (!_org375HasState()) return null;
+  try {
+    var clean = _org375Clean(GAME.state.cross.org375);
+    if (clean) GAME.state.cross.org375 = clean;
+    return clean;
+  } catch (e) { return null; }
+}
+function _org375Ensure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_org375HasState()) GAME.state.cross.org375 = _org375Blank(_org375Day());
+  return _org375Peek();
+}
+/* 读档后以存档为准：传存档里的 org375，旧档传
+ * undefined 删掉残留，不串档。 */
+function org375Restore(saved) {
+  if (arguments.length === 0) return _org375Peek();
+  _org375Msg = ''; _org375Confirm = ''; _org375SelDept = '';
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.org375 =
+      _org375Clean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.org375;
+  }
+  return _org375Peek();
+}
+
+/* ---------- 读现账（只读，不落键、不替名册落键） ---------- */
+/* 总部名册原样窥视：在职与试用期的人。名册不在场返回
+ * null，绝不调会补种子的入口。 */
+function _org375RosterRows() {
+  var rows = null;
+  try {
+    if (typeof EMP !== 'undefined' && Array.isArray(EMP) && EMP.length) {
+      rows = EMP;
+    }
+  } catch (e) {}
+  if (!rows) {
+    var st = _org375State();
+    var list = st && _org375IsObj(st.employees) ? st.employees.list : null;
+    if (Array.isArray(list) && list.length) rows = list;
+  }
+  if (!rows) return null;
+  var out = rows.slice(0, 100000).filter(function (e) {
+    return e && typeof e === 'object' && e.name && e.dept &&
+      (!e.status || e.status === '在职' || e.status === '试用期');
+  });
+  return out.length ? out : null;
+}
+/* 各中心名单：名字与负责人以眼下名单为准，名单不在场
+ * 用兜底名字、负责人暂缺。 */
+function _org375DeptList() {
+  var byId = Object.create(null);
+  try {
+    if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) {
+      DEPTS.forEach(function (d) {
+        if (d && d.id) byId[d.id] = d;
+      });
+    }
+  } catch (e) {}
+  return _org375Depts.map(function (base) {
+    var d = byId[base.id];
+    return {
+      id: base.id,
+      name: d && d.name ? String(d.name).slice(0, 40) : base.name,
+      leadTxt: d && d.lead ? String(d.lead).slice(0, 40) : '',
+      hc: d ? _org375ReadNum(d.hc, 100000) : null,
+    };
+  });
+}
+/* 已指定的接班人：名册上标了的，或组织账上记了的。 */
+function _org375Designated(deptId, rows) {
+  var hit = null;
+  rows.forEach(function (e) {
+    if (!hit && e.dept === deptId && e.succ === '已指定') hit = e;
+  });
+  if (hit) return String(hit.name).slice(0, 40);
+  var st = _org375State();
+  var org = st && _org375IsObj(st.employees) ? st.employees.org : null;
+  var succ = org && _org375IsObj(org.succ) ? org.succ[deptId] : null;
+  if (_org375IsObj(succ) && succ.name) return String(succ.name).slice(0, 40);
+  return '';
+}
+/* 培养计划正办着没有：读那本账，只窥视。 */
+function _org375TrainBusy(today) {
+  var st = _org375State();
+  var people = st && _org375IsObj(st.cross) ? st.cross.orgpeople343 : null;
+  var train = _org375IsObj(people) ? people.train : null;
+  if (!_org375IsObj(train)) return false;
+  return isFinite(+train.day) && isFinite(+train.untilDay) &&
+    today >= +train.day && today <= +train.untilDay;
+}
+function _org375Gap(backups, topAbility, leadVacant) {
+  if (backups == null) return { key: 'unknown', label: '看不清', mark: '？', rank: 3 };
+  if (leadVacant || backups === 0) {
+    return { key: 'urgent', label: '没人接得上', mark: '▲', rank: 0 };
+  }
+  if (backups === 1) {
+    return { key: 'thin', label: '只靠一人顶着', mark: '▲', rank: 1 };
+  }
+  if (topAbility != null && topAbility < _org375Params.tenderAbility) {
+    return { key: 'tender', label: '后备还嫩', mark: '●', rank: 2 };
+  }
+  return { key: 'ok', label: '有人接得上', mark: '●', rank: 4 };
+}
+function _org375DeptView(dept, rows, today, st) {
+  var rec = st && st.depts ? st.depts[dept.id] : null;
+  var lastDay = rec ? rec.lastDay : 0;
+  var nextDay = lastDay ? lastDay + _org375Params.coolDays : 0;
+  var base = {
+    dept: dept.id, name: dept.name, hc: dept.hc,
+    headcount: null, leadName: '', leadVacant: false,
+    backups: null, backupNames: [], topName: '', topPos: '',
+    topAbility: null, topPerf: null, topYrs: null,
+    designated: '', gap: 'unknown', gapLabel: '看不清', mark: '？',
+    gapRank: 3, mentorCount: rec ? rec.count : 0,
+    lastDay: lastDay, lastTxt: lastDay ? _org375Date(lastDay) : '',
+    nextDay: nextDay, nextTxt: nextDay > today ? _org375Date(nextDay) : '',
+    reasons: [],
+  };
+  if (!rows) {
+    base.reasons.push('总部名册还没摆出来，这个中心后备几人暂缺，先不编');
+    return base;
+  }
+  var mine = rows.filter(function (e) { return e.dept === dept.id; });
+  base.headcount = mine.length;
+  var leadRow = null;
+  mine.forEach(function (e) {
+    if (!leadRow && e.level === '总监') leadRow = e;
+  });
+  if (leadRow) {
+    base.leadName = String(leadRow.name).slice(0, 40);
+  } else if (dept.leadTxt && dept.leadTxt.indexOf('空缺') < 0) {
+    /* 名单上记着负责人，名册里没单列这一行 */
+    base.leadName = dept.leadTxt;
+  } else {
+    base.leadVacant = true;
+  }
+  var backupRows = mine.filter(function (e) {
+    return e !== leadRow && _org375CoreLevels.indexOf(e.level) >= 0;
+  }).sort(function (a, b) {
+    return ((_org375ReadNum(b.ability, 100) || 0) -
+      (_org375ReadNum(a.ability, 100) || 0)) ||
+      ((_org375ReadNum(b.perf, 100) || 0) -
+        (_org375ReadNum(a.perf, 100) || 0));
+  });
+  base.backups = backupRows.length;
+  base.backupNames = backupRows.slice(0, _org375Params.menteeCap)
+    .map(function (e) { return String(e.name).slice(0, 40); });
+  var top = backupRows[0] || null;
+  if (top) {
+    base.topName = String(top.name).slice(0, 40);
+    base.topPos = String(top.pos || top.slot || top.level || '').slice(0, 40);
+    var ab = _org375ReadNum(top.ability, 100);
+    base.topAbility = ab == null ? null : Math.round(ab);
+    var pf = _org375ReadNum(top.perf, 100);
+    base.topPerf = pf == null ? null : Math.round(pf);
+    var yr = _org375ReadNum(top.yrs, 60);
+    base.topYrs = yr == null ? null : Math.round(yr * 10) / 10;
+  }
+  base.designated = _org375Designated(dept.id, rows);
+  var gap = _org375Gap(base.backups, base.topAbility, base.leadVacant);
+  base.gap = gap.key; base.gapLabel = gap.label;
+  base.mark = gap.mark; base.gapRank = gap.rank;
+  var reasons = [];
+  reasons.push('在职 ' + base.headcount + ' 人' +
+    (dept.hc != null ? '，编制 ' + Math.round(dept.hc) + ' 人' : ''));
+  if (base.leadVacant) reasons.push('负责人还空着，事没人拍板');
+  else reasons.push('负责人是' + base.leadName);
+  if (base.backups === 0) {
+    reasons.push('后备一个没有，负责人一走就没人接得上');
+  } else {
+    reasons.push('后备 ' + base.backups + ' 人，最能打的是' + base.topName +
+      (base.topPos ? '（' + base.topPos + '）' : '') +
+      (base.topAbility != null ? '，能力 ' + base.topAbility + ' 分' : '，能力分暂缺') +
+      (base.topPerf != null ? '、绩效 ' + base.topPerf + ' 分' : '') +
+      (base.topYrs != null ? '、来了 ' + base.topYrs + ' 年' : ''));
+    if (base.backups === 1) reasons.push('就靠这一个人顶着，他一走梯队就断了');
+    else if (base.topAbility != null &&
+        base.topAbility < _org375Params.tenderAbility) {
+      reasons.push('后备人数够，最能打的还嫩，真接班还得再练');
+    }
+  }
+  if (base.designated) reasons.push('已指定的接班人是' + base.designated);
+  else if (base.backups > 0) reasons.push('还没指定接班人，先带教练起来');
+  if (lastDay) {
+    reasons.push('上回' + _org375Date(lastDay) + '安排过带教' +
+      (nextDay > today ? '，' + _org375Date(nextDay) + '之后再带下一轮' : ''));
+  }
+  base.reasons = reasons;
+  return base;
+}
+/* 带教一轮的账：负责人带最能打的三名后备，底钱与带教
+ * 钱拆开。能不能带、为什么不能，都在这里说清。 */
+function _org375Step(row, today, cash, trainBusy) {
+  var P = _org375Params;
+  var mentees = row.backups == null ? 0
+    : Math.min(P.menteeCap, row.backups);
+  var cost = mentees ? _org375Cost(mentees)
+    : { baseYuan: 0, teachYuan: 0, totalYuan: 0 };
+  var why = '';
+  if (row.backups == null) {
+    why = '总部名册暂缺，这个中心后备几人看不清，先把名册摆出来再带教';
+  } else if (row.leadVacant) {
+    why = '这个中心负责人还空着，没人带队，先把负责人补上再带教';
+  } else if (row.backups === 0) {
+    why = '这个中心后备一个没有，没人可带，先招人或调人进来再带教';
+  } else if (trainBusy) {
+    why = '培养计划正办着，同一批骨干不带两遍，等那一轮办完再安排';
+  } else if (row.nextDay > today) {
+    why = '上回' + row.lastTxt + '刚带教过这个中心，' + row.nextTxt +
+      '之后再带下一轮，练一个月再看';
+  } else if (cash == null) why = '公司现金的账还没对上，先不带教';
+  else if (cash < cost.totalYuan) {
+    why = '带教这一轮要花 ' + _org375Money(cost.totalYuan) +
+      '，公司现金只有 ' + _org375Money(cash) + '，还差 ' +
+      _org375Money(cost.totalYuan - cash);
+  }
+  return {
+    mentees: mentees, menteeNames: row.backupNames.slice(0, mentees),
+    baseYuan: cost.baseYuan, teachYuan: cost.teachYuan,
+    totalYuan: cost.totalYuan,
+    canMentor: !why, why: why || '现在就可以安排带教',
+  };
+}
+/* ---------- 回看对照：带教时后备几人对眼下后备几人 ---------- */
+function _org375EntryView(e, rowByDept) {
+  var row = rowByDept[e.dept];
+  var nowBackups = row ? row.backups : null;
+  var text = _org375Date(e.day) + '安排' + e.mentorName + '带教' +
+    e.deptName + '的' + e.menteeNames.join('、') + '（单号 ' + e.docNo +
+    '），花了' + _org375Money(e.totalYuan) + '；带教时后备 ' +
+    e.backupsBefore + ' 人（' + e.gapBefore + '）';
+  if (nowBackups == null) text += '；眼下这个中心后备几人暂缺，变化先对照不了。';
+  else text += '，眼下后备 ' + nowBackups + ' 人。变化只对照，不都算到带教头上。';
+  return {
+    docNo: e.docNo, dept: e.dept, deptName: e.deptName,
+    mentorName: e.mentorName, menteeNames: e.menteeNames,
+    mentees: e.mentees, totalYuan: e.totalYuan,
+    day: e.day, dateTxt: _org375Date(e.day),
+    backupsBefore: e.backupsBefore, backupsNow: nowBackups,
+    topAbilityBefore: e.topAbilityBefore, gapBefore: e.gapBefore,
+    text: text,
+  };
+}
+
+/* ---------- 只读现状 ---------- */
+function org375View(deptId) {
+  var P = _org375Params;
+  var today = _org375Day();
+  var cash = _org375Cash();
+  var st = _org375Peek();
+  var rows = _org375RosterRows();
+  var trainBusy = _org375TrainBusy(today);
+  var missing = [];
+  if (cash == null) missing.push('公司现金的账还没对上，带教要花多少、够不够付先看不了。');
+  if (!rows) {
+    missing.push('总部名册暂缺，接班人够不够先看不了；名册摆出来，这里就会按中心排出来。');
+  }
+  var deptRows = _org375DeptList().map(function (d) {
+    return _org375DeptView(d, rows, today, st);
+  });
+  var rowByDept = Object.create(null);
+  deptRows.forEach(function (r) { rowByDept[r.dept] = r; });
+  var ranked = deptRows.slice().sort(function (a, b) {
+    if (a.gapRank !== b.gapRank) return a.gapRank - b.gapRank;
+    return (a.backups == null ? 999 : a.backups) -
+      (b.backups == null ? 999 : b.backups);
+  });
+  var sel = (deptId && rowByDept[deptId]) ||
+    (_org375SelDept && rowByDept[_org375SelDept]) || ranked[0] || null;
+  var reserve = null, core = null, designatedCount = null;
+  if (rows) {
+    reserve = rows.filter(function (e) {
+      return e.dept === 'ops' &&
+        (_org375ReserveSlots.indexOf(e.slot) >= 0 ||
+         _org375ReserveSlots.indexOf(e.pos) >= 0);
+    }).length;
+    core = rows.filter(function (e) {
+      return _org375CoreLevels.indexOf(e.level) >= 0;
+    }).length;
+    designatedCount = deptRows.filter(function (r) {
+      return !!r.designated;
+    }).length;
+  }
+  var urgent = deptRows.filter(function (r) { return r.gap === 'urgent'; });
+  var thin = deptRows.filter(function (r) {
+    return r.gap === 'thin' || r.gap === 'tender';
+  });
+  var review = _org375Review(st, rowByDept, today);
+  var text;
+  if (!rows) {
+    text = '总部名册还没对上，接班人够不够这里先看不了，不编梯队。';
+  } else {
+    text = '十四个中心里，' +
+      (urgent.length
+        ? urgent.length + ' 个没人接得上（' +
+          urgent.map(function (r) { return r.name; }).join('、') + '）'
+        : '没有中心断了梯队') +
+      (thin.length ? '，' + thin.length + ' 个只靠一人顶着或后备还嫩' : '') +
+      '；储备店长 ' + reserve + ' 人，中心骨干 ' + core +
+      ' 人，已指定接班人的中心 ' + designatedCount + ' 个' +
+      (cash == null ? '。' : '。公司现金眼下 ' + _org375Money(cash) + '。');
+  }
+  return {
+    known: !!rows, day: today, dateTxt: _org375Date(today),
+    cashYuan: cash, trainBusy: trainBusy,
+    reserve: reserve, core: core, designatedCount: designatedCount,
+    urgentCount: rows ? urgent.length : null,
+    thinCount: rows ? thin.length : null,
+    rows: ranked.slice(0, P.topRows), allRows: deptRows,
+    selDept: sel ? sel.dept : '', sel: sel,
+    step: sel ? _org375Step(sel, today, cash, trainBusy) : null,
+    history: review.history, review: review,
+    missing: missing, text: text,
+  };
+}
+function _org375Review(st, rowByDept, today) {
+  var P = _org375Params;
+  var history = st ? st.entries.map(function (e) {
+    return _org375EntryView(e, rowByDept);
+  }) : [];
+  var bucket = function (fromDay, toDay) {
+    var rows = history.filter(function (e) {
+      return e.day > fromDay && e.day <= toDay;
+    });
+    return {
+      count: rows.length,
+      mentees: rows.reduce(function (n, e) { return n + e.mentees; }, 0),
+      totalYuan: rows.reduce(function (n, e) { return n + e.totalYuan; }, 0),
+    };
+  };
+  var recent = bucket(today - P.windowDays, today);
+  var earlier = bucket(today - P.windowDays * 2, today - P.windowDays);
+  var text = recent.count
+    ? '近一个月安排过' + recent.count + '轮带教、带了 ' + recent.mentees +
+      ' 名后备，共花' + _org375Money(recent.totalYuan) +
+      '；再往前一个月安排过' + earlier.count + '轮，共花' +
+      _org375Money(earlier.totalYuan) +
+      '。每轮带教时后备几人、眼下后备几人都在下面对照。'
+    : '近一个月还没安排过带教' +
+      (earlier.count
+        ? '；再往前一个月安排过' + earlier.count + '轮，共花' +
+          _org375Money(earlier.totalYuan) + '。'
+        : '；哪个中心只靠一人顶着，就安排负责人带一轮。');
+  return { recent: recent, earlier: earlier, text: text, history: history };
+}
+
+/* ---------- 大额核对（与其它部门同一道门） ---------- */
+function _org375Gate(fee, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try {
+    gate = governanceMajorExecuteGate('invest', fee, opts,
+      { boardCheck: true, boardConsume: true });
+  } catch (e) {
+    return { ok: false, reason: 'gate', cost: fee,
+      msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，钱一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: fee,
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要花 ' +
+      _org375Money(fee) + '，没确认之前一分钱不动。',
+  };
+}
+function _org375GateRollback(opts) {
+  try {
+    if (typeof governanceMajorGateRollback === 'function') {
+      governanceMajorGateRollback(opts);
+    }
+  } catch (e) {}
+}
+function _org375GateCommit(opts) {
+  try {
+    if (typeof governanceMajorGateCommit === 'function') {
+      governanceMajorGateCommit(opts);
+    }
+  } catch (e) {}
+}
+/* 公司现金一处出口：带教只从这里走，labor 科目与人力
+ * 账同账。付不出去整笔不动。 */
+function _org375PayCompany(total, why, dept) {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.spend === 'function' &&
+      GAME.mut.money.spend(total, why,
+        { acct: 'labor', bizRef: { type: 'org375', id: dept }, memo: why }));
+  } catch (e) { return false; }
+}
+
+/* ---------- 亲手动作：安排带教一轮（两步确认） ---------- */
+function org375Mentor(deptId, confirmed, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  if (!_org375Dept(String(deptId || ''))) {
+    return _org375Reject('dept',
+      '没认出带教哪个中心，先从梯队里选一个中心再安排，钱一分没动。');
+  }
+  var today = _org375Day();
+  var view = org375View(deptId);
+  var row = view.sel;
+  var step = _org375Step(row, today, view.cashYuan, view.trainBusy);
+  if (!step.canMentor) {
+    return _org375Reject('mentor',
+      row.name + '这一轮先带不了：' + step.why + '，钱一分没动。',
+      { dept: row.dept, mentees: step.mentees,
+        totalYuan: step.totalYuan });
+  }
+  if (confirmed !== true) {
+    _org375Confirm = row.dept;
+    _org375SelDept = row.dept;
+    return _org375Reject('confirm',
+      '真要安排' + row.leadName + '带教' + row.name + '的' +
+      step.menteeNames.join('、') + '吗？这个中心在职 ' + row.headcount +
+      ' 人、后备 ' + row.backups + ' 人（' + row.gapLabel +
+      '）。跟岗练一个月，排班与课程底钱 ' + _org375Money(step.baseYuan) +
+      '、每名后备带教钱 ' + _org375Money(_org375Params.perYuan) + ' 共 ' +
+      _org375Money(step.teachYuan) + '，一共 ' +
+      _org375Money(step.totalYuan) +
+      '，钱从公司现金出。带教只记这一笔，不涨能力分也不改办事快慢，后备接不接得上照名册自己的账走。想好了再确认，什么都还没变。',
+      { needConfirm: true, dept: row.dept, mentees: step.mentees,
+        menteeNames: step.menteeNames, totalYuan: step.totalYuan });
+  }
+  var gateOpts = {
+    confirm: true, founderConfirmed: opts.founderConfirmed === true,
+  };
+  var gate = _org375Gate(step.totalYuan, gateOpts, '这一轮带教');
+  if (gate) { _org375Msg = gate.msg; return gate; }
+  var hadKey = _org375HasState();
+  var st = _org375Ensure();
+  var undoKey = function () {
+    if (!hadKey) {
+      try { delete GAME.state.cross.org375; } catch (e) {}
+    }
+  };
+  if (!st) {
+    _org375GateRollback(gateOpts);
+    return _org375Reject('state', '眼下记不下这一笔，过会儿再试，钱一分没动。');
+  }
+  /* 动手前再对一遍梯队与现金，对不上整笔不动 */
+  var fresh = org375View(row.dept);
+  var freshRow = fresh.sel;
+  var freshStep = freshRow
+    ? _org375Step(freshRow, today, fresh.cashYuan, fresh.trainBusy) : null;
+  if (!freshRow || freshRow.dept !== row.dept || !freshStep.canMentor ||
+      freshStep.mentees !== step.mentees ||
+      freshStep.totalYuan !== step.totalYuan ||
+      freshStep.menteeNames.join('、') !== step.menteeNames.join('、')) {
+    undoKey();
+    _org375GateRollback(gateOpts);
+    return _org375Reject('mentor',
+      row.name + '眼下的账和刚才对不上，先不带教，钱一分没动。',
+      { dept: row.dept });
+  }
+  row = freshRow;
+  step = freshStep;
+  st = _org375Peek() || st;
+  var seq = _org375NextSeq(st);
+  var docNo = 'DJ-' + _org375Ymd(today) + '-' + String(seq).padStart(3, '0');
+  var basis = row.name + '在职 ' + row.headcount + ' 人、后备 ' +
+    row.backups + ' 人（' + row.gapLabel + '），负责人' + row.leadName +
+    '，最能打的后备' + row.topName +
+    (row.topAbility != null ? '能力 ' + row.topAbility + ' 分' : '') +
+    '；安排带教' + step.menteeNames.join('、') + '跟岗练一个月，底钱 ' +
+    _org375Money(step.baseYuan) + '、带教钱 ' +
+    _org375Money(step.teachYuan) + '，钱从公司现金出。';
+  var why = '安排带教 ' + row.name + ' ' + step.mentees + ' 人 · ' +
+    row.leadName + '带' + step.menteeNames.join('、') + '（单号 ' +
+    docNo + '）';
+  if (!_org375PayCompany(step.totalYuan, why, row.dept)) {
+    undoKey();
+    _org375GateRollback(gateOpts);
+    return _org375Reject('settle',
+      '这一轮带教的钱没能付出去，带教没安排成，钱一分没动，稍后再试。',
+      { dept: row.dept });
+  }
+  _org375GateCommit(gateOpts);
+  st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
+  st.entries.unshift({
+    id: 'org375-' + seq, docNo: docNo, kind: 'mentor',
+    dept: row.dept, deptName: row.name, mentorName: row.leadName,
+    menteeNames: step.menteeNames, mentees: step.mentees,
+    baseYuan: step.baseYuan, teachYuan: step.teachYuan,
+    totalYuan: step.totalYuan,
+    backupsBefore: row.backups, topAbilityBefore: row.topAbility,
+    gapBefore: row.gapLabel,
+    day: today, basis: basis, seqNo: seq, verified: true,
+  });
+  _org375Peek(); /* 照白名单再收一遍，次数与日子现算 */
+  _org375Confirm = '';
+  _org375SelDept = row.dept;
+  try {
+    if (typeof feedAdd === 'function') {
+      feedAdd('人力资源中心', '人力资源总监林小梅',
+        '安排' + row.leadName + '带教' + row.name + '的' +
+        step.menteeNames.join('、') + '，花了 ' +
+        _org375Money(step.totalYuan) + '（单号 ' + docNo +
+        '）；带教时这个中心后备 ' + row.backups + ' 人（' +
+        row.gapLabel + '）。', '组织');
+    }
+  } catch (e) {}
+  _org375Msg = '✓ ' + _org375Date(today) + '，安排' + row.leadName +
+    '带教' + row.name + '的' + step.menteeNames.join('、') + '（单号 ' +
+    docNo + '），花了 ' + _org375Money(step.totalYuan) + '（底钱 ' +
+    _org375Money(step.baseYuan) + '、带教钱 ' +
+    _org375Money(step.teachYuan) + '）；带教时后备 ' + row.backups +
+    ' 人，往后回看与眼下对照。同一中心隔三十天再带下一轮。';
+  return {
+    ok: true, docNo: docNo, dept: row.dept, deptName: row.name,
+    mentorName: row.leadName, menteeNames: step.menteeNames,
+    mentees: step.mentees, baseYuan: step.baseYuan,
+    teachYuan: step.teachYuan, totalYuan: step.totalYuan,
+    backupsBefore: row.backups, topAbilityBefore: row.topAbility,
+    gapBefore: row.gapLabel,
+    dateTxt: _org375Date(today), basis: basis, msg: _org375Msg,
+  };
+}
+/* 统一动作入口：卡片按钮与别处调用都走这里 */
+function org375Act(act, arg, confirmed) {
+  if (act === 'mentor') {
+    var a = arg && typeof arg === 'object' ? arg : {};
+    return org375Mentor(a.dept, confirmed === true,
+      { founderConfirmed: confirmed === true });
+  }
+  return { ok: false, reason: 'act', msg: '这件事先不做，梯队慢慢看。' };
+}
+
+/* ---------- 卡片：接班人够不够（只看不落键） ---------- */
+function _org375BtnStyle(disabled, active) {
+  return 'box-sizing:border-box;max-width:100%;min-height:44px;' +
+    'padding:8px 14px;margin:4px 6px 4px 0;white-space:normal;' +
+    'overflow-wrap:anywhere;text-align:center;' +
+    'border-radius:999px;border:1px solid rgba(216,178,106,.65);' +
+    'background:' + (active
+      ? 'linear-gradient(165deg,rgba(96,74,34,.95),rgba(74,56,26,.95))'
+      : 'linear-gradient(165deg,rgba(46,74,84,.92),rgba(28,48,58,.92))') +
+    ';color:#F3EAD8;font-weight:700;cursor:' +
+    (disabled ? 'default' : 'pointer') +
+    ';opacity:' + (disabled ? '.55' : '1');
+}
+function _org375HeadStyle() {
+  return 'margin-top:10px;font-weight:700;color:#E8C87E;overflow-wrap:anywhere';
+}
+function _org375SubStyle() {
+  return 'opacity:.82;font-size:12px;color:#D8E2DC;overflow-wrap:anywhere';
+}
+function _org375Row(label, amountTxt, note) {
+  return '<div style="box-sizing:border-box;display:flex;flex-wrap:wrap;' +
+    'justify-content:space-between;gap:4px 12px;min-width:0;' +
+    'padding:4px 0;border-top:1px solid rgba(216,178,106,.28)">' +
+    '<span style="flex:1 1 160px;min-width:0;overflow-wrap:anywhere">' +
+    _org375Esc(label) +
+    (note ? ' <span style="' + _org375SubStyle() + '">' +
+      _org375Esc(note) + '</span>' : '') +
+    '</span><span style="flex:0 1 auto;min-width:0;text-align:right;' +
+    'font-weight:700;overflow-wrap:anywhere;color:#E8C87E">' +
+    _org375Esc(amountTxt) + '</span></div>';
+}
+function org375CardHTML() {
+  var view = org375View();
+  var html = '<div class="org375-card" style="' +
+    'box-sizing:border-box;min-width:0;overflow-wrap:anywhere;' +
+    'background:linear-gradient(165deg,rgba(20,36,44,.92),' +
+    'rgba(24,42,50,.88) 58%,rgba(18,32,40,.92));' +
+    'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);' +
+    'border:1px solid rgba(216,178,106,.45);' +
+    'border-left:4px solid #C99A3C;border-radius:16px;' +
+    'padding:12px;color:#F3EAD8">';
+  html += '<div style="' + _org375SubStyle() + '">' +
+    '人力资源总监林小梅把每个中心的关键岗位摆开看：负责人是谁、底下几个人接得上；' +
+    '哪个中心只靠一人顶着，就安排负责人带一轮。' +
+    '</div>';
+  if (_org375Msg) {
+    html += '<div role="status" style="margin:6px 0;overflow-wrap:anywhere">' +
+      _org375Esc(_org375Msg) + '</div>';
+  }
+  html += '<div style="margin:6px 0;overflow-wrap:anywhere">' +
+    _org375Esc(view.text) + '</div>';
+  html += '<div style="' + _org375HeadStyle() + '">▲ 缺口最紧的中心</div>';
+  view.rows.forEach(function (r) {
+    var active = r.dept === view.selDept;
+    html += '<div style="box-sizing:border-box;min-width:0;padding:5px 0;' +
+      'border-top:1px solid rgba(216,178,106,.28)">';
+    html += _org375Row(r.mark + ' ' + r.name,
+      r.backups == null ? '后备几人暂缺'
+        : '后备 ' + r.backups + ' 人 · ' + r.gapLabel,
+      r.headcount == null ? '在职多少暂缺'
+        : '在职 ' + r.headcount + ' 人，负责人' +
+          (r.leadVacant ? '还空着' : r.leadName));
+    html += '<div style="' + _org375SubStyle() + ';padding:2px 0">' +
+      _org375Esc(r.reasons.join('；')) + '。</div>';
+    html += '<button type="button" data-org375-act="sel:' + r.dept +
+      '" aria-pressed="' + (active ? 'true' : 'false') + '" style="' +
+      _org375BtnStyle(false, active) + '">' +
+      (active ? '● 正在看这个中心' : '◆ 看这个中心') + ' · ' +
+      _org375Esc(r.name) + '</button>';
+    html += '</div>';
+  });
+  view.missing.forEach(function (m) {
+    html += '<div style="' + _org375SubStyle() + ';padding:2px 0">' +
+      _org375Esc(m) + '</div>';
+  });
+  /* 安排带教一轮 */
+  if (view.sel && view.step) {
+    var sel = view.sel, s = view.step;
+    html += '<div style="' + _org375HeadStyle() + '">¥ 安排带教 · ' +
+      _org375Esc(sel.name) + '</div>';
+    html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
+      (sel.leadVacant
+        ? '这个中心负责人还空着，没人带队，先把负责人补上。'
+        : _org375Esc(sel.leadName) + '带最能打的后备跟岗练一个月，钱从公司现金出；带教只记这一笔，不涨能力分也不改办事快慢。') +
+      '</div>';
+    html += '<div style="display:flex;flex-wrap:wrap;min-width:0">';
+    if (_org375Confirm === sel.dept) {
+      html += '<span style="flex:1 1 220px;min-width:0;margin:4px 0;' +
+        'overflow-wrap:anywhere">真要安排带教' + _org375Esc(sel.name) +
+        '的' + _org375Esc(s.menteeNames.join('、')) + '吗？一共 ' +
+        _org375Money(s.totalYuan) + '，钱从公司现金出。</span>';
+      html += '<button type="button" data-org375-act="yes:' + sel.dept +
+        '" style="' + _org375BtnStyle(false, true) +
+        '">¥ 就这样带教</button>';
+      html += '<button type="button" data-org375-act="no" style="' +
+        _org375BtnStyle(false, false) + '">✦ 再想想</button>';
+    } else {
+      html += '<button type="button" data-org375-act="ask:' + sel.dept +
+        '"' + (s.canMentor ? '' : ' disabled') + ' style="' +
+        _org375BtnStyle(!s.canMentor, false) + '">¥ 安排带教 ' +
+        s.mentees + ' 名后备 · ' + _org375Money(s.totalYuan) + '</button>';
+    }
+    html += '</div>';
+    html += '<div style="' + _org375SubStyle() + ';padding:2px 0">' +
+      _org375Esc('这一轮带' +
+        (s.menteeNames.length ? s.menteeNames.join('、') : '（没人可带）') +
+        '，底钱 ' + _org375Money(s.baseYuan) + '、带教钱 ' +
+        _org375Money(s.teachYuan) + '；' + s.why + '。') + '</div>';
+  }
+  /* 回看对照 */
+  html += '<div style="' + _org375HeadStyle() + '">☰ 回看近一个月带教</div>';
+  html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
+    _org375Esc(view.review.text) + '</div>';
+  view.history.slice(0, 6).forEach(function (e) {
+    html += '<div style="' + _org375SubStyle() + ';padding:2px 0">' +
+      _org375Esc(e.text) + '</div>';
+  });
+  html += '</div>';
+  return html;
+}
+function org375Bind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    _org375Msg = m || '';
+    if (typeof rerender === 'function') rerender();
+    else if (root) { root.innerHTML = org375CardHTML(); org375Bind(root); }
+  };
+  root.querySelectorAll('[data-org375-act]').forEach(function (b) {
+    if (b._org375Bound) return; /* 同一按钮绑两次会点一次办两遍 */
+    b._org375Bound = true;
+    b.addEventListener('click', function () {
+      var act = String(b.getAttribute('data-org375-act') || '');
+      var r = null;
+      var parts = act.split(':');
+      if (parts[0] === 'sel') {
+        _org375SelDept = parts[1] || '';
+        _org375Confirm = '';
+        done('');
+        return;
+      } else if (parts[0] === 'ask') {
+        r = org375Mentor(parts[1]);
+        if (!r || !r.needConfirm) _org375Confirm = '';
+      } else if (parts[0] === 'yes') {
+        r = org375Mentor(parts[1], true, { founderConfirmed: true });
+        _org375Confirm = '';
+      } else if (act === 'no') {
+        _org375Confirm = '';
+        done('先不带教，钱还留在公司现金里，梯队照常顶着。');
+        return;
+      }
+      done(r && r.msg);
+    });
+  });
+}
+/* 总部总览挂载：整张卡摆到眼前，办完事重画。 */
+function org375Mount(el, rerender) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return false;
+  var card = document.createElement('div');
+  card.className = 'miniCard glass';
+  card.style.marginBottom = '12px';
+  card.innerHTML = '<h4>接班人够不够</h4><div id="org375CardBox"></div>';
+  el.appendChild(card);
+  var box = card.querySelector ? card.querySelector('#org375CardBox') : null;
+  if (!box) return false;
+  var draw = function () {
+    box.innerHTML = org375CardHTML();
+    org375Bind(box, typeof rerender === 'function' ? rerender : draw);
+  };
+  draw();
+  return true;
+}
+/* ================= 接班人够不够结束 v3.75 ================= */
 /* ================= 创始人巡店（sandbox/patrol-ops.js）v3.26 =================
  * 老板亲手选一家门店、亲自跑一趟：把宏观的帝国账落到一家店的
  * 现场——门口排没排队、客人给几分、后厨设备转得顺不顺、排班
@@ -151199,6 +153504,623 @@ function v373Install() {
 function ui373Mount() { return v373Install(); }
 v373Install();
 /* ================= 全面深查UI深优零重叠结束 v3.73 ================= */
+/* ================= 总部分组查看第四步（sandbox/hqsplit375.js）v3.75 =================
+ * 前三步：分组条挑一摊看（v3.70）、记住上次看的那摊
+ * （v3.71）、摊内小目录点名跳卡（v3.72）。这一摊里卡还是
+ * 不少，想找的那张仍要翻。第四步在分组条里再补一行：
+ *   · 找卡：打个词（比如「税务」「库存」），这一摊里对不
+ *     上的卡先收起来，对得上的摆着；打两个词要两样都对
+ *     得上。别的摊里也有对得上的，会在下面一行话里说清
+ *     有几张，点「全部」再找就都摆出来。
+ *   · 只看有事要办的：一颗按钮，点下去只摆写着待处理、
+ *     逾期、欠费、断供这类话的卡，按钮上写清这一摊有几
+ *     张这样的卡；再点一下就都回来。
+ *   · 都摆回来：找卡或只看有事要办时才露出来，一点就把
+ *     收起来的卡全摆回来。
+ * 部门名单与总部概览那几张哪一摊都看得见的卡，这里也不
+ * 收。只看不改账：收起摆回只是摆法，不动任何一笔钱、不
+ * 改任何经营数，也不往存档里记东西；重新打开总部页，找
+ * 卡的词与「只看有事要办」都从头开始，不会一进来就少卡。
+ * 按钮与输入框不小于 44px、带字带形，这一行自己会换行，
+ * 窄了也不挤、不压下面的卡，长话完整换行不溢出。
+ * 集成（集成组）：
+ *   - 拼版清单加本文件一块，并同步 twin 仓库 sandbox/
+ *     镜像再拼版；排在 hqsplit370.js 与 ui-deep-v372.js
+ *     之后（找卡行补在小目录下面），本文件自执行挂载
+ *     （文件末尾 hqsplit375Install()，与 v3.72 同法），
+ *     集成组也可显式调 hqsplit375Mount()，重复调不会摆
+ *     出第二行；分组条还没挂上时什么都不做、不藏任何卡，
+ *     巡检会等条挂上再补。未拼入也不影响总部页照常打开。
+ *   - 想单独核对可调 hqsplit375HasTodo(一段话)、
+ *     hqsplit375Match(卡名, 卡里的话, 找的词)、
+ *     hqsplit375Apply(总部页, 词, 只看有事要办) 与
+ *     hqsplit375StatusText(结果, 词, 只看有事要办)。
+ * 函数名查重：hqsplit375 / _hqsplit375 前缀在 sandbox 内
+ * 无重名（2026-12-17 grep 核过）。 */
+var _hqsplit375Query = '';
+var _hqsplit375TodoOnly = false;
+var _hqsplit375Bar = null;
+var _hqsplit375Sig = '';
+/* 写着这些话的卡，算有事要办。只认要动手的话，不认
+ * 「风险」「提醒」这类哪张卡都可能带一句的词，免得点
+ * 下去还是摆一摊子。 */
+var _hqsplit375TodoWords = [
+  '待办', '待处理', '未处理', '待审批', '待复查', '待确认',
+  '待缴纳', '待整改', '逾期', '到期未', '欠费', '未缴',
+  '断供', '缺货', '催办', '告警', '去处理', '立即处理',
+  '去审批', '整改中',
+];
+var V375HQ_CSS = [
+  '#hqsplit375Tools{flex:1 1 100%;max-width:100%;min-width:0;' +
+    'box-sizing:border-box;display:flex;flex-wrap:wrap;gap:8px;' +
+    'align-items:center;border-top:1px solid rgba(216,178,106,.35);' +
+    'padding-top:8px}',
+  '#hqsplit375Tools label{flex:0 0 auto;max-width:100%;' +
+    'font-size:12.5px;font-weight:800;color:#E8C87E;line-height:1.5}',
+  '#hqsplit375Q{flex:1 1 180px;min-width:0;max-width:100%;' +
+    'min-height:44px;box-sizing:border-box;padding:8px 12px;' +
+    'border-radius:999px;border:1px solid rgba(216,178,106,.65);' +
+    'background:rgba(20,36,44,.55);color:#F3EAD8;font-size:13px;' +
+    'line-height:1.4}',
+  '#hqsplit375Q::placeholder{color:rgba(243,234,216,.55)}',
+  '#hqsplit375Q:focus-visible{outline:2px solid rgba(245,200,107,.95);' +
+    'outline-offset:2px}',
+  '.hqsplit375Btn{min-height:44px;min-width:44px;max-width:100%;' +
+    'box-sizing:border-box;padding:8px 14px;border-radius:999px;' +
+    'cursor:pointer;font-size:12.5px;font-weight:800;line-height:1.35;' +
+    'text-align:center;white-space:normal;overflow-wrap:anywhere;' +
+    'border:1px solid rgba(216,178,106,.55);' +
+    'background:rgba(20,36,44,.55);color:#F3EAD8}',
+  '.hqsplit375Btn[aria-pressed="true"]{' +
+    'border-color:rgba(245,200,107,.95);' +
+    'background:linear-gradient(165deg,#F5C86B,#D9A441);color:#17352B}',
+  '.hqsplit375Btn:focus-visible{outline:2px solid rgba(245,200,107,.95);' +
+    'outline-offset:2px}',
+  '#hqsplit375Status{flex:1 1 100%;max-width:100%;min-width:0;' +
+    'box-sizing:border-box;font-size:12.5px;line-height:1.6;' +
+    'color:#E8C87E;overflow-wrap:anywhere}',
+].join('\n');
+function hqsplit375HasTodo(text) {
+  var t = String(text == null ? '' : text);
+  for (var i = 0; i < _hqsplit375TodoWords.length; i++) {
+    if (t.indexOf(_hqsplit375TodoWords[i]) >= 0) return true;
+  }
+  return false;
+}
+/* 打的词拆开逐个对：卡名或卡里的话里都有，才算对得上；
+ * 没打词就是都对得上。 */
+function hqsplit375Match(title, text, query) {
+  var q = String(query == null ? '' : query).trim().toLowerCase();
+  if (!q) return true;
+  var hay = (String(title == null ? '' : title) + '\n' +
+    String(text == null ? '' : text)).toLowerCase();
+  var terms = q.split(/\s+/);
+  for (var i = 0; i < terms.length; i++) {
+    if (terms[i] && hay.indexOf(terms[i]) < 0) return false;
+  }
+  return true;
+}
+function _hqsplit375Children(root) {
+  if (!root) return [];
+  if (Array.isArray(root)) return root.slice();
+  var kids = root.children || root.childNodes;
+  if (!kids || typeof kids.length !== 'number') return [];
+  var out = [];
+  for (var i = 0; i < kids.length; i++) {
+    if (kids[i] && (kids[i].nodeType == null || kids[i].nodeType === 1)) {
+      out.push(kids[i]);
+    }
+  }
+  return out;
+}
+function _hqsplit375TitleOf(card) {
+  try {
+    if (card.querySelector) {
+      var h = card.querySelector('h4');
+      if (h && h.textContent && String(h.textContent).trim()) {
+        return String(h.textContent).trim();
+      }
+    }
+  } catch (e) {}
+  if (card.dataset && card.dataset.title) return String(card.dataset.title);
+  var txt = String(card.textContent == null ? '' : card.textContent);
+  return txt.split('\n')[0].trim().slice(0, 60);
+}
+function _hqsplit375IsEmpty(card) {
+  if (String(card.textContent == null ? '' : card.textContent).trim()) {
+    return false;
+  }
+  if (card.children && card.children.length) return false;
+  if (card.innerHTML && String(card.innerHTML).trim()) return false;
+  return true;
+}
+/* 哪一摊都得看得见的卡，找卡时也不收（与分组条同口径） */
+function _hqsplit375Protected(card) {
+  var id = String(card && card.id == null ? '' : card.id).toLowerCase();
+  if (id === 'depttbl' || id === 'v365dir' ||
+      id === 'hqsplit370bar') return true;
+  try {
+    if (card.querySelector &&
+        (card.querySelector('#deptTbl') ||
+         card.querySelector('#hqDecorBtn'))) return true;
+  } catch (e) {}
+  return false;
+}
+/* 按找的词与「只看有事要办」摆卡：只摆弄这一摊正摆着的
+ * 卡，别的摊先收着的卡不碰，只数一数里头有几张对得上。
+ * 收起前先把卡原先的样子记在分组条认的那个位置上，免得
+ * 换一摊时分组条把「收起」误记成卡原先的样子、卡再也
+ * 摆不回来。回摆着几张、收起几张、别的摊对得上几张。 */
+function hqsplit375Apply(root, query, todoOnly) {
+  var q = String(query == null ? '' : query).trim();
+  var todo = !!todoOnly;
+  var active = !!q || todo;
+  var r = { total: 0, shown: 0, filteredOut: 0, tucked: 0,
+    tuckedMatch: 0, todoCount: 0, active: active };
+  _hqsplit375Children(root).forEach(function (card) {
+    if (!card) return;
+    var tag = String(card.tagName == null ? '' : card.tagName)
+      .toLowerCase();
+    if (tag === 'script' || tag === 'style') return;
+    if (card.id === 'hqsplit370Bar' || card.id === 'v365Dir' ||
+        card.id === 'v372HqDir') return;
+    if (_hqsplit375IsEmpty(card)) return;
+    r.total += 1;
+    if (!card.style) card.style = {};
+    var groupTucked = card.style.display === 'none' &&
+      !card._hqsplit375Hidden;
+    var title = _hqsplit375TitleOf(card);
+    var text = String(card.textContent == null ? '' : card.textContent);
+    var match = hqsplit375Match(title, text, q);
+    var hasTodo = hqsplit375HasTodo(text);
+    if (groupTucked) {
+      r.tucked += 1;
+      if (active && match && (!todo || hasTodo) &&
+          !_hqsplit375Protected(card)) r.tuckedMatch += 1;
+      return;
+    }
+    if (_hqsplit375Protected(card)) {
+      card._hqsplit375Hidden = false;
+      r.shown += 1;
+      return;
+    }
+    if (match && hasTodo) r.todoCount += 1;
+    var show = match && (!todo || hasTodo);
+    if (card._hqsplit370Display == null) {
+      card._hqsplit370Display = card._hqsplit375Hidden
+        ? '' : (card.style.display || '');
+    }
+    if (show) {
+      card.style.display = card._hqsplit370Display;
+      card._hqsplit375Hidden = false;
+      r.shown += 1;
+    } else {
+      card.style.display = 'none';
+      card._hqsplit375Hidden = true;
+      r.filteredOut += 1;
+    }
+  });
+  return r;
+}
+function hqsplit375StatusText(r, query, todoOnly) {
+  var q = String(query == null ? '' : query).trim();
+  if (!r || !r.active) {
+    return '卡多不好找：打个词找卡，或只看有事要办的。';
+  }
+  var what = q && todoOnly
+    ? '对得上「' + q + '」、又有事要办的'
+    : q ? '对得上「' + q + '」的' : '有事要办的';
+  var txt;
+  if (r.filteredOut === 0 && r.shown > 0) {
+    txt = '这一摊摆着的卡' + what + '都在眼前，一共 ' +
+      r.shown + ' 张。';
+  } else if (r.shown === 0) {
+    txt = '这一摊里没有' + what + '卡，先收起来的 ' +
+      r.filteredOut + ' 张点「都摆回来」就回来。';
+  } else {
+    txt = '这一摊' + what + '摆着 ' + r.shown + ' 张，另外 ' +
+      r.filteredOut + ' 张先收起来找。';
+  }
+  if (r.tuckedMatch > 0) {
+    txt += '别的摊里还有 ' + r.tuckedMatch +
+      ' 张对得上，点上面「全部」再找就都摆出来。';
+  }
+  return txt;
+}
+function _hqsplit375GroupOf(bar) {
+  try {
+    if (bar && bar.querySelector) {
+      var on = bar.querySelector(
+        '[data-hqsplit370-group][aria-pressed="true"]');
+      if (on && on.getAttribute) {
+        return on.getAttribute('data-hqsplit370-group') || 'all';
+      }
+    }
+  } catch (e) {}
+  return 'all';
+}
+function _hqsplit375Find(tools, id) {
+  if (!tools) return null;
+  var kids = _hqsplit375Children(tools);
+  for (var i = 0; i < kids.length; i++) {
+    if (kids[i].id === id) return kids[i];
+  }
+  return null;
+}
+/* 找卡行摆进分组条里面（不另占总部页一张卡的位置，卡的
+ * 张数口径不受影响）；行已在就只更新按钮上的话与下面一
+ * 行说明，不重画输入框，免得正打着字被抽走。 */
+function _hqsplit375Sync(force) {
+  try {
+    if (typeof document === 'undefined' || !document.getElementById ||
+        !document.createElement) return false;
+    var bar = document.getElementById('hqsplit370Bar');
+    if (!bar || !bar.querySelectorAll) return false;
+    var btns = bar.querySelectorAll('[data-hqsplit370-group]');
+    if (!btns || !btns.length) return false;
+    var root = bar.parentNode;
+    if (!root || !root.children) return false;
+    if (_hqsplit375Bar !== bar) {
+      /* 换了一张新的总部页：找卡从头开始，不带上回的词 */
+      _hqsplit375Bar = bar;
+      _hqsplit375Query = '';
+      _hqsplit375TodoOnly = false;
+      _hqsplit375Sig = '';
+    }
+    if (!bar._hqsplit375Armed) {
+      bar._hqsplit375Armed = true;
+      if (bar.addEventListener) {
+        bar.addEventListener('click', function (ev) {
+          try {
+            var t = ev && ev.target;
+            var g = t && t.getAttribute
+              ? t.getAttribute('data-hqsplit370-group') : '';
+            if (!g) return;
+            /* 换了一摊：分组条已把每张卡摆回它该在的样子，
+             * 这里清掉上回收卡的记号，再按找的词重新摆 */
+            _hqsplit375Children(root).forEach(function (card) {
+              if (card) card._hqsplit375Hidden = false;
+            });
+            _hqsplit375Sig = '';
+            _hqsplit375Sync(true);
+          } catch (e) {}
+        });
+      }
+    }
+    var tools = bar.querySelector
+      ? bar.querySelector('#hqsplit375Tools') : null;
+    if (!tools) {
+      tools = document.createElement('div');
+      tools.id = 'hqsplit375Tools';
+      var label = document.createElement('label');
+      label.textContent = '🔎 找卡';
+      if (label.setAttribute) label.setAttribute('for', 'hqsplit375Q');
+      tools.appendChild(label);
+      var input = document.createElement('input');
+      input.id = 'hqsplit375Q';
+      input.type = 'search';
+      input.value = _hqsplit375Query;
+      if (input.setAttribute) {
+        input.setAttribute('placeholder', '打个词，比如 税务、库存');
+        input.setAttribute('aria-label', '打个词找总部这一页的卡');
+      }
+      if (input.addEventListener) {
+        input.addEventListener('input', function () {
+          _hqsplit375Query = String(input.value == null ? '' : input.value);
+          _hqsplit375Sig = '';
+          _hqsplit375Sync(true);
+        });
+      }
+      tools.appendChild(input);
+      var todoBtn = document.createElement('button');
+      todoBtn.type = 'button';
+      todoBtn.id = 'hqsplit375Todo';
+      todoBtn.className = 'hqsplit375Btn';
+      if (todoBtn.addEventListener) {
+        todoBtn.addEventListener('click', function () {
+          _hqsplit375TodoOnly = !_hqsplit375TodoOnly;
+          _hqsplit375Sig = '';
+          _hqsplit375Sync(true);
+        });
+      }
+      tools.appendChild(todoBtn);
+      var clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.id = 'hqsplit375Clear';
+      clearBtn.className = 'hqsplit375Btn';
+      clearBtn.textContent = '↩ 都摆回来';
+      if (clearBtn.addEventListener) {
+        clearBtn.addEventListener('click', function () {
+          _hqsplit375Query = '';
+          _hqsplit375TodoOnly = false;
+          var q = _hqsplit375Find(tools, 'hqsplit375Q');
+          if (q) q.value = '';
+          _hqsplit375Sig = '';
+          _hqsplit375Sync(true);
+        });
+      }
+      tools.appendChild(clearBtn);
+      var status = document.createElement('div');
+      status.id = 'hqsplit375Status';
+      if (status.setAttribute) {
+        status.setAttribute('aria-live', 'polite');
+      }
+      tools.appendChild(status);
+      if (bar.appendChild) bar.appendChild(tools);
+      else return false;
+      force = true;
+    }
+    var sig = _hqsplit375GroupOf(bar) + '|' + _hqsplit375Query +
+      '|' + (_hqsplit375TodoOnly ? '1' : '0') + '|' +
+      _hqsplit375Children(root).map(function (c) {
+        return c && c.id ? c.id : '';
+      }).join(',');
+    if (!force && sig === _hqsplit375Sig) return true;
+    _hqsplit375Sig = sig;
+    var r = hqsplit375Apply(root, _hqsplit375Query, _hqsplit375TodoOnly);
+    var todoBtn2 = _hqsplit375Find(tools, 'hqsplit375Todo');
+    if (todoBtn2) {
+      todoBtn2.textContent = (_hqsplit375TodoOnly ? '✓ ' : '⚑ ') +
+        '只看有事要办的 · ' + r.todoCount + ' 张' +
+        (_hqsplit375TodoOnly ? ' · 正在看' : '');
+      if (todoBtn2.setAttribute) {
+        todoBtn2.setAttribute('aria-pressed',
+          _hqsplit375TodoOnly ? 'true' : 'false');
+      }
+    }
+    var clearBtn2 = _hqsplit375Find(tools, 'hqsplit375Clear');
+    if (clearBtn2) {
+      if (!clearBtn2.style) clearBtn2.style = {};
+      clearBtn2.style.display = r.active ? '' : 'none';
+    }
+    var status2 = _hqsplit375Find(tools, 'hqsplit375Status');
+    if (status2) {
+      status2.textContent = hqsplit375StatusText(
+        r, _hqsplit375Query, _hqsplit375TodoOnly);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+function hqsplit375Guard() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var el = document.getElementById &&
+      document.getElementById('hqsplit375-style');
+    var cssOk = el && el.textContent === V375HQ_CSS;
+    _hqsplit375Sync(false);
+    if (cssOk) return false;
+    return hqsplit375Install();
+  } catch (e) { return false; }
+}
+var _hqsplit375Watching = false;
+function hqsplit375Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = document.getElementById &&
+      document.getElementById('hqsplit375-style');
+    if (old) { old.textContent = V375HQ_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'hqsplit375-style';
+      el.textContent = V375HQ_CSS;
+      document.head.appendChild(el);
+    }
+    _hqsplit375Sync(false);
+    if (!_hqsplit375Watching && typeof setInterval === 'function') {
+      _hqsplit375Watching = true;
+      setInterval(hqsplit375Guard, 1500);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+/* 集成组显式挂载口：与自执行同一件事，重复调不重摆 */
+function hqsplit375Mount() { return hqsplit375Install(); }
+hqsplit375Install();
+/* ================= 总部分组查看第四步结束 v3.75 ================= */
+/* ================= 横向溢出与拉伸防护加固 v3.75（sandbox/ui-deep-v375.js） =================
+ * 集成说明（集成组）：拼版排在 ui-deep-v373 之后、hqsplit375
+ * 之后（v3.74 无 ui-deep 文件，本层直接接 v3.73）；同步
+ * twin 仓库 sandbox/ 镜像再拼版。本文件自执行挂载（文件
+ * 末尾 v375Install()，与 v3.73 同法），集成组也可显式调
+ * ui375Mount()，重复调不会摆出第二份。
+ * 老板原话（2026-12-17）：旧 UI 清掉后整个界面横向拉长、
+ * 很多功能信息溢出屏幕。v3.73 已把壳层钳回视口、被省略号
+ * 裁掉的话改成完整换行；这一层再往根上加固，防的是同一
+ * 类事换个地方再冒出来：
+ * 一、横排与竖排的格子不许被内容撑宽：顶栏、底卡、面板、
+ *     抽屉里的每一格都留一句「可以收窄」，长店名、长数字
+ *     再宽也只在自己格里换行，不把整行顶出屏幕。
+ * 二、长话长词完整断行：没有空格的一长串（单号、店名、
+ *     一串数字）在卡里、表里、底卡里都断得开，不横着溢
+ *     出去，也不靠省略号把话藏掉。
+ * 三、宽表在自己的框里横滚：表再宽也只在卡内滚，页面本
+ *     身不横滚；表头与格子里的长话照样换行。本版新卡
+ *     （374/375 结尾的挂载区）同此口径。
+ * 四、按钮、输入框、下拉框、图片不超自己的容器，按钮不
+ *     小于 44px；下拉框里的话太长时在框内收尾，不撑宽。
+ * 五、面板与弹层四边钳视口：抽屉、推送、地图弹层、对话
+ *     框都留边，1920 以上的大屏抽屉也不再被拉满整屏，
+ *     内容不横向拉长变形。
+ * 六、1280 / 1440 / 1920 三档逐档复核：每一档底卡四列都
+ *     是「可以收窄」的列，右面板、抽屉、顶栏、底栏不出
+ *     界；三档都要逐页目检内容完整，不只看有没有横滚。
+ * 纯视觉/查看层：不改经营数值、不落存档键。 */
+var V375_CSS = [
+  /* —— 一、壳层与格子：可以收窄，内容撑不宽整行 —— */
+  'html,body{max-width:100dvw;overflow-x:hidden;overflow-x:clip;' +
+    '-webkit-text-size-adjust:100%;text-size-adjust:100%}',
+  '#twin{width:100dvw;max-width:100dvw;overflow:hidden;' +
+    'box-sizing:border-box}',
+  '#twin>*{min-width:0;min-height:0;box-sizing:border-box}',
+  '#top,#bottom,#ticker{max-width:100%;min-width:0;' +
+    'box-sizing:border-box;overflow-x:hidden}',
+  '#top>*,#ticker>*{min-width:0;max-width:100%;box-sizing:border-box}',
+  '#bottom>*{min-width:0;max-width:100%;box-sizing:border-box}',
+  '#center{max-width:100%;min-width:0;overflow:hidden}',
+  '#cityPanel{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'overflow-x:hidden}',
+  '#cityPanel>*{min-width:0;max-width:100%;box-sizing:border-box}',
+  '#sheetBody{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'overflow-x:hidden;scrollbar-gutter:stable}',
+  '#sheetBody>*{min-width:0;max-width:100%;box-sizing:border-box}',
+  '.miniCard,.bcard{min-width:0;max-width:100%;box-sizing:border-box;' +
+    'overflow-x:hidden}',
+  '.miniCard>*,.bcard>*{min-width:0;max-width:100%;box-sizing:border-box}',
+  /* —— 二、长话长词完整断行，不溢出、不藏话 —— */
+  '#sheetBody h3,#sheetBody h4,#sheetBody p,#sheetBody li,' +
+    '#sheetBody label,#cityPanel h3,#cityPanel p,#cityPanel li,' +
+    '#bottom h3,#bottom p,#bottom li{overflow-wrap:anywhere;' +
+    'word-break:break-word;max-width:100%}',
+  '#sheetBody pre,#sheetBody code{white-space:pre-wrap;' +
+    'overflow-wrap:anywhere;max-width:100%;box-sizing:border-box}',
+  '#bottom .kpi3,#bottom .rankRow,#bottom .todoRow{min-width:0;' +
+    'max-width:100%;box-sizing:border-box}',
+  '#bottom .kpi3 *{min-width:0;overflow-wrap:anywhere}',
+  /* —— 三、宽表卡内横滚，页面不横滚 —— */
+  '#sheetBody .tblWrap,#cityPanel .tblWrap{max-width:100%;' +
+    'min-width:0;box-sizing:border-box;overflow-x:auto;' +
+    'overflow-y:hidden;scrollbar-gutter:stable}',
+  '#sheetBody table,#cityPanel table{max-width:100%;' +
+    'box-sizing:border-box;font-variant-numeric:tabular-nums}',
+  '#sheetBody td,#sheetBody th,#cityPanel td,#cityPanel th{' +
+    'overflow-wrap:anywhere;word-break:break-word;min-width:0}',
+  '#sheetBody [id$="374Box"],#sheetBody [id$="375Box"]{' +
+    'max-width:100%;min-width:0;box-sizing:border-box;' +
+    'overflow-x:hidden;overflow-wrap:anywhere}',
+  '#sheetBody [id$="374Box"] table,#sheetBody [id$="375Box"] table{' +
+    'display:block;max-width:100%;overflow-x:auto;overflow-y:hidden;' +
+    'box-sizing:border-box;scrollbar-gutter:stable;' +
+    'font-variant-numeric:tabular-nums}',
+  '#sheetBody [id$="374Box"] td,#sheetBody [id$="374Box"] th,' +
+    '#sheetBody [id$="375Box"] td,#sheetBody [id$="375Box"] th{' +
+    'overflow-wrap:anywhere}',
+  /* —— 四、按钮与输入不超容器，按钮不小于 44px —— */
+  '#sheetBody button,#cityPanel button,#bottom button{' +
+    'max-width:100%;box-sizing:border-box;white-space:normal;' +
+    'overflow-wrap:anywhere}',
+  '#sheetBody [id$="374Box"] button,#sheetBody [id$="375Box"] button{' +
+    'min-height:44px}',
+  '#sheetBody input,#sheetBody select,#sheetBody textarea,' +
+    '#cityPanel input,#cityPanel select,#bottom input,' +
+    '#bottom select{max-width:100%;min-width:0;box-sizing:border-box}',
+  '#sheetBody select,#cityPanel select{text-overflow:ellipsis}',
+  '#sheetBody img,#sheetBody svg,#sheetBody video,' +
+    '#cityPanel img,#cityPanel svg,#bottom img,#bottom svg{' +
+    'max-width:100%;height:auto;box-sizing:border-box}',
+  /* 总部找卡行（hqsplit375）同口径：输入框可收窄、整行换行 */
+  '#hqsplit375Tools{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'flex-wrap:wrap}',
+  '#hqsplit375Q{flex:1 1 180px;min-width:0;max-width:100%;' +
+    'min-height:44px;box-sizing:border-box}',
+  '.hqsplit375Btn{min-height:44px;max-width:100%;box-sizing:border-box;' +
+    'white-space:normal;overflow-wrap:anywhere}',
+  '#hqsplit375Status{flex:1 1 100%;max-width:100%;min-width:0;' +
+    'box-sizing:border-box;overflow-wrap:anywhere}',
+  '#hqsplit370Bar{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'overflow-x:hidden}',
+  '#hqsplit370Bar button{min-height:44px;max-width:100%;' +
+    'box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}',
+  /* —— 五、面板与弹层四边钳视口 —— */
+  '#sheetWrap{padding:16px;box-sizing:border-box;max-width:100dvw}',
+  '#sheet{max-width:min(1120px,calc(100dvw - 32px));' +
+    'max-height:calc(100dvh - 32px);box-sizing:border-box;' +
+    'min-width:0;overflow-x:hidden}',
+  '#toast{max-width:calc(100dvw - 32px);box-sizing:border-box;' +
+    'overflow-wrap:anywhere}',
+  '#popBox{max-width:calc(100dvw - 32px);box-sizing:border-box;' +
+    'min-width:0;overflow-wrap:anywhere}',
+  '#crSheet{max-width:calc(100% - 20px);max-height:calc(100% - 24px);' +
+    'overflow-y:auto;overflow-x:hidden;box-sizing:border-box;' +
+    'scrollbar-gutter:stable}',
+  '[role="dialog"]{max-width:calc(100dvw - 32px);' +
+    'max-height:calc(100dvh - 32px);box-sizing:border-box;' +
+    'min-width:0;overflow-x:hidden}',
+  /* —— 六、三档逐档复核：列可收窄、面板不出界 —— */
+  '@media (min-width:961px) and (max-width:1280px){' +
+    '#twin{max-width:100dvw;box-sizing:border-box}' +
+    '#top,#ticker{max-width:100%;min-width:0;box-sizing:border-box}' +
+    '#cityPanel{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'overflow-x:hidden}' +
+    '#bottom{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'grid-template-columns:minmax(0,1.35fr) minmax(0,1.15fr) ' +
+    'minmax(0,1fr) minmax(0,.92fr)}' +
+    '#bottom .bcard,#bottom #oppCard{min-width:0;max-width:100%;' +
+    'box-sizing:border-box}' +
+    '#sheet{max-width:calc(100dvw - 24px);' +
+    'max-height:calc(100dvh - 24px)}' +
+    '#sheetWrap{padding:12px}' +
+    '#toast,#popBox{max-width:calc(100dvw - 24px)}}',
+  '@media (min-width:1281px) and (max-width:1440px){' +
+    '#twin{max-width:100dvw;box-sizing:border-box}' +
+    '#top,#ticker{max-width:100%;min-width:0;box-sizing:border-box}' +
+    '#cityPanel{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'overflow-x:hidden}' +
+    '#bottom{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'grid-template-columns:minmax(0,1.35fr) minmax(0,1.15fr) ' +
+    'minmax(0,1fr) minmax(0,.92fr)}' +
+    '#bottom .bcard,#bottom #oppCard{min-width:0;max-width:100%;' +
+    'box-sizing:border-box}' +
+    '#sheet{max-width:min(1120px,calc(100dvw - 40px));' +
+    'max-height:calc(100dvh - 40px)}}',
+  '@media (min-width:1441px) and (max-width:1920px){' +
+    '#twin{max-width:100dvw;box-sizing:border-box}' +
+    '#top,#ticker{max-width:100%;min-width:0;box-sizing:border-box}' +
+    '#cityPanel{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'overflow-x:hidden}' +
+    '#bottom{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'grid-template-columns:minmax(0,1.35fr) minmax(0,1.15fr) ' +
+    'minmax(0,1fr) minmax(0,.92fr)}' +
+    '#bottom .bcard,#bottom #oppCard{min-width:0;max-width:100%;' +
+    'box-sizing:border-box}' +
+    '#sheet{max-width:min(1120px,calc(100dvw - 48px));' +
+    'max-height:calc(100dvh - 48px)}' +
+    '#toast{max-width:min(560px,calc(100dvw - 48px))}}',
+  /* 1920 以上大屏：抽屉封顶不拉满，内容不横向拉长变形 */
+  '@media (min-width:1921px){' +
+    '#twin{max-width:100dvw;box-sizing:border-box}' +
+    '#bottom{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'grid-template-columns:minmax(0,1.35fr) minmax(0,1.15fr) ' +
+    'minmax(0,1fr) minmax(0,.92fr)}' +
+    '#sheet{max-width:min(1200px,calc(100dvw - 64px));' +
+    'max-height:calc(100dvh - 64px)}' +
+    '#toast{max-width:min(560px,calc(100dvw - 64px))}}',
+  '@media (prefers-reduced-motion: reduce){' +
+    '#toast{transition:none!important}' +
+    '#sheetBody,#cityPanel{scroll-behavior:auto}}',
+].join('\n');
+function v375Guard() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var el = document.getElementById &&
+      document.getElementById('v375-style');
+    if (el && el.textContent === V375_CSS) return false;
+    return v375Install();
+  } catch (e) { return false; }
+}
+var _v375Watching = false;
+function v375Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = document.getElementById &&
+      document.getElementById('v375-style');
+    if (old) { old.textContent = V375_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'v375-style';
+      el.textContent = V375_CSS;
+      document.head.appendChild(el);
+    }
+    if (!_v375Watching && typeof setInterval === 'function') {
+      _v375Watching = true;
+      setInterval(v375Guard, 1500);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+/* 集成组显式挂载口：与自执行同一件事，重复调不重摆 */
+function ui375Mount() { return v375Install(); }
+v375Install();
+/* ================= 横向溢出与拉伸防护加固结束 v3.75 ================= */
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -162241,7 +165163,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.74';
+var TWIN_GAME_VERSION = 'v3.75';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -163984,6 +166906,8 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof res372Restore === 'function') res372Restore(g && g.cross ? _saveClone(g.cross.res372) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'res372'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof wealth372Restore === 'function') wealth372Restore(g && g.cross ? _saveClone(g.cross.wealth372) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'wealth372'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof supply374Restore === 'function') supply374Restore(g && g.cross ? _saveClone(g.cross.supply374) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'supply374'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof member375Restore === 'function') member375Restore(g && g.cross ? _saveClone(g.cross.member375) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'member375'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof org375Restore === 'function') org375Restore(g && g.cross ? _saveClone(g.cross.org375) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'org375'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会

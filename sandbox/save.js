@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.74';
+var TWIN_GAME_VERSION = 'v3.75';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -1844,6 +1844,8 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof res372Restore === 'function') res372Restore(g && g.cross ? _saveClone(g.cross.res372) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'res372'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof wealth372Restore === 'function') wealth372Restore(g && g.cross ? _saveClone(g.cross.wealth372) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'wealth372'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof supply374Restore === 'function') supply374Restore(g && g.cross ? _saveClone(g.cross.supply374) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'supply374'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof member375Restore === 'function') member375Restore(g && g.cross ? _saveClone(g.cross.member375) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'member375'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof org375Restore === 'function') org375Restore(g && g.cross ? _saveClone(g.cross.org375) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'org375'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会

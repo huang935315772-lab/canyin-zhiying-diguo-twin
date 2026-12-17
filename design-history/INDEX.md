@@ -137,3 +137,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.74（2026-12-17 上线）
 上线内容：地图巨柱拉伸修复（地标分段压缩+挤出基底同尺度+开局建筑层打开）+供应链哪样食材最容易断供+数据口径统一（全国/本市/有档案/商圈标签分清）。快照目录：`v374/`（CITY-RENDERING-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
+
+## v3.75（2026-12-17 上线）
+上线内容：会员老客回没回来+组织接班人够不够+地图普通建筑纵深（立面/裙楼招牌/屋顶/五树种）+总部分组第四步找卡只看有事+横向溢出拉伸加固+UE5渲染预留（路线文档与只读场景清单接缝，不装UE5不重写）。快照目录：`v375/`（UE5-RENDER-ROADMAP.md、MARKETING-ENGINE-DESIGN.md、ORG-ARCHITECTURE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
