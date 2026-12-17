@@ -196,15 +196,34 @@ function _dish376JournalVerified() {
     if (memo.indexOf('试吃改良') < 0) return;
     var m = /SC-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
-    var nameM = /试吃改良 「(.+?)」/.exec(memo);
+    var nameM = /试吃改良 「(.+?)」 (\d+) 份/.exec(memo);
+    var biz = (e.bizRef && typeof e.bizRef === 'object' &&
+      !Array.isArray(e.bizRef)) ? e.bizRef : null;
+    if (!biz || biz.type !== 'dish376' || biz.id == null) return;
     hits.push({
       docNo: m[0],
       day: Math.floor(_dish376Num(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_dish376Num(e.amountC, -10000000000000, 0, 0) / 100),
       dishName: nameM ? nameM[1] : '',
+      servings: nameM ? +nameM[2] : 0,
+      bizId: String(biz.id),
     });
   });
   return hits;
+}
+/* 菜品库里编号对得上的菜名：库不在场返回 null，清洗
+ * 时不拿它卡记录；库在场时编号与名字须对得上。 */
+function _dish376LibraryNames() {
+  var st = _dish376State();
+  var lib = st && _dish376IsObj(st.dishes) ? st.dishes.library : null;
+  if (!Array.isArray(lib) || !lib.length) return null;
+  var names = Object.create(null);
+  lib.forEach(function (d) {
+    if (_dish376IsObj(d) && d.id != null && String(d.id)) {
+      names[String(d.id)] = String(d.name || '').trim().slice(0, 40);
+    }
+  });
+  return Object.keys(names).length ? names : null;
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、菜编号与名
  * 字样子对、份数与工时照规矩、试吃食材钱照单份食材钱
@@ -221,6 +240,7 @@ function _dish376Clean(st) {
   var today = _dish376Day();
   var P = _dish376Params;
   var hits = _dish376JournalVerified();
+  var libNames = _dish376LibraryNames();
   var entries = [];
   (Array.isArray(st.entries) ? st.entries : [])
     .forEach(function (o) {
@@ -275,20 +295,37 @@ function _dish376Clean(st) {
         seqNo: +m[2], verified: false,
       });
     });
-  /* 公司流水一笔只认一笔记录：按单号先后认领，还认试吃
-   * 的哪道菜，假记录抢不到真记录那笔流水。 */
-  entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
-    .forEach(function (e) {
-      for (var i = 0; i < hits.length; i++) {
-        if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-            hits[i].amountYuan === e.totalYuan &&
-            (!hits[i].dishName || hits[i].dishName === e.dishName)) {
-          hits.splice(i, 1);
-          e.verified = true;
-          break;
-        }
+  /* 公司流水一笔只认一笔记录：认领绑流水上的 bizRef
+   * （种类与菜编号都对上）加单号、日子、金额、摘要里
+   * 的菜名与份数，假记录顶着别的菜名抢不到真记录那笔
+   * 流水；认领次序按记录内容定死，不靠存档里摆的先
+   * 后。流水对得上的真记录就算菜改了名也留。 */
+  entries.slice().sort(function (a, b) {
+    if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    var ja = JSON.stringify(a), jb = JSON.stringify(b);
+    return ja < jb ? -1 : ja > jb ? 1 : 0;
+  }).forEach(function (e) {
+    for (var i = 0; i < hits.length; i++) {
+      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
+          hits[i].amountYuan === e.totalYuan &&
+          hits[i].bizId === e.dishId &&
+          hits[i].dishName === e.dishName &&
+          hits[i].servings === e.servings) {
+        hits.splice(i, 1);
+        e.verified = true;
+        break;
       }
+    }
+  });
+  /* 编号与名字对不上菜品库、流水又对不上凭证的记录不
+   * 留（菜下架了库里没这道，认凭证留） */
+  if (libNames) {
+    entries = entries.filter(function (e) {
+      return e.verified ||
+        (Object.prototype.hasOwnProperty.call(libNames, e.dishId) &&
+         libNames[e.dishId] === e.dishName);
     });
+  }
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
@@ -300,9 +337,25 @@ function _dish376Clean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  var kept = [];
+  /* 截断先保每道菜最近一笔：冷却照最近一笔算，不能让
+   * 一堆旧记录把某道菜上回试吃的日子挤掉、冷却提前
+   * 失效；保完再照验真与新旧填剩下的格子。 */
+  var latestByDish = Object.create(null);
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap) return;
+    var cur = latestByDish[e.dishId];
+    if (!cur || e.day > cur.day ||
+        (e.day === cur.day && e.seqNo > cur.seqNo)) {
+      latestByDish[e.dishId] = e;
+    }
+  });
+  var kept = Object.keys(latestByDish).map(function (k) {
+    return latestByDish[k];
+  }).sort(function (a, b) {
+    if (b.day !== a.day) return b.day - a.day;
+    return b.seqNo - a.seqNo;
+  }).slice(0, P.entryCap);
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
     var clash = kept.some(function (k) {
       return k.dishId === e.dishId && Math.abs(k.day - e.day) < P.coolDays;
     });
@@ -450,9 +503,11 @@ function _dish376Book(today, st) {
     var avgSold = _dish376AvgSold(d);
     var soldToday0 = _dish376ReadNum(d.soldToday, 1000000);
     var soldTotal0 = _dish376ReadNum(d.soldTotal, 100000000);
+    var rawName = String(d.name || '').trim().slice(0, 40);
     var row = {
       dishId: key,
-      name: String(d.name || '').trim().slice(0, 40) || '没名字的菜',
+      name: rawName || '没名字的菜',
+      nameOk: !!rawName && !/[<>]/.test(rawName),
       cat: String(d.cat || '').trim().slice(0, 12),
       stage: String(d.stage || '').trim().slice(0, 12),
       price: price, unitCost: unitCost, unitMargin: unitMargin,
@@ -546,8 +601,13 @@ function _dish376Step(row, today, cash) {
     : { baseYuan: 0, sampleYuan: 0, totalYuan: 0 };
   var why = '';
   if (!row) why = '菜单上没认出这道菜，先从排行里选一道';
-  else if (row.price == null || row.unitCost == null ||
-      !(row.unitCost > 0) || row.avgSold == null) {
+  else if (!/^[\w-]{1,64}$/.test(row.dishId) || !row.nameOk) {
+    /* 入口与清洗同一套规矩：编号或菜名记不实就不先付钱 */
+    why = '这道菜的编号或名字暂缺，先把菜品账记细了再试吃';
+  } else if (row.price == null || !(row.price > 0) ||
+      row.unitCost == null ||
+      !(row.unitCost > 0) || row.avgSold == null ||
+      Math.abs((row.price - row.unitCost) / row.price * 100) > 1000) {
     why = '这道菜的售价、单份食材钱、销量有一格暂缺，先把账记细了再试吃，免得闭着眼睛改';
   } else if (row.inRd) {
     why = '这道菜正研发回炉，同一道菜不折腾两遍，等回炉完了再试吃';
@@ -801,6 +861,12 @@ function dish376Taste(dishRef, confirmed, opts) {
   st = _dish376Peek() || st;
   var seq = _dish376NextSeq(st);
   var docNo = 'SC-' + _dish376Ymd(today) + '-' + String(seq).padStart(3, '0');
+  /* 台账里的一天毛利与毛利率照清洗同一套算法现算，免
+   * 得付了钱、记录却因对不平被清洗丢掉、冷却失效。 */
+  var dayMarginBefore = Math.round(
+    row.avgSold * (row.price - row.unitCost));
+  var marginRateBefore = _dish376Round1(
+    (row.price - row.unitCost) / row.price * 100);
   var basis = '「' + row.name + '」售价 ' + _dish376Yuan2(row.price) +
     '、单份食材钱 ' + _dish376Yuan2(row.unitCost) + '、日均卖约 ' +
     row.avgSold + ' 份，一天毛利约 ' + _dish376Money(row.dayMargin) +
@@ -824,7 +890,8 @@ function dish376Taste(dishRef, confirmed, opts) {
     dishId: row.dishId, dishName: row.name, servings: P.servings,
     priceBefore: row.price, unitCostBefore: row.unitCost,
     avgSoldBefore: row.avgSold, soldTodayBefore: row.soldToday,
-    dayMarginBefore: row.dayMargin, marginRateBefore: row.marginRate,
+    dayMarginBefore: dayMarginBefore,
+    marginRateBefore: marginRateBefore,
     baseYuan: step.baseYuan, sampleYuan: step.sampleYuan,
     totalYuan: step.totalYuan,
     day: today, basis: basis, seqNo: seq, verified: true,
@@ -853,8 +920,8 @@ function dish376Taste(dishRef, confirmed, opts) {
     servings: P.servings, baseYuan: step.baseYuan,
     sampleYuan: step.sampleYuan, totalYuan: step.totalYuan,
     priceBefore: row.price, unitCostBefore: row.unitCost,
-    avgSoldBefore: row.avgSold, dayMarginBefore: row.dayMargin,
-    marginRateBefore: row.marginRate,
+    avgSoldBefore: row.avgSold, dayMarginBefore: dayMarginBefore,
+    marginRateBefore: marginRateBefore,
     dateTxt: _dish376Date(today), basis: basis, msg: _dish376Msg,
   };
 }

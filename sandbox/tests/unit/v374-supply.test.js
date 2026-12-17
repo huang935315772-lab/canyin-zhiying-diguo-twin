@@ -299,3 +299,70 @@ test('卡片按钮：选料、先问一句、确认备货都走同一入口', ()
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_sup374Msg')).toContain('提前备了五花肉（冷鲜）');
 });
+
+test('v3.77回归：影子库存只加增量、验真绑bizRef、在途按到仓日合并判、单价为零预检', () => {
+  const g = fresh();
+  // 菜品影子库存与仓量本就对不齐：备280只加280，不覆写成仓量400
+  ev(g, `DISH_READY = true;
+    GAME.state.dishes.stock = { '五花肉（冷鲜）': { qty: 37.5, unit: '', dailyBase: 40 } };
+    dishState = function () { return GAME.state.dishes; };`);
+  const r = J(g, `supply374StockUp('五花肉（冷鲜）', 7, true)`);
+  expect(r.ok).toBe(true);
+  expect(ev(g, `GAME.state.dishes.stock['五花肉（冷鲜）'].qty`)).toBe(317.5);
+  expect(J(g, 'GAME.state.inventory.items[0]')[1]).toBe('400');
+
+  // 同单号假记录排在前面也抢不到验真：认领绑bizRef的食材
+  ev(g, `
+  var saved = JSON.parse(JSON.stringify(GAME.state.cross.supply374));
+  var ship = _sup374Freight(280, '青菜（时令）');
+  saved.entries.unshift({
+    docNo: ${JSON.stringify(r.docNo)}, kind: 'stockup',
+    inv: '青菜（时令）', supId: 'sup-veg', supName: '江南果菜批发',
+    qty: 280, days: 7, unitPrice: 19.04,
+    goodsYuan: Math.round(280 * 19.04),
+    freightYuan: ship.freightYuan, coldYuan: ship.coldYuan,
+    totalYuan: ${r.totalYuan},
+    stockBefore: 30, stockAfter: 310, coverBefore: 1.5, coverAfter: 15.5,
+    day: GAME.state.time.day, basis: '假的' });
+  supply374Restore(saved);`);
+  // 假记录金额全对得平、只差食材对不上bizRef，真记录验真保留
+  let st = J(g, 'GAME.state.cross.supply374');
+  expect(st.entries).toHaveLength(1);
+  expect(st.entries[0].inv).toBe('五花肉（冷鲜）');
+  expect(st.entries[0].verified).toBe(true);
+  // 流水bizRef被改掉/删掉：只剩摘要不算验真
+  ev(g, `GAME.state.money.journal.forEach(function (e) { delete e.bizRef; });
+    supply374Restore(JSON.parse(JSON.stringify(GAME.state.cross.supply374)));`);
+  st = J(g, 'GAME.state.cross.supply374');
+  expect(st.entries[0].verified).toBe(false);
+
+  // 在途到仓太晚不堵这一批；见底前到仓够量才拦重复订
+  const g2 = fresh();
+  ev(g2, `GAME.state.kitchen.supply.deliveries[0].qty = 500;
+    GAME.state.kitchen.supply.deliveries[0].arriveDay = GAME.state.time.day + 20;`);
+  let v2 = J(g2, `supply374View('青菜（时令）')`);
+  expect(v2.sel.flyingSoonQty).toBe(0);
+  expect(v2.sel.flyingWindowQty).toBe(500);
+  expect(J(g2, `supply374StockUp('青菜（时令）', 7)`).needConfirm).toBe(true);
+  ev(g2, `GAME.state.kitchen.supply.deliveries[0].arriveDay = GAME.state.time.day + 1;`);
+  expect(J(g2, `supply374StockUp('青菜（时令）', 7, true)`).msg)
+    .toContain('别重复订');
+  // 单看仓里与这一批不压仓，合上在途压仓也拦
+  ev(g2, `GAME.state.inventory.items[1][1] = '500';
+    GAME.state.kitchen.supply.deliveries[0].qty = 100;`);
+  v2 = J(g2, `supply374View('青菜（时令）')`);
+  expect(v2.steps[0].coverAfter).toBe(32);
+  expect(v2.steps[0].coverCombined).toBe(37);
+  expect(J(g2, `supply374StockUp('青菜（时令）', 7, true)`).msg)
+    .toContain('压太久容易坏');
+
+  // 现款单价算出来不到一分：入口预检拦下，不付钱后被清洗丢记录
+  const g3 = fresh();
+  ev(g3, `GAME.state.kitchen.suppliers[0].priceIdx = 0.5;
+    dishInvUnitPrice = function () { return 0.01; };`);
+  const zero = J(g3, `supply374StockUp('五花肉（冷鲜）', 7, true)`);
+  expect(zero.ok).toBe(false);
+  expect(zero.msg).toContain('不到一分钱');
+  expect(ev(g3, 'GAME.state.money.cash')).toBe(500000);
+  expect(hasKey(g3)).toBe(false);
+});

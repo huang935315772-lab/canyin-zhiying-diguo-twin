@@ -118,6 +118,27 @@ function _causal360DocNo(seq, today) {
     String(dt.getDate()).padStart(2, '0');
   return 'ZJ-' + ymd + '-' + String(seq).padStart(3, '0');
 }
+function _causal360Ymd(day) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(day); } catch (e) {}
+  return dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') +
+    String(dt.getDate()).padStart(2, '0');
+}
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，台账记录不会因为序号太长被清洗丢掉。 */
+function _causal360NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    var mm = e && /-(\d{3,9})$/.exec(String(e.docNo || ''));
+    if (mm) used[+mm[1]] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
 
 /* ---------- 状态：懒种子只看不落键、坏档清洗 ---------- */
 function _causal360HasState() {
@@ -131,30 +152,32 @@ function _causal360HasState() {
 function _causal360Blank(today) {
   return { v: 1, seq: 0, engagedDay: today, entries: [] };
 }
-/* 坏档清洗：只认白名单字段，未来的日子收回今天，回看日
+/* 坏档清洗（v3.77 与 v3.73 模板统一）：只认白名单字段，未来的日子收回今天，回看日
  * 子收在干预后三十天里，原型键和多余格子一律丢掉。只清
  * 洗已有状态，不给旧档添格。 */
 function _causal360Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _causal360Day();
-  var seen = {};
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 300).forEach(function (o) {
+  /* 全量筛：整本扫完、验真排序后才去重截断，前面堆多少
+   * 假记录也挤不掉真记录。 */
+  (Array.isArray(st.entries) ? st.entries : []).forEach(function (o) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
-    var docNo = String(o.docNo || '').slice(0, 32);
+    var docNo = String(o.docNo || '');
     var inv = String(o.inv || '').slice(0, 40);
     var supName = String(o.supName || '').slice(0, 40);
-    if (!/^ZJ-\d{8}-\d{3,}$/.test(docNo) || !inv || !supName || seen[docNo]) return;
+    var docM = /^ZJ-(\d{8})-(\d{3,9})$/.exec(docNo);
+    if (!docM || !inv || !supName) return;
     if (o.kind !== 'lock') return;
     if (!((typeof o.storeId === 'number' && isFinite(o.storeId)) ||
         (typeof o.storeId === 'string' && o.storeId.length > 0 &&
          o.storeId.length <= 64 && o.storeId !== '__proto__' &&
          o.storeId !== 'constructor' && o.storeId !== 'prototype'))) return;
-    seen[docNo] = true;
     var qty = Math.round(_causal360Num(o.qty, 1, 20000, 0));
     var unit = _causal360Round2(_causal360Num(o.unitPrice, 0.01, 10000, 0));
     if (!(qty > 0) || !(unit > 0)) return;
     var day = Math.min(today, Math.round(_causal360Num(o.day, 0, 100000, 0)));
+    if (!(day >= 1) || docM[1] !== _causal360Ymd(day)) return;
     entries.push({
       id: String(o.id || docNo).slice(0, 32), docNo: docNo, kind: 'lock',
       storeId: o.storeId,
@@ -175,30 +198,46 @@ function _causal360Clean(st) {
       basis: String(o.basis || '').slice(0, 300),
     });
   });
-  entries.sort(function (a, b) { return b.day - a.day; });
+  var seqOf = function (o) {
+    var mm = /-(\d{3,9})$/.exec(o.docNo);
+    return mm ? +mm[1] : 0;
+  };
+  entries.sort(function (a, b) {
+    if (b.day !== a.day) return b.day - a.day;
+    return seqOf(b) - seqOf(a);
+  });
+  /* 验真排序之后才去重：同单号只留排在最前那笔，假记录
+   * 先占位也劫持不了后面那笔真记录。 */
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
+  });
   if (entries.length > _causal360Params.entryCap) {
     entries = entries.slice(0, _causal360Params.entryCap);
   }
   var seqSeen = 0;
   entries.forEach(function (o) {
-    var m = /-(\d+)$/.exec(o.docNo);
-    if (m) seqSeen = Math.max(seqSeen, +m[1]);
+    seqSeen = Math.max(seqSeen, seqOf(o));
   });
   return {
     v: 1,
-    seq: Math.max(seqSeen,
-      Math.round(_causal360Num(st.seq, 0, 1000000, entries.length))),
+    /* 序号封顶九位：存档里塞再大的数也撑不爆下一张单号。 */
+    seq: Math.min(999999999, Math.max(seqSeen,
+      Math.round(_causal360Num(st.seq, 0, 999999999, entries.length)))),
     engagedDay: Math.min(today,
       Math.round(_causal360Num(st.engagedDay, 0, 100000, 0))),
     entries: entries,
   };
 }
+/* 只看不改原账：深拷贝一份再清洗，返回的也是副本，
+ * 外面怎么改都动不到存档那一格（与 causal362 起同口径）。 */
 function _causal360Peek() {
   if (!_causal360HasState()) return null;
   try {
-    var clean = _causal360Clean(GAME.state.cross.causal360);
-    if (clean) GAME.state.cross.causal360 = clean;
-    return clean;
+    return _causal360Clean(
+      JSON.parse(JSON.stringify(GAME.state.cross.causal360)));
   } catch (e) { return null; }
 }
 function _causal360Ensure() {
@@ -210,7 +249,10 @@ function _causal360Ensure() {
   if (!_causal360HasState()) {
     GAME.state.cross.causal360 = _causal360Blank(_causal360Day());
   }
-  return _causal360Peek();
+  /* 记账时要真写进存档那一格，先清洗一遍再往里记。 */
+  var clean = _causal360Peek();
+  if (clean) GAME.state.cross.causal360 = clean;
+  return GAME.state.cross.causal360;
 }
 /* 读档后以存档为准：传存档里的 causal360，旧档传
  * undefined 删掉残留，不串档。 */
@@ -631,7 +673,7 @@ function causal360Lock(storeId, opts) {
   var st = _causal360Ensure();
   var docNo = '';
   if (st) {
-    var seq = st.seq + 1;
+    var seq = _causal360NextSeq(st);
     docNo = _causal360DocNo(seq, today);
     st.seq = seq;
     st.entries.unshift({
@@ -643,7 +685,8 @@ function causal360Lock(storeId, opts) {
       orderDocNo: r.docNo, totalYuan: r.totalYuan,
       day: today, reviewDay: reviewDay, basis: basis,
     });
-    _causal360Peek(); /* 记完再清洗一遍，账面和存档一个样 */
+    var clean = _causal360Peek(); /* 记完再清洗一遍，账面和存档一个样 */
+    if (clean) GAME.state.cross.causal360 = clean;
   }
   _causal360Pending = null;
   _causal360Msg = '✓ 提前锁价办完了：' + store.name + '经采购单 ' +

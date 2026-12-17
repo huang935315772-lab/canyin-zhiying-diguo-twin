@@ -108,20 +108,20 @@ test('顶栏「本市 N 家」跟随当前城市（DeliveryMap 桩）', () => {
   put(g, '$', sel => { if (!caps[sel]) caps[sel] = { textContent: '' }; return caps[sel]; });
   put(g, 'DeliveryMap', { city: () => '广州' });
   ev(g, 'updateTopCounters()');
-  expect(caps['#stStoreSub'].textContent).toBe('门店数 · 本市 8 家');
+  expect(caps['#stStoreSub'].textContent).toBe('全国门店 · 本市 8 家');
   put(g, 'DeliveryMap', { city: () => '深圳' });
   ev(g, 'updateTopCounters()');
-  expect(caps['#stStoreSub'].textContent).toBe('门店数 · 本市 1 家');
+  expect(caps['#stStoreSub'].textContent).toBe('全国门店 · 本市 1 家');
   put(g, 'DeliveryMap', { city: () => '成都' });
   ev(g, 'updateTopCounters()');
-  expect(caps['#stStoreSub'].textContent).toBe('门店数 · 本市 1 家'); // 夹具：STORES_9 的成都 1 家（生产成都 0 家）
+  expect(caps['#stStoreSub'].textContent).toBe('全国门店 · 本市 1 家'); // 夹具：STORES_9 的成都 1 家（生产成都 0 家）
   put(g, 'DeliveryMap', { city: () => '上海' });
   ev(g, 'updateTopCounters()');
-  expect(caps['#stStoreSub'].textContent).toBe('门店数 · 本市 2 家');
+  expect(caps['#stStoreSub'].textContent).toBe('全国门店 · 本市 2 家');
   // 无 DeliveryMap 时回退广州（老行为，不抛错）
   ev(g, `DeliveryMap = undefined;`);
   ev(g, 'updateTopCounters()');
-  expect(caps['#stStoreSub'].textContent).toBe('门店数 · 本市 8 家');
+  expect(caps['#stStoreSub'].textContent).toBe('全国门店 · 本市 8 家');
 });
 
 test('tabsFor：三城各五区 + 全市/更多；深圳/成都无商圈卡片数据', () => {
@@ -223,16 +223,16 @@ test('switchCity：切城后顶栏与 tabs 跟着换（无地图也刷新）', (
   });
   expect(ev(g, `DeliveryMap.switchCity('深圳')`)).toBe(false); // 无 CITYREAL，地图换不了，但顶栏与 tabs 已刷新
   expect(ev(g, `DeliveryMap.city()`)).toBe('深圳');
-  expect(caps['#stStoreSub'].textContent).toBe('门店数 · 本市 1 家');
+  expect(caps['#stStoreSub'].textContent).toBe('全国门店 · 本市 1 家');
   expect(host.children.map(b => b.textContent)).toEqual(['全市', '福田区', '南山区', '罗湖区', '宝安区', '龙岗区', '更多 ▾']);
   expect(tradeCard.style.display).toBe('none');
   ev(g, `DeliveryMap.switchCity('成都')`);
   expect(ev(g, `DeliveryMap.city()`)).toBe('成都');
-  expect(caps['#stStoreSub'].textContent).toBe('门店数 · 本市 1 家');
+  expect(caps['#stStoreSub'].textContent).toBe('全国门店 · 本市 1 家');
   expect(host.children.map(b => b.textContent)).toEqual(['全市', '锦江区', '武侯区', '青羊区', '成华区', '成都高新区', '更多 ▾']);
   ev(g, `DeliveryMap.switchCity('广州')`);
   expect(ev(g, `DeliveryMap.city()`)).toBe('广州');
-  expect(caps['#stStoreSub'].textContent).toBe('门店数 · 本市 8 家');
+  expect(caps['#stStoreSub'].textContent).toBe('全国门店 · 本市 8 家');
   expect(host.children.map(b => b.textContent)).toEqual(['全市', '天河区', '越秀区', '海珠区', '白云区', '番禺区', '更多 ▾']);
 });
 

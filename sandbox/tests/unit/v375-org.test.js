@@ -271,3 +271,40 @@ test('卡片按钮：选中心、先问一句、确认带教都走同一入口',
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_org375Msg')).toContain('带教财务管理中心');
 });
+
+test('v3.77回归：deptName照规范名、验真绑bizRef、名字记不实入口预检', () => {
+  const g = fresh();
+  const r = J(g, `org375Mentor('fin', true)`);
+  expect(r.ok).toBe(true);
+  expect(r.deptName).toBe('财务管理中心');
+  // 同单号运营假记录（顶着财务的名）排在前面也抢不到验真，
+  // 且清洗后中心名一律照规范名
+  ev(g, `
+  var saved = JSON.parse(JSON.stringify(GAME.state.cross.org375));
+  saved.entries[0].deptName = '运营管理中心';
+  saved.entries.unshift({
+    docNo: ${JSON.stringify(r.docNo)}, kind: 'mentor', dept: 'ops',
+    deptName: '财务管理中心', mentorName: '王建国',
+    menteeNames: ['赵强'], mentees: 1,
+    baseYuan: 6000, teachYuan: 4000, totalYuan: 10000,
+    backupsBefore: 3, topAbilityBefore: 72, gapBefore: '有人接得上',
+    day: GAME.state.time.day, basis: '假的' });
+  org375Restore(saved);`);
+  let st = J(g, 'GAME.state.cross.org375');
+  expect(st.entries).toHaveLength(1);
+  expect(st.entries[0].dept).toBe('fin');
+  expect(st.entries[0].deptName).toBe('财务管理中心');
+  expect(st.entries[0].verified).toBe(true);
+  ev(g, `GAME.state.money.journal.forEach(function (e) { delete e.bizRef; });
+    org375Restore(JSON.parse(JSON.stringify(GAME.state.cross.org375)));`);
+  expect(J(g, 'GAME.state.cross.org375').entries[0].verified).toBe(false);
+
+  // 后备名字带坏字符：入口与清洗同规则预检，不先付钱
+  const g2 = fresh();
+  ev(g2, `EMP[6].name = '\\u0001吴桐';`);
+  const bad = J(g2, `org375Mentor('fin', true)`);
+  expect(bad.ok).toBe(false);
+  expect(bad.msg).toContain('名字暂缺');
+  expect(ev(g2, 'GAME.state.money.cash')).toBe(500000);
+  expect(hasKey(g2)).toBe(false);
+});

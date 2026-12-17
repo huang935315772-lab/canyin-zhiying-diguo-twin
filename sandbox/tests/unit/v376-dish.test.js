@@ -268,3 +268,88 @@ test('卡片按钮：选菜、先问一句、确认试吃都走同一入口', ()
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_dish376Msg')).toContain('给「鲜虾云吞面」做了一轮试吃改良');
 });
+
+test('v3.77回归：菜名与单价入口预检、id与菜名对应、验真绑bizRef', () => {
+  const g = fresh();
+  ev(g, `GAME.state.dishes.library[3].name = '时令<小炒>';`);
+  const badName = J(g, `dish376Taste('dish4', true)`);
+  expect(badName.ok).toBe(false);
+  expect(badName.msg).toContain('编号或名字暂缺');
+  expect(ev(g, 'GAME.state.money.cash')).toBe(500000);
+  expect(hasKey(g)).toBe(false);
+  // 售价小到四舍五入为零：入口预检拦下
+  ev(g, `GAME.state.dishes.library[3].name = '时令小炒拼盘';
+    GAME.state.dishes.library[3].price = 0.004;
+    GAME.state.dishes.library[3].costRate = 3;`);
+  const zero = J(g, `dish376Taste('dish4', true)`);
+  expect(zero.ok).toBe(false);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(500000);
+  expect(hasKey(g)).toBe(false);
+  ev(g, `GAME.state.dishes.library[3].price = 18;
+    GAME.state.dishes.library[3].costRate = 1.1;`);
+
+  const r = J(g, `dish376Taste('dish4', true)`);
+  expect(r.ok).toBe(true);
+  // 同单号假记录顶着dish1编号、dish4菜名排在前面也抢不到验真
+  ev(g, `
+  var saved = JSON.parse(JSON.stringify(GAME.state.cross.dish376));
+  var fake = JSON.parse(JSON.stringify(saved.entries[0]));
+  fake.dishId = 'dish1';
+  saved.entries.unshift(fake);
+  dish376Restore(saved);`);
+  let st = J(g, 'GAME.state.cross.dish376');
+  expect(st.entries).toHaveLength(1);
+  expect(st.entries[0].dishId).toBe('dish4');
+  expect(st.entries[0].verified).toBe(true);
+  // 编号与菜名对不上库、又没凭证的记录不留
+  ev(g, `
+  var saved2 = JSON.parse(JSON.stringify(GAME.state.cross.dish376));
+  saved2.entries[0].dishId = 'dish2';
+  dish376Restore(saved2);`);
+  expect(J(g, 'GAME.state.cross.dish376').entries).toHaveLength(0);
+  // 流水bizRef删掉后只剩摘要，不算验真（真记录本身照留）
+  const g2 = fresh();
+  expect(J(g2, `dish376Taste('dish4', true)`).ok).toBe(true);
+  ev(g2, `GAME.state.money.journal.forEach(function (e) { delete e.bizRef; });
+    dish376Restore(JSON.parse(JSON.stringify(GAME.state.cross.dish376)));`);
+  st = J(g2, 'GAME.state.cross.dish376');
+  expect(st.entries).toHaveLength(1);
+  expect(st.entries[0].verified).toBe(false);
+});
+
+test('v3.77回归：截断保每道菜最近一笔，冷却不被旧记录挤掉', () => {
+  const g = fresh();
+  ev(g, `
+  var lib = [], menu = [], entries = [], seq = 0;
+  for (var i = 0; i <= 30; i++) {
+    lib.push({ id: 'k' + i, name: '菜' + i, price: 10, costRate: 0.5,
+      recipe: [], soldToday: 10, hist: [], rd: null });
+    menu.push('k' + i);
+  }
+  GAME.state.dishes = { library: lib, menu: menu };
+  GAME.state.money.journal = [];
+  function mkEntry(i, day, verified) {
+    seq++;
+    var docNo = 'SC-' + _dish376Ymd(day) + '-' + String(seq).padStart(3, '0');
+    entries.push({ docNo: docNo, kind: 'taste', dishId: 'k' + i,
+      dishName: '菜' + i, servings: 60, priceBefore: 10,
+      unitCostBefore: 5, avgSoldBefore: 10, soldTodayBefore: 10,
+      dayMarginBefore: 50, marginRateBefore: 50,
+      baseYuan: 1200, sampleYuan: 300, totalYuan: 1500,
+      day: day, basis: '试吃' });
+    if (verified) {
+      GAME.state.money.journal.push({ day: day, acct: 'misc',
+        amountC: -150000,
+        bizRef: { type: 'dish376', id: 'k' + i },
+        memo: '试吃改良 「菜' + i + '」 60 份（单号 ' + docNo + '）' });
+    }
+  }
+  for (var j = 0; j < 30; j++) { mkEntry(j, 120, true); mkEntry(j, 160, true); }
+  mkEntry(30, 180, false);
+  mkEntry(30, 214, false);
+  dish376Restore({ v: 1, seq: seq, engagedDay: 120, entries: entries });`);
+  const st = J(g, 'GAME.state.cross.dish376');
+  expect(st.entries).toHaveLength(60);
+  expect(st.dishes.k30.lastDay).toBe(214);
+  expect(st.entries.some(e => e.dishId === 'k30' && e.day === 214)).toBe(true);
+});

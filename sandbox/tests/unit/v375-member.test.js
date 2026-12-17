@@ -285,3 +285,55 @@ test('卡片按钮：选等级、先问一句、确认回访都走同一入口',
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_mem375Msg')).toContain('回访了金卡会员');
 });
+
+test('v3.77回归：等级写法归一化不崩、回访人数封顶在册、验真绑bizRef', () => {
+  const g = fresh();
+  // byTier/沉睡/预警都记中文等级名；金卡在册只有80、睡着记了500
+  ev(g, `
+  GAME.state.member.byTier = { '注册会员': 80000, '银卡会员': 30000,
+    '金卡会员': 80, '黑金会员': 2000 };
+  GAME.state.member.sleep.forEach(function (b) {
+    if (b.tier === 'gold') { b.tier = '金卡会员'; b.count = 500; }
+  });
+  GAME.state.member.churnWatch.forEach(function (t) {
+    if (t.tier === 'gold') t.tier = '金卡会员';
+  });`);
+  const v = J(g, `member375View('gold')`);
+  expect(v.sel).toMatchObject({ count: 80, sleep: 500, churnWatch: 120 });
+  expect(v.steps[1].people).toBe(80); // 批量300也封顶在册80
+  const r = J(g, `member375Visit('gold', 300, true)`);
+  expect(r.ok).toBe(true);
+  expect(r.people).toBe(80);
+  expect(r.totalYuan).toBe(800 + 80 * 16);
+  let st = J(g, 'GAME.state.cross.member375');
+  expect(st.entries[0].countBefore).toBe(80);
+  expect(st.entries[0].verified).toBe(true);
+
+  // 同单号、同金额的银卡假记录排在前面也抢不到验真
+  ev(g, `
+  var saved = JSON.parse(JSON.stringify(GAME.state.cross.member375));
+  saved.entries.unshift({
+    docNo: ${JSON.stringify(r.docNo)}, kind: 'visit', tier: 'silver',
+    batch: 300, people: 128, countBefore: 30000,
+    baseYuan: 800, giftYuan: 1280, totalYuan: ${'2080'},
+    sleepBefore: 6000, lostBefore: 1000, activeBefore: 23000,
+    repurchaseBefore: 38.5, day: GAME.state.time.day, basis: '假的' });
+  member375Restore(saved);`);
+  st = J(g, 'GAME.state.cross.member375');
+  expect(st.entries).toHaveLength(1);
+  expect(st.entries[0].tier).toBe('gold');
+  expect(st.entries[0].verified).toBe(true);
+  // 流水bizRef删掉后只剩摘要，不算验真
+  ev(g, `GAME.state.money.journal.forEach(function (e) { delete e.bizRef; });
+    member375Restore(JSON.parse(JSON.stringify(GAME.state.cross.member375)));`);
+  expect(J(g, 'GAME.state.cross.member375').entries[0].verified).toBe(false);
+
+  // 在册不足50：入口预检拦下，不付钱后被清洗丢记录
+  const g2 = fresh();
+  ev(g2, `GAME.state.member.byTier.gold = 40;`);
+  const few = J(g2, `member375Visit('gold', 100, true)`);
+  expect(few.ok).toBe(false);
+  expect(few.msg).toContain('在册只有 40 人');
+  expect(ev(g2, 'GAME.state.money.cash')).toBe(500000);
+  expect(hasKey(g2)).toBe(false);
+});

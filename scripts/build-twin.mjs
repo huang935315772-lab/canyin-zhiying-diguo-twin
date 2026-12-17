@@ -2,7 +2,7 @@
 /**
  * 将与 twin.html 区块边界完全一致的 sandbox/*.js 源码自动同步拼入 twin.html。
  * 用法：node scripts/build-twin.mjs [--check]
- * （save-cloud.js 因首尾注释行与 twin.html 略有差异，可对齐边界后纳入自动同步；store.js / delivery.js / expand.js / map-tabs.js 已于 v2.4 纳入）
+ * （save-cloud.js 首尾注释与启动尾行已对齐边界、v3.77 纳入自动同步，拼版后线上含 v3.17 云存档修复；store.js / delivery.js / expand.js / map-tabs.js 已于 v2.4 纳入）
  */
 import fs from 'fs';
 import path from 'path';
@@ -51,6 +51,7 @@ const BLOCKS = [
   { file: 'sandbox/dyncity.js', start: '/* ================= 动态城市 · v2.35（sandbox/dyncity.js 拼入，务必与源文件同步改） =================', end: '/* ================= PC 启动界面（sandbox/startscreen.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/startscreen.js', start: '/* ================= PC 启动界面（sandbox/startscreen.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= twin 独立存档系统 · 本地存档 v1.0 =================' },
   { file: 'sandbox/save.js', start: '/* ================= twin 独立存档系统 · 本地存档 v1.0 =================', end: '/* ================= twin 云存档 v1.0 · Supabase 同步（sandbox/save-cloud.js 拼入，务必与源文件同步改） ================= */' },
+  { file: 'sandbox/save-cloud.js', start: '/* ================= twin 云存档 v1.0 · Supabase 同步（sandbox/save-cloud.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · credit/credit.js（sandbox/credit/credit.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/delivery-map.js', start: '/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/brands/brands.js', start: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · platform/platforms.js（sandbox/platform/platforms.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/platform/platforms.js', start: '/* ================= 七系统 · platform/platforms.js（sandbox/platform/platforms.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · storeops/storeops.js（sandbox/storeops/storeops.js 拼入，务必与源文件同步改） ================= */' },
@@ -231,7 +232,8 @@ const BLOCKS = [
   { file: 'sandbox/hqsplit375.js', start: '/* ================= 总部分组查看第四步（sandbox/hqsplit375.js）v3.75 =================', end: '/* ================= 总部分组查看第五步（sandbox/hqsplit376.js）v3.76 =================' },
   { file: 'sandbox/hqsplit376.js', start: '/* ================= 总部分组查看第五步（sandbox/hqsplit376.js）v3.76 =================', end: '/* ================= 横向溢出与拉伸防护加固 v3.75（sandbox/ui-deep-v375.js） =================' },
   { file: 'sandbox/ui-deep-v375.js', start: '/* ================= 横向溢出与拉伸防护加固 v3.75（sandbox/ui-deep-v375.js） =================', end: '/* ================= 零重叠旧残留横向溢出加固 v3.76（sandbox/ui-deep-v376.js） =================' },
-  { file: 'sandbox/ui-deep-v376.js', start: '/* ================= 零重叠旧残留横向溢出加固 v3.76（sandbox/ui-deep-v376.js） =================', end: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */' },
+  { file: 'sandbox/ui-deep-v376.js', start: '/* ================= 零重叠旧残留横向溢出加固 v3.76（sandbox/ui-deep-v376.js） =================', end: '/* ================= 深查修复与零重叠 v3.77（sandbox/ui-deep-v377.js） =================' },
+  { file: 'sandbox/ui-deep-v377.js', start: '/* ================= 深查修复与零重叠 v3.77（sandbox/ui-deep-v377.js） =================', end: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */' },
   { file: 'sandbox/proj.js', start: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */', end: '/* ================= 法务合规中心 · 证照台账校准（sandbox/legal-center.js）v3.15 =================' },
   { file: 'sandbox/legal-center.js', start: '/* ================= 法务合规中心 · 证照台账校准（sandbox/legal-center.js）v3.15 =================', end: '/* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */' },
   { file: 'sandbox/appr.js', start: '/* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */', end: '/* ================= 城市数据 · 广州真实数据 + 游戏动态联动（sandbox/citystats.js 拼入，务必与源文件同步改） ================= */' },

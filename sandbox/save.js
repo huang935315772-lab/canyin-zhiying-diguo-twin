@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.76';
+var TWIN_GAME_VERSION = 'v3.77';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -222,12 +222,29 @@ function _saveTrimDeep(root) {
   var trimmed = false;
   var stack = [root];
   var budget = _SAVE_DEEP_NODE_BUDGET;
+  /* v3.77：game.cross.*.entries 是各台账自己的账本，恢复时
+   * 由各域清洗全量筛验真、去重后再截到各自上限。深裁若先
+   * 按 20000 预截断，前面堆两万多笔假记录就能把排在后面
+   * 的真记录挤掉、清洗再也找不回来。这几本台账豁免预截
+   * 断（长串、原型键、总节点预算照裁），其余数组口径不变。 */
+  var exempt = [];
+  try {
+    var cross = root && root.game && typeof root.game === 'object'
+      ? root.game.cross : null;
+    if (cross && typeof cross === 'object' && !Array.isArray(cross)) {
+      Object.keys(cross).forEach(function (k) {
+        var sub = cross[k];
+        if (sub && typeof sub === 'object' && !Array.isArray(sub) &&
+            Array.isArray(sub.entries)) exempt.push(sub.entries);
+      });
+    }
+  } catch (e) {}
   while (stack.length) {
     if (--budget < 0) { trimmed = true; break; }
     var v = stack.pop();
     if (!v || typeof v !== 'object') continue;
     if (Array.isArray(v)) {
-      if (v.length > _SAVE_DEEP_ARRAY_CAP) {
+      if (v.length > _SAVE_DEEP_ARRAY_CAP && exempt.indexOf(v) < 0) {
         v.length = _SAVE_DEEP_ARRAY_CAP;
         trimmed = true;
       }

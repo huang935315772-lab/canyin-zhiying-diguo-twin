@@ -267,7 +267,7 @@ test('渲染层：缺失项显示「暂无」，广州出处文案只在广州�
   ev(g, `globalThis.DeliveryMap = { city: () => '广州' };`);
   const gzHtml = ev(g, `cityMarketBlocksHTML()`);
   expect(gzHtml).toContain('行无疆在广州');
-  expect(gzHtml).toContain('全公司 69 家中有 8 家在广州'); // 动态值：总数与广州数都取自 GAME，不写死
+  expect(gzHtml).toContain('全国共 69 家，其中 8 家在广州'); // 动态值：总数与广州数都取自 GAME，不写死
   expect(gzHtml).toContain('美食餐饮产业大数据报告');
   expect(gzHtml).toContain('登记主体 24.8 万家');
 });

@@ -197,12 +197,12 @@ test('加派补贴：两步确认、真扣现金记凭证、配送账不动、�
   expect(dinner.ok).toBe(true);
   expect(dinner.docNo).toMatch(/-002$/);
 
-  // 隔满七天午市可以再加派，单号递增
+  // 隔满七天午市可以再加派，单号递增（订单换成今日午市的新单）
   adv(g, 7);
   ev(g, `GAME.state.time.min = 12 * 60 + 30;
     GAME.state.delivery.orders.forEach(function (o) {
-      if (o.timeline && o.timeline.placed) o.timeline.placed -= 6 * 60;
-      if (o.timeline && o.timeline.signed) o.timeline.signed -= 6 * 60;
+      if (o.timeline && o.timeline.placed) o.timeline.placed += 7 * 1440 - 6 * 60;
+      if (o.timeline && o.timeline.signed) o.timeline.signed += 7 * 1440 - 6 * 60;
     });`);
   const r3 = J(g, `delivery376Boost('lunch', true)`);
   expect(r3.ok).toBe(true);
@@ -321,4 +321,53 @@ test('卡片按钮：选时段、先问一句、确认加派都走同一入口',
   expect(ev(g, 'GAME.state.money.cash')).toBe(500000 - 800);
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_del376Msg')).toContain('给午市高峰加派了');
+});
+
+test('v3.77回归：时段只计今日当前/即将、订单id去重、验真绑bizRef', () => {
+  const g = fresh();
+  ev(g, `
+  var at = function (day, h, m) { return day * 1440 + h * 60 + m; };
+  var dup = JSON.parse(JSON.stringify(GAME.state.delivery.orders[0]));
+  GAME.state.delivery.orders.push(dup); // 同一单号重复记
+  var yesterday = JSON.parse(JSON.stringify(GAME.state.delivery.orders[0]));
+  yesterday.id = 'DY';
+  yesterday.timeline.placed = at(213, 11, 50); // 昨天的午市单
+  GAME.state.delivery.orders.push(yesterday);
+  var dinner = JSON.parse(JSON.stringify(GAME.state.delivery.orders[0]));
+  dinner.id = 'DN';
+  dinner.timeline.placed = at(214, 17, 50); // 今日晚市预单，即将到来
+  GAME.state.delivery.orders.push(dinner);`);
+  let v = J(g, 'delivery376View()');
+  expect(v.activeTotal).toBe(6); // 重复单号只算一回，排行照摆在途单
+  const lunch = v.slots.find(s => s.slot === 'lunch');
+  const dinnerRow = v.slots.find(s => s.slot === 'dinner');
+  expect(lunch).toMatchObject({ active: 4, atRisk: 3 }); // 昨天的单不计
+  expect(dinnerRow.atRisk).toBe(1); // 即将到来的晚市计入
+  // 到了晚市，午市已过去：午市计数清零，晚市照计
+  ev(g, 'GAME.state.time.min = 18 * 60 + 30;');
+  v = J(g, 'delivery376View()');
+  expect(v.slots.find(s => s.slot === 'lunch').atRisk).toBe(0);
+  expect(v.slots.find(s => s.slot === 'dinner').atRisk).toBe(1);
+  expect(J(g, `delivery376Boost('lunch', true)`).ok).toBe(false);
+
+  // 同单号、同金额的晚市假记录排在前面也抢不到验真
+  const g2 = fresh();
+  const r = J(g2, `delivery376Boost('lunch', true)`);
+  expect(r.ok).toBe(true);
+  ev(g2, `
+  var saved = JSON.parse(JSON.stringify(GAME.state.cross.delivery376));
+  saved.entries.unshift({
+    docNo: ${JSON.stringify(r.docNo)}, kind: 'boost', slot: 'dinner',
+    boostRiders: 2, atRiskBefore: 3, activeBefore: 4,
+    lateTodayBefore: 0, todayTimeoutBefore: 2, avgDistBefore: 3.2,
+    onTimeRateBefore: 85, baseYuan: 500, subsidyYuan: 300,
+    totalYuan: 800, day: GAME.state.time.day, basis: '假的' });
+  delivery376Restore(saved);`);
+  let st = J(g2, 'GAME.state.cross.delivery376');
+  expect(st.entries).toHaveLength(1);
+  expect(st.entries[0].slot).toBe('lunch');
+  expect(st.entries[0].verified).toBe(true);
+  ev(g2, `GAME.state.money.journal.forEach(function (e) { delete e.bizRef; });
+    delivery376Restore(JSON.parse(JSON.stringify(GAME.state.cross.delivery376)));`);
+  expect(J(g2, 'GAME.state.cross.delivery376').entries[0].verified).toBe(false);
 });

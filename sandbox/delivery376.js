@@ -87,6 +87,7 @@ var _del376Params = {
 var _del376Slots = ['lunch', 'dinner'];
 var _del376SlotNames = { lunch: '午市高峰', dinner: '晚市高峰', other: '其他时段' };
 var _del376SlotHours = { lunch: [11, 12], dinner: [17, 18, 19] };
+var _del376SlotEnds = { lunch: 13 * 60, dinner: 20 * 60 }; /* 时段收尾的钟点 */
 var _del376Active = ['placed', 'accepted', 'cooking', 'ready',
   'dispatched', 'picked', 'delivering'];
 var _del376StateNames = { placed: '已下单', accepted: '已接单',
@@ -232,12 +233,17 @@ function _del376JournalVerified() {
     if (memo.indexOf('高峰骑手补贴') < 0) return;
     var m = /QS-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
-    var slotM = /高峰骑手补贴 (.+?) \d/.exec(memo);
+    var slotM = /高峰骑手补贴 (.+?) (\d+) 名/.exec(memo);
+    var biz = (e.bizRef && typeof e.bizRef === 'object' &&
+      !Array.isArray(e.bizRef)) ? e.bizRef : null;
+    if (!biz || biz.type !== 'delivery376' || biz.id == null) return;
     hits.push({
       docNo: m[0],
       day: Math.floor(_del376Num(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_del376Num(e.amountC, -10000000000000, 0, 0) / 100),
       slotName: slotM ? slotM[1] : '',
+      riders: slotM ? +slotM[2] : 0,
+      bizId: String(biz.id),
     });
   });
   return hits;
@@ -301,20 +307,26 @@ function _del376Clean(st) {
         seqNo: +m[2], verified: false,
       });
     });
-  /* 公司流水一笔只认一笔记录：按单号先后认领，还认补的
-   * 哪个时段，假记录抢不到真记录那笔流水。 */
-  entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
-    .forEach(function (e) {
-      for (var i = 0; i < hits.length; i++) {
-        if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-            hits[i].amountYuan === e.totalYuan &&
-            (!hits[i].slotName || hits[i].slotName === e.slotName)) {
-          hits.splice(i, 1);
-          e.verified = true;
-          break;
-        }
+  /* 公司流水一笔只认一笔记录：认领绑流水上的 bizRef
+   * （种类与时段都对上）加单号、日子、金额、摘要里的
+   * 时段与加派人数，假记录换个时段抢不到真记录那笔流
+   * 水；认领次序按记录内容定死，不靠存档里摆的先后。 */
+  entries.slice().sort(function (a, b) {
+    if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    var ja = JSON.stringify(a), jb = JSON.stringify(b);
+    return ja < jb ? -1 : ja > jb ? 1 : 0;
+  }).forEach(function (e) {
+    for (var i = 0; i < hits.length; i++) {
+      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
+          hits[i].amountYuan === e.totalYuan &&
+          hits[i].bizId === e.slot && hits[i].slotName === e.slotName &&
+          hits[i].riders === e.boostRiders) {
+        hits.splice(i, 1);
+        e.verified = true;
+        break;
       }
-    });
+    }
+  });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
@@ -694,8 +706,16 @@ function delivery376View(slotName) {
       nextDay: 0, nextTxt: '', reasons: [] };
   });
   var unknownSlot = 0;
+  var seenOrderIds = Object.create(null);
+  var nowMin = nowAbs == null ? null : nowAbs % 1440;
   (book.orders || []).forEach(function (o) {
     if (!_del376IsObj(o)) return;
+    /* 同一单号只算一回：账上重复记的同一单不重复计数 */
+    if (o.id != null && String(o.id) !== '') {
+      var oid = String(o.id);
+      if (seenOrderIds[oid]) return;
+      seenOrderIds[oid] = true;
+    }
     if (o.type === 'pickup') {
       if (_del376Active.indexOf(o.state) >= 0) pickupActive++;
       return;
@@ -720,13 +740,21 @@ function delivery376View(slotName) {
     if (_del376Active.indexOf(o.state) < 0) return;
     var row = _del376OrderView(o, riderById, storeNames, nowAbs, today);
     active.push(row);
-    if (slotRows[row.slot]) {
+    /* 时段计数只算今日当前或即将到来的时段：昨天下的
+     * 单、已经过去的午市单不拿来给这一时段加派；排行
+     * 里在途的单照常摆。眼下几点暂缺时先照今日算。 */
+    var placedDay = isFinite(placed) && placed > 0
+      ? Math.floor(placed / 1440) : null;
+    var slotLive = placedDay === today &&
+      (row.slot === 'other' || nowMin == null ||
+       nowMin < _del376SlotEnds[row.slot]);
+    if (slotRows[row.slot] && slotLive) {
       var sr = slotRows[row.slot];
       sr.active++;
       if (row.score >= P.riskLine) sr.atRisk++;
       if (row.level === 'urgent') sr.urgent++;
       if (row.distKm != null) { sr.distSum += row.distKm; sr.distKnown++; }
-    } else unknownSlot++;
+    } else if (!slotRows[row.slot]) unknownSlot++;
   });
   active.sort(function (a, b) {
     if (b.score !== a.score) return b.score - a.score;
@@ -981,7 +1009,8 @@ function delivery376Boost(slotName, confirmed, opts) {
   st = _del376Peek() || st;
   var seq = _del376NextSeq(st);
   var docNo = 'QS-' + _del376Ymd(today) + '-' + String(seq).padStart(3, '0');
-  var onTimeRate = fresh.stats ? fresh.stats.onTimeRate : null;
+  var onTimeRate = fresh.stats && fresh.stats.onTimeRate != null
+    ? Math.min(100, fresh.stats.onTimeRate) : null;
   var todayTimeout = fresh.stats ? fresh.stats.todayTimeout : null;
   var basis = row.name + '在途 ' + _del376Orders(row.active) +
     '、吃紧 ' + _del376Orders(row.atRisk) + '、今日已经迟到了 ' +

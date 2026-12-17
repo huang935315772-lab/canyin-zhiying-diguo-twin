@@ -6,7 +6,9 @@
  *   ① 排行只读现账：仓里现有量、日耗、能供几天读库存账
  *      每一行（全公司共用一仓），在售几道菜用它读菜单配
  *      方，供货几家、准时率、有没有备选读供应商名册，在
- *      途几单、应付多少读中央仓那本账，门店刚订过没有读
+ *      途几单、应付多少读中央仓那本账（在途照到仓日子
+ *      分：见底前到的救急、三十五天内到的合并算压仓），
+ *      门店刚订过没有读
  *      门店采购单。先按能供几天排（越少越靠前），天数相
  *      近再看供货家数与准时率；每样为什么排在这里逐条写
  *      明。现有量或日耗读不到的明说暂缺、单列一处，不编
@@ -213,12 +215,17 @@ function _sup374JournalVerified() {
     if (memo.indexOf('提前备货') < 0) return;
     var m = /BH-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
-    var invM = /提前备货 (.+?) \d/.exec(memo);
+    var invM = /提前备货 (.+?) (\d+) 份量/.exec(memo);
+    var biz = (e.bizRef && typeof e.bizRef === 'object' &&
+      !Array.isArray(e.bizRef)) ? e.bizRef : null;
+    if (!biz || biz.type !== 'supply374' || biz.id == null) return;
     hits.push({
       docNo: m[0],
       day: Math.floor(_sup374Num(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_sup374Num(e.amountC, -10000000000000, 0, 0) / 100),
       inv: invM ? invM[1] : '',
+      qty: invM ? +invM[2] : 0,
+      bizId: String(biz.id),
     });
   });
   return hits;
@@ -302,21 +309,20 @@ function _sup374Clean(st) {
         seqNo: +m[2], verified: false,
       });
     });
-  /* 公司流水一笔只认一笔记录：按单号先后认领，还认备的
-   * 是哪味料；同单号两笔都合样子时，食材与库存账对得上
-   * 的先认领，假记录抢不到真记录那笔流水。 */
-  var claimScore = function (e) {
-    if (!known) return 1;
-    return known[e.inv] ? 2 : 0;
-  };
+  /* 公司流水一笔只认一笔记录：认领绑流水上的 bizRef
+   * （种类与食材都对上）加单号、日子、金额、摘要里的
+   * 食材与份量，假记录换个食材抢不到真记录那笔流水；
+   * 认领次序按记录内容定死，不靠存档里摆的先后。 */
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
-    return claimScore(b) - claimScore(a);
+    var ja = JSON.stringify(a), jb = JSON.stringify(b);
+    return ja < jb ? -1 : ja > jb ? 1 : 0;
   }).forEach(function (e) {
     for (var i = 0; i < hits.length; i++) {
       if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
           hits[i].amountYuan === e.totalYuan &&
-          (!hits[i].inv || hits[i].inv === e.inv)) {
+          hits[i].bizId === e.inv && hits[i].inv === e.inv &&
+          hits[i].qty === e.qty) {
         hits.splice(i, 1);
         e.verified = true;
         break;
@@ -501,17 +507,24 @@ function _sup374Roster() {
   } catch (e) {}
   return [];
 }
-/* 中央仓那批货：在途几单多少量、应付多少，只窥视已有账。 */
+/* 中央仓那批货：在途几单多少量、应付多少，只窥视已有
+ * 账。在途逐单记到仓日子：没记日子按眼下就到算，记了
+ * 日子的照日子算，赶不赶得上见底、压不压仓分开判。 */
 function _sup374Central(inv) {
   var st = _sup374State();
   var k = st ? st.kitchen : null;
   if (!k || !k.supply || typeof k.supply !== 'object') return null;
-  var flying = 0, flyingQty = 0;
+  var flying = 0, flyingQty = 0, flyingRows = [];
   (Array.isArray(k.supply.deliveries) ? k.supply.deliveries : [])
     .forEach(function (d) {
       if (d && d.inv === inv && d.state === '在途') {
+        var q = Math.max(0, Math.min(1000000, +d.qty || 0));
+        var arrive = (typeof d.arriveDay === 'number' &&
+          isFinite(d.arriveDay) && d.arriveDay >= 1)
+          ? Math.floor(d.arriveDay) : null;
         flying++;
-        flyingQty += Math.max(0, Math.min(1000000, +d.qty || 0));
+        flyingQty += q;
+        flyingRows.push({ qty: q, arriveDay: arrive });
       }
     });
   var payable = 0;
@@ -523,7 +536,7 @@ function _sup374Central(inv) {
       }
     });
   return { flying: flying, flyingQty: _sup374Round1(flyingQty),
-    payableYuan: payable };
+    flyingRows: flyingRows, payableYuan: payable };
 }
 /* 门店采购单里这味料最近一单：只窥视已有账，不清洗不改。 */
 function _sup374StoreOrder(inv, today) {
@@ -593,6 +606,29 @@ function _sup374RowView(stock, dishUse, roster, today, st) {
   var onTime = sup ? Math.round(_sup374Num(sup.onTime, 0, 100, 0)) : null;
   if (onTime != null && !(onTime > 0)) onTime = null;
   var central = _sup374Central(inv);
+  /* 在途分两笔看：见底之前到仓的赶得上救急（soonQty），
+   * 三十五天内到仓的都算进压仓合并判断（windowQty）；
+   * 到仓太晚的既不救急、也不拿来堵这一批。 */
+  var flyingSoonQty = null, flyingWindowQty = null, flyingArriveDay = null;
+  if (central) {
+    var soonBy = today + Math.ceil(coverDays || 0);
+    var windowBy = today + _sup374Params.maxCoverAfter;
+    flyingSoonQty = 0; flyingWindowQty = 0;
+    central.flyingRows.forEach(function (r) {
+      if (r.arriveDay == null || r.arriveDay <= soonBy) {
+        flyingSoonQty += r.qty;
+      }
+      if (r.arriveDay == null || r.arriveDay <= windowBy) {
+        flyingWindowQty += r.qty;
+      }
+      if (r.arriveDay != null &&
+          (flyingArriveDay == null || r.arriveDay < flyingArriveDay)) {
+        flyingArriveDay = r.arriveDay;
+      }
+    });
+    flyingSoonQty = _sup374Round1(flyingSoonQty);
+    flyingWindowQty = _sup374Round1(flyingWindowQty);
+  }
   var storeOrder = _sup374StoreOrder(inv, today);
   var spot = _sup374Spot(inv, today);
   var dishes = dishUse ? (dishUse[inv] || 0) : null;
@@ -632,7 +668,14 @@ function _sup374RowView(stock, dishUse, roster, today, st) {
   if (central == null) reasons.push('中央仓在途的账暂缺，在途多少先看不了');
   else if (central.flying > 0) {
     reasons.push('中央仓还有 ' + central.flying + ' 单在途（约 ' +
-      _sup374QtyTxt(central.flyingQty) + ' 份量），到仓能缓一缓');
+      _sup374QtyTxt(central.flyingQty) + ' 份量' +
+      (flyingArriveDay != null
+        ? '，最早' + _sup374Date(flyingArriveDay) + '到仓' : '') +
+      '），到仓能缓一缓');
+    if (flyingSoonQty != null && flyingSoonQty < central.flyingQty) {
+      reasons.push('其中见底前赶得到仓的约 ' +
+        _sup374QtyTxt(flyingSoonQty) + ' 份量，其余到得晚、赶不上这一轮');
+    }
   } else reasons.push('中央仓没有这味料的在途单');
   if (central && central.payableYuan > 0) {
     reasons.push('这味料还有应付 ' + _sup374Money(central.payableYuan) + ' 没付');
@@ -660,6 +703,8 @@ function _sup374RowView(stock, dishUse, roster, today, st) {
       ? _sup374UnitPrice(spot.price, sup) : null,
     flying: central ? central.flying : null,
     flyingQty: central ? central.flyingQty : null,
+    flyingSoonQty: flyingSoonQty, flyingWindowQty: flyingWindowQty,
+    flyingArriveDay: flyingArriveDay,
     payableYuan: central ? central.payableYuan : null,
     storeOrder: storeOrder,
     stockCount: rec ? rec.count : 0,
@@ -712,12 +757,23 @@ function _sup374Step(row, days, today, cash) {
   var total = goods + ship.freightYuan + ship.coldYuan;
   var coverAfter = (row.qty != null && row.dailyUse && qty)
     ? _sup374Round1((row.qty + qty) / row.dailyUse) : null;
+  /* 合并判断：三十五天内到仓的在途与仓里、这一批一起
+   * 算能供几天，单看哪一笔都不压仓、合起来压仓也拦。 */
+  var coverCombined = (row.qty != null && row.dailyUse && qty)
+    ? _sup374Round1((row.qty + qty + (row.flyingWindowQty || 0)) /
+        row.dailyUse) : null;
   var why = '';
   if (row.qty == null) why = '仓里现有量暂缺，先盘清仓里还剩多少再备';
   else if (!row.dailyUse) why = '一天用多少暂缺，备多少算不出，先不备';
   else if (qty > P.maxQty) why = '照日耗这一批要 ' + qty + ' 份量，仓里放不下也容易坏，先少备些日子';
   else if (!row.supName) why = '名册上没认出谁在供这味料，先把供货家对上再备';
   else if (row.price == null) why = '今天没行情价，这味料先备不了';
+  else if (!(row.unitPrice > 0)) {
+    why = '现款单价算出来还不到一分钱，这笔账记不实，先不备';
+  } else if (row.unitPrice > 100000 || row.price > 100000 ||
+      row.qty + qty > 1000000000) {
+    why = '这味料的价或仓量大得记不实，先把账对清了再备';
+  }
   else if (row.nextDay > today) {
     why = '上回' + row.lastTxt + '刚备过，' + row.nextTxt + '之后再备，免得重复备货压仓';
   } else if (row.storeOrder &&
@@ -725,11 +781,13 @@ function _sup374Step(row, days, today, cash) {
     why = '门店' + _sup374Date(row.storeOrder.day) + '刚订过这味料（单号 ' +
       row.storeOrder.docNo + '），隔 ' + P.storeOrderCoolDays +
       ' 天再备，免得同一批货两边重复订';
-  } else if (row.flyingQty != null && row.flyingQty >= qty) {
-    why = '中央仓在途约 ' + _sup374QtyTxt(row.flyingQty) +
+  } else if (row.flyingSoonQty != null && row.flyingSoonQty >= qty) {
+    why = '中央仓见底前到仓的在途约 ' +
+      _sup374QtyTxt(row.flyingSoonQty) +
       ' 份量，已经够这一批，等那批到仓再看，别重复订';
-  } else if (coverAfter != null && coverAfter > P.maxCoverAfter) {
-    why = '备完能供约 ' + coverAfter + ' 天，仓里压太久容易坏，眼下够用先不备';
+  } else if (coverCombined != null && coverCombined > P.maxCoverAfter) {
+    why = '仓里、在途与这一批合起来能供约 ' + coverCombined +
+      ' 天，仓里压太久容易坏，眼下够用先不备';
   } else if (cash == null) why = '公司现金的账还没对上，先不备';
   else if (cash < total) {
     why = '这一批要现款付清 ' + _sup374Money(total) + '，公司现金只有 ' +
@@ -740,6 +798,7 @@ function _sup374Step(row, days, today, cash) {
     goodsYuan: goods, freightYuan: ship.freightYuan,
     coldYuan: ship.coldYuan, totalYuan: total,
     coverBefore: row.coverDays, coverAfter: coverAfter,
+    coverCombined: coverCombined,
     canStock: !why, why: why || '现在就可以备',
   };
 }
@@ -929,7 +988,12 @@ function _sup374SetStockQty(inv, nextQty) {
         typeof dishState === 'function') {
       var ds = dishState();
       if (ds && ds.stock && ds.stock[inv] && isFinite(+ds.stock[inv].qty)) {
-        ds.stock[inv].qty = next;
+        /* 菜品那份影子库存照销量自己扣减，与仓里账面本就
+         * 可能对不齐：只把这一批的增量加上去，不拿仓量
+         * 覆写，免得把已经卖掉的量又变回来。 */
+        var delta = next - stock.qty;
+        ds.stock[inv].qty = Math.max(0,
+          Math.round((+ds.stock[inv].qty + delta) * 100) / 100);
       }
     }
   } catch (e) {}

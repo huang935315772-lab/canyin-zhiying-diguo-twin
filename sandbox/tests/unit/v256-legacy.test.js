@@ -121,7 +121,7 @@ test('海外板块：开业逐日结算后单独列净额与累计，不与国�
   const html = ev(g, 'dbBoardHTML()');
   expect(html).toContain('海外门店');
   expect(html).toContain('海外在营门店');
-  expect(html).toContain('不算进上面的门店总数和各店营收');
+  expect(html).toContain('不算进上面的全国门店总数和有档案门店营收');
   expect(html).toContain('只按人民币净额进出公司现金');
   expect(html).toContain('开业以来累计（结算 4 天）');
   expect(html).toContain(money(sum.totals.netCny));

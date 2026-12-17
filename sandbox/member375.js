@@ -206,12 +206,17 @@ function _mem375JournalVerified() {
     if (memo.indexOf('老客回访') < 0) return;
     var m = /HF-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
-    var tierM = /老客回访 (.+?) \d/.exec(memo);
+    var tierM = /老客回访 (.+?) (\d+) 人/.exec(memo);
+    var biz = (e.bizRef && typeof e.bizRef === 'object' &&
+      !Array.isArray(e.bizRef)) ? e.bizRef : null;
+    if (!biz || biz.type !== 'member375' || biz.id == null) return;
     hits.push({
       docNo: m[0],
       day: Math.floor(_mem375Num(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_mem375Num(e.amountC, -10000000000000, 0, 0) / 100),
       tierName: tierM ? tierM[1] : '',
+      people: tierM ? +tierM[2] : 0,
+      bizId: String(biz.id),
     });
   });
   return hits;
@@ -245,6 +250,9 @@ function _mem375Clean(st) {
       if (Math.round(_mem375Num(o.baseYuan, 0, 1e12, 0)) !== cost.baseYuan ||
           Math.round(_mem375Num(o.giftYuan, 0, 1e12, 0)) !== cost.giftYuan ||
           Math.round(_mem375Num(o.totalYuan, 0, 1e12, 0)) !== cost.totalYuan) return;
+      var countBefore = (o.countBefore == null) ? null
+        : Math.round(_mem375Num(o.countBefore, -1, 50000000, -1));
+      if (countBefore != null && !(countBefore >= people)) return;
       var sleepBefore = Math.round(_mem375Num(o.sleepBefore, -1, 50000000, -1));
       var lostBefore = Math.round(_mem375Num(o.lostBefore, -1, 50000000, -1));
       var activeBefore = Math.round(_mem375Num(o.activeBefore, -1, 50000000, -1));
@@ -261,7 +269,7 @@ function _mem375Clean(st) {
       entries.push({
         id: 'member375-' + (+m[2]), docNo: docNo, kind: 'visit',
         tier: tier, tierName: _mem375TierNames[tier],
-        batch: batch, people: people,
+        batch: batch, people: people, countBefore: countBefore,
         baseYuan: cost.baseYuan, giftYuan: cost.giftYuan,
         totalYuan: cost.totalYuan,
         sleepBefore: sleepBefore, lostBefore: lostBefore,
@@ -270,20 +278,26 @@ function _mem375Clean(st) {
         seqNo: +m[2], verified: false,
       });
     });
-  /* 公司流水一笔只认一笔记录：按单号先后认领，还认回访
-   * 的哪一等，假记录抢不到真记录那笔流水。 */
-  entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
-    .forEach(function (e) {
-      for (var i = 0; i < hits.length; i++) {
-        if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-            hits[i].amountYuan === e.totalYuan &&
-            (!hits[i].tierName || hits[i].tierName === e.tierName)) {
-          hits.splice(i, 1);
-          e.verified = true;
-          break;
-        }
+  /* 公司流水一笔只认一笔记录：认领绑流水上的 bizRef
+   * （种类与等级都对上）加单号、日子、金额、摘要里的
+   * 等级与人数，假记录换一等抢不到真记录那笔流水；
+   * 认领次序按记录内容定死，不靠存档里摆的先后。 */
+  entries.slice().sort(function (a, b) {
+    if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    var ja = JSON.stringify(a), jb = JSON.stringify(b);
+    return ja < jb ? -1 : ja > jb ? 1 : 0;
+  }).forEach(function (e) {
+    for (var i = 0; i < hits.length; i++) {
+      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
+          hits[i].amountYuan === e.totalYuan &&
+          hits[i].bizId === e.tier && hits[i].tierName === e.tierName &&
+          hits[i].people === e.people) {
+        hits.splice(i, 1);
+        e.verified = true;
+        break;
       }
-    });
+    }
+  });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
@@ -401,9 +415,18 @@ function _mem375Book() {
     book.concessionMonth = _mem375ReadNum(m.concession.monthYuan, 10000000000);
   }
   var byTier = _mem375IsObj(m.byTier) ? m.byTier : null;
+  /* 等级写法先归一化：账上记英文编号还是中文名都认，
+   * 认不出的不算，也不因为写法不同就对不上行。 */
+  var countByTier = Object.create(null);
+  if (byTier) {
+    Object.keys(byTier).forEach(function (k) {
+      var tid = _mem375TierId(k);
+      if (tid && countByTier[tid] == null) countByTier[tid] = byTier[k];
+    });
+  }
   var tierSum = 0, tierKnown = 0;
   book.tiers.forEach(function (row) {
-    row.count = byTier ? _mem375ReadNum(byTier[row.tier], 50000000) : null;
+    row.count = byTier ? _mem375ReadNum(countByTier[row.tier], 50000000) : null;
     if (row.count != null) {
       row.count = Math.round(row.count);
       tierSum += row.count; tierKnown++;
@@ -417,9 +440,12 @@ function _mem375Book() {
       row._wDays = 0; row._w = 0;
     });
     m.sleep.slice(0, 1000).forEach(function (b) {
-      if (!_mem375IsObj(b) || !_mem375TierId(b.tier)) return;
+      if (!_mem375IsObj(b)) return;
+      var tid = _mem375TierId(b.tier);
+      if (!tid) return;
       var row = null;
-      book.tiers.forEach(function (r) { if (r.tier === b.tier) row = r; });
+      book.tiers.forEach(function (r) { if (r.tier === tid) row = r; });
+      if (!row) return;
       var count = _mem375ReadNum(b.count, 50000000);
       var lost = _mem375ReadNum(b.lost, 50000000);
       if (count != null) {
@@ -446,14 +472,20 @@ function _mem375Book() {
     var watchSum = 0;
     book.tiers.forEach(function (row) { row.churnWatch = 0; });
     m.churnWatch.slice(0, 1000).forEach(function (t) {
-      if (!_mem375IsObj(t) || !_mem375TierId(t.tier)) return;
+      if (!_mem375IsObj(t)) return;
+      var tid = _mem375TierId(t.tier);
+      if (!tid) return;
       if (t.state && t.state !== '待处理' && t.state !== '处理中') return;
       var count = _mem375ReadNum(t.count, 50000000);
       if (count == null) return;
+      var matched = false;
       book.tiers.forEach(function (r) {
-        if (r.tier === t.tier) r.churnWatch += Math.round(count);
+        if (r.tier === tid) {
+          r.churnWatch += Math.round(count);
+          matched = true;
+        }
       });
-      watchSum += Math.round(count);
+      if (matched) watchSum += Math.round(count);
     });
     book.churnWatchTotal = Math.min(watchSum, 50000000);
   }
@@ -620,15 +652,21 @@ function _mem375TierView(row, book, today, st) {
  * 开。能不能回访、为什么不能，都在这里说清。 */
 function _mem375Step(row, batch, today, cash, busy) {
   var P = _mem375Params;
-  var people = row.sleep != null ? Math.min(batch, row.sleep) : 0;
+  /* 回访人数照批量、睡着的人、在册人数三头封顶：睡着
+   * 的记多了也不能回访比在册还多的人。 */
+  var people = (row.sleep != null && row.count != null)
+    ? Math.min(batch, row.sleep, row.count) : 0;
   var cost = people ? _mem375Cost(row.tier, people)
     : { baseYuan: 0, giftYuan: 0, totalYuan: 0 };
   var why = '';
   if (row.count == null || row.sleep == null) {
     why = '这一等在册与睡着的人数暂缺，先把会员账记细了再回访，免得闭着眼睛找人';
-  } else if (row.sleep < P.minPool) {
-    why = '这一等睡着的只有 ' + _mem375People(row.sleep) +
-      '，太少了不值得专门回访，等睡下来的人多些再找';
+  } else if (people < P.minPool) {
+    why = row.count < P.minPool
+      ? '这一等在册只有 ' + _mem375People(row.count) +
+        '，太少了不值得专门回访'
+      : '这一等睡着的只有 ' + _mem375People(row.sleep) +
+        '，太少了不值得专门回访，等睡下来的人多些再找';
   } else if (busy.openWinback > 0) {
     why = '认真请老会员正办着，同一批睡着的人不找两遍，等那期结完再回访';
   } else if (busy.openRecall > 0) {
@@ -897,9 +935,11 @@ function member375Visit(tierName, batch, confirmed, opts) {
   st = _mem375Peek() || st;
   var seq = _mem375NextSeq(st);
   var docNo = 'HF-' + _mem375Ymd(today) + '-' + String(seq).padStart(3, '0');
+  var activeBefore = row.active != null ? row.active
+    : Math.max(0, row.count - row.sleep - (row.lost || 0));
   var basis = row.name + '在册 ' + _mem375People(row.count) + '、睡着 ' +
     _mem375People(row.sleep) + '、太久没来 ' + _mem375People(row.lost || 0) +
-    '、还常来的约 ' + _mem375People(row.active) + '（' + row.levelLabel +
+    '、还常来的约 ' + _mem375People(activeBefore) + '（' + row.levelLabel +
     '）' + (fresh.repurchase != null
       ? '，近三十天复购率 ' + fresh.repurchase + '%' : '') +
     '；亲手回访 ' + _mem375People(step.people) + '，工时 ' +
@@ -919,10 +959,11 @@ function member375Visit(tierName, batch, confirmed, opts) {
   st.entries.unshift({
     id: 'member375-' + seq, docNo: docNo, kind: 'visit',
     tier: tier, tierName: row.name, batch: stepBatch,
-    people: step.people, baseYuan: step.baseYuan,
+    people: step.people, countBefore: row.count,
+    baseYuan: step.baseYuan,
     giftYuan: step.giftYuan, totalYuan: step.totalYuan,
     sleepBefore: row.sleep, lostBefore: row.lost || 0,
-    activeBefore: row.active, repurchaseBefore: fresh.repurchase,
+    activeBefore: activeBefore, repurchaseBefore: fresh.repurchase,
     day: today, basis: basis, seqNo: seq, verified: true,
   });
   _mem375Peek(); /* 照白名单再收一遍，次数与日子现算 */
@@ -950,7 +991,7 @@ function member375Visit(tierName, batch, confirmed, opts) {
     baseYuan: step.baseYuan, giftYuan: step.giftYuan,
     totalYuan: step.totalYuan,
     sleepBefore: row.sleep, lostBefore: row.lost || 0,
-    activeBefore: row.active, repurchaseBefore: fresh.repurchase,
+    activeBefore: activeBefore, repurchaseBefore: fresh.repurchase,
     dateTxt: _mem375Date(today), basis: basis, msg: _mem375Msg,
   };
 }

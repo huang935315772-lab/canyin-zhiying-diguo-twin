@@ -57,7 +57,8 @@ test('城市份额历史：坏条目清洗、超长截断，趋势不崩不出 N
 
 test('云同步队列与版本计数：未知槽老键清掉，坏形状不崩不串槽', () => {
   const g = createGame();
-  load(g, 'save-cloud.js');
+  /* v3.77 起 save-cloud.js 末尾自带启动尾行（入 BLOCKS），
+   * 与真页面一样先摆好本地存储再加载，启动时读队列。 */
   ev(g, `localStorage = { _m: {
       twin_cloud_queue_v1: JSON.stringify({
         'twin-main': { slot: 'twin-main', digest: 'abc', queuedAt: '2026-12-15', tries: 2, nextAt: 123 },
@@ -70,6 +71,7 @@ test('云同步队列与版本计数：未知槽老键清掉，坏形状不崩�
     getItem: function (k) { return this._m[k] || null; },
     setItem: function (k, v) { this._m[k] = String(v); },
     removeItem: function (k) { delete this._m[k]; } };`);
+  load(g, 'save-cloud.js');
   const list = J(g, 'twinCloudQueueList()');
   expect(list.map(e => e.slot)).toEqual(['twin-main']);
   expect(list[0].tries).toBe(2);

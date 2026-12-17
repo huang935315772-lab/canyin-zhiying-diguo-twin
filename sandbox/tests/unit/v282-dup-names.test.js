@@ -8,8 +8,9 @@
  *  - hq.js / talent.js：手工同步进 twin，但其与 wb.js 等的重叠段
  *    （deptWorkbench、dispVal、secHR）拼版里只保留一份，防漂移另有
  *    twin-repo/scripts/check-hq-talent.mjs 把关，不在本扫描内；
- *  - suite.js / bridge.js / twinsave.js / save-cloud.js：未拼入 twin 的
+ *  - suite.js / bridge.js / twinsave.js：未拼入 twin 的
  *    旧线文件（secHQ/secHR 等与现行文件同名，但不在同一作用域）。
+ *    save-cloud.js 已于 v3.77 纳入 build-twin BLOCKS，进本扫描。
  * 新增拼版文件会自动进扫描；新增不拼版文件若与现行全局同名会先在这里
  * 变红，确认不进同一作用域后再加进下方排除清单并写明理由。
  *
@@ -24,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 const SB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const EXCLUDE_FILES = new Set([
   'hq.js', 'talent.js', 'suite.js', 'bridge.js', 'twinsave.js',
-  'save-cloud.js', 'vitest.config.js',
+  'vitest.config.js',
 ]);
 
 function listJs(dir, rel = '') {

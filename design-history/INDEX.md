@@ -143,3 +143,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.76（2026-12-17 上线）
 上线内容：配送哪单最容易迟到+菜品哪道菜最不挣钱（链为纲两条跨系统链）+总部分组第五步常看最近置顶+零重叠加固+多引擎路线（Three.js/Godot4/UE5三大渲染+Bevy模拟辅助，统一事实源清单坐标ID资产共用可切换回退）。地图渲染先放一边（用户改定，建筑初步分色保留不回滚，目标图 reference/city-render-target-2026-12-17.jpg 待UE5阶段）。快照目录：`v376/`（MULTI-ENGINE-ROADMAP.md、UE5-RENDER-ROADMAP.md、CITY-RENDERING-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、ACCEPTANCE-STANDARDS.md）。设计文档历史永久保留不删除。
+
+## v3.77（2026-12-17 上线）
+上线内容：全面深查+UI深优重点 v3.74–v3.76 五链，修复 12 组（影子库存增量/bizRef绑键验真/每键保最近/入口清洗同规则/配送时段去重/在途合并/会员封顶归一、云存档纳入拼版/台账豁免预截断/因果六链清洗统一、总部粘性栈瘦身/口径标签/零重叠加固）。快照目录：`v377/`（MULTI-ENGINE-ROADMAP.md、UE5-RENDER-ROADMAP.md、STORE-OPERATIONS-ENGINE-DESIGN.md、ACCEPTANCE-STANDARDS.md）。设计文档历史永久保留不删除。

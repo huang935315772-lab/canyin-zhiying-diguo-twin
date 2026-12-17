@@ -1,3 +1,5 @@
+/* 复用 V20 手机游戏的云存档模式（同一项目、同一张 game_saves 表、邮箱魔法链接登录、fetch 直调 REST）；
+ * 槽位用 'twin-main'（与手机游戏的 'main' 槽隔离，互不覆盖）；冲突时云端新不静默覆盖，弹确认二选一。 */
 /* ================= twin 云存档 v1.5 · Supabase 同步层（后端一期） =================
  * v1.5 演进（BACKEND-DESIGN §8 清单）：密码注册/登录为主通道（魔法链接降为
  * 次入口，显隐由 TWIN_CLOUD_MAGIC_ENABLED 开关控制，SMTP 接通后才开）；
@@ -60,7 +62,8 @@
  *     sendLoginLink(email), signOut(), resolveConflict('cloud'|'local')
  *   }
  * PC 端设置页的「云存档自动同步」开关由 twinCloudWireSettings 接线；
- * twinCloudBoot() 在启动时恢复会话与开关状态（由拼入方在 twin.html 里调一次）。
+ * twinCloudBoot() 在启动时恢复会话与开关状态（启动尾行在本文件末尾，
+ * v3.77 入 build-twin BLOCKS 后由拼版保留，勿删）。
  *
  * ---------- 约束（与 save.js 同风格） ----------
  * 纯 var / function，不用 import；localStorage 经 twinSaveStorage() 解析
@@ -1276,3 +1279,8 @@ function twinCloudExpose() {
   } catch (e) {}
 }
 try { if (typeof window !== 'undefined' && window) twinCloudExpose(); } catch (e) {}
+
+/* v3.77：以下启动尾行原在 twin.html，移入 save-cloud.js 末尾；
+ * 入 BLOCKS 后由拼版保留，勿删。 */
+/* 云存档启动：恢复会话与开关状态（登录回跳后收 access_token；开关开着且已登录时开始自动同步）。 */
+twinCloudBoot();

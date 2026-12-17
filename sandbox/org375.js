@@ -213,12 +213,17 @@ function _org375JournalVerified() {
     if (memo.indexOf('安排带教') < 0) return;
     var m = /DJ-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
-    var deptM = /安排带教 (.+?) \d/.exec(memo);
+    var deptM = /安排带教 (.+?) (\d+) 人/.exec(memo);
+    var biz = (e.bizRef && typeof e.bizRef === 'object' &&
+      !Array.isArray(e.bizRef)) ? e.bizRef : null;
+    if (!biz || biz.type !== 'org375' || biz.id == null) return;
     hits.push({
       docNo: m[0],
       day: Math.floor(_org375Num(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_org375Num(e.amountC, -10000000000000, 0, 0) / 100),
       deptName: deptM ? deptM[1] : '',
+      mentees: deptM ? +deptM[2] : 0,
+      bizId: String(biz.id),
     });
   });
   return hits;
@@ -244,8 +249,9 @@ function _org375Clean(st) {
       if (o.kind !== 'mentor') return;
       var dept = _org375Dept(String(o.dept || ''));
       if (!dept) return;
-      var deptName = String(o.deptName || '').slice(0, 40);
-      if (!_org375NameOk(deptName)) return;
+      /* 中心名一律照规范名记：存档里塞的别的名字不认，
+       * 免得拿一个中心的编号顶另一个中心的名。 */
+      var deptName = dept.name;
       var mentorName = String(o.mentorName || '').slice(0, 40);
       if (!_org375NameOk(mentorName)) return;
       if (!Array.isArray(o.menteeNames)) return;
@@ -284,18 +290,25 @@ function _org375Clean(st) {
         seqNo: +m[2], verified: false,
       });
     });
-  entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
-    .forEach(function (e) {
-      for (var i = 0; i < hits.length; i++) {
-        if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-            hits[i].amountYuan === e.totalYuan &&
-            (!hits[i].deptName || hits[i].deptName === e.deptName)) {
-          hits.splice(i, 1);
-          e.verified = true;
-          break;
-        }
+  /* 认领绑流水上的 bizRef（种类与中心编号都对上）加
+   * 单号、日子、金额、摘要里的带教人数，假记录换个中
+   * 心抢不到真记录那笔流水；认领次序按记录内容定死，
+   * 不靠存档里摆的先后。 */
+  entries.slice().sort(function (a, b) {
+    if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    var ja = JSON.stringify(a), jb = JSON.stringify(b);
+    return ja < jb ? -1 : ja > jb ? 1 : 0;
+  }).forEach(function (e) {
+    for (var i = 0; i < hits.length; i++) {
+      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
+          hits[i].amountYuan === e.totalYuan &&
+          hits[i].bizId === e.dept && hits[i].mentees === e.mentees) {
+        hits.splice(i, 1);
+        e.verified = true;
+        break;
       }
-    });
+    }
+  });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
@@ -538,6 +551,10 @@ function _org375DeptView(dept, rows, today, st) {
   base.reasons = reasons;
   return base;
 }
+function _org375NamesBad(row, mentees) {
+  var names = (row.backupNames || []).slice(0, mentees);
+  return names.length !== mentees || !names.every(_org375NameOk);
+}
 /* 带教一轮的账：负责人带最能打的三名后备，底钱与带教
  * 钱拆开。能不能带、为什么不能，都在这里说清。 */
 function _org375Step(row, today, cash, trainBusy) {
@@ -553,6 +570,10 @@ function _org375Step(row, today, cash, trainBusy) {
     why = '这个中心负责人还空着，没人带队，先把负责人补上再带教';
   } else if (row.backups === 0) {
     why = '这个中心后备一个没有，没人可带，先招人或调人进来再带教';
+  } else if (!_org375NameOk(row.leadName) ||
+      _org375NamesBad(row, mentees)) {
+    /* 入口与清洗同一套规矩：名字记不实就不先付钱 */
+    why = '负责人或后备的名字暂缺，先把名册记细了再带教';
   } else if (trainBusy) {
     why = '培养计划正办着，同一批骨干不带两遍，等那一轮办完再安排';
   } else if (row.nextDay > today) {
@@ -815,7 +836,8 @@ function org375Mentor(deptId, confirmed, opts) {
     '；安排带教' + step.menteeNames.join('、') + '跟岗练一个月，底钱 ' +
     _org375Money(step.baseYuan) + '、带教钱 ' +
     _org375Money(step.teachYuan) + '，钱从公司现金出。';
-  var why = '安排带教 ' + row.name + ' ' + step.mentees + ' 人 · ' +
+  var deptName = _org375Dept(row.dept).name;
+  var why = '安排带教 ' + deptName + ' ' + step.mentees + ' 人 · ' +
     row.leadName + '带' + step.menteeNames.join('、') + '（单号 ' +
     docNo + '）';
   if (!_org375PayCompany(step.totalYuan, why, row.dept)) {
@@ -829,7 +851,7 @@ function org375Mentor(deptId, confirmed, opts) {
   st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
   st.entries.unshift({
     id: 'org375-' + seq, docNo: docNo, kind: 'mentor',
-    dept: row.dept, deptName: row.name, mentorName: row.leadName,
+    dept: row.dept, deptName: deptName, mentorName: row.leadName,
     menteeNames: step.menteeNames, mentees: step.mentees,
     baseYuan: step.baseYuan, teachYuan: step.teachYuan,
     totalYuan: step.totalYuan,
@@ -857,7 +879,7 @@ function org375Mentor(deptId, confirmed, opts) {
     _org375Money(step.teachYuan) + '）；带教时后备 ' + row.backups +
     ' 人，往后回看与眼下对照。同一中心隔三十天再带下一轮。';
   return {
-    ok: true, docNo: docNo, dept: row.dept, deptName: row.name,
+    ok: true, docNo: docNo, dept: row.dept, deptName: deptName,
     mentorName: row.leadName, menteeNames: step.menteeNames,
     mentees: step.mentees, baseYuan: step.baseYuan,
     teachYuan: step.teachYuan, totalYuan: step.totalYuan,

@@ -136,6 +136,27 @@ function _causal364DocNo364(seq, today) {
     String(dt.getDate()).padStart(2, '0');
   return 'KZ-' + ymd + '-' + String(seq).padStart(3, '0');
 }
+function _causal364Ymd364(day) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(day); } catch (e) {}
+  return dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') +
+    String(dt.getDate()).padStart(2, '0');
+}
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，台账记录不会因为序号太长被清洗丢掉。 */
+function _causal364NextSeq364(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    var mm = e && /-(\d{3,9})$/.exec(String(e.docNo || ''));
+    if (mm) used[+mm[1]] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
 function _causal364BadId364(id) {
   return id == null || id === '' || id === '__proto__' ||
     id === 'constructor' || id === 'prototype';
@@ -158,26 +179,28 @@ function _causal364HasState364() {
 function _causal364Blank364(today) {
   return { v: 1, seq: 0, engagedDay: today, entries: [] };
 }
-/* 坏档清洗：只认白名单字段，未来的日子收回今天，回看日
+/* 坏档清洗（v3.77 与 v3.73 模板统一）：只认白名单字段，未来的日子收回今天，回看日
  * 收在插手后四十天内，原型键和多余格子一律丢掉。清洗的
  * 是副本，原账一个字不动。 */
 function _causal364Clean364(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _causal364Day();
-  var seen = {};
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 300).forEach(function (o) {
+  /* 全量筛：整本扫完、验真排序后才去重截断，前面堆多少
+   * 假记录也挤不掉真记录。 */
+  (Array.isArray(st.entries) ? st.entries : []).forEach(function (o) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
-    var docNo = String(o.docNo || '').slice(0, 32);
-    if (!/^KZ-\d{8}-\d{3,}$/.test(docNo) || seen[docNo]) return;
+    var docNo = String(o.docNo || '');
+    var docM = /^KZ-(\d{8})-(\d{3,9})$/.exec(docNo);
+    if (!docM) return;
     if (o.kind !== 'recruit' && o.kind !== 'settle') return;
     if (_causal364BadId364(o.storeId)) return;
     if (!(typeof o.storeId === 'number' && isFinite(o.storeId)) &&
         !(typeof o.storeId === 'string' && o.storeId.length <= 64)) return;
     var cost = Math.round(_causal364Num(o.cost, 1, 100000000, 0));
     if (!(cost > 0)) return;
-    seen[docNo] = true;
     var day = Math.min(today, Math.round(_causal364Num(o.day, 0, 100000, 0)));
+    if (!(day >= 1) || docM[1] !== _causal364Ymd364(day)) return;
     var reviewDay = Math.round(_causal364Num(o.reviewDay, day, day + 40,
       day + _causal364Params.reviewDays));
     var baseNum = function (v, hi) {
@@ -205,19 +228,34 @@ function _causal364Clean364(st) {
       basis: String(o.basis || '').slice(0, 300),
     });
   });
-  entries.sort(function (a, b) { return b.day - a.day; });
+  var seqOf = function (o) {
+    var mm = /-(\d{3,9})$/.exec(o.docNo);
+    return mm ? +mm[1] : 0;
+  };
+  entries.sort(function (a, b) {
+    if (b.day !== a.day) return b.day - a.day;
+    return seqOf(b) - seqOf(a);
+  });
+  /* 验真排序之后才去重：同单号只留排在最前那笔，假记录
+   * 先占位也劫持不了后面那笔真记录。 */
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
+  });
   if (entries.length > _causal364Params.entryCap) {
     entries = entries.slice(0, _causal364Params.entryCap);
   }
   var seqSeen = 0;
   entries.forEach(function (o) {
-    var m = /-(\d+)$/.exec(o.docNo);
-    if (m) seqSeen = Math.max(seqSeen, +m[1]);
+    seqSeen = Math.max(seqSeen, seqOf(o));
   });
   return {
     v: 1,
-    seq: Math.max(seqSeen,
-      Math.round(_causal364Num(st.seq, 0, 1000000, entries.length))),
+    /* 序号封顶九位：存档里塞再大的数也撑不爆下一张单号。 */
+    seq: Math.min(999999999, Math.max(seqSeen,
+      Math.round(_causal364Num(st.seq, 0, 999999999, entries.length)))),
     engagedDay: Math.min(today,
       Math.round(_causal364Num(st.engagedDay, 0, 100000, 0))),
     entries: entries,
@@ -1045,7 +1083,7 @@ function causal364Act(storeId, action, opts) {
   var st = _causal364Ensure364();
   var docNo = '';
   if (st) {
-    var seq = st.seq + 1;
+    var seq = _causal364NextSeq364(st);
     docNo = _causal364DocNo364(seq, today);
     st.seq = seq;
     st.entries.unshift({
