@@ -142,7 +142,7 @@ var KITCHEN_PARAMS = {
      * 封顶 rateCap。没谈条款 / 过了窗口提前付只付全额、不打折。 */
     earlyPay: { windowDays: 10, rateByGrade: { A: 0.02, B: 0.015, C: 0.01 },
       relBonusLine: 80, relBonus: 0.005, rateCap: 0.025, relRefuseLine: 45,
-      negoCooldownDays: 14, relGain: 2 },
+      negoCooldownDays: 14, relGain: 2, coolDays: 7 },
     
     exclusive: { 90: { disc: 0.04, deposit: 20000 }, 180: { disc: 0.06, deposit: 30000 } }, // 独家折扣与保证金
     exclusiveBreakForfeit: 0.5, // 提前解约没收保证金一半
@@ -2001,6 +2001,33 @@ function kitchenEndEarlyPay(supId) {
   kitchenSupplyBump();
   return { ok: true, supId: sup.id };
 }
+/* 同一家供应商上回提前付清是哪天：信用那张卡、银行入
+ * 口与这里共用一个冷却，换个入口不能隔天再提前付一
+ * 笔。认应付账里已付且确实提前的那几笔，台账里记的
+ * 提前付也算（应付被清掉时还有台账作证）。 */
+function kitchenEarlyPayLastDay(supId, day) {
+  var last = 0;
+  if (!supId) return last;
+  try {
+    var st = kitchenState();
+    (st.supply.payables || []).forEach(function (x) {
+      if (!x || String(x.supId) !== String(supId)) return;
+      if (x.state !== '已付') return;
+      var paidDay = Math.round(+x.paidDay || 0);
+      if (!(paidDay >= 1) || paidDay > day) return;
+      var early = (+x.earlyDays > 0) ||
+        (typeof x.dueDay === 'number' && paidDay < x.dueDay);
+      if (early && paidDay > last) last = paidDay;
+    });
+    (st.ledger || []).forEach(function (x) {
+      if (!x || x.kind !== '提前付货款') return;
+      if (String(x.supplierId) !== String(supId)) return;
+      var d = Math.round(+x.day || 0);
+      if (d >= 1 && d <= day && d > last) last = d;
+    });
+  } catch (e) {}
+  return last;
+}
 /* 一笔应付现在提前付要出多少钱：只算账不动钱，界面与银行入口共用。
  * 老应付没有下单日时，按到期日倒推这家现在的账期估下单日。 */
 function kitchenEarlyPayQuote(payableId) {
@@ -2017,13 +2044,18 @@ function kitchenEarlyPayQuote(payableId) {
   var inWindow = !!terms && ageDays <= terms.windowDays && day < p.dueDay;
   var rate = inWindow ? terms.rate : 0;
   var discount = Math.round(p.amount * rate);
+  var lastEarlyDay = kitchenEarlyPayLastDay(p.supId, day);
+  var coolUntilDay = lastEarlyDay
+    ? lastEarlyDay + KITCHEN_PARAMS.supply.earlyPay.coolDays : 0;
   return { ok: true, payableId: p.id, supId: p.supId, supName: p.supName, note: p.note,
     amount: p.amount, lateFee: p.lateFee || 0, state: p.state, createdDay: createdDay,
     dueDay: p.dueDay, ageDays: ageDays, hasTerms: !!terms,
     windowDays: terms ? terms.windowDays : KITCHEN_PARAMS.supply.earlyPay.windowDays,
     termsRate: terms ? terms.rate : 0, inWindow: inWindow, rate: rate,
     discount: discount, payAmount: p.amount - discount,
-    canPay: p.state === '待付' && day < p.dueDay };
+    lastEarlyDay: lastEarlyDay, coolUntilDay: coolUntilDay,
+    canPay: p.state === '待付' && day < p.dueDay &&
+      !(coolUntilDay > day) };
 }
 /* 提前付清一笔应付：现金真扣折后额、应付整笔销账、折扣真省不双计。
  * opts.viaBankName 只是流水里记一句钱从哪家行出去，账还是同一本。 */
@@ -2049,6 +2081,12 @@ function kitchenPayPayableEarly(payableId, opts) {
     if (_finBlock) return _finBlock;
   }
   var q = kitchenEarlyPayQuote(payableId);
+  if (q.coolUntilDay > day) {
+    return { ok: false, reason: '上回' + kitchenFmtDate(q.lastEarlyDay) +
+      '刚给' + p.supName + '提前付清过一笔，' +
+      kitchenFmtDate(q.coolUntilDay) +
+      '之后再提前付下一笔，现金先留着周转，钱一分没动' };
+  }
   if (!kitchenSpend(q.payAmount, '提前付供应商货款 · ' + p.supName + '（' + p.note +
       (q.discount ? '，早付折扣省 ' + q.discount : '') + '）', p.supId, 'food')) {
     return { ok: false, reason: '账上现金不够提前付这笔（要 ' + kitchenMoney(q.payAmount) + '），先留着到期再付' };

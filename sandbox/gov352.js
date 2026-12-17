@@ -353,7 +353,7 @@ function _gov352Clean(st) {
   st.seq = Math.round(_gov352Num(st.seq, 0, 1000000, 0));
   st.engagedDay = Math.min(today, Math.round(_gov352Num(st.engagedDay, 0, 100000, 0)));
   var seen = Object.create(null), seenOpenClue = Object.create(null), cases = [];
-  (Array.isArray(st.cases) ? st.cases : []).slice(0, 400).forEach(function (raw) {
+  (Array.isArray(st.cases) ? st.cases : []).forEach(function (raw) {
     var c = _gov352CleanCase(raw, today);
     if (!c) return;
     /* 序号接续已有案件号，坏档把 seq 写小了也不撞号 */
@@ -376,7 +376,7 @@ function _gov352Clean(st) {
     return closedKept <= closedBudget;
   });
   var log = [];
-  (Array.isArray(st.log) ? st.log : []).slice(0, 400).forEach(function (raw) {
+  (Array.isArray(st.log) ? st.log : []).forEach(function (raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
     var text = String(raw.text || '').trim().slice(0, 220);
     if (!text) return;

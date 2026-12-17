@@ -321,3 +321,36 @@ test('卡片按钮：选店、先问一句、确认干预都走同一入口', ()
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_ppl378Msg')).toContain('加一班临时人手');
 });
+
+test('回归：台账截断保每店最近一笔，流水对不上的假记录不设冷却', () => {
+  const g = fresh();
+  const r = J(g, `people378Help(1, 'shift', true)`);
+  expect(r.ok).toBe(true);
+  const good = J(g, 'GAME.state.cross.people378.entries[0]');
+  /* 假记录顶着火锅店同日办理：流水覆盖得到却对不上凭证，
+   * 整笔不留，火锅店冷却不被它堵住 */
+  const fake = { ...good, storeId: '4',
+    docNo: good.docNo.replace('-001', '-002') };
+  ev(g, `people378Restore(${JSON.stringify({
+    v: 1, seq: 2, engagedDay: 214, entries: [fake, good] })})`);
+  let st = J(g, 'GAME.state.cross.people378');
+  expect(st.entries).toHaveLength(1);
+  expect(st.entries[0].docNo).toBe(r.docNo);
+  expect(st.stores['4']).toBeUndefined();
+  /* 七十家店各一笔旧记录堆满台账：截断先保每店最近一笔
+   * 且不受上限截，广州1店上回日子挤不掉 */
+  const clones = [];
+  for (let i = 0; i < 70; i++) {
+    clones.push({ ...good, storeId: String(100 + i),
+      docNo: good.docNo.replace('-001', '-' + String(100 + i)) });
+  }
+  ev(g, 'GAME.state.money.journalDroppedDay = 214;');
+  ev(g, `people378Restore(${JSON.stringify({
+    v: 1, seq: 999, engagedDay: 214, entries: [...clones, good] })})`);
+  st = J(g, 'GAME.state.cross.people378');
+  expect(st.entries.length).toBeGreaterThan(60);
+  expect(st.stores['1'].lastDay).toBe(214);
+  const again = J(g, `people378Help(1, 'mentor', true)`);
+  expect(again.ok).toBe(false);
+  expect(again.msg).toContain('之后再办下一回');
+});

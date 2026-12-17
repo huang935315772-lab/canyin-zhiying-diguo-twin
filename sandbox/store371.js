@@ -456,6 +456,45 @@ function _store371JournalDocNos() {
   });
   return seen;
 }
+/* 流水覆盖得到这天没有：总账在场且这天没被滚动淘汰，
+ * 真加过的班必在流水里留凭证；对不上凭证的记录是假
+ * 的，不留、不设冷却。总账不在场或这天已被淘汰，验不
+ * 了，不拿它卡记录。 */
+function _store371JournalCovered(day) {
+  var money = null;
+  try {
+    money = (typeof GAME !== 'undefined' && GAME.state)
+      ? GAME.state.money : null;
+  } catch (e) {}
+  if (!money || typeof money !== 'object' ||
+      !Array.isArray(money.journal)) return false;
+  try {
+    if (typeof LEDGER === 'undefined' || !LEDGER ||
+        typeof LEDGER.post !== 'function') return false;
+  } catch (e) { return false; }
+  var dropped = +money.journalDroppedDay;
+  return !(isFinite(dropped) && dropped >= day);
+}
+/* 人手那张卡亲手给同一家店加的临时班也算同一回：两边
+ * 共用一个冷却，换个入口不能再加一班。只读那边台账，
+ * 不替它落键。 */
+function _store371PeopleShiftDay(storeId, today) {
+  var last = 0;
+  try {
+    var cross = (typeof GAME !== 'undefined' && GAME.state)
+      ? GAME.state.cross : null;
+    var entries = cross && cross.people378 &&
+      Array.isArray(cross.people378.entries)
+      ? cross.people378.entries : [];
+    entries.forEach(function (e) {
+      if (!e || e.kind !== 'shift') return;
+      if (String(e.storeId) !== String(storeId)) return;
+      var day = Math.round(+e.day || 0);
+      if (day >= 1 && day <= today && day > last) last = day;
+    });
+  } catch (e) {}
+  return last;
+}
 function _store371SnapField(v, lo, hi) {
   var n = _store371Field(v, lo, hi);
   return n == null ? null : Math.round(n * 10) / 10;
@@ -509,6 +548,11 @@ function _store371Clean(st) {
           : hit.storeName ? hit.storeName === String(store.name) : true),
       });
     });
+  /* 流水覆盖得到却对不上凭证的假记录整笔不留，不设冷
+   * 却堵真加班；流水验不了的旧记录照留。 */
+  entries = entries.filter(function (e) {
+    return e.verified || !_store371JournalCovered(e.day);
+  });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
@@ -520,7 +564,25 @@ function _store371Clean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  entries = entries.slice(0, _store371Params.entryCap);
+  /* 截断先保每家店最近一笔且这部分不受上限截，旧记录
+   * 再多也挤不掉上回加班的日子、让冷却提前失效。 */
+  var latestByStore = Object.create(null);
+  entries.forEach(function (e) {
+    var cur = latestByStore[e.storeId];
+    if (!cur || e.day > cur.day ||
+        (e.day === cur.day && e.seqNo > cur.seqNo)) {
+      latestByStore[e.storeId] = e;
+    }
+  });
+  var kept = Object.keys(latestByStore).map(function (k) {
+    return latestByStore[k];
+  });
+  entries.forEach(function (e) {
+    if (kept.length >= _store371Params.entryCap ||
+        kept.indexOf(e) >= 0) return;
+    kept.push(e);
+  });
+  entries = kept;
   entries.sort(function (a, b) {
     if (b.day !== a.day) return b.day - a.day;
     return b.seqNo - a.seqNo;
@@ -642,7 +704,8 @@ function store371View(selId) {
     rowById[r.id] = r;
     var rec = st && st.stores ? st.stores[r.id] : null;
     r.helpCount = rec ? rec.helpCount : 0;
-    r.lastHelpDay = rec ? rec.lastHelpDay : 0;
+    r.lastHelpDay = Math.max(rec ? rec.lastHelpDay : 0,
+      _store371PeopleShiftDay(r.id, today));
     r.lastHelpTxt = r.lastHelpDay ? _store371Date(r.lastHelpDay) : '';
     r.nextHelpDay = r.lastHelpDay ? r.lastHelpDay + P.helpCoolDays : 0;
     r.nextHelpTxt = r.nextHelpDay > today ? _store371Date(r.nextHelpDay) : '';
@@ -736,12 +799,13 @@ function store371Help(storeId) {
   }
   var st0 = _store371Peek();
   var rec0 = st0 && st0.stores ? st0.stores[String(store.id)] : null;
-  if (rec0 && rec0.lastHelpDay &&
-      rec0.lastHelpDay + P.helpCoolDays > today) {
+  var lastHelpDay = Math.max(rec0 ? rec0.lastHelpDay : 0,
+    _store371PeopleShiftDay(store.id, today));
+  if (lastHelpDay && lastHelpDay + P.helpCoolDays > today) {
     return _store371Reject('helpCooldown',
-      store.name + '上回刚在' + _store371Date(rec0.lastHelpDay) +
+      store.name + '上回刚在' + _store371Date(lastHelpDay) +
         '加过一班临时人手，' +
-        _store371Date(rec0.lastHelpDay + P.helpCoolDays) +
+        _store371Date(lastHelpDay + P.helpCoolDays) +
         '之后再加，天天加临时班也不是长久办法，钱一分没动。',
       { storeId: String(store.id) });
   }

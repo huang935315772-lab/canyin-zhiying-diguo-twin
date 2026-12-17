@@ -441,3 +441,80 @@ test('卡片按钮：选笔、先问一句、确认结清与提交都走同一�
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_credit378Msg')).toContain('提交了信用修复材料');
 });
+
+test('回归：原出口与信用卡共用同供应商冷却，提前太久入口先拦', () => {
+  const g = fresh();
+  /* 先从中央厨房原出口提前付清，信用卡同供应商下一笔
+   * 七天内不能再提前结清 */
+  const paid = J(g, `kitchenPayPayableEarly('pay-soon')`);
+  expect(paid.ok).toBe(true);
+  ev(g, `GAME.state.kitchen.supply.payables.push(
+    { id: 'pay-veg2', supId: 'sup-veg', supName: '江南果菜批发',
+      amount: 10000, lateFee: 0, dueDay: 240, createdDay: 214,
+      state: '待付', note: '青菜（时令）货款' });`);
+  let mid = snap(g);
+  const blocked = J(g, `credit378Settle('pay-veg2', true)`);
+  expect(blocked.ok).toBe(false);
+  expect(blocked.msg).toContain('之后再结清下一笔');
+  expect(snap(g)).toEqual(mid);
+  /* 反过来先经信用卡结清，原出口同供应商也隔满七天 */
+  const g2 = fresh();
+  expect(J(g2, `credit378Settle('pay-soon', true)`).ok).toBe(true);
+  ev(g2, `GAME.state.kitchen.supply.payables.push(
+    { id: 'pay-veg2', supId: 'sup-veg', supName: '江南果菜批发',
+      amount: 10000, lateFee: 0, dueDay: 240, createdDay: 214,
+      state: '待付', note: '青菜（时令）货款' });`);
+  const quote = J(g2, `kitchenEarlyPayQuote('pay-veg2')`);
+  expect(quote.canPay).toBe(false);
+  expect(quote.coolUntilDay).toBe(221);
+  mid = snap(g2);
+  const blocked2 = J(g2, `kitchenPayPayableEarly('pay-veg2')`);
+  expect(blocked2.ok).toBe(false);
+  expect(blocked2.reason).toContain('之后再提前付下一笔');
+  expect(snap(g2)).toEqual(mid);
+  /* 提前四百天到期：入口预检与清洗同规则，整笔不动 */
+  const g3 = fresh();
+  ev(g3, `GAME.state.kitchen.supply.payables.push(
+    { id: 'pay-far', supId: 'sup-rice', supName: '南方面粉集团',
+      amount: 10000, lateFee: 0, dueDay: 614, createdDay: 214,
+      state: '待付', note: '面粉（高筋）货款' });`);
+  const before3 = snap(g3);
+  const far = J(g3, `credit378Settle('pay-far', true)`);
+  expect(far.ok).toBe(false);
+  expect(far.msg).toContain('核对清楚');
+  expect(snap(g3)).toEqual(before3);
+  expect(hasKey(g3)).toBe(false);
+});
+
+test('回归：折扣报价口径与原出口一致，截断保每对象最近一笔', () => {
+  const g = fresh();
+  /* 老应付没记下单日：照实际账期（等级账期加合作加天）
+   * 倒推，与原出口报价同一口径，窗口过了就不打折 */
+  ev(g, `var sup = GAME.state.kitchen.suppliers[1];
+    sup.termsDays = 10; sup.partnerLevel = 2;
+    var pay = GAME.state.kitchen.supply.payables[1];
+    delete pay.createdDay;`);
+  const quote = J(g, `kitchenEarlyPayQuote('pay-soon')`);
+  expect(quote.discount).toBe(0);
+  const ask = J(g, `credit378Settle('pay-soon')`);
+  expect(ask.needConfirm).toBe(true);
+  expect(ask.discountYuan).toBe(quote.discount);
+  expect(ask.totalYuan).toBe(quote.payAmount);
+  /* 七十家供应商各一笔旧记录堆满台账：每对象最近一笔
+   * 先保且不受上限截 */
+  const r = J(g, `credit378Settle('pay-later', true)`);
+  expect(r.ok).toBe(true);
+  const good = J(g, 'GAME.state.cross.credit378.entries[0]');
+  const clones = [];
+  for (let i = 0; i < 70; i++) {
+    clones.push({ ...good, targetId: 'pay-x' + i,
+      supId: 'sup-x' + i, targetName: '供应商' + i,
+      docNo: good.docNo.replace('-001', '-' + String(100 + i)) });
+  }
+  ev(g, 'GAME.state.kitchen = null;');
+  ev(g, `credit378Restore(${JSON.stringify({
+    v: 1, seq: 999, engagedDay: 214, entries: [...clones, good] })})`);
+  const st = J(g, 'GAME.state.cross.credit378');
+  expect(st.entries.length).toBeGreaterThan(60);
+  expect(st.targets['settle:sup-meat'].lastDay).toBe(214);
+});

@@ -84,7 +84,7 @@ function renderSection(k, tab, arg) {
 /* ================= 门店管理 ================= */
 function secStores(B, tab, arg) {
   setTabs(['门店总览', '单店详情'], tab);
-  $('#sheetSub').textContent = '直营门店全生命周期管理';
+  $('#sheetSub').textContent = '各家店今天开得怎么样';
   if (tab === '单店详情') return storeDetail(B, arg || curStore || BIZ.storesX[0]);
   curStore = null;
   B.innerHTML = '<div class="alertStrip"><span class="alertChip">🔴 巷子口2号店评分 3.6 · 差评预警</span><span class="alertChip warn">🟡 禾谷香3号店健康证 3 人待续期</span><span class="alertChip warn">🟡 炭火里5号店消防年检临近</span><span class="alertChip info">🔵 杭州湖滨店装修 82% · 预计 6 天后试营业</span></div>' +
@@ -106,7 +106,7 @@ function secStores(B, tab, arg) {
 }
 function storeDetail(B, s) {
   curStore = s; setTabs(['门店总览', '单店详情'], '单店详情');
-  $('#sheetSub').textContent = s.name + ' · 单店经营档案';
+  $('#sheetSub').textContent = s.name + ' · 今天开得怎么样';
   const days = Array.from({ length: 14 }, (_, i) => (i + 1) + '日');
   const sdata = days.map((_, i) => Math.round(s.revenue * (0.82 + ((i * 29 + s.id * 7) % 34) / 100)));
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:22px;align-items:center;flex-wrap:wrap"><div><div style="font-size:17px;font-weight:900;color:#FFF3D6">' + s.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:3px">店长 ' + portraitImg(s, 56) + ' ' + s.mgr + ' · ' + s.city + ' ' + s.zone + ' · ' + s.area + '㎡ / ' + s.seats + ' 座 · 开业 ' + s.open + ' · 租约 ' + s.lease + '</div></div>' +
@@ -408,7 +408,7 @@ function secSettings(B) {
   setTabs([], '');
   $('#sheetSub').textContent = '偏好与系统';
   B.innerHTML = '<div class="miniCard glass" style="max-width:640px"><h4>系统设置</h4>' +
-    [['☁️', '云存档自动同步', '主存档 · Supabase', true], ['🏙', '3D 立体建筑', '默认关 · 地图上点「立体建筑」打开', false], ['🌦', '天气与昼夜效果', '跟随游戏时间', true], ['🎵', '背景音乐', '', false], ['🔔', '城市事件推送', '异常与机会实时提醒', true]].map(r => '<div class="setRow"><span>' + r[0] + ' ' + r[1] + '</span><span class="sd">' + r[2] + '</span><span class="tgl' + (r[3] ? ' on' : '') + '"></span></div>').join('') +
+    [['☁️', '云存档自动同步', '主存档 · Supabase', true], ['🏙', '3D 立体建筑', '默认开 · 地图上点「立体建筑」可关', true], ['🌦', '天气与昼夜效果', '跟随游戏时间', true], ['🎵', '背景音乐', '', false], ['🔔', '城市事件推送', '异常与机会实时提醒', true]].map(r => '<div class="setRow"><span>' + r[0] + ' ' + r[1] + '</span><span class="sd">' + r[2] + '</span><span class="tgl' + (r[3] ? ' on' : '') + '"></span></div>').join('') +
     '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>V23 · 真实地图版</b></div><div class="kvR"><span>界面框架</span><b>数字孪生指挥中心（专业版原型）</b></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl').forEach(t => t.addEventListener('click', () => t.classList.toggle('on')));

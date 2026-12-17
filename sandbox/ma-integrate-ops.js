@@ -171,7 +171,7 @@ function _miClean(st) {
   var out = _miBlank(Math.min(today, Math.round(_miNum(st.engagedDay, 0, 100000, 0))));
   var src = (st.deals && typeof st.deals === 'object' && !Array.isArray(st.deals)) ? st.deals : {};
   /* 先认桩号再数上限：无效桩号排前面不挤掉真桩的记录 */
-  Object.keys(src).slice(0, 400).filter(_miKeyOk).slice(0, 60).forEach(function (key) {
+  Object.keys(src).filter(_miKeyOk).slice(0, 60).forEach(function (key) {
     var row = _miCleanDeal(src[key], today);
     if (row) out.deals[key] = row;
   });

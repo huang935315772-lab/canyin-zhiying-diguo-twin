@@ -165,7 +165,7 @@ function _eqoClean(st) {
   st.engagedDay = Math.min(today, Math.round(_eqoNum(st.engagedDay, 0, 100000, 0)));
   var stores = {};
   var raw = (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores)) ? st.stores : {};
-  Object.keys(raw).slice(0, 400).forEach(function (k) {
+  Object.keys(raw).forEach(function (k) {
     if (_eqoBadId(k) || Object.keys(stores).length >= EQUIP_OPS_PARAMS.storeCap) return;
     var r = raw[k];
     if (!r || typeof r !== 'object' || Array.isArray(r)) return;

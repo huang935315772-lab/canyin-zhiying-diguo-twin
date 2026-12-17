@@ -240,7 +240,10 @@ function _can379HasState() {
 function _can379Blank(today) {
   var pairs = {};
   try { Object.setPrototypeOf(pairs, null); } catch (e) {}
-  return { v: 1, seq: 0, engagedDay: today, pairs: pairs, entries: [] };
+  var news = {};
+  try { Object.setPrototypeOf(news, null); } catch (e) {}
+  return { v: 1, seq: 0, engagedDay: today, pairs: pairs, news: news,
+    entries: [] };
 }
 /* 下一张单号的序号：至多九位，旧记录序号顶到上限时挑
  * 一个眼下没占用的小序号，单号样子始终认得出。 */
@@ -282,6 +285,21 @@ function _can379JournalVerified() {
     });
   });
   return hits;
+}
+/* 流水覆盖得到这天没有：总账在场且这天没被滚动淘汰，
+ * 真办过的必在流水里留凭证；对不上凭证的记录是假的，
+ * 不留、不设冷却（照信用那张卡原账对不上的口径）。总
+ * 账不在场或这天已被淘汰，验不了，不拿它卡记录。 */
+function _can379JournalCovered(day) {
+  var st = _can379State();
+  var money = st && _can379IsObj(st.money) ? st.money : null;
+  if (!money || !Array.isArray(money.journal)) return false;
+  try {
+    if (typeof LEDGER === 'undefined' || !LEDGER ||
+        typeof LEDGER.post !== 'function') return false;
+  } catch (e) { return false; }
+  var dropped = +money.journalDroppedDay;
+  return !(isFinite(dropped) && dropped >= day);
 }
 /* 办时两店读数：读不到记 null，清洗时逐格验范围，假格
  * 子整笔不留。净增对照可正可负，单独一格。 */
@@ -372,6 +390,11 @@ function _can379Clean(st) {
       }
     }
   });
+  /* 流水覆盖得到却对不上凭证的假记录整笔不留，不设冷
+   * 却堵真干预；流水验不了的旧记录照留。 */
+  entries = entries.filter(function (e) {
+    return e.verified || !_can379JournalCovered(e.day);
+  });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
@@ -383,11 +406,29 @@ function _can379Clean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  var kept = [];
+  /* 截断先保每一对与每家新店各自最近一笔且这部分不受
+   * 上限截：记录再多也挤不掉上回办理的日子、让冷却提
+   * 前失效；其余记录再照上限补。冷却同时认新店：同一
+   * 家新店换一家老店配对，也隔满日子再办。 */
+  var latestByKey = Object.create(null);
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap) return;
+    [e.pairKey, 'new:' + e.newId].forEach(function (key) {
+      var cur = latestByKey[key];
+      if (!cur || e.day > cur.day ||
+          (e.day === cur.day && e.seqNo > cur.seqNo)) {
+        latestByKey[key] = e;
+      }
+    });
+  });
+  var kept = [];
+  Object.keys(latestByKey).forEach(function (k) {
+    if (kept.indexOf(latestByKey[k]) < 0) kept.push(latestByKey[k]);
+  });
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
     var clash = kept.some(function (k) {
-      return k.pairKey === e.pairKey && Math.abs(k.day - e.day) < P.coolDays;
+      return (k.pairKey === e.pairKey || k.newId === e.newId) &&
+        Math.abs(k.day - e.day) < P.coolDays;
     });
     if (!clash) kept.push(e);
   });
@@ -398,6 +439,8 @@ function _can379Clean(st) {
   });
   var pairRecs = {};
   try { Object.setPrototypeOf(pairRecs, null); } catch (e) {}
+  var newRecs = {};
+  try { Object.setPrototypeOf(newRecs, null); } catch (e) {}
   var seq = 0;
   entries.forEach(function (e) {
     seq = Math.max(seq, e.seqNo);
@@ -405,12 +448,16 @@ function _can379Clean(st) {
       (pairRecs[e.pairKey] = { pairKey: e.pairKey, lastDay: 0, count: 0 });
     rec.count++;
     if (e.day > rec.lastDay) rec.lastDay = e.day;
+    var nrec = newRecs[e.newId] ||
+      (newRecs[e.newId] = { newId: e.newId, lastDay: 0, count: 0 });
+    nrec.count++;
+    if (e.day > nrec.lastDay) nrec.lastDay = e.day;
   });
   return {
     v: 1, seq: seq,
     engagedDay: Math.min(today,
       Math.round(_can379Num(st.engagedDay, 0, 100000, 0))),
-    pairs: pairRecs, entries: entries,
+    pairs: pairRecs, news: newRecs, entries: entries,
   };
 }
 function _can379Peek() {
@@ -472,7 +519,8 @@ function _can379RevWindow(storeId, fromDay, toDay) {
   });
   var span = toDay - fromDay + 1;
   if (recorded < Math.min(3, span) || recorded * 2 < span) return null;
-  return { dailyYuan: Math.round(totalC / 100 / recorded),
+  /* 日均除区间天数：缺记的日子也算进分母，不把日均抬高 */
+  return { dailyYuan: Math.round(totalC / 100 / span),
     totalYuan: Math.round(totalC / 100), recorded: recorded, span: span };
 }
 /* 一段日子里记下的到店客流日均：没有这本账或记下的日
@@ -493,7 +541,7 @@ function _can379ArrWindow(storeId, fromDay, toDay) {
     }
     var span = toDay - fromDay + 1;
     if (recorded < Math.min(3, span) || recorded * 2 < span) return null;
-    return { daily: Math.round(total / recorded), recorded: recorded, span: span };
+    return { daily: Math.round(total / span), recorded: recorded, span: span };
   } catch (e) { return null; }
 }
 /* 眼下到店客流：这两天记下的才算，没有返回 null */
@@ -1048,8 +1096,11 @@ function cannibal379View(selKey) {
   var pairs = _can379Pairs(today);
   pairs.forEach(function (pair) {
     var rec = st && st.pairs ? st.pairs[pair.key] : null;
+    var nrec = st && st.news ? st.news[pair.newId] : null;
     pair.helpCount = rec ? rec.count : 0;
-    pair.lastDay = rec ? rec.lastDay : 0;
+    /* 冷却同时认新店：换配对也从上回那天算起 */
+    pair.lastDay = Math.max(rec ? rec.lastDay : 0,
+      nrec ? nrec.lastDay : 0);
     pair.lastTxt = pair.lastDay ? _can379Date(pair.lastDay) : '';
     pair.nextDay = pair.lastDay ? pair.lastDay + P.coolDays : 0;
     pair.nextTxt = pair.nextDay > today ? _can379Date(pair.nextDay) : '';

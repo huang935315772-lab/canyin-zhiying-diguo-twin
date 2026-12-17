@@ -349,3 +349,51 @@ test('卡片按钮：选店对、先问一句、确认干预都走同一入口',
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_can379Msg')).toContain('老店差异化招牌菜推广');
 });
+
+test('回归：换配对绕不过冷却，日均除区间天数，截断保最近一笔', () => {
+  const g = fresh();
+  /* 开业前十四天只记了七天营收：日均照区间十四天除，
+   * 不是照有记录的七天除把日均抬高一倍 */
+  ev(g, `GAME.state.money.journal = GAME.state.money.journal.filter(
+    function (e) { return !(e.day >= 180 && e.day <= 186); });`);
+  const v0 = J(g, `cannibal379View('10|1')`);
+  expect(v0.sel.oldRevBefore.recorded).toBe(7);
+  expect(v0.sel.oldRevBefore.span).toBe(14);
+  expect(v0.sel.oldRevBefore.dailyYuan).toBe(5000);
+  const r = J(g, `cannibal379Help('10|1', 'signature', true)`);
+  expect(r.ok).toBe(true);
+  /* 老店停业、另一家老店挪到同商圈：配对换了，同一家
+   * 新店的冷却照样算，换配对绕不过去 */
+  ev(g, `var list = GAME.state.stores.list;
+    list.forEach(function (s) {
+      if (s.id === 1) s.status = '停业';
+      if (s.id === 2) { s.zone = '天河'; s.lat = 23.136; s.lng = 113.326; }
+    });`);
+  const mid = snap(g);
+  const again = J(g, `cannibal379Help('10|2', 'stagger', true)`);
+  expect(again.ok).toBe(false);
+  expect(again.msg).toContain('之后再办下一回');
+  expect(snap(g)).toEqual(mid);
+  /* 假记录与截断：流水对不上的不设冷却；七十对旧记录
+   * 堆满台账也挤不掉这家新店最近一笔 */
+  const good = J(g, 'GAME.state.cross.cannibal379.entries[0]');
+  const fake = { ...good, newId: '11', oldId: '3',
+    docNo: good.docNo.replace('-001', '-002') };
+  ev(g, `cannibal379Restore(${JSON.stringify({
+    v: 1, seq: 2, engagedDay: 214, entries: [fake, good] })})`);
+  let st = J(g, 'GAME.state.cross.cannibal379');
+  expect(st.entries).toHaveLength(1);
+  expect(st.news['11']).toBeUndefined();
+  const clones = [];
+  for (let i = 0; i < 70; i++) {
+    clones.push({ ...good, newId: String(100 + i),
+      oldId: String(200 + i),
+      docNo: good.docNo.replace('-001', '-' + String(100 + i)) });
+  }
+  ev(g, 'GAME.state.money.journalDroppedDay = 214;');
+  ev(g, `cannibal379Restore(${JSON.stringify({
+    v: 1, seq: 999, engagedDay: 214, entries: [...clones, good] })})`);
+  st = J(g, 'GAME.state.cross.cannibal379');
+  expect(st.entries.length).toBeGreaterThan(60);
+  expect(st.news['10'].lastDay).toBe(214);
+});

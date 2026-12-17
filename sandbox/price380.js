@@ -309,6 +309,21 @@ function _prc380JournalVerified() {
   });
   return hits;
 }
+/* 流水覆盖得到这天没有：总账在场且这天没被滚动淘汰，
+ * 真办过的必在流水里留凭证；对不上凭证的记录是假的，
+ * 不留、不设冷却（照信用那张卡原账对不上的口径）。总
+ * 账不在场或这天已被淘汰，验不了，不拿它卡记录。 */
+function _prc380JournalCovered(day) {
+  var st = _prc380State();
+  var money = st && _prc380IsObj(st.money) ? st.money : null;
+  if (!money || !Array.isArray(money.journal)) return false;
+  try {
+    if (typeof LEDGER === 'undefined' || !LEDGER ||
+        typeof LEDGER.post !== 'function') return false;
+  } catch (e) { return false; }
+  var dropped = +money.journalDroppedDay;
+  return !(isFinite(dropped) && dropped >= day);
+}
 /* 坏档清洗：只认白名单字段。记录须种类对、店号样子对、
  * 价位档是四档之一、试到的档正好是相邻一档（安抚不挪
  * 档）、客单价正好是日营收除以单量、照算术的月营收变
@@ -399,6 +414,11 @@ function _prc380Clean(st) {
       }
     }
   });
+  /* 流水覆盖得到却对不上凭证的假记录整笔不留，不设冷
+   * 却堵真干预；流水验不了的旧记录照留。 */
+  entries = entries.filter(function (e) {
+    return e.verified || !_prc380JournalCovered(e.day);
+  });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
@@ -410,9 +430,22 @@ function _prc380Clean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  var kept = [];
+  /* 截断先保每家店最近一笔且这部分不受上限截：店多记
+   * 录多时，旧记录再多也挤不掉某家店上回办理的日子、
+   * 让冷却提前失效；其余记录再照上限补。 */
+  var latestByStore = Object.create(null);
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap) return;
+    var cur = latestByStore[e.storeId];
+    if (!cur || e.day > cur.day ||
+        (e.day === cur.day && e.seqNo > cur.seqNo)) {
+      latestByStore[e.storeId] = e;
+    }
+  });
+  var kept = Object.keys(latestByStore).map(function (k) {
+    return latestByStore[k];
+  });
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
     var clash = kept.some(function (k) {
       return k.storeId === e.storeId && Math.abs(k.day - e.day) < P.coolDays;
     });
@@ -533,15 +566,20 @@ function _prc380Row(store, today) {
   var todayCust = _prc380ReadNum(store.todayCust, 1000000);
   /* 营收与单量成对读：昨日一对齐全就用昨日，今日结账
    * 客人齐全就用今日，客单价才是同一天的除法。 */
-  var dailyRev = null, orders = null, revApprox = false;
+  var dailyRev = null, orders = null, revApprox = false, revPaired = false;
   if (lastRevenue > 0 && lastOrders > 0) {
     dailyRev = Math.round(lastRevenue);
     orders = Math.round(lastOrders);
     revApprox = true;
+    revPaired = true;
   } else if (todayRevenue > 0 && todayCust > 0) {
     dailyRev = Math.round(todayRevenue);
     orders = Math.round(todayCust);
+    revPaired = true;
   } else {
+    /* 客单不跨日拼凑：今天的营收配昨天的单量、昨天的
+     * 营收配今天的客人，除出来的客单价是假的。营收与
+     * 单量各摆各的，客单明说算不了，也不能拿它办事。 */
     var rev = todayRevenue == null ? lastRevenue : todayRevenue;
     dailyRev = rev == null ? null : Math.round(rev);
     revApprox = !(todayRevenue > 0) && lastRevenue > 0;
@@ -568,7 +606,9 @@ function _prc380Row(store, today) {
     upBp: upBp, upName: upBp == null ? '' : _prc380TierByBp(upBp).name,
     downBp: downBp, downName: downBp == null ? '' : _prc380TierByBp(downBp).name,
     dailyRev: dailyRev, orders: orders, revApprox: revApprox,
-    ticket: dailyRev > 0 && orders > 0 ? Math.round(dailyRev / orders) : null,
+    revPaired: revPaired,
+    ticket: revPaired && dailyRev > 0 && orders > 0
+      ? Math.round(dailyRev / orders) : null,
     rating: rating == null ? null : _prc380Round1(rating),
     groups: null, priceSensName: '',
     up: null, down: null, profit: null,
@@ -578,7 +618,8 @@ function _prc380Row(store, today) {
   /* 涨一档、降一档只做算术：每单多收少收、单量不变时
    * 日营收与月营收变化、保住营收单量要变几成。 */
   var arith = function (toBp) {
-    if (toBp == null || !(dailyRev > 0) || !(orders > 0)) return null;
+    if (toBp == null || !revPaired || !(dailyRev > 0) ||
+        !(orders > 0)) return null;
     var ticketNow = dailyRev / orders;
     return {
       toBp: toBp, toName: _prc380TierByBp(toBp).name,
@@ -643,7 +684,7 @@ function _prc380Step(row, kind, today, cash) {
     why = '这家店眼下没在营业（' + row.status + '），售价的事等开起来再办';
   } else if (row.tierBp == null) {
     why = '这家店现价位档暂缺，先等售价记进来，不凭空花钱';
-  } else if (!(row.dailyRev > 0) || !(row.orders > 0)) {
+  } else if (!(row.dailyRev > 0) || !(row.orders > 0) || !row.revPaired) {
     why = '这家店日营收与单量暂缺，客单价算不出来，先等账记进来再办';
   } else if (row.nextDay > today) {
     why = '上回' + row.lastTxt + '刚给这家店办过，' +

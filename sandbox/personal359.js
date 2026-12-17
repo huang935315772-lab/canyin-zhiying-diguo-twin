@@ -161,7 +161,7 @@ function _personal359Clean(st) {
   var listings = {};
   var rawList = (st.listings && typeof st.listings === 'object' &&
     !Array.isArray(st.listings)) ? st.listings : {};
-  Object.keys(rawList).slice(0, 400).forEach(function (k) {
+  Object.keys(rawList).forEach(function (k) {
     if (_personal359BadId(k) || Object.keys(listings).length >= _personal359Params.listingCap) return;
     var r = rawList[k];
     if (!r || typeof r !== 'object' || Array.isArray(r)) return;
@@ -173,7 +173,7 @@ function _personal359Clean(st) {
   var services = {};
   var rawSvc = (st.services && typeof st.services === 'object' &&
     !Array.isArray(st.services)) ? st.services : {};
-  Object.keys(rawSvc).slice(0, 400).forEach(function (k) {
+  Object.keys(rawSvc).forEach(function (k) {
     if (_personal359BadId(k) || Object.keys(services).length >= _personal359Params.serviceCap) return;
     var r = rawSvc[k];
     if (!r || typeof r !== 'object' || Array.isArray(r)) return;

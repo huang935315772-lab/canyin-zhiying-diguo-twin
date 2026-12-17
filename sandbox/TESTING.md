@@ -123,3 +123,30 @@ AUDIT_KNOWN_UPDATE=1 npx vitest run tests/unit/v271-audit.test.js -t 已知清�
 - Playwright 1.65.1（Chromium 在 ~/.cache/ms-playwright）
 - Vitest 5.1.2
 - fast-check 4.11.0
+
+## 镜像规则（sandbox → twin-repo/sandbox）
+
+事实源是 `~/workspace/game-dev/sandbox/`；`~/workspace/twin-repo/sandbox/`
+是仓库镜像。`build-twin.mjs` 读的是**仓库镜像**，不是事实源——只改事实源
+不镜像，拼版会静默用旧文件（或报「已是最新」），改动等于没进生产。
+
+必镜像（新增或改动后、拼版/发版前，同路径复制并核对 md5 一致）：
+
+1. **生产源码**：`build-twin.mjs` BLOCKS 清单里的每一个 `sandbox/*.js`
+   （含子目录），以及清单外但被 twin.html 直接拼入/引用的源码。
+   给 BLOCKS 加新区块时，源文件与 twin.html 起始标记、镜像三者同批到位。
+2. **单元测试**：`tests/unit/` 全部（含 harness 与清单 json），
+   仓库侧须能独立跑同一套 vitest。
+3. **e2e verify 必镜像**：`tests/e2e/` 下用作验收的 verify / smoke 脚本
+   （如 `twin-smoke.mjs`、各版 `*-verify.mjs`）新增或改动必须镜像；
+   只在本地跑过的验收，仓库里没有脚本就等于不可复现、不算验收证据。
+4. **设计历史**：`design-history/INDEX.md` 与每版快照目录，
+   本地与仓库两边同批补齐（缺一段 INDEX 也算漂移）。
+
+不镜像：截图与失败图（`last-failure-*.png` 等）、日志、audit/bench/
+probe/diag 一次性探针、本地设计草稿。历史存量未镜像文件不批量搬运，
+只按上面四类在新增/改动时逐个补齐。
+
+核对方法：对必镜像文件逐个 `md5sum` 两边比对（或 `diff -q`），
+不一致先同步镜像再拼版；拼版后三方（事实源、镜像、twin.html 区块）
+内容一致才算上线。

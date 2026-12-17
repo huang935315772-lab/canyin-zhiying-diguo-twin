@@ -402,12 +402,12 @@ function _credit378Clean(st) {
       latestByKey[key] = e;
     }
   });
+  /* 每对象最近一笔先保且这部分不受上限截：对象多于上
+   * 限时也不能把某家上回办理的日子挤掉、冷却提前失效；
+   * 其余记录再照上限补。 */
   var kept = Object.keys(latestByKey).map(function (k) {
     return latestByKey[k];
-  }).sort(function (a, b) {
-    if (b.day !== a.day) return b.day - a.day;
-    return b.seqNo - a.seqNo;
-  }).slice(0, P.entryCap);
+  });
   entries.forEach(function (e) {
     if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
     var clash = kept.some(function (k) {
@@ -1059,7 +1059,8 @@ function _credit378SettleQuote(row, today) {
   var terms = sup && _credit378IsObj(sup.earlyPay) &&
     typeof sup.earlyPay.rate === 'number' && sup.earlyPay.rate > 0
     ? sup.earlyPay : null;
-  var rateCap = 0.025, baseTermsDays = 38;
+  var rateCap = 0.025, baseTermsDays = 38, windowDef = 10;
+  var partnerBonus = [0, 7, 14];
   try {
     if (typeof KITCHEN_PARAMS !== 'undefined' && KITCHEN_PARAMS &&
         KITCHEN_PARAMS.supply) {
@@ -1067,18 +1068,36 @@ function _credit378SettleQuote(row, today) {
           typeof KITCHEN_PARAMS.supply.earlyPay.rateCap === 'number') {
         rateCap = KITCHEN_PARAMS.supply.earlyPay.rateCap;
       }
+      if (KITCHEN_PARAMS.supply.earlyPay &&
+          typeof KITCHEN_PARAMS.supply.earlyPay.windowDays === 'number' &&
+          KITCHEN_PARAMS.supply.earlyPay.windowDays > 0) {
+        windowDef = KITCHEN_PARAMS.supply.earlyPay.windowDays;
+      }
       if (typeof KITCHEN_PARAMS.supply.baseTermsDays === 'number') {
         baseTermsDays = KITCHEN_PARAMS.supply.baseTermsDays;
       }
+      if (KITCHEN_PARAMS.supply.partner &&
+          Array.isArray(KITCHEN_PARAMS.supply.partner.termsBonus)) {
+        partnerBonus = KITCHEN_PARAMS.supply.partner.termsBonus;
+      }
     }
   } catch (e) {}
+  /* 报价口径与原出口一致：没记下单日的老应付，照这家
+   * 眼下的实际账期倒推——等级账期加合作加天，现款现
+   * 货不加；窗口天数也照现行规矩，不自己另定一份。 */
+  var effTerms = null;
+  if (sup) {
+    effTerms = sup.termsDays === 0 ? 0
+      : Math.max(1, (typeof sup.termsDays === 'number' &&
+          isFinite(sup.termsDays) ? sup.termsDays : 0) +
+          (partnerBonus[sup.partnerLevel || 0] || 0));
+  }
   var createdDay = row.createdDay != null ? row.createdDay
     : (row.dueDay != null
-      ? row.dueDay - (sup && typeof sup.termsDays === 'number' &&
-          sup.termsDays > 0 ? Math.round(sup.termsDays) : baseTermsDays)
+      ? row.dueDay - (sup ? Math.max(1, effTerms) : baseTermsDays)
       : null);
   var windowDays = terms && typeof terms.windowDays === 'number' &&
-    terms.windowDays > 0 ? terms.windowDays : 10;
+    terms.windowDays > 0 ? terms.windowDays : windowDef;
   var inWindow = !!terms && createdDay != null &&
     today - createdDay <= windowDays &&
     row.dueDay != null && today < row.dueDay;
@@ -1090,6 +1109,37 @@ function _credit378SettleQuote(row, today) {
     canPay: row.state === '待付' && row.dueDay != null && today < row.dueDay,
   };
 }
+/* 中央厨房原出口（或银行入口）先给这家提前付过，也算
+ * 同一回：冷却两边共用，换个入口不能再提前结清一笔。
+ * 只窥应付原格里已付且确实提前付的那几笔。 */
+function _credit378KitchenEarlyDay(supId, today) {
+  var last = 0;
+  if (!supId) return last;
+  try {
+    var st = _credit378State();
+    var payables = st && st.kitchen && st.kitchen.supply &&
+      Array.isArray(st.kitchen.supply.payables)
+      ? st.kitchen.supply.payables : [];
+    payables.forEach(function (x) {
+      if (!_credit378IsObj(x) || String(x.supId) !== String(supId)) return;
+      if (x.state !== '已付') return;
+      var paidDay = Math.round(+x.paidDay || 0);
+      if (!(paidDay >= 1) || paidDay > today) return;
+      var early = (+x.earlyDays > 0) ||
+        (typeof x.dueDay === 'number' && paidDay < x.dueDay);
+      if (early && paidDay > last) last = paidDay;
+    });
+    var ledger = st && st.kitchen && Array.isArray(st.kitchen.ledger)
+      ? st.kitchen.ledger : [];
+    ledger.forEach(function (x) {
+      if (!_credit378IsObj(x) || x.kind !== '提前付货款') return;
+      if (String(x.supplierId) !== String(supId)) return;
+      var day = Math.round(+x.day || 0);
+      if (day >= 1 && day <= today && day > last) last = day;
+    });
+  } catch (e) {}
+  return last;
+}
 function _credit378CoolRec(st, key) {
   var rec = st && st.targets ? st.targets[key] : null;
   return rec && rec.lastDay
@@ -1099,7 +1149,20 @@ function _credit378SettleStep(row, today, cash, st) {
   var quote = row ? _credit378SettleQuote(row, today) : null;
   var key = row ? 'settle:' + (row.supId || row.id) : '';
   var rec = _credit378CoolRec(st, key);
-  var nextDay = rec ? rec.lastDay + _credit378Params.settleCoolDays : 0;
+  var kitchenDay = row ? _credit378KitchenEarlyDay(row.supId, today) : 0;
+  if (kitchenDay && (!rec || kitchenDay > rec.lastDay)) {
+    rec = { lastDay: kitchenDay, count: rec ? rec.count : 0 };
+  }
+  var coolDays = _credit378Params.settleCoolDays;
+  try {
+    if (typeof KITCHEN_PARAMS !== 'undefined' && KITCHEN_PARAMS &&
+        KITCHEN_PARAMS.supply && KITCHEN_PARAMS.supply.earlyPay &&
+        typeof KITCHEN_PARAMS.supply.earlyPay.coolDays === 'number' &&
+        KITCHEN_PARAMS.supply.earlyPay.coolDays > 0) {
+      coolDays = KITCHEN_PARAMS.supply.earlyPay.coolDays;
+    }
+  } catch (e) {}
+  var nextDay = rec ? rec.lastDay + coolDays : 0;
   var why = '';
   if (!row) why = '没认出这笔货款，先从还没到期的应付里选一笔';
   else if (!row.nameOk) {
@@ -1111,6 +1174,12 @@ function _credit378SettleStep(row, today, cash, st) {
   } else if (!quote || !quote.canPay ||
       quote.amountYuan !== row.amountYuan) {
     why = '提前付清的门还没开，或这笔的报价对不上，先不付';
+  } else if (row.dueDay - today > 365 ||
+      quote.discountYuan > Math.ceil(row.amountYuan * 0.03)) {
+    /* 入口预检与清洗同规则：提前一年多、折扣大得离谱
+     * 的账，付了记录也留不下、冷却设不上，先把应付账
+     * 核对清楚再付，免得钱出了还能连点。 */
+    why = '这笔货款的到期日子离眼下太远，像是记错了，先把应付账核对清楚再付';
   } else if (nextDay > today) {
     why = '上回' + _credit378Date(rec.lastDay) + '刚给这家提前结清过，' +
       _credit378Date(nextDay) + '之后再结清下一笔，现金先留着周转';

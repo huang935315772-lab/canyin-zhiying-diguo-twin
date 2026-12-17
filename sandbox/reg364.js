@@ -183,7 +183,9 @@ function _reg364Clean(st) {
   });
   var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 400).forEach(function (o) {
+  /* 全量验真、去重、排序后再截 entryCap：不先截一段，
+   * 免得前面堆假记录把后面的真记录挤掉。 */
+  (Array.isArray(st.entries) ? st.entries : []).forEach(function (o) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
     var docNo = String(o.docNo || '').slice(0, 32);
     if (!docNo || o.kind !== 'submit' || seen[docNo] ||

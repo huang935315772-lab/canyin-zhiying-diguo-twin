@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.80';
+var TWIN_GAME_VERSION = 'v3.81';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -222,17 +222,33 @@ function _saveTrimDeep(root) {
   var trimmed = false;
   var stack = [root];
   var budget = _SAVE_DEEP_NODE_BUDGET;
-  /* v3.77：game.cross.*.entries 是各台账自己的账本，恢复时
-   * 由各域清洗全量筛验真、去重后再截到各自上限。深裁若先
-   * 按 20000 预截断，前面堆两万多笔假记录就能把排在后面
-   * 的真记录挤掉、清洗再也找不回来。这几本台账豁免预截
-   * 断（长串、原型键、总节点预算照裁），其余数组口径不变。 */
+  /* game.cross.<域>.entries 是各台账自己的账本，恢复时由各域
+   * Restore 清洗全量验真、去重、排序后再截到各自上限。深裁若
+   * 先按 20000 预截断，前面堆两万多笔假记录就能把排在后面
+   * 的真记录挤掉、清洗再也找不回来。故已登记台账豁免预截断
+   * （长串、原型键、总节点预算照裁）。豁免只给下面白名单：
+   * 每一项都已在恢复清单登记、且其 Restore 确实清洗 entries；
+   * 未知 cross 域不豁免，entries 与普通数组同按 20000 封顶，
+   * 免得毒档自造一个 cross.*.entries 就绕过深裁自续。新增
+   * 台账域时须同步登记恢复清单与本白名单，漏登记只会封顶
+   * 不会丢已登记台账。 */
+  var _SAVE_ENTRIES_EXEMPT = {
+    cannibal379: 1, causal360: 1, causal362: 1, causal363: 1,
+    causal364: 1, causal366: 1, causal367: 1, compliance360: 1,
+    credit378: 1, delivery376: 1, delivery380: 1, dish376: 1,
+    employee362: 1, equip359: 1, fin371: 1, funds363: 1,
+    ingredient380: 1, inv358: 1, member375: 1, org370: 1,
+    org375: 1, people378: 1, price380: 1, reg364: 1, reg366: 1,
+    rent379: 1, res372: 1, store371: 1, supply374: 1, tax363: 1,
+    tax367: 1, wealth372: 1
+  };
   var exempt = [];
   try {
     var cross = root && root.game && typeof root.game === 'object'
       ? root.game.cross : null;
     if (cross && typeof cross === 'object' && !Array.isArray(cross)) {
       Object.keys(cross).forEach(function (k) {
+        if (!Object.prototype.hasOwnProperty.call(_SAVE_ENTRIES_EXEMPT, k)) return;
         var sub = cross[k];
         if (sub && typeof sub === 'object' && !Array.isArray(sub) &&
             Array.isArray(sub.entries)) exempt.push(sub.entries);

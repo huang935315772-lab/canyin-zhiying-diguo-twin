@@ -285,6 +285,21 @@ function _rnt379JournalVerified() {
   });
   return hits;
 }
+/* 流水覆盖得到这天没有：总账在场且这天没被滚动淘汰，
+ * 真办过的必在流水里留凭证；对不上凭证的记录是假的，
+ * 不留、不设冷却（照信用那张卡原账对不上的口径）。总
+ * 账不在场或这天已被淘汰，验不了，不拿它卡记录。 */
+function _rnt379JournalCovered(day) {
+  var st = _rnt379State();
+  var money = st && _rnt379IsObj(st.money) ? st.money : null;
+  if (!money || !Array.isArray(money.journal)) return false;
+  try {
+    if (typeof LEDGER === 'undefined' || !LEDGER ||
+        typeof LEDGER.post !== 'function') return false;
+  } catch (e) { return false; }
+  var dropped = +money.journalDroppedDay;
+  return !(isFinite(dropped) && dropped >= day);
+}
 /* 坏档清洗：只认白名单字段。记录须种类对、店号样子对、
  * 报价正好是现月租照涨幅算出的那一份、每月多交正好对
  * 平、办事花费照规矩重算正好对平、单号样子对且单号里
@@ -372,6 +387,11 @@ function _rnt379Clean(st) {
       }
     }
   });
+  /* 流水覆盖得到却对不上凭证的假记录整笔不留，不设冷
+   * 却堵真干预；流水验不了的旧记录照留。 */
+  entries = entries.filter(function (e) {
+    return e.verified || !_rnt379JournalCovered(e.day);
+  });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
@@ -383,9 +403,22 @@ function _rnt379Clean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  var kept = [];
+  /* 截断先保每家店最近一笔且这部分不受上限截：店多记
+   * 录多时，旧记录再多也挤不掉某家店上回办理的日子、
+   * 让冷却提前失效；其余记录再照上限补。 */
+  var latestByStore = Object.create(null);
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap) return;
+    var cur = latestByStore[e.storeId];
+    if (!cur || e.day > cur.day ||
+        (e.day === cur.day && e.seqNo > cur.seqNo)) {
+      latestByStore[e.storeId] = e;
+    }
+  });
+  var kept = Object.keys(latestByStore).map(function (k) {
+    return latestByStore[k];
+  });
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
     var clash = kept.some(function (k) {
       return k.storeId === e.storeId && Math.abs(k.day - e.day) < P.coolDays;
     });
@@ -709,6 +742,13 @@ function _rnt379Step(row, kind, today, cash) {
     why = '这家店已经撤了，铺子都退回去了';
   } else if (row.daysLeft > _rnt379Params.renewWindowDays) {
     why = '租约' + row.endTxt + '才到期，还没进续租窗口，房东还没正式开价，现在花钱太早';
+  } else if (row.daysLeft < -720 || row.monthlyRent > 5000000 ||
+      (row.ratioPct != null && row.ratioPct > 1000) ||
+      (row.profit && Math.abs(row.profit.profitYuan) > 100000000)) {
+    /* 入口预检与清洗同规则：到期日子过期太久、月租与占
+     * 比大得离谱的账，办了记录也留不下、冷却设不上，
+     * 先把租约账核对清楚再办，免得钱花了还能连点。 */
+    why = '这家店租约账上的到期日子与月租对不上眼下的日子，像是记错了，先把租约核对清楚再办';
   } else if (!row.quoteKnown) {
     why = row.mode === 'mall'
       ? '综合体招商部还没开口报续约价，先等他们开价再办'

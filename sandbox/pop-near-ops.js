@@ -202,7 +202,7 @@ function _pnearClean(st) {
   var programs = {};
   var raw = (st.programs && typeof st.programs === 'object' && !Array.isArray(st.programs)) ? st.programs : {};
   var cleaned = [];
-  Object.keys(raw).slice(0, 400).forEach(function (k) {
+  Object.keys(raw).forEach(function (k) {
     if (_pnearBadId(k)) return;
     var r = raw[k];
     if (!r || typeof r !== 'object' || Array.isArray(r) || !_pnearAct(r.act)) return;

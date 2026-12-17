@@ -167,7 +167,7 @@ function _psocClean(st) {
   st.engagedDay = Math.min(today, Math.round(_psocNum(st.engagedDay, 0, 100000, 0)));
   var packages = {};
   var raw = (st.packages && typeof st.packages === 'object' && !Array.isArray(st.packages)) ? st.packages : {};
-  Object.keys(raw).slice(0, 400).forEach(function (k) {
+  Object.keys(raw).forEach(function (k) {
     if (_psocBadId(k) || Object.keys(packages).length >= _psocParams.storeCap) return;
     var r = raw[k];
     if (!r || typeof r !== 'object' || Array.isArray(r) || !_psocGroup(r.group)) return;

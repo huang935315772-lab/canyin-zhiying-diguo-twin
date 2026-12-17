@@ -211,7 +211,45 @@ function _ing380HasState() {
 function _ing380Blank(today) {
   var recs = {};
   try { Object.setPrototypeOf(recs, null); } catch (e) {}
-  return { v: 1, seq: 0, engagedDay: today, recs: recs, entries: [] };
+  var disposed = {};
+  try { Object.setPrototypeOf(disposed, null); } catch (e) {}
+  return { v: 1, seq: 0, engagedDay: today, recs: recs,
+    disposed: disposed, entries: [] };
+}
+/* 已处置小账的键：采购单批次按批次号，仓里未分批这批
+ * 是全公司共用一仓，按食材记公司一本，不按店分。 */
+function _ing380DisposedKey(batchId, inv) {
+  return String(batchId || '').indexOf('pool|') === 0
+    ? 'pool|' + inv : String(batchId || '');
+}
+/* 冷却的键：未分批这批全公司共用，换家店也算同一回；
+ * 采购单批次按店记。 */
+function _ing380CoolKey(e) {
+  return String(e.batchId || '').indexOf('pool|') === 0
+    ? 'pool|' + e.inv : e.storeId + '|' + e.inv;
+}
+function _ing380IsPoolEntry(e) {
+  return String(e.batchId || '').indexOf('pool|') === 0;
+}
+/* 这回办之前上回是哪天：办未分批这批时，哪家店办过这
+ * 味料都算；办采购单批次时，这家店办过的与未分批那批
+ * 办过的都算，换入口换店绕不过去。 */
+function _ing380CoolLast(st, storeId, inv, batch) {
+  if (!st || !st.recs) return 0;
+  var poolRec = st.recs['pool|' + inv];
+  var last = poolRec ? poolRec.lastDay : 0;
+  if (batch && batch.src === 'pool') {
+    Object.keys(st.recs).forEach(function (k) {
+      var rec = st.recs[k];
+      if (rec && rec.inv === inv && rec.lastDay > last) {
+        last = rec.lastDay;
+      }
+    });
+  } else {
+    var rec = st.recs[String(storeId) + '|' + inv];
+    if (rec && rec.lastDay > last) last = rec.lastDay;
+  }
+  return last;
 }
 function _ing380NextSeq(st0) {
   var seq = (st0 ? st0.seq : 0) + 1;
@@ -237,6 +275,21 @@ function _ing380Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _ing380Day();
   var P = _ing380Params;
+  /* 已处置小账：真办时一笔一笔写进去，记录与小账勾稽
+   * 对得上才算真处置。旧档没有这格，从记录重建一次；
+   * 小账在场后，单塞一条假记录对不上小账，不处置、也
+   * 不设冷却，藏不住过期批次。 */
+  var hasDisposed = _ing380IsObj(st.disposed);
+  var disposed = {};
+  try { Object.setPrototypeOf(disposed, null); } catch (e) {}
+  if (hasDisposed) {
+    Object.keys(st.disposed).slice(0, 2000).forEach(function (k) {
+      if (Object.keys(disposed).length >= 1000 || k.length > 120 ||
+          _ing380BadId(k)) return;
+      var q = _ing380Round1(_ing380Num(st.disposed[k], 0, P.maxQty, 0));
+      if (q > 0) disposed[k] = q;
+    });
+  }
   var entries = [];
   (Array.isArray(st.entries) ? st.entries : []).forEach(function (o) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
@@ -287,11 +340,35 @@ function _ing380Clean(st) {
       seqNo: +m[2],
     });
   });
-  /* 留记录时同日先发的单号先留，后塞进来的同日假记录
-   * 挤不掉先办的那笔；留完再按新旧排给人看。 */
+  /* 记录先与已处置小账勾稽，验真的才留；留完按新旧排。 */
+  if (!hasDisposed) {
+    entries.forEach(function (e) {
+      var key = _ing380DisposedKey(e.batchId, e.inv);
+      disposed[key] = Math.min(P.maxQty,
+        _ing380Round1((disposed[key] || 0) + e.qty));
+      e.verified = true;
+    });
+  } else {
+    /* 照日子与单号从早到晚与小账勾稽：累计量不超过小
+     * 账记的那截才算真办过，超出的后到记录不留。 */
+    var alloc = entries.slice().sort(function (a, b) {
+      if (a.day !== b.day) return a.day - b.day;
+      return a.seqNo - b.seqNo;
+    });
+    var cum = Object.create(null);
+    alloc.forEach(function (e) {
+      var key = _ing380DisposedKey(e.batchId, e.inv);
+      var used = cum[key] || 0;
+      e.verified = used + e.qty <= (disposed[key] || 0) + 0.05;
+      if (e.verified) cum[key] = _ing380Round1(used + e.qty);
+    });
+    entries = entries.filter(function (e) { return e.verified; });
+  }
+  /* 同日照单号从大到小留：后办的那笔是最近一回，冷却
+   * 从它算起。 */
   entries.sort(function (a, b) {
     if (b.day !== a.day) return b.day - a.day;
-    return a.seqNo - b.seqNo;
+    return b.seqNo - a.seqNo;
   });
   var seenDoc = Object.create(null);
   entries = entries.filter(function (e) {
@@ -299,11 +376,29 @@ function _ing380Clean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  var kept = [];
+  /* 截断先保每个冷却键最近一笔且这部分不受上限截，旧
+   * 记录再多也挤不掉上回办理的日子、让冷却提前失效；
+   * 其余记录再照上限补。未分批这批与采购单批次同味料
+   * 挨得太近也算撞冷却，换店换批次绕不过去。 */
+  var latestByKey = Object.create(null);
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap) return;
+    var key = _ing380CoolKey(e);
+    var cur = latestByKey[key];
+    if (!cur || e.day > cur.day ||
+        (e.day === cur.day && e.seqNo > cur.seqNo)) {
+      latestByKey[key] = e;
+    }
+  });
+  var kept = [];
+  Object.keys(latestByKey).forEach(function (k) {
+    if (kept.indexOf(latestByKey[k]) < 0) kept.push(latestByKey[k]);
+  });
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
     var clash = kept.some(function (k) {
-      return k.storeId === e.storeId && k.inv === e.inv &&
+      return k.inv === e.inv &&
+        (_ing380IsPoolEntry(k) || _ing380IsPoolEntry(e) ||
+          k.storeId === e.storeId) &&
         Math.abs(k.day - e.day) < P.coolDays;
     });
     if (!clash) kept.push(e);
@@ -318,9 +413,10 @@ function _ing380Clean(st) {
   var seq = 0;
   entries.forEach(function (e) {
     seq = Math.max(seq, e.seqNo);
-    var key = e.storeId + '|' + e.inv;
-    var rec = recs[key] ||
-      (recs[key] = { storeId: e.storeId, inv: e.inv, lastDay: 0, count: 0 });
+    var key = _ing380CoolKey(e);
+    var rec = recs[key] || (recs[key] = {
+      storeId: _ing380IsPoolEntry(e) ? '' : e.storeId,
+      inv: e.inv, lastDay: 0, count: 0 });
     rec.count++;
     if (e.day > rec.lastDay) rec.lastDay = e.day;
   });
@@ -328,7 +424,7 @@ function _ing380Clean(st) {
     v: 1, seq: seq,
     engagedDay: Math.min(today,
       Math.round(_ing380Num(st.engagedDay, 0, 100000, 0))),
-    recs: recs, entries: entries,
+    recs: recs, disposed: disposed, entries: entries,
   };
 }
 function _ing380Peek() {
@@ -374,12 +470,30 @@ function ingredient380Restore(saved) {
 function _ing380Category(inv) {
   var n = String(inv || '');
   if (/冻|冰/.test(n)) return '冻品';
+  /* v3.81：干货调味与蛋奶先认，鸡精/调味包、鸡蛋不被
+   * 「鸡」字带进肉禽水产。 */
+  if (/鸡精|调味|辣椒|花椒|酱|醋|香料|干货/.test(n)) return '干货调味';
+  if (/鸡蛋|鸭蛋|蛋|奶|芝士|黄油/.test(n)) return '蛋奶';
   if (/肉|鸡|鸭|牛|羊|猪|鱼|虾|蟹|海鲜/.test(n)) return '肉禽水产';
   if (/青菜|蔬菜|瓜|茄|豆角|菌|菇|葱|姜|蒜/.test(n)) return '蔬菜';
-  if (/鸡蛋|鸭蛋|蛋|奶|芝士|黄油/.test(n)) return '蛋奶';
   if (/米|面粉|面条|油|糖|盐/.test(n)) return '粮油';
-  if (/辣椒|花椒|调味|鸡精|酱|醋|香料|干/.test(n)) return '干货调味';
+  if (/干/.test(n)) return '干货调味';
   return '其他食材';
+}
+/* 单位统一：库存账记斤/枚/升就按斤/枚/升摆，账上没记
+ * 单位才写份量，不把斤数叫成份量。 */
+function _ing380Unit(row) {
+  return (row && row.unit) ? String(row.unit) : '份量';
+}
+/* 有到期日的批次临期量之和：没到期日的批次不给临期量，
+ * 免得一边说到期日算不了、一边摆出临期量。 */
+function _ing380DatedAtRisk(row) {
+  if (!row || !Array.isArray(row.batches)) return 0;
+  return _ing380Round1(row.batches.reduce(function (n, b) {
+    return n + ((b.expiryDay != null &&
+      (b.status === 'near' || b.status === 'expired'))
+      ? (+b.atRiskQty || 0) : 0);
+  }, 0));
 }
 function _ing380Storage(inv) {
   var n = String(inv || '');
@@ -585,6 +699,14 @@ function _ing380SupplyOrders(storeId, inv, today) {
     });
   });
   batches.sort(function (a, b) { return a.inDay - b.inDay; });
+  /* 采购单重号时批次号依次加尾巴分开：两单同号也不能
+   * 串成一批处置，库存损耗那张卡照同一顺序认同一批。 */
+  var seenBatch = Object.create(null);
+  batches.forEach(function (b) {
+    var n = (seenBatch[b.id] || 0) + 1;
+    seenBatch[b.id] = n;
+    if (n > 1) b.id = b.id + '#' + n;
+  });
   orderDays.sort(function (a, b) { return a - b; });
   return { batches: batches, orderDays: orderDays };
 }
@@ -592,26 +714,47 @@ function _ing380SupplyOrders(storeId, inv, today) {
  * 同一批货不在两处重复处置。只窥视原样，不替人家清洗。 */
 function _ing380DisposedByBatch(st) {
   var map = Object.create(null);
-  if (st && Array.isArray(st.entries)) {
+  var put = function (k, q) {
+    if (!k || String(k).indexOf('pool|') === 0) return;
+    q = +q;
+    if (isFinite(q) && q > 0) {
+      map[k] = Math.max(map[k] || 0,
+        Math.min(_ing380Params.maxQty, _ing380Round1(q)));
+    }
+  };
+  /* 本卡已处置小账为准；旧档没有小账才照记录重建，单
+   * 塞的假记录在小账在场时处置不了任何一批。 */
+  if (st && _ing380IsObj(st.disposed)) {
+    Object.keys(st.disposed).slice(0, 1000).forEach(function (k) {
+      put(k, st.disposed[k]);
+    });
+  } else if (st && Array.isArray(st.entries)) {
+    var sum = Object.create(null);
     st.entries.forEach(function (e) {
       if (e && e.batchId && e.batchId.indexOf('pool|') !== 0) {
-        map[e.batchId] = _ing380Round1((map[e.batchId] || 0) + (+e.qty || 0));
+        sum[e.batchId] = _ing380Round1((sum[e.batchId] || 0) + (+e.qty || 0));
       }
     });
+    Object.keys(sum).forEach(function (k) { put(k, sum[k]); });
   }
   try {
     var state = _ing380State();
     var inv358 = state && _ing380IsObj(state.cross) &&
       _ing380IsObj(state.cross.inv358) ? state.cross.inv358 : null;
-    var scrapped = inv358 && _ing380IsObj(inv358.scrapped)
-      ? inv358.scrapped : null;
-    if (scrapped) {
-      Object.keys(scrapped).slice(0, 500).forEach(function (k) {
-        var q = +scrapped[k];
-        if (isFinite(q) && q > 0) {
-          map[k] = Math.max(map[k] || 0, Math.min(_ing380Params.maxQty, q));
+    if (inv358 && _ing380IsObj(inv358.scrapped)) {
+      Object.keys(inv358.scrapped).slice(0, 1000).forEach(function (k) {
+        put(k, inv358.scrapped[k]);
+      });
+    } else if (inv358 && Array.isArray(inv358.entries)) {
+      var isum = Object.create(null);
+      inv358.entries.forEach(function (e) {
+        if (e && e.kind === 'scrap' && e.batchId &&
+            e.batchId.indexOf('pool|') !== 0) {
+          isum[e.batchId] =
+            _ing380Round1((isum[e.batchId] || 0) + (+e.qty || 0));
         }
       });
+      Object.keys(isum).forEach(function (k) { put(k, isum[k]); });
     }
   } catch (e) {}
   return map;
@@ -706,8 +849,9 @@ function _ing380Batches(store, inv, stock, st, today) {
     } else if (atRisk > 0 || (b.daysLeft != null &&
         b.daysLeft <= _ing380WarnDays(shelf))) {
       status = 'near';
-      statusTxt = '▲ 临期' + (b.daysLeft != null
-        ? '，还剩 ' + b.daysLeft + ' 天到期' : '，保质期内用不完');
+      statusTxt = b.daysLeft != null
+        ? '▲ 临期，还剩 ' + b.daysLeft + ' 天到期'
+        : '▲ 保质期内可能用不完，到期日暂缺';
     } else {
       status = 'ok';
       statusTxt = '● 还新鲜' + (b.daysLeft != null
@@ -734,7 +878,11 @@ function _ing380Batches(store, inv, stock, st, today) {
       canUseFirst: status === 'near' && atRisk > 0,
       canScrap: (status === 'near' || status === 'expired') && atRisk > 0,
     };
-    cumBefore = _ing380Round1(cumBefore + b.remainQty);
+    /* 先到期先出的排队只累还能用的批次：过期批不能上
+     * 桌，不占后厨的量，也不把后面批次的临期量抬高。 */
+    if (!(b.daysLeft != null && b.daysLeft < 0)) {
+      cumBefore = _ing380Round1(cumBefore + b.remainQty);
+    }
     return out;
   });
 }
@@ -829,10 +977,10 @@ function _ing380Row(store, inv, stock, recipe, st, today) {
     ] },
     { key: 'purchase', name: '采购', rows: [
       ['今日价格', spot.price > 0
-        ? _ing380Price(spot.price) + ' 一份量（' + spot.src + '价）'
+        ? _ing380Price(spot.price) + ' 一' + _ing380Unit(row) + '（' + spot.src + '价）'
         : '暂缺，今天没读到价，不编'],
       ['七天前价格', prev.price > 0
-        ? _ing380Price(prev.price) + ' 一份量（' + row.prevDateTxt + '）'
+        ? _ing380Price(prev.price) + ' 一' + _ing380Unit(row) + '（' + row.prevDateTxt + '）'
         : '暂缺'],
       ['供应商', supName || '暂缺，名册上没这味料的供货家'],
       ['采购周期', cycleDays != null
@@ -846,8 +994,8 @@ function _ing380Row(store, inv, stock, recipe, st, today) {
         ? row.storage + '存放（按食材品类记，仓管点货时再确认）'
         : '暂缺，存放方式待仓管确认'],
       ['仓里现有量', qty == null ? '暂缺，库存账上还没登记'
-        : _ing380QtyTxt(qty) + ' 份量（全公司共用一仓）'],
-      ['一天约用', daily ? _ing380QtyTxt(daily) + ' 份量' : '暂缺'],
+        : _ing380QtyTxt(qty) + ' ' + _ing380Unit(row) + '（全公司共用一仓）'],
+      ['一天约用', daily ? _ing380QtyTxt(daily) + ' ' + _ing380Unit(row) : '暂缺'],
       ['能供几天', cover != null ? '约 ' + cover + ' 天' : '暂缺'],
     ] },
     { key: 'shelf', name: '保质', rows: [
@@ -857,8 +1005,11 @@ function _ing380Row(store, inv, stock, recipe, st, today) {
         ? batches[0].expiryTxt + '（按到货日加保质天数算）'
         : '暂缺，到期日算不了'],
       ['临期批次', row.nearCount
-        ? row.nearCount + ' 批临期或过期，临期量约 ' +
-          _ing380QtyTxt(row.atRiskQty) + ' 份量'
+        ? row.nearCount + ' 批临期或过期' +
+          (_ing380DatedAtRisk(row) > 0
+            ? '，临期量约 ' + _ing380QtyTxt(_ing380DatedAtRisk(row)) +
+              ' ' + _ing380Unit(row)
+            : '，到期日暂缺，临期量先不摆')
         : '眼下没有临期批次'],
     ] },
     { key: 'quality', name: '质量', rows: [
@@ -881,7 +1032,7 @@ function _ing380Row(store, inv, stock, recipe, st, today) {
     ] },
     { key: 'operation', name: '经营', rows: [
       ['单位成本', spot.price > 0
-        ? _ing380Price(spot.price) + ' 一份量' : '暂缺'],
+        ? _ing380Price(spot.price) + ' 一' + _ing380Unit(row) : '暂缺'],
       ['仓里货值', row.valueYuan != null
         ? _ing380Money(row.valueYuan) : '暂缺，量或价没凑齐'],
       ['平日损耗率', shrink != null
@@ -948,17 +1099,17 @@ function _ing380Chain(store, row, summary, today) {
     needValue = '暂缺'; needKnown = false;
   } else {
     needText = '每道菜一份用多少摆在明处：' + recipe.dishes.map(function (d) {
-      return d.name + '一份用 ' + d.qty + ' 份量';
-    }).join('、') + '；各做一份一共用 ' + recipe.perRoundQty + ' 份量' +
+      return d.name + '一份用 ' + d.qty + ' ' + _ing380Unit(row);
+    }).join('、') + '；各做一份一共用 ' + recipe.perRoundQty + ' ' + _ing380Unit(row) +
       (recipe.needToday != null
         ? '，照今日卖出的份数算，今天这味料大约用掉 ' +
-          _ing380QtyTxt(recipe.needToday) + ' 份量'
+          _ing380QtyTxt(recipe.needToday) + ' ' + _ing380Unit(row)
         : '，今日用量暂缺') +
       (row.dailyUse
         ? '；库存账上记的一天约用 ' + _ing380QtyTxt(row.dailyUse) +
-          ' 份量，两边对着看，差得多就该盘点核对。'
+          ' ' + _ing380Unit(row) + '，两边对着看，差得多就该盘点核对。'
         : '；库存账上一天用多少暂缺。');
-    needValue = '每轮 ' + recipe.perRoundQty + ' 份量'; needKnown = true;
+    needValue = '每轮 ' + recipe.perRoundQty + ' ' + _ing380Unit(row); needKnown = true;
   }
   steps.push({ key: 'recipe', label: '二、配方需求', known: needKnown,
     value: needValue, text: needText });
@@ -975,7 +1126,7 @@ function _ing380Chain(store, row, summary, today) {
     batchText = '扣减按先到期先出：' + row.batches.map(function (b) {
       return b.fefoTxt + '（' + (b.docNo ? '采购单 ' + b.docNo
         : '仓里还没分批登记的这批') + '，还剩 ' +
-        _ing380QtyTxt(b.remainQty) + ' 份量，' + b.statusTxt + '）';
+        _ing380QtyTxt(b.remainQty) + ' ' + _ing380Unit(row) + '，' + b.statusTxt + '）';
     }).join('；') + '。' +
       (expired.length
         ? '过期那批不在扣减之列，不能上桌，只能报损登记。'
@@ -996,7 +1147,7 @@ function _ing380Chain(store, row, summary, today) {
   } else {
     var perRound = recipe ? _ing380Round2(recipe.perRoundQty * row.price) : null;
     costText = '今日' + row.priceSrc + '价 ' + _ing380Price(row.price) +
-      ' 一份量' +
+      ' 一' + _ing380Unit(row) +
       (row.prevPrice > 0
         ? '，七天前（' + row.prevDateTxt + '）是 ' +
           _ing380Price(row.prevPrice) + '，' +
@@ -1020,7 +1171,7 @@ function _ing380Chain(store, row, summary, today) {
         ? '；平日切配烹饪损耗大约 ' +
           _ing380Round2(row.shrinkRate * 100) + '%，损耗的那截也算进成本。'
         : '；平日损耗率暂缺。');
-    costValue = _ing380Price(row.price) + ' 一份量'; costKnown = true;
+    costValue = _ing380Price(row.price) + ' 一' + _ing380Unit(row); costKnown = true;
   }
   steps.push({ key: 'cost', label: '四、实际成本', known: costKnown,
     value: costValue, text: costText });
@@ -1030,12 +1181,12 @@ function _ing380Chain(store, row, summary, today) {
     lowText = '仓里现有量暂缺，低库存先判不了；货进仓登记了，这里就会提醒。';
   } else if (row.lowStock) {
     lowText = '▲ ' + row.inv + '快见底了：仓里还剩 ' +
-      _ing380QtyTxt(row.stockQty) + ' 份量' +
+      _ing380QtyTxt(row.stockQty) + ' ' + _ing380Unit(row) +
       (row.coverDays != null ? '，按日耗能供约 ' + row.coverDays + ' 天' : '') +
       '，再不补货，在售菜就要断这味料。补货走门店采购单那条路，这里只提醒。';
   } else {
     lowText = '● ' + row.inv + '眼下够用：仓里还剩 ' +
-      _ing380QtyTxt(row.stockQty) + ' 份量' +
+      _ing380QtyTxt(row.stockQty) + ' ' + _ing380Unit(row) +
       (row.coverDays != null ? '，按日耗能供约 ' + row.coverDays + ' 天' : '') +
       '，能供不到 ' + _ing380Params.lowCoverDays + ' 天时这里会亮起来。';
   }
@@ -1093,15 +1244,15 @@ function _ing380EntryView(e, rowByInv, today) {
       '、眼下' + (now == null ? '暂缺' : now);
   };
   var parts = [
-    cmp('仓里量', _ing380QtyTxt(e.stockBefore) + ' 份量',
-      row && row.stockQty != null ? _ing380QtyTxt(row.stockQty) + ' 份量' : null),
-    cmp('临期量', _ing380QtyTxt(e.atRiskBefore) + ' 份量',
-      row ? _ing380QtyTxt(row.atRiskQty) + ' 份量' : null),
+    cmp('仓里量', _ing380QtyTxt(e.stockBefore) + ' ' + _ing380Unit(row),
+      row && row.stockQty != null ? _ing380QtyTxt(row.stockQty) + ' ' + _ing380Unit(row) : null),
+    cmp('临期量', _ing380QtyTxt(e.atRiskBefore) + ' ' + _ing380Unit(row),
+      row ? _ing380QtyTxt(row.atRiskQty) + ' ' + _ing380Unit(row) : null),
     cmp('能供', e.coverBefore == null ? null : e.coverBefore + ' 天',
       row && row.coverDays != null ? row.coverDays + ' 天' : null),
   ].filter(Boolean);
   var text = _ing380Date(e.day) + '给' + e.storeName + '的' + e.inv +
-    e.kindName + ' ' + _ing380QtyTxt(e.qty) + ' 份量（单号 ' + e.docNo +
+    e.kindName + ' ' + _ing380QtyTxt(e.qty) + ' ' + _ing380Unit(row) + '（单号 ' + e.docNo +
     '，货值 ' + _ing380Money(e.valueYuan) + '）；' + parts.join('；') +
     (today >= dueDay
       ? '。已经满七天，变化只对照，不都算到这一笔头上。'
@@ -1135,8 +1286,7 @@ function _ing380Review(st, rowByInv, today) {
   var recent = bucket(today - P.windowDays, today);
   var earlier = bucket(today - P.windowDays * 2, today - P.windowDays);
   var text = recent.count
-    ? '近七天亲手办过' + recent.count + '回，共领走报损 ' +
-      _ing380QtyTxt(recent.qty) + ' 份量、货值 ' +
+    ? '近七天亲手办过' + recent.count + '回，货值 ' +
       _ing380Money(recent.valueYuan) + '；再往前七天办过' +
       earlier.count + '回、货值 ' + _ing380Money(earlier.valueYuan) +
       '。每回办时仓里量、临期量、能供几天，眼下各是多少，都在下面对照。'
@@ -1150,7 +1300,7 @@ function _ing380Review(st, rowByInv, today) {
 
 /* 干预一回的账：领多少或报损多少、货值多少、能不能办、
  * 为什么不能，都在这里说清。 */
-function _ing380Step(store, row, batch, kind, today) {
+function _ing380Step(store, row, batch, kind, today, coolLastDay) {
   var qty = 0;
   if (batch && batch.atRiskQty > 0) {
     qty = batch.atRiskQty;
@@ -1182,9 +1332,15 @@ function _ing380Step(store, row, batch, kind, today) {
       '，还不到报损的时候，先按先到期先出用掉';
   } else if (!(qty > 0)) {
     why = '仓里这味料已经扣完，没有可领可报损的量';
-  } else if (row.nextDay > today) {
-    why = '上回' + row.lastTxt + '刚给这家店这味料办过，' +
-      row.nextTxt + '之后再办下一回';
+  } else if ((coolLastDay == null ? row.lastDay : coolLastDay) &&
+      (coolLastDay == null ? row.lastDay : coolLastDay) +
+        _ing380Params.coolDays > today) {
+    var lastDay = coolLastDay == null ? row.lastDay : coolLastDay;
+    why = '上回' + _ing380Date(lastDay) +
+      (batch.src === 'pool'
+        ? '刚给这味料办过，仓里是全公司共用一仓，'
+        : '刚给这家店这味料办过，') +
+      _ing380Date(lastDay + _ing380Params.coolDays) + '之后再办下一回';
   }
   return {
     kind: kind, kindName: _ing380KindNames[kind],
@@ -1247,8 +1403,10 @@ function ingredient380View(storeId, invName) {
   });
   rows.forEach(function (r) {
     var rec = st && st.recs ? st.recs[base.store.id + '|' + r.inv] : null;
-    r.helpCount = rec ? rec.count : 0;
-    r.lastDay = rec ? rec.lastDay : 0;
+    var poolRec = st && st.recs ? st.recs['pool|' + r.inv] : null;
+    r.helpCount = (rec ? rec.count : 0) + (poolRec ? poolRec.count : 0);
+    r.lastDay = Math.max(rec ? rec.lastDay : 0,
+      poolRec ? poolRec.lastDay : 0);
     r.lastTxt = r.lastDay ? _ing380Date(r.lastDay) : '';
     r.nextDay = r.lastDay ? r.lastDay + P.coolDays : 0;
     r.nextTxt = r.nextDay > today ? _ing380Date(r.nextDay) : '';
@@ -1311,8 +1469,10 @@ function ingredient380View(storeId, invName) {
       return b.canScrap;
     })[0] || sel.batches[0] || null;
     base.steps = {
-      usefirst: _ing380Step(store, sel, firstUse, 'usefirst', today),
-      scrap: _ing380Step(store, sel, firstScrap, 'scrap', today),
+      usefirst: _ing380Step(store, sel, firstUse, 'usefirst', today,
+        _ing380CoolLast(st, store.id, sel.inv, firstUse)),
+      scrap: _ing380Step(store, sel, firstScrap, 'scrap', today,
+        _ing380CoolLast(st, store.id, sel.inv, firstScrap)),
     };
   }
   var rowByInv = Object.create(null);
@@ -1332,7 +1492,7 @@ function ingredient380View(storeId, invName) {
         ? '（其中已过期 ' + summary.expiredBatchCount + ' 批，不能上桌）' : '') +
       '。眼下看的是' + base.store.name + '的' + sel.inv +
       (sel.stockQty != null
-        ? '，仓里还剩 ' + _ing380QtyTxt(sel.stockQty) + ' 份量' : '，仓里量暂缺') +
+        ? '，仓里还剩 ' + _ing380QtyTxt(sel.stockQty) + ' ' + _ing380Unit(sel) : '，仓里量暂缺') +
       (sel.coverDays != null ? '，能供约 ' + sel.coverDays + ' 天' : '') +
       '。仓里是全公司共用一仓，批次按这家店的采购单摆。';
   }
@@ -1366,7 +1526,10 @@ function _ing380DeductStock(inv, qty) {
         typeof dishState === 'function') {
       var ds = dishState();
       if (ds && ds.stock && ds.stock[inv] && isFinite(+ds.stock[inv].qty)) {
-        ds.stock[inv].qty = next;
+        /* 菜品那边同步的那份只减这一回的量，不拿库存账的
+         * 数覆写：两边原本对不齐时，覆写会凭空添货或扣货。 */
+        ds.stock[inv].qty = Math.max(0,
+          _ing380Round1(+ds.stock[inv].qty - qty));
       }
     }
   } catch (e) {}
@@ -1400,7 +1563,8 @@ function ingredient380Help(storeId, invName, kindName, batchId, confirmed) {
   row.batches.forEach(function (b) {
     if (b.id === String(batchId || '')) batch = b;
   });
-  var step = _ing380Step(store, row, batch, kind, today);
+  var step = _ing380Step(store, row, batch, kind, today,
+    _ing380CoolLast(_ing380Peek(), store.id, inv, batch));
   if (!step.can) {
     return _ing380Reject('help',
       row.inv + '这一回先办不了：' + step.why + '，仓里和账上一分没动。',
@@ -1420,11 +1584,11 @@ function ingredient380Help(storeId, invName, kindName, batchId, confirmed) {
       batchTxt + '，' + batch.statusTxt + '，到期 ' + batch.expiryTxt +
       '。这一回' + (kind === 'usefirst'
         ? '先领 ' + _ing380QtyTxt(step.qty) +
-          ' 份量到后厨先用（一次先领一天的量）'
+          ' ' + _ing380Unit(row) + '到后厨先用（一次先领一天的量）'
         : '报损登记 ' + _ing380QtyTxt(step.qty) +
-          ' 份量，封存清运、不上桌') +
+          ' ' + _ing380Unit(row) + '，封存清运、不上桌') +
       (step.unitPrice > 0
-        ? '，按 ' + _ing380Price(step.unitPrice) + ' 一份量算货值 ' +
+        ? '，按 ' + _ing380Price(step.unitPrice) + ' 一' + _ing380Unit(row) + '算货值 ' +
           _ing380Money(step.valueYuan)
         : '，今天没读到价，货值暂缺、量照样真扣') +
       '。仓里现有量真扣这一截，食材的钱采购时已经付清，' +
@@ -1460,7 +1624,8 @@ function ingredient380Help(storeId, invName, kindName, batchId, confirmed) {
     });
   }
   var freshStep = freshRow
-    ? _ing380Step(store, freshRow, freshBatch, kind, today) : null;
+    ? _ing380Step(store, freshRow, freshBatch, kind, today,
+        _ing380CoolLast(_ing380Peek(), store.id, inv, freshBatch)) : null;
   if (!freshRow || !freshBatch || !freshStep || !freshStep.can ||
       freshStep.qty !== step.qty ||
       freshStep.unitPrice !== step.unitPrice ||
@@ -1489,13 +1654,17 @@ function ingredient380Help(storeId, invName, kindName, batchId, confirmed) {
     batchTxt + '，' + batch.statusTxt + '，保质 ' + row.shelfDays +
     ' 天、到期 ' + batch.expiryTxt + '，' +
     (kind === 'usefirst' ? '优先领料 ' : '报损登记 ') +
-    _ing380QtyTxt(step.qty) + ' 份量' +
+    _ing380QtyTxt(step.qty) + ' ' + _ing380Unit(row) +
     (step.unitPrice > 0
-      ? '，按 ' + _ing380Price(step.unitPrice) + ' 一份量算货值 ' +
+      ? '，按 ' + _ing380Price(step.unitPrice) + ' 一' + _ing380Unit(row) + '算货值 ' +
         _ing380Money(step.valueYuan)
       : '，今天没读到价，货值暂缺') +
     '。仓里现有量真扣，食材的钱采购时已经付清，只记台账凭证，现金一分不动。';
   st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
+  if (!_ing380IsObj(st.disposed)) st.disposed = {};
+  var disposedKey = _ing380DisposedKey(batch.id, inv);
+  st.disposed[disposedKey] = Math.min(_ing380Params.maxQty,
+    _ing380Round1((+st.disposed[disposedKey] || 0) + step.qty));
   st.entries.unshift({
     id: 'ingredient380-' + seq, docNo: docNo, kind: kind,
     kindName: step.kindName,
@@ -1515,14 +1684,14 @@ function ingredient380Help(storeId, invName, kindName, batchId, confirmed) {
     if (typeof feedAdd === 'function') {
       feedAdd('供应链中心', '仓管老周',
         view.store.name + '把' + batchTxt + inv + step.kindName + ' ' +
-        _ing380QtyTxt(step.qty) + ' 份量' +
+        _ing380QtyTxt(step.qty) + ' ' + _ing380Unit(row) +
         (step.valueYuan > 0 ? '，货值 ' + _ing380Money(step.valueYuan) : '') +
         '（单号 ' + docNo + '），仓里现有量已经真扣，现金一分没动。',
         '经营');
     }
   } catch (e) {}
   _ing380Msg = '✓ ' + _ing380Date(today) + '，' + view.store.name + '的' +
-    inv + step.kindName + ' ' + _ing380QtyTxt(step.qty) + ' 份量（单号 ' +
+    inv + step.kindName + ' ' + _ing380QtyTxt(step.qty) + ' ' + _ing380Unit(row) + '（单号 ' +
     docNo + (step.valueYuan > 0
       ? '，货值 ' + _ing380Money(step.valueYuan) : '，货值暂缺') +
     '）；仓里现有量已经真扣，现金一分没动，' +
@@ -1699,16 +1868,19 @@ function ingredient380CardHTML() {
       (r.storage ? ' · ' + _ing380Esc(r.storage) + '存放' : ' · 存放暂缺') +
       '</span></span></div>';
     html += _ing380RowHtml('仓里还剩',
-      r.stockQty == null ? '暂缺' : _ing380QtyTxt(r.stockQty) + ' 份量',
+      r.stockQty == null ? '暂缺' : _ing380QtyTxt(r.stockQty) + ' ' + _ing380Unit(r),
       r.coverDays != null ? '能供约 ' + r.coverDays + ' 天' : '能供几天暂缺',
       r.lowStock);
     html += _ing380RowHtml('今日价格',
       r.price > 0 ? _ing380Price(r.price) : '暂缺',
-      r.price > 0 ? r.priceSrc + '价，一份量' : '不编价', false);
+      r.price > 0 ? r.priceSrc + '价，一' + _ing380Unit(r) : '不编价', false);
     html += _ing380RowHtml('临期批次',
       r.nearCount ? '▲ ' + r.nearCount + ' 批' : '● 没有',
       r.expiredCount ? '其中已过期 ' + r.expiredCount + ' 批，不能上桌'
-        : r.nearCount ? '临期量约 ' + _ing380QtyTxt(r.atRiskQty) + ' 份量' : '',
+        : r.nearCount ? (_ing380DatedAtRisk(r) > 0
+            ? '临期量约 ' + _ing380QtyTxt(_ing380DatedAtRisk(r)) +
+              ' ' + _ing380Unit(r)
+            : '到期日暂缺，临期量先不摆') : '',
       r.nearCount > 0);
     html += '<button type="button" data-ing380-act="selInv|' + enc(r.inv) +
       '" aria-pressed="' + (active ? 'true' : 'false') + '" style="' +
@@ -1764,15 +1936,16 @@ function ingredient380CardHTML() {
         (b.shelfDays ? '保质 ' + b.shelfDays + ' 天' : '保质期暂缺') +
         '，生产日期暂缺', b.status === 'expired');
       html += _ing380RowHtml('这批还剩',
-        _ing380QtyTxt(b.remainQty) + ' 份量',
-        '原有 ' + _ing380QtyTxt(b.qty) + ' 份量' +
+        _ing380QtyTxt(b.remainQty) + ' ' + _ing380Unit(sel),
+        '原有 ' + _ing380QtyTxt(b.qty) + ' ' + _ing380Unit(sel) +
         (b.disposedQty > 0
-          ? '，已领走报损 ' + _ing380QtyTxt(b.disposedQty) + ' 份量' : '') +
+          ? '，已领走报损 ' + _ing380QtyTxt(b.disposedQty) +
+            ' ' + _ing380Unit(sel) : '') +
         (b.finishTxt ? '，按日耗推算 ' + b.finishTxt + ' 用完' : ''),
         false);
-      if (b.atRiskQty > 0) {
+      if (b.atRiskQty > 0 && b.expiryDay != null) {
         html += _ing380RowHtml('临期量',
-          _ing380QtyTxt(b.atRiskQty) + ' 份量',
+          _ing380QtyTxt(b.atRiskQty) + ' ' + _ing380Unit(sel),
           (b.atRiskValueYuan != null
             ? '货值 ' + _ing380Money(b.atRiskValueYuan) + '，'
             : '货值暂缺，') +
@@ -1812,7 +1985,7 @@ function ingredient380CardHTML() {
       if (confirming && step.can) {
         html += '<span style="flex:1 1 220px;min-width:0;margin:4px 0;' +
           'overflow-wrap:anywhere">真要' + step.kindName + ' ' +
-          _ing380QtyTxt(step.qty) + ' 份量吗？仓里真扣这一截，现金一分不动。</span>';
+          _ing380QtyTxt(step.qty) + ' ' + _ing380Unit(sel) + '吗？仓里真扣这一截，现金一分不动。</span>';
         html += '<button type="button" data-ing380-act="yes|' + kind + '|' +
           enc(step.batchId) + '" style="' + _ing380BtnStyle(false, true) +
           '">¥ 就这样办</button>';
@@ -1822,7 +1995,7 @@ function ingredient380CardHTML() {
         html += '<button type="button" data-ing380-act="ask|' + kind + '|' +
           enc(step.batchId) + '"' + (step.can ? '' : ' disabled') +
           ' style="' + _ing380BtnStyle(!step.can, false) + '">¥ ' +
-          step.kindName + ' · ' + _ing380QtyTxt(step.qty) + ' 份量</button>';
+          step.kindName + ' · ' + _ing380QtyTxt(step.qty) + ' ' + _ing380Unit(sel) + '</button>';
       }
       html += '</div>';
       html += '<div style="' + _ing380SubStyle() + ';padding:2px 0">' +

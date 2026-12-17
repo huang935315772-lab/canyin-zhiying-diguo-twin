@@ -348,3 +348,37 @@ test('卡片按钮：选店、先问一句、确认干预都走同一入口', ()
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_rnt379Msg')).toContain('提前续约锁价');
 });
+
+test('回归：到期过期太久入口先拦，截断保每店最近一笔，假记录不设冷却', () => {
+  const g = fresh();
+  /* 到期日子过期八百天：入口预检与清洗同规则，整笔不动 */
+  ev(g, `GAME.state.stores.list[0].property.endDay = 214 - 800;`);
+  const before = snap(g);
+  const bad = J(g, `rent379Help(1, 'lock', true)`);
+  expect(bad.ok).toBe(false);
+  expect(bad.msg).toContain('核对清楚');
+  expect(snap(g)).toEqual(before);
+  expect(hasKey(g)).toBe(false);
+  ev(g, `GAME.state.stores.list[0].property.endDay = 214 + 90;`);
+  const r = J(g, `rent379Help(1, 'lock', true)`);
+  expect(r.ok).toBe(true);
+  const good = J(g, 'GAME.state.cross.rent379.entries[0]');
+  const fake = { ...good, storeId: '5',
+    docNo: good.docNo.replace('-001', '-002') };
+  ev(g, `rent379Restore(${JSON.stringify({
+    v: 1, seq: 2, engagedDay: 214, entries: [fake, good] })})`);
+  let st = J(g, 'GAME.state.cross.rent379');
+  expect(st.entries).toHaveLength(1);
+  expect(st.stores['5']).toBeUndefined();
+  const clones = [];
+  for (let i = 0; i < 70; i++) {
+    clones.push({ ...good, storeId: String(100 + i),
+      docNo: good.docNo.replace('-001', '-' + String(100 + i)) });
+  }
+  ev(g, 'GAME.state.money.journalDroppedDay = 214;');
+  ev(g, `rent379Restore(${JSON.stringify({
+    v: 1, seq: 999, engagedDay: 214, entries: [...clones, good] })})`);
+  st = J(g, 'GAME.state.cross.rent379');
+  expect(st.entries.length).toBeGreaterThan(60);
+  expect(st.stores['1'].lastDay).toBe(214);
+});

@@ -200,7 +200,7 @@ function _br344Clean(st) {
     refreshRuns: Math.round(_br344Num(stats.refreshRuns, 0, 100000, 0)),
     careRuns: Math.round(_br344Num(stats.careRuns, 0, 100000, 0)),
   };
-  out.log = (Array.isArray(st.log) ? st.log.slice(0, 400) : [])
+  out.log = (Array.isArray(st.log) ? st.log : [])
     .filter(function (x) { return x && typeof x === 'object' && x.text; })
     .slice(0, _br344Params.logCap)
     .map(function (x) { return { day: Math.round(_br344Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) }; });

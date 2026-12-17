@@ -234,3 +234,47 @@ test('读档清洗：白名单、原型键丢弃、货值重算、旧档清残�
   ev(g, `inv358Restore(undefined);`);
   expect(ev(g, `!!(GAME.state.cross && GAME.state.cross.inv358)`)).toBe(false);
 });
+
+test('回归：共用仓换店同日不能再盘，影子库存只照增减走', () => {
+  const g = fresh();
+  ev(g, `GAME.state.__dish = { stock: { '五花肉（冷鲜）': { qty: 55 } } };
+    DISH_READY = true;
+    dishState = function () { return GAME.state.__dish; };`);
+  const r = J(g, `inv358Count(1, '五花肉（冷鲜）', 185)`);
+  expect(r.ok).toBe(true);
+  /* 菜品那边同步的那份只减盘亏的 15，不被库存账覆写 */
+  expect(ev(g, `GAME.state.__dish.stock['五花肉（冷鲜）'].qty`)).toBe(40);
+  const before = snap(g);
+  const again = J(g, `inv358Count(2, '五花肉（冷鲜）', 185)`);
+  expect(again.ok).toBe(false);
+  expect(again.reason).toBe('counted');
+  expect(snap(g)).toEqual(before);
+});
+
+test('回归：过期批不占先进先出的队，假凭证报废不了真批次', () => {
+  const g = fresh();
+  ev(g, `GAME.state.cross.supply356 = { v: 1, seq: 2,
+    engagedDay: 210, locks: {}, orders: [
+    { docNo: 'CG-20261129-001', storeId: 1, inv: '五花肉（冷鲜）',
+      supName: '白云肉联食品', qty: 100, unitPrice: 18.5,
+      day: 208, arriveDay: 210 },
+    { docNo: 'CG-20261202-002', storeId: 1, inv: '五花肉（冷鲜）',
+      supName: '白云肉联食品', qty: 100, unitPrice: 19.04,
+      day: 211, arriveDay: 213 } ] };`);
+  let v = J(g, `inv358View(1, '五花肉（冷鲜）')`);
+  const near = v.batches.find(b => b.id === 'sup|CG-20261202-002');
+  expect(near.atRiskQty).toBe(40); /* 不被过期批顶到整批 */
+  /* 单塞一条假报废凭证、小账是空的：报废不了过期批 */
+  ev(g, `inv358Restore(${JSON.stringify({
+    v: 1, seq: 1, engagedDay: 214, counts: {}, scrapped: {},
+    entries: [{ docNo: 'BS-20261203-001', kind: 'scrap', storeId: 1,
+      storeName: '行无疆·广州1店', inv: '五花肉（冷鲜）',
+      batchId: 'sup|CG-20261129-001', batchTxt: '', bookQty: 200,
+      actualQty: 100, qty: 100, diffQty: -100, unitPrice: 18.5,
+      valueYuan: 1850, day: 214, basis: '' }] })})`);
+  v = J(g, `inv358View(1, '五花肉（冷鲜）')`);
+  const expired = v.batches.find(b => b.id === 'sup|CG-20261129-001');
+  expect(expired.status).toBe('expired');
+  expect(expired.remainQty).toBe(100);
+  expect(expired.canScrap).toBe(true);
+});

@@ -409,3 +409,64 @@ test('卡片按钮：选店、先问一句、确认干预都走同一入口', ()
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_del380Msg')).toContain('谈抽佣准备');
 });
+
+test('回归：已取消与重号订单不计数，负净应收与抽走过百入口先拦', () => {
+  const g = fresh();
+  ev(g, `GAME.state.platforms.orders.push(
+    { id: 'PO-cancel', day: 214, storeId: 1, platformId: 'meituan',
+      amount: 9999, customerPaid: 9999, merchantReceivable: 9999,
+      techFee: 900, fulfillFee: 900, dispatchFee: 0,
+      merchantSubsidy: 0, netReceivable: 8199, status: '已取消' },
+    { id: 'PO0', day: 214, storeId: 1, platformId: 'meituan',
+      amount: 9999, customerPaid: 9999, merchantReceivable: 9999,
+      techFee: 900, fulfillFee: 900, dispatchFee: 0,
+      merchantSubsidy: 0, netReceivable: 8199, status: '待结' });`);
+  const v = J(g, 'delivery380View(1)');
+  expect(v.sel.orders30).toBe(100);
+  expect(v.sel.grossYuan).toBe(5000);
+  expect(v.sel.netYuan).toBe(3900);
+  /* 净应收是负数：入口预检与清洗同规则，整笔不动 */
+  ev(g, `GAME.state.platforms.orders.forEach(function (o) {
+    if (o.storeId === 1 && o.status !== '已取消') o.netReceivable = -5; });`);
+  let before = snap(g);
+  let bad = J(g, `delivery380Help(1, 'negotiate', true)`);
+  expect(bad.ok).toBe(false);
+  expect(bad.msg).toContain('核对清楚');
+  expect(snap(g)).toEqual(before);
+  expect(hasKey(g)).toBe(false);
+  /* 抽走超过全部订单价：同样先拦 */
+  ev(g, `GAME.state.platforms.orders.forEach(function (o) {
+    if (o.storeId === 1 && o.status !== '已取消') {
+      o.netReceivable = 39; o.techFee = 60; } });`);
+  before = snap(g);
+  bad = J(g, `delivery380Help(1, 'negotiate', true)`);
+  expect(bad.ok).toBe(false);
+  expect(bad.msg).toContain('核对清楚');
+  expect(snap(g)).toEqual(before);
+  expect(hasKey(g)).toBe(false);
+});
+
+test('回归：截断保每店最近一笔，流水对不上的假记录不设冷却', () => {
+  const g = fresh();
+  const r = J(g, `delivery380Help(1, 'negotiate', true)`);
+  expect(r.ok).toBe(true);
+  const good = J(g, 'GAME.state.cross.delivery380.entries[0]');
+  const fake = { ...good, storeId: '2',
+    docNo: good.docNo.replace('-001', '-002') };
+  ev(g, `delivery380Restore(${JSON.stringify({
+    v: 1, seq: 2, engagedDay: 214, entries: [fake, good] })})`);
+  let st = J(g, 'GAME.state.cross.delivery380');
+  expect(st.entries).toHaveLength(1);
+  expect(st.stores['2']).toBeUndefined();
+  const clones = [];
+  for (let i = 0; i < 70; i++) {
+    clones.push({ ...good, storeId: String(100 + i),
+      docNo: good.docNo.replace('-001', '-' + String(100 + i)) });
+  }
+  ev(g, 'GAME.state.money.journalDroppedDay = 214;');
+  ev(g, `delivery380Restore(${JSON.stringify({
+    v: 1, seq: 999, engagedDay: 214, entries: [...clones, good] })})`);
+  st = J(g, 'GAME.state.cross.delivery380');
+  expect(st.entries.length).toBeGreaterThan(60);
+  expect(st.stores['1'].lastDay).toBe(214);
+});

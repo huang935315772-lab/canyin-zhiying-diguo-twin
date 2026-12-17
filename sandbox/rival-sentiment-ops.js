@@ -329,7 +329,7 @@ function _rs338Clean(st) {
     });
   }
   var moveSeen = Object.create(null);
-  st.moves = (Array.isArray(st.moves) ? st.moves : []).slice(0, 400)
+  st.moves = (Array.isArray(st.moves) ? st.moves : [])
     .map(function (raw) {
       var m = _rs338CleanMove(raw, today);
       if (!m || moveSeen[m.triggerKey]) return null;
@@ -380,7 +380,7 @@ function _rs338Clean(st) {
     if (m) st.seq = Math.max(st.seq, Math.round(+m[1]) || 0);
   });
   var snapSeen = Object.create(null);
-  st.snaps = (Array.isArray(st.snaps) ? st.snaps : []).slice(0, 400)
+  st.snaps = (Array.isArray(st.snaps) ? st.snaps : [])
     .map(function (raw) {
       if (!_rs338IsObj(raw)) return null;
       var day = Math.round(_rs338Num(raw.day, 1, today, 0));
@@ -398,7 +398,7 @@ function _rs338Clean(st) {
   };
   st.log = (Array.isArray(st.log) ? st.log : [])
     .filter(function (x) { return x && typeof x === 'object' && x.text; })
-    .slice(0, 400).map(function (x) {
+    .map(function (x) {
       return { day: Math.round(_rs338Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 320) };
     })
     .sort(function (a, b) { return b.day - a.day; })

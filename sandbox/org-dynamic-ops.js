@@ -198,7 +198,6 @@ function _od339Clean(st) {
   /* 先清洗再数上限：无效部门排在前面不挤掉真部门 */
   out.depts = (Array.isArray(st.depts) ? st.depts : [])
     .filter(function (d) { return d && typeof d === 'object' && !Array.isArray(d); })
-    .slice(0, 400)
     .map(function (d) {
       var name = _od339CleanName(d.name);
       var id = (typeof d.id === 'string' && /^dept-\d{1,6}$/.test(d.id)) ? d.id : '';
@@ -240,10 +239,13 @@ function _od339Clean(st) {
     }
     return !!cur;
   };
-  Object.keys(mergedAway).slice(0, 400).forEach(function (k) {
+  var _od339MergedKept = 0;
+  Object.keys(mergedAway).forEach(function (k) {
+    if (_od339MergedKept >= 400) return;
     var into = mergedAway[k];
     if (_od339UnitIdOk(k) && k !== into && !deptIds[k] && resolvesLive(into)) {
       out.mergedAway[k] = into;
+      _od339MergedKept++;
     }
   });
   var regions = (st.regions && typeof st.regions === 'object' && !Array.isArray(st.regions))

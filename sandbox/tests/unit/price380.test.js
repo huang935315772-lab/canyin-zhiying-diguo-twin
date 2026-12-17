@@ -350,3 +350,46 @@ test('卡片按钮：选店、先问一句、确认干预都走同一入口', ()
   expect(hasKey(g)).toBe(true);
   expect(ev(g, '_prc380Msg')).toContain('小步调价试一周');
 });
+
+test('回归：客单不跨日拼凑，截断保每店最近一笔，假记录不设冷却', () => {
+  const g = fresh();
+  /* 昨日营收配今日客人除不出客单：明说算不了，也不办事 */
+  ev(g, `var s1 = GAME.state.stores.list[0];
+    s1.revenue = null; s1.todayCust = 100;
+    s1.lastDay = { revenue: 9000 };`);
+  const v = J(g, 'price380View(1)');
+  expect(v.sel.dailyRev).toBe(9000);
+  expect(v.sel.orders).toBe(100);
+  expect(v.sel.ticket).toBeNull();
+  expect(v.sel.revPaired).toBe(false);
+  const before = snap(g);
+  const bad = J(g, `price380Help(1, 'trial', true)`);
+  expect(bad.ok).toBe(false);
+  expect(bad.msg).toContain('客单价算不出来');
+  expect(snap(g)).toEqual(before);
+  expect(hasKey(g)).toBe(false);
+  ev(g, `var s1b = GAME.state.stores.list[0];
+    s1b.revenue = 9100; delete s1b.todayCust;
+    s1b.lastDay = { revenue: 9000, orders: 240 };`);
+  const r = J(g, `price380Help(1, 'trial', true)`);
+  expect(r.ok).toBe(true);
+  const good = J(g, 'GAME.state.cross.price380.entries[0]');
+  const fake = { ...good, storeId: '2',
+    docNo: good.docNo.replace('-001', '-002') };
+  ev(g, `price380Restore(${JSON.stringify({
+    v: 1, seq: 2, engagedDay: 214, entries: [fake, good] })})`);
+  let st = J(g, 'GAME.state.cross.price380');
+  expect(st.entries).toHaveLength(1);
+  expect(st.stores['2']).toBeUndefined();
+  const clones = [];
+  for (let i = 0; i < 70; i++) {
+    clones.push({ ...good, storeId: String(100 + i),
+      docNo: good.docNo.replace('-001', '-' + String(100 + i)) });
+  }
+  ev(g, 'GAME.state.money.journalDroppedDay = 214;');
+  ev(g, `price380Restore(${JSON.stringify({
+    v: 1, seq: 999, engagedDay: 214, entries: [...clones, good] })})`);
+  st = J(g, 'GAME.state.cross.price380');
+  expect(st.entries.length).toBeGreaterThan(60);
+  expect(st.stores['1'].lastDay).toBe(214);
+});

@@ -344,7 +344,7 @@ function _md336Clean(st) {
   st.seq = Math.round(_md336Num(st.seq, 0, 1000000, 0));
   st.engagedDay = Math.min(today, Math.round(_md336Num(st.engagedDay, 0, 100000, 0)));
   var seen = Object.create(null);
-  st.campaigns = (Array.isArray(st.campaigns) ? st.campaigns : []).slice(0, 400)
+  st.campaigns = (Array.isArray(st.campaigns) ? st.campaigns : [])
     .map(function (raw) {
       var c = _md336CleanCampaign(raw, today);
       if (!c || seen[c.id]) return null;

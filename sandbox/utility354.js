@@ -403,8 +403,9 @@ function _util354Clean(st) {
   });
   var stores = {};
   if (st.stores && typeof st.stores === 'object' && !Array.isArray(st.stores)) {
-    Object.keys(st.stores).slice(0, 400).forEach(function (k) {
-      if (_util354BadId(k)) return;
+    var _util354StoreKept = 0;
+    Object.keys(st.stores).forEach(function (k) {
+      if (_util354StoreKept >= 400 || _util354BadId(k)) return;
       var r = st.stores[k];
       if (!r || typeof r !== 'object' || Array.isArray(r)) return;
       var readings = {};
@@ -412,6 +413,7 @@ function _util354Clean(st) {
         readings[kind] = (r.readings && r.readings[kind] != null)
           ? _util354Round2(_util354Num(r.readings[kind], 0, 100000000, 0)) : null;
       });
+      _util354StoreKept++;
       stores[k] = {
         lastBilledDay: Math.min(today,
           Math.round(_util354Num(r.lastBilledDay, 0, 100000, 0))),
@@ -421,7 +423,7 @@ function _util354Clean(st) {
   }
   st.stores = stores;
   var log = [];
-  (Array.isArray(st.log) ? st.log : []).slice(0, 400).forEach(function (raw) {
+  (Array.isArray(st.log) ? st.log : []).forEach(function (raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
     var text = String(raw.text || '').trim().slice(0, 220);
     if (!text) return;

@@ -220,7 +220,7 @@ function _pl344Clean(st) {
   storeList.forEach(function (s) { known[String(s.id)] = 1; });
   var raw = (st.programs && typeof st.programs === 'object' && !Array.isArray(st.programs)) ? st.programs : {};
   var cleaned = [];
-  Object.keys(raw).slice(0, 400).forEach(function (k) {
+  Object.keys(raw).forEach(function (k) {
     if (_pl344BadId(k)) return;
     if (storeList.length && !known[k]) return; /* 假店不留 */
     var r = raw[k];
@@ -266,7 +266,7 @@ function _pl344Clean(st) {
     keptCost += x.prog.cost;
   });
   st.programs = programs;
-  st.log = (Array.isArray(st.log) ? st.log.slice(0, 400) : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
+  st.log = (Array.isArray(st.log) ? st.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
     .slice(0, P.logCap).map(function (x) {
       return { day: Math.round(_pl344Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) };
     });

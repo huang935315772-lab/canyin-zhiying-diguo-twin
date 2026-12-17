@@ -1,8 +1,11 @@
 /* CityReal: real city map (MapLibre GL + Protomaps PMTiles, OSM data) with game overlays.
-   v3.80 地图默认渲染（用户 2026-12-17 定「把地图渲染去掉，看着一大片怪怪的」）：
-   建筑挤出/3D 建筑层默认关、开局俯视平面城市图（道路/河流/地名/门店图钉/
-   商圈/交通保留，平面楼体足迹调淡不黄成一片）；「立体建筑」开关默认关、
-   文案带开/关状态，玩家主动点开才显示挤出层并倾斜视角。
+   v3.81 深查修复：主界面地图中心不再黑成一个洞——样式加 background 地皮层、
+   容器先垫地皮色（瓦片未到也看得见地皮，不露深色壳底），初始天空雾效压薄，
+   立体关时平面层（水系/道路/地名/足迹）落层明说可见；立体开关默认开（v3.81 还原）。
+   v3.81 地图还原（用户圈图定「还原成这样的吧，现在这个地图一片白」，
+   撤销 v3.80 平面化）：建筑挤出/3D 建筑层默认开、开局倾斜鸟瞰详细城市图
+   （建筑/道路/河流/绿地/地名/地铁/门店图钉层次丰富，足迹色恢复）；
+   「立体建筑」开关默认开、文案带开/关状态，玩家可主动关回平面。
    v3.59 地图第一步（用户 2026-12-16 23:56 批评 + 12-17 参考图定风格）：平面导航图升级为
    有真实空间纵深的城市 3D 场景——默认倾斜鸟瞰（广州 zoom15.15/pitch65/bearing-18，珠江前景塔群中景）、
    分类型立面窗格（城中村密窗/住宅阳台横带/商业底商招牌/写字楼幕墙）、屋顶女儿墙与
@@ -18,7 +21,7 @@
   const S = () => (typeof SIM !== 'undefined' ? SIM : null);
   const style = document.createElement('style');
   style.textContent = `
-  #crFull{position:fixed;inset:0;z-index:510;background:#0E141B;display:none;flex-direction:column}
+  #crFull{position:fixed;inset:0;z-index:510;background:#C7C0A6;display:none;flex-direction:column}
   #crFull.on{display:flex}
   #crBar{display:flex;align-items:center;gap:8px;padding:10px 12px;color:#EDEAE0;background:linear-gradient(180deg,#1B2129,#12161C);flex-wrap:wrap}
   #crBar button{background:#E8890C;color:#fff;border:none;border-radius:9px;padding:7px 12px;font-weight:800}
@@ -33,8 +36,8 @@
   #crDistSw button{flex:0 0 auto;padding:3px 11px;font-size:10.5px}
   .crchip{border:1px solid #3A4552;background:#1B232D;color:#9AA3AD;border-radius:999px;padding:4px 11px;font-size:11px;font-weight:700;white-space:nowrap;flex:0 0 auto}
   .crchip.on{background:#E8890C;border-color:#E8890C;color:#fff}
-  #crStage{flex:1;position:relative;overflow:hidden}
-  #crMap{position:absolute;inset:0}
+  #crStage{flex:1;position:relative;overflow:hidden;background:#C7C0A6}
+  #crMap{position:absolute;inset:0;background:#C7C0A6}
   #crWxCanvas{position:absolute;inset:0;pointer-events:none;z-index:3}
   #crAtmo{position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;transition:opacity 1.2s}
   #crFog{position:absolute;inset:0;background:#E8ECEE;opacity:0;pointer-events:none;z-index:4;transition:opacity 1.2s}
@@ -158,7 +161,7 @@
   <div id="crDistSw"></div>
   <div id="crLayers">
     <button class="crchip on" data-l="labels">地名标注</button>
-    <button class="crchip" data-l="d3" aria-pressed="false">立体建筑：关</button>
+    <button class="crchip on" data-l="d3" aria-pressed="true">立体建筑：开</button>
     <button class="crchip on" data-l="poi">名称徽章</button>
     <button class="crchip on" data-l="routes">路线</button>
     <button class="crchip" data-l="bus">公交</button>
@@ -237,7 +240,7 @@
   const POI = { '天河': [113.3237, 23.1355], '外滩': [121.4905, 31.2397], '静安': [121.4409, 31.2243], '陆家嘴': [121.5055, 31.2395], '三里屯': [116.4551, 39.9335], '湖滨': [120.1619, 30.2568], '新街口': [118.7842, 32.0478], '海岸城': [113.9363, 22.5174] };
   const CITY_KEYS = { '广州市': ['广州', '天河'], '上海市': ['上海', '外滩', '静安', '陆家嘴'], '北京市': ['北京', '三里屯'], '杭州市': ['杭州', '湖滨'], '南京市': ['南京', '新街口'], '深圳市': ['深圳', '海岸城'] };
 
-  const DAY = { earth: '#C7C0A6', landcover: '#6FA45A', park: '#579A46', water: '#3D84B2', building: '#C9C2AE', buildingLine: '#A9A28E', roadCasing: '#666E75', roadMajor: '#98A0A5', roadMinor: '#B4B8B2', highway: '#7C838B' , routeEdge: '#2E9E44' };
+  const DAY = { earth: '#C7C0A6', landcover: '#6FA45A', park: '#579A46', water: '#3D84B2', building: '#B7A67F', buildingLine: '#8A8474', roadCasing: '#666E75', roadMajor: '#98A0A5', roadMinor: '#B4B8B2', highway: '#7C838B' , routeEdge: '#2E9E44' };
   function shadeOf(hex, f) { const n = parseInt(hex.slice(1), 16); const r = Math.max(0, Math.min(255, Math.round(((n >> 16) & 255) * f))), g = Math.max(0, Math.min(255, Math.round(((n >> 8) & 255) * f))), b = Math.max(0, Math.min(255, Math.round((n & 255) * f))); return '#' + ((r << 16) | (g << 8) | b).toString(16).padStart(6, '0'); }
   // v2.28 立面明暗分级：楼间三档色差拉开（背光楼压暗、受光楼提亮），同一栋再随高度渐亮——
   // 高层顶部吃光、低层沉在街谷里，配合方向光（setLight）与地面投影层近似参考图的光影层次。
@@ -370,9 +373,9 @@
   const SIDEWALK_DASH = [7, 0.4];
   const LANE_GAP = ['interpolate', ['linear'], ['zoom'], 13.8, 2.2, 15, 3.4, 16.5, 4.6];
   const PAL_NIGHT = { earth: '#141E2B', landcover: '#1B2B22', park: '#1D3020', water: '#0F2C47', building: '#223144', buildingLine: '#33465F', roadCasing: '#0B1119', roadMajor: '#33465E', roadMinor: '#263448', highway: '#8A6A2F', extOffice: '#2F4E6E', extComm: '#8F6C33', extHotel: '#6E5040', extResi: '#3A4656', extBase: '#2A3646', lbRoad: '#93A9C4', lbPlace: '#C3D3E6', lbPoi: '#A9BCD4', lbWater: '#5E84AC', lbHalo: '#131C29', lbCivic: '#7FA98B', routeEdge: '#2F8F4E', roadLocal: '#1E2C3E', extLandmark: '#27435F', dark: 1 };
-  const PAL_DAY = { earth: '#C7C0A6', landcover: '#6FA45A', park: '#579A46', water: '#3D84B2', building: '#C9C2AE', buildingLine: '#A9A28E', roadCasing: '#666E75', roadMajor: '#98A0A5', roadMinor: '#B4B8B2', highway: '#7C838B', extOffice: '#44739F', extComm: '#A85A24', extHotel: '#8F6847', extResi: '#9E7F52', extBase: '#A68A5C', lbRoad: '#46525C', lbPlace: '#3E4A52', lbPoi: '#55606A', lbWater: '#2F6488', lbHalo: '#F2F4EF', lbCivic: '#356B3A', routeEdge: '#35B44A', roadLocal: '#C4C8BE', extLandmark: '#38679C', dark: 0 };
-  const PAL_DAWN = { earth: '#E3D3BE', landcover: '#ACB98C', park: '#A4BC84', water: '#7AA8C4', building: '#D8CCB4', buildingLine: '#B4A888', roadCasing: '#CDBBA0', roadMajor: '#FFF3DC', roadMinor: '#F3E7CE', highway: '#F2B25C', extOffice: '#84A8CC', extComm: '#E5A83F', extHotel: '#D6A687', extResi: '#C2B498', extBase: '#CDBFA6', lbRoad: '#96795A', lbPlace: '#7A6748', lbPoi: '#8A7350', lbWater: '#5E84AC', lbHalo: '#F3E8D2', lbCivic: '#5E7A4E', routeEdge: '#3AA84E', roadLocal: '#E2D6BE', extLandmark: '#527CA8', dark: 0.3 };
-  const PAL_DUSK = { earth: '#D8B98F', landcover: '#93A878', park: '#8AA06B', water: '#4E7CA6', building: '#CDBBA0', buildingLine: '#AC9A7C', roadCasing: '#C2A87F', roadMajor: '#F7E3C2', roadMinor: '#EDD9B4', highway: '#EE9E4A', extOffice: '#7494B4', extComm: '#E29A38', extHotel: '#C98F6E', extResi: '#B09A80', extBase: '#C4B096', lbRoad: '#8A6A44', lbPlace: '#6E5638', lbPoi: '#7D6242', lbWater: '#54749C', lbHalo: '#F0DFC2', lbCivic: '#6B7A44', routeEdge: '#379E49', roadLocal: '#DCCBA6', extLandmark: '#4A6E96', dark: 0.5 };
+  const PAL_DAY = { earth: '#C7C0A6', landcover: '#6FA45A', park: '#579A46', water: '#3D84B2', building: '#B7A67F', buildingLine: '#8A8474', roadCasing: '#666E75', roadMajor: '#98A0A5', roadMinor: '#B4B8B2', highway: '#7C838B', extOffice: '#44739F', extComm: '#A85A24', extHotel: '#8F6847', extResi: '#9E7F52', extBase: '#A68A5C', lbRoad: '#46525C', lbPlace: '#3E4A52', lbPoi: '#55606A', lbWater: '#2F6488', lbHalo: '#F2F4EF', lbCivic: '#356B3A', routeEdge: '#35B44A', roadLocal: '#C4C8BE', extLandmark: '#38679C', dark: 0 };
+  const PAL_DAWN = { earth: '#E3D3BE', landcover: '#ACB98C', park: '#A4BC84', water: '#7AA8C4', building: '#D9C6A6', buildingLine: '#B09A78', roadCasing: '#CDBBA0', roadMajor: '#FFF3DC', roadMinor: '#F3E7CE', highway: '#F2B25C', extOffice: '#84A8CC', extComm: '#E5A83F', extHotel: '#D6A687', extResi: '#C2B498', extBase: '#CDBFA6', lbRoad: '#96795A', lbPlace: '#7A6748', lbPoi: '#8A7350', lbWater: '#5E84AC', lbHalo: '#F3E8D2', lbCivic: '#5E7A4E', routeEdge: '#3AA84E', roadLocal: '#E2D6BE', extLandmark: '#527CA8', dark: 0.3 };
+  const PAL_DUSK = { earth: '#D8B98F', landcover: '#93A878', park: '#8AA06B', water: '#4E7CA6', building: '#D3B992', buildingLine: '#A8895F', roadCasing: '#C2A87F', roadMajor: '#F7E3C2', roadMinor: '#EDD9B4', highway: '#EE9E4A', extOffice: '#7494B4', extComm: '#E29A38', extHotel: '#C98F6E', extResi: '#B09A80', extBase: '#C4B096', lbRoad: '#8A6A44', lbPlace: '#6E5638', lbPoi: '#7D6242', lbWater: '#54749C', lbHalo: '#F0DFC2', lbCivic: '#6B7A44', routeEdge: '#379E49', roadLocal: '#DCCBA6', extLandmark: '#4A6E96', dark: 0.5 };
   const KEYS = [[0, PAL_NIGHT], [5.5, PAL_NIGHT], [7.2, PAL_DAWN], [9.5, PAL_DAY], [16.5, PAL_DAY], [18.2, PAL_DUSK], [19.8, PAL_NIGHT], [24, PAL_NIGHT]];
   // ===== calendar - seasons - holidays - sun (synced to game date) =====
   function mulC(hex, m) { const n = parseInt(hex.slice(1), 16); const cl = v => Math.max(0, Math.min(255, Math.round(v))); return '#' + [cl(((n >> 16) & 255) * m[0]), cl(((n >> 8) & 255) * m[1]), cl((n & 255) * m[2])].map(v => v.toString(16).padStart(2, '0')).join(''); }
@@ -450,10 +453,11 @@
     const natSrc = MAP_BASE ? { type: 'vector', url: 'pmtiles://' + MAP_BASE + 'maps/china.pmtiles', maxzoom: CHINA_MAXZOOM, attribution: ATTRIB } : { type: 'vector', tiles: [TILE_BASE + '/china/{z}/{x}/{y}.mvt'], maxzoom: CHINA_MAXZOOM, attribution: ATTRIB };
     return {
       version: 8,
-      sky: { 'sky-color': '#6FA8DC', 'horizon-color': '#D9E8F2', 'fog-color': '#C7DCEC', 'fog-ground-blend': 0.55, 'horizon-fog-blend': 0.65, 'atmosphere-blend': 0.7 },
+      sky: { 'sky-color': '#6FA8DC', 'horizon-color': '#D9E8F2', 'fog-color': '#C7DCEC', 'fog-ground-blend': 0.18, 'horizon-fog-blend': 0.38, 'atmosphere-blend': 0.42 },
       glyphs: MAP_BASE ? MAP_BASE + 'fonts/{fontstack}/{range}.pbf' : location.origin + '/assets/fonts/{fontstack}/{range}.pbf',
       sources: { basemap: src, natmap: natSrc },
       layers: [
+        { id: 'background', type: 'background', paint: { 'background-color': P.earth } },
         { id: 'nat-earth', type: 'fill', source: 'natmap', 'source-layer': 'earth', maxzoom: NAT_MAXZOOM, paint: { 'fill-color': P.earth } },
         { id: 'nat-landcover', type: 'fill', source: 'natmap', 'source-layer': 'landcover', maxzoom: NAT_MAXZOOM, paint: { 'fill-color': lcExpr(P), 'fill-opacity': 0.7 } },
         { id: 'nat-landuse', type: 'fill', source: 'natmap', 'source-layer': 'landuse', maxzoom: NAT_MAXZOOM, filter: ['in', ['get', 'kind'], ['literal', ['park', 'pitch', 'cemetery', 'nature_reserve', 'forest', 'grass', 'meadow']]], paint: { 'fill-color': parkExpr(P), 'fill-opacity': 0.92 } },
@@ -555,7 +559,7 @@
     // 图层不存在时不调 setPaintProperty：MapLibre 会对不存在的图层直接报 console error（try/catch 拦不住它内部的 fire），
     // 昼夜调色跑在 rAF 循环里，地图重建、图层未建好时都会撞上；图层本身在 setupGameLayers 里建，这里只加存在性判断。
     const set = (id, prop, v) => { try { if (map.getLayer(id)) map.setPaintProperty(id, prop, v); } catch (e) {} };
-    set('earth', 'fill-color', P.earth); set('landcover', 'fill-color', lcExpr(P));
+    set('background', 'background-color', P.earth); set('earth', 'fill-color', P.earth); set('landcover', 'fill-color', lcExpr(P));
     set('landuse', 'fill-color', parkExpr(P)); set('landuse-line', 'line-color', shadeOf(P.park, 0.66)); set('landuse-line', 'line-opacity', 0.6 - P.dark * 0.3);
     set('water', 'fill-color', P.water); set('water-line', 'line-color', shadeOf(P.water, 0.62));
     set('water-shine', 'line-color', lerpC(P.water, lerpC('#FFFFFF', '#9FC4E8', P.dark), 0.38 - P.dark * 0.14)); set('water-shine', 'line-opacity', 0.28 - P.dark * 0.16);
@@ -839,7 +843,7 @@
   let hour = 10, day = 214, wxIdx = 0, wxTimer = 0, wxHold = 0, tempBase = 24, isNight = false, flashT = 0, lightningAt = 6;
   let segments = [], cars = [], markers = [];
   let minorSegs = [], peds = [], poiList = [], poisInView = 0, poisRendered = 0, poiMarkers = [], storePins = [], congestionSegs = [], lastPhase = '', sheetTimer = 0;
-  const layers = { heat: true, traffic: true, street: true, rivals: true, cand: true, d3: false, /* v3.80 立体建筑默认关，玩家主动点开关才开 */ poi: true, labels: true, routes: true, bus: false, delivery: true, glow: true };
+  const layers = { heat: true, traffic: true, street: true, rivals: true, cand: true, d3: true, /* v3.81 还原详细地图：立体建筑默认开（撤销 v3.80 平面化） */ poi: true, labels: true, routes: true, bus: false, delivery: true, glow: true };
   // ===== 全国档位：zoom<6.5 nation / <10.5 region / 其余 city；非 city 档隐藏全部玩法覆盖物 =====
   let natMarkers = [], curTier = 'city', savedVis = null, lastNatVis = null;
   function tierOf(z) { return z < 6.5 ? 'nation' : z < 10.5 ? 'region' : 'city'; }
@@ -2478,6 +2482,7 @@
       syncBlockNote();
       if (window.LANDMARKS) window.LANDMARKS.setVisible(layers.d3);
       if (map.getLayer('buildings')) map.setLayoutProperty('buildings', 'visibility', layers.d3 ? 'none' : 'visible');
+      if (!layers.d3) for (const id of ['background', 'earth', 'landcover', 'landuse', 'water', 'water-line', 'roads-highway', 'roads-major', 'roads-minor', 'roads-local', 'labels-places', 'labels-roads', 'labels-water', 'labels-pois']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible'); // v3.81 平面城市图：道路/水系/地名/足迹默认可见，不黑洞
       if (!keepCam) { const hv = homeView(); map.easeTo({ pitch: layers.d3 ? hv.pitch : 0, bearing: layers.d3 ? hv.bearing : 0, duration: 900 }); } // 立体开=倾斜纵深，关=俯视平面，可切回；keepCam=开局落层不抢镜头
     } catch (e) {}
   }

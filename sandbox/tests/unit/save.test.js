@@ -12,8 +12,20 @@ import { runInContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const SB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SIM_SRC = fs.readFileSync(path.join(SB, 'sim.js'), 'utf8');
-const TWIN_SRC = fs.readFileSync(path.join(SB, 'twinsave.js'), 'utf8');
+/* 按生产拼版清单加载：读 build-twin.mjs 的 BLOCKS，只取本套件需要的
+ * sim/twinsave/save 并保持其在清单中的相对顺序。twinsave 曾漏出拼版
+ * 清单，测试却手工加载它，于是生产 payload.twin 恒 null 而测试全绿；
+ * 现在清单里没有 twinsave，测试就不会加载它，下面的防回归断言会红。 */
+const BUILD_TWIN = [
+  path.resolve(SB, '..', '..', 'twin-repo', 'scripts', 'build-twin.mjs'),
+  path.resolve(SB, '..', 'scripts', 'build-twin.mjs'),
+].find(f => fs.existsSync(f));
+const PROD_FILES = BUILD_TWIN
+  ? [...fs.readFileSync(BUILD_TWIN, 'utf8').matchAll(/file: 'sandbox\/([^']+)'/g)]
+      .map(m => m[1])
+  : [];
+const SAVE_LOAD_ORDER = PROD_FILES.filter(f =>
+  ['sim.js', 'twinsave.js', 'save.js'].includes(f));
 const SAVE_SRC = fs.readFileSync(path.join(SB, 'save.js'), 'utf8');
 /* v2.5：save.js 末尾的启动尾行是页面引导代码（由 twin.html 移入），在 vm 里加载
  * 即自启并以默认 storage（vm 里为 null）占住自动保存订阅，导致测试注入的
@@ -22,9 +34,12 @@ const SAVE_SRC = fs.readFileSync(path.join(SB, 'save.js'), 'utf8');
 const SAVE_LIB_SRC = SAVE_SRC.split('/* v2.5：以下启动尾行')[0];
 
 function loadAll(g) {
-  runInContext(SIM_SRC, g, { filename: 'sim.js' });
-  runInContext(TWIN_SRC, g, { filename: 'twinsave.js' });
-  runInContext(SAVE_LIB_SRC, g, { filename: 'save.js' });
+  for (const f of SAVE_LOAD_ORDER) {
+    const src = f === 'save.js'
+      ? SAVE_LIB_SRC
+      : fs.readFileSync(path.join(SB, f), 'utf8');
+    runInContext(src, g, { filename: f });
+  }
 }
 
 function freshGame() {
@@ -94,7 +109,7 @@ function quotaStorage() {
 test('常量与键名：存档格式 1、游戏 v2.26、键 twin_save_v1（不用手机游戏的 3）', () => {
   const g = freshGame();
   expect(ev(g, 'TWIN_SAVE_FORMAT')).toBe(1);
-  expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v3.80');
+  expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v3.81');
   expect(ev(g, 'TWIN_SAVE_KEY')).toBe('twin_save_v1');
 });
 
@@ -107,7 +122,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(ev(g, '__r.restored')).toBe(false);
   expect(ev(g, '__r.seeded')).toBe(true);
   expect(ev(g, '__r.format')).toBe(1);
-  expect(ev(g, '__r.gameVersion')).toBe('v3.80');
+  expect(ev(g, '__r.gameVersion')).toBe('v3.81');
   expect(ev(g, '__r.savedDay')).toBe(214);
   expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
   expect(ev(g, 'GAME.state.time.day')).toBe(214);
@@ -122,7 +137,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(typeof raw).toBe('string');
   const p = JSON.parse(raw);
   expect(p.format).toBe(1);
-  expect(p.gameVersion).toBe('v3.80');
+  expect(p.gameVersion).toBe('v3.81');
   expect(p.savedDay).toBe(214);
   expect(typeof p.savedAt).toBe('string');
   expect(p.savedAt.length).toBeGreaterThan(0);
@@ -135,7 +150,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   ['time', 'money', 'stores', 'employees', 'depts', 'inventory', 'approvals', 'projects', 'cross', 'eco', 'plans']
     .forEach(k => expect(Object.prototype.hasOwnProperty.call(p.game, k)).toBe(true));
   // 最近一次保存信息可供设置页展示
-  expect(ev(g, 'twinSaveLastInfo().gameVersion')).toBe('v3.80');
+  expect(ev(g, 'twinSaveLastInfo().gameVersion')).toBe('v3.81');
   expect(ev(g, 'twinSaveLastInfo().savedDay')).toBe(214);
   expect(ev(g, 'twinSaveLastInfo().bytes')).toBeGreaterThan(100000);
 });
@@ -428,7 +443,7 @@ test('手动保存 twinSaveManual：返回 ok，含天数/字节/版本号', () 
   expect(ev(g, '__w.ok')).toBe(true);
   expect(ev(g, '__w.day')).toBe(214);
   expect(ev(g, '__w.format')).toBe(1);
-  expect(ev(g, '__w.gameVersion')).toBe('v3.80');
+  expect(ev(g, '__w.gameVersion')).toBe('v3.81');
   expect(ev(g, '__w.bytes')).toBeGreaterThan(100000);
 });
 
@@ -596,4 +611,62 @@ test('税务与五险一金进存档：保存→恢复后税单与核发标记�
   ev(c, `globalThis.__p3 = JSON.parse(__raw); twinSaveBoot(__st); twinSaveRestorePayload(__p3);`);
   expect(ev(c, 'SIM.tax.pendingReturns.length')).toBe(0);
   expect(ev(c, 'SIM.benefits.lastDisburseDay')).toBe(-1);
+});
+
+test('防回归：生产清单含 twinsave 且在 save 之前，payload.twin 非 null、dyn 挂回', () => {
+  expect(BUILD_TWIN).toBeTruthy();
+  const ti = PROD_FILES.indexOf('twinsave.js');
+  const si = PROD_FILES.indexOf('save.js');
+  expect(ti).toBeGreaterThanOrEqual(0);
+  expect(si).toBeGreaterThan(ti);
+  expect(SAVE_LOAD_ORDER).toEqual(['sim.js', 'twinsave.js', 'save.js']);
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    globalThis.__plan = createPlan('广州', 10);
+    approvePlanStage(__plan);
+    twinSaveNow(__st);`);
+  const p = JSON.parse(st._map['twin_save_v1']);
+  expect(p.twin).not.toBeNull();
+  expect(p.twin.employees.list.length).toBe(203);
+  expect(p.twin.plans.length).toBe(1);
+  const b = freshGameWithRaw(JSON.stringify(p));
+  ev(b, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(b, '__r.ok')).toBe(true);
+  expect(ev(b, 'PLANS.length')).toBe(1);
+  expect(ev(b, 'typeof PLANS[0].stages[2].dyn')).toBe('function');
+  expect(ev(b, 'PLANS[0].stages[2].dyn(10)')).toBe(5);
+});
+
+test('深裁豁免只给白名单台账：未知 cross entries 封顶，已登记不预截', () => {
+  const g = freshGame();
+  const r = JSON.parse(ev(g, `JSON.stringify((function () {
+    var root = { game: { cross: {
+      unknownLedger: { entries: new Array(20005).fill(1) },
+      inv358: { entries: new Array(20005).fill(1) },
+      tax367: { entries: new Array(20005).fill(1) }
+    } } };
+    Object.defineProperty(root.game.cross, '__proto__', {
+      value: { entries: new Array(20005).fill(1) },
+      enumerable: true, configurable: true, writable: true });
+    root.game.cross['constructor'] = { entries: new Array(20005).fill(1) };
+    var trimmed = _saveTrimDeep(root);
+    return {
+      trimmed: trimmed,
+      unknown: root.game.cross.unknownLedger.entries.length,
+      inv358: root.game.cross.inv358.entries.length,
+      tax367: root.game.cross.tax367.entries.length,
+      proto: Object.prototype.hasOwnProperty.call(root.game.cross, '__proto__')
+        ? root.game.cross['__proto__'].entries.length : -1,
+      ctor: Object.prototype.hasOwnProperty.call(root.game.cross, 'constructor')
+        ? root.game.cross['constructor'].entries.length : -1
+    };
+  })())`));
+  expect(r.unknown).toBe(20000);
+  expect(r.inv358).toBe(20005);
+  expect(r.tax367).toBe(20005);
+  /* 原型键被深裁剥掉（-1）或至少封顶，绝不豁免 */
+  expect(r.proto === -1 || r.proto === 20000).toBe(true);
+  expect(r.ctor === -1 || r.ctor === 20000).toBe(true);
 });

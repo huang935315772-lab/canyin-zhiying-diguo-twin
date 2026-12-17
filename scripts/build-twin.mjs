@@ -2,7 +2,8 @@
 /**
  * 将与 twin.html 区块边界完全一致的 sandbox/*.js 源码自动同步拼入 twin.html。
  * 用法：node scripts/build-twin.mjs [--check]
- * （save-cloud.js 首尾注释与启动尾行已对齐边界、v3.77 纳入自动同步，拼版后线上含 v3.17 云存档修复；store.js / delivery.js / expand.js / map-tabs.js 已于 v2.4 纳入）
+ * （save-cloud.js 首尾注释与启动尾行已对齐边界、v3.77 纳入自动同步，拼版后线上含 v3.17 云存档修复；store.js / delivery.js / expand.js / map-tabs.js 已于 v2.4 纳入；
+ *  twinsave.js 紧贴 save.js 之前纳入，见下方区块注释，首次拼版须先在 twin.html 插入其起始标记）
  */
 import fs from 'fs';
 import path from 'path';
@@ -49,7 +50,14 @@ const BLOCKS = [
   { file: 'sandbox/citypanel-render.js', start: '/* ================= 城市总览 · 动态渲染（sandbox/citypanel-render.js 拼入） =================', end: '/* ---- dynamic events ---- */' },
   { file: 'sandbox/citystats.js', start: '/* ================= 城市数据 · 广州真实数据 + 游戏动态联动（sandbox/citystats.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 动态城市 · v2.35（sandbox/dyncity.js 拼入，务必与源文件同步改） =================' },
   { file: 'sandbox/dyncity.js', start: '/* ================= 动态城市 · v2.35（sandbox/dyncity.js 拼入，务必与源文件同步改） =================', end: '/* ================= PC 启动界面（sandbox/startscreen.js 拼入，务必与源文件同步改） ================= */' },
-  { file: 'sandbox/startscreen.js', start: '/* ================= PC 启动界面（sandbox/startscreen.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= twin 独立存档系统 · 本地存档 v1.0 =================' },
+  { file: 'sandbox/startscreen.js', start: '/* ================= PC 启动界面（sandbox/startscreen.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= V24 存档接线 · G.twin（C 线） =================' },
+  // twinsave.js 必须紧贴 save.js 之前：save.js 尾行启动即调 twinSaveBoot，
+  // 其内 twinSaveSync/twinSaveRestore/twinSaveCompact 全在 twinsave.js 定义；
+  // 此前未纳入拼版，生产靠 typeof 守卫静默跳过、payload.twin 恒 null。
+  // 区块顺序（twin.html 内同序）：startscreen → twinsave → save → save-cloud。
+  // 首次拼版前集成组须在 twin.html 的 save 标记前插入 twinsave 起始标记行
+  // （即下方 start 原文一行），否则本脚本按缺标记拒绝拼版（fail-closed）。
+  { file: 'sandbox/twinsave.js', start: '/* ================= V24 存档接线 · G.twin（C 线） =================', end: '/* ================= twin 独立存档系统 · 本地存档 v1.0 =================' },
   { file: 'sandbox/save.js', start: '/* ================= twin 独立存档系统 · 本地存档 v1.0 =================', end: '/* ================= twin 云存档 v1.0 · Supabase 同步（sandbox/save-cloud.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/save-cloud.js', start: '/* ================= twin 云存档 v1.0 · Supabase 同步（sandbox/save-cloud.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · credit/credit.js（sandbox/credit/credit.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/delivery-map.js', start: '/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */' },
@@ -246,7 +254,8 @@ const BLOCKS = [
   { file: 'sandbox/ui-deep-v377.js', start: '/* ================= 深查修复与零重叠 v3.77（sandbox/ui-deep-v377.js） =================', end: '/* ================= 零重叠加固 v3.78（sandbox/ui-deep-v378.js） =================' },
   { file: 'sandbox/ui-deep-v378.js', start: '/* ================= 零重叠加固 v3.78（sandbox/ui-deep-v378.js） =================', end: '/* ================= 零重叠加固 v3.79（sandbox/ui-deep-v379.js） =================' },
   { file: 'sandbox/ui-deep-v379.js', start: '/* ================= 零重叠加固 v3.79（sandbox/ui-deep-v379.js） =================', end: '/* ================= 零重叠加固 v3.80（sandbox/ui-deep-v380.js） =================' },
-  { file: 'sandbox/ui-deep-v380.js', start: '/* ================= 零重叠加固 v3.80（sandbox/ui-deep-v380.js） =================', end: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */' },
+  { file: 'sandbox/ui-deep-v380.js', start: '/* ================= 零重叠加固 v3.80（sandbox/ui-deep-v380.js） =================', end: '/* ================= 深查修复与零重叠 v3.81（sandbox/ui-deep-v381.js） =================' },
+  { file: 'sandbox/ui-deep-v381.js', start: '/* ================= 深查修复与零重叠 v3.81（sandbox/ui-deep-v381.js） =================', end: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */' },
   { file: 'sandbox/proj.js', start: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */', end: '/* ================= 法务合规中心 · 证照台账校准（sandbox/legal-center.js）v3.15 =================' },
   { file: 'sandbox/legal-center.js', start: '/* ================= 法务合规中心 · 证照台账校准（sandbox/legal-center.js）v3.15 =================', end: '/* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */' },
   { file: 'sandbox/appr.js', start: '/* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */', end: '/* ================= 城市数据 · 广州真实数据 + 游戏动态联动（sandbox/citystats.js 拼入，务必与源文件同步改） ================= */' },

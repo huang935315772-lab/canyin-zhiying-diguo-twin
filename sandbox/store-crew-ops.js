@@ -372,7 +372,7 @@ function _scw344Clean(st) {
     relief: Math.round(_scw344Num(stats.relief, 0, 100000, 0)),
     spent: Math.round(_scw344Num(stats.spent, 0, 100000000, 0)),
   };
-  st.log = (Array.isArray(st.log) ? st.log.slice(0, 400) : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
+  st.log = (Array.isArray(st.log) ? st.log : []).filter(function (x) { return x && typeof x === 'object' && x.text; })
     .slice(0, P.logCap).map(function (x) {
       return { day: Math.round(_scw344Num(x.day, 0, 100000, 0)), text: String(x.text).slice(0, 420) };
     });
@@ -434,6 +434,9 @@ function _scw344TightLabel(v) {
   if (v.gapTotal >= STORECREW344_PARAMS.relief.gapLine) return '人手吃紧';
   if (v.gapTotal >= STORECREW344_PARAMS.borrow.gapLine) return '人手偏紧';
   if (v.gapTotal >= 1) return '差一个人';
+  /* v3.81：当班比应到多出一大截不叫齐整，明说人手宽裕，
+   * 免得当班 26 人、应到 12 人还写岗位齐整正好够。 */
+  if ((v.surplus || 0) >= 4) return '人手宽裕';
   return '岗位齐整';
 }
 
@@ -448,7 +451,7 @@ function storeCrew344View(storeOrId, day) {
     open: false, seats: 0, revenue: null, revenueKnown: false, idle: false,
     known: false, sourceText: '', kindText: '',
     staffTotal: null, onDuty: null, rosterMode: 'standard', rosterText: '',
-    roles: [], needTotal: null, gapTotal: null,
+    roles: [], needTotal: null, gapTotal: null, surplus: 0,
     worstRole: null, tightScore: 0, tightLabel: '暂缺',
     activeRound: false, activeKind: '', pending: false, concurrent: 0,
     actions: {}, why: '' };
@@ -501,6 +504,7 @@ function storeCrew344View(storeOrId, day) {
         view.worstRole = { key: r.key, name: r.name, need: r.need, have: r.have, gap: r.gap };
       }
     });
+    view.surplus = Math.max(0, view.onDuty - view.needTotal);
     view.tightScore = Math.round(_scw344Num(
       (view.needTotal > 0 ? view.gapTotal / view.needTotal : 0) * 220 +
       (view.rosterMode === 'lean' ? 10 : 0), 0, 100, 0));
@@ -546,11 +550,15 @@ function storeCrew344View(storeOrId, day) {
         '，班组还招呼得过来，先把客人招回来，' + k.name + '这笔钱等单子多了再花。';
     } else if (view.gapTotal < kp.gapLine && k.key === 'borrow') {
       a.why = view.gapTotal === 0
-        ? '五岗都齐了、当班 ' + view.onDuty + ' 人正好够用，眼下借调是白花钱。'
+        ? '五岗都齐了、当班 ' + view.onDuty + ' 人' +
+          (view.surplus > 0 ? '、比应到多 ' + view.surplus + ' 人' : '正好够用') +
+          '，眼下借调是白花钱。'
         : '当班只缺 ' + view.gapTotal + ' 人，班组自己顶一顶就过去了，眼下借调是白花钱。';
     } else if (view.gapTotal < kp.gapLine) {
       a.why = view.gapTotal === 0
-        ? '五岗都齐了、当班 ' + view.onDuty + ' 人正好够用，眼下加派替班班组是白花钱。'
+        ? '五岗都齐了、当班 ' + view.onDuty + ' 人' +
+          (view.surplus > 0 ? '、比应到多 ' + view.surplus + ' 人' : '正好够用') +
+          '，眼下加派替班班组是白花钱。'
         : '当班缺 ' + view.gapTotal + ' 人，还没缺到要加派一整班替班班组' +
           (view.gapTotal >= P.borrow.gapLine
             ? '，先跨店借调支援就够了。' : '，眼下加派是白花钱。');
@@ -773,6 +781,7 @@ function _scw344Pill(v) {
   if (!v.known) return { cls: 'storecrew-pill storecrew-mid', mark: '■', label: '岗位暂缺' };
   if (v.tightLabel === '人手吃紧') return { cls: 'storecrew-pill storecrew-warn', mark: '▲', label: '人手吃紧' };
   if (v.tightLabel === '岗位齐整') return { cls: 'storecrew-pill storecrew-good', mark: '●', label: '岗位齐整' };
+  if (v.tightLabel === '人手宽裕') return { cls: 'storecrew-pill storecrew-good', mark: '●', label: '人手宽裕' };
   return { cls: 'storecrew-pill storecrew-mid', mark: '▲', label: v.tightLabel };
 }
 function storeCrew344CardHTML() {
@@ -830,7 +839,8 @@ function storeCrew344CardHTML() {
       '<div class="storecrew-line"><span><b>' + _scw344Esc(v.store.name) + '</b></span>' +
       '<span><span class="' + pill.cls + '">' + pill.mark + ' ' + _scw344Esc(pill.label) + '</span> <b>' +
       (v.known
-        ? '当班 ' + v.onDuty + ' 人 · 应到 ' + v.needTotal + ' 人 · 缺 ' + v.gapTotal + ' 人'
+        ? '当班 ' + v.onDuty + ' 人 · 应到 ' + v.needTotal + ' 人 · 缺 ' + v.gapTotal + ' 人' +
+          (v.surplus > 0 ? ' · 多出 ' + v.surplus + ' 人' : '')
         : '班组岗位暂缺') +
       '</b></span></div>';
     if (v.known) {
@@ -843,7 +853,9 @@ function storeCrew344CardHTML() {
         (v.kindText ? '、' + _scw344Esc(v.kindText) : '') + '，' + _scw344Esc(v.rosterText) +
         (v.worstRole
           ? '；最缺' + _scw344Esc(v.worstRole.name) + '、缺 ' + v.worstRole.gap + ' 人'
-          : '；五岗都齐了') +
+          : v.surplus > 0
+            ? '；五岗都齐了，多出的 ' + v.surplus + ' 人在前厅招呼、轮着支援'
+            : '；五岗都齐了') +
         (v.revenueKnown ? '' : '；营收的账暂缺') +
         '。' + _scw344Esc(v.sourceText) + '。</div>';
     } else {

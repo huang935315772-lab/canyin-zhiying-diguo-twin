@@ -312,7 +312,7 @@ function _mklClean(st) {
   }
   st.buckets = buckets;
   var seenReq = Object.create(null);
-  st.requests = (Array.isArray(st.requests) ? st.requests : []).slice(0, 400)
+  st.requests = (Array.isArray(st.requests) ? st.requests : [])
     .map(function (r) {
       if (!r || typeof r !== 'object' || Array.isArray(r) || _mklBadId(r.id) || seenReq[r.id]) return null;
       if (!_mklHas(_mklChannels, r.channel) || _mklBadId(r.storeId)) return null;
@@ -329,7 +329,7 @@ function _mklClean(st) {
     }).filter(Boolean);
   st.requests = _mklTrimRequests(st.requests);
   var seenCamp = Object.create(null);
-  st.campaigns = (Array.isArray(st.campaigns) ? st.campaigns : []).slice(0, 400)
+  st.campaigns = (Array.isArray(st.campaigns) ? st.campaigns : [])
     .map(function (raw) {
       var c = _mklCleanCampaign(raw, today);
       if (!c || seenCamp[c.id]) return null;

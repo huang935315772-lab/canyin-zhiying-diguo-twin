@@ -155,7 +155,9 @@ function _inv358Clean(st) {
   var today = _inv358Day();
   var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 400).forEach(function (o) {
+  /* 全量验真、去重、排序后再截 entryCap：不先截一段，
+   * 免得前面堆假记录把后面的真记录挤掉。 */
+  (Array.isArray(st.entries) ? st.entries : []).forEach(function (o) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) return;
     var docNo = String(o.docNo || '').slice(0, 32);
     var inv = String(o.inv || '').slice(0, 40);
@@ -182,7 +184,11 @@ function _inv358Clean(st) {
       basis: String(o.basis || '').slice(0, 220),
     });
   });
-  entries.sort(function (a, b) { return b.day - a.day; });
+  entries.sort(function (a, b) {
+    if (b.day !== a.day) return b.day - a.day;
+    var sa = /-(\d+)$/.exec(a.docNo), sb = /-(\d+)$/.exec(b.docNo);
+    return (sb ? +sb[1] : 0) - (sa ? +sa[1] : 0);
+  });
   if (entries.length > _inv358Params.entryCap) {
     entries = entries.slice(0, _inv358Params.entryCap);
   }
@@ -195,18 +201,30 @@ function _inv358Clean(st) {
    * 最近八十张，靠它记冷却与报废量，旧凭证被新凭证挤掉
    * 后同一天能重盘、同一批能再报废一遍真扣仓。旧档没有
    * 这两格，从凭证里重建；新档以小账为准、凭证只作下限。 */
+  /* 小账在场就以小账为准，凭证不再抬高它：单塞一条假
+   * 凭证报废不了任何一批、也设不了盘点冷却。旧档没有
+   * 小账，才从凭证重建一次。盘点冷却记公司一本：仓里
+   * 是全公司共用一仓，换家店同日再盘同一味料也算重复
+   * 盘，旧档按店记的键归到公司键上。 */
+  var hasCounts = !!(st.counts && typeof st.counts === 'object' &&
+    !Array.isArray(st.counts));
+  var hasScrapped = !!(st.scrapped && typeof st.scrapped === 'object' &&
+    !Array.isArray(st.scrapped));
   var counts = {};
-  var rawCounts = (st.counts && typeof st.counts === 'object' &&
-    !Array.isArray(st.counts)) ? st.counts : {};
+  var rawCounts = hasCounts ? st.counts : {};
   Object.keys(rawCounts).slice(0, 2000).forEach(function (k) {
-    if (Object.keys(counts).length >= 1000 || k.length > 120 ||
-        k.indexOf('|') < 1 || _inv358BadId(k)) return;
+    if (k.length > 120 || k.indexOf('|') < 1 || _inv358BadId(k)) return;
+    var ck = '*|' + k.slice(k.indexOf('|') + 1);
+    if (!counts[ck] && Object.keys(counts).length >= 1000) return;
     var d = Math.round(_inv358Num(rawCounts[k], 0, 100000, 0));
-    if (d > 0) counts[k] = Math.min(today, d);
+    if (d > 0) {
+      d = Math.min(today, d);
+      counts[k] = Math.max(counts[k] || 0, d); /* 旧按店键留着认 */
+      counts[ck] = Math.max(counts[ck] || 0, d);
+    }
   });
   var scrapped = {};
-  var rawScrapped = (st.scrapped && typeof st.scrapped === 'object' &&
-    !Array.isArray(st.scrapped)) ? st.scrapped : {};
+  var rawScrapped = hasScrapped ? st.scrapped : {};
   Object.keys(rawScrapped).slice(0, 2000).forEach(function (k) {
     if (Object.keys(scrapped).length >= 500 || k.length > 120 ||
         _inv358BadId(k)) return;
@@ -214,25 +232,25 @@ function _inv358Clean(st) {
       _inv358Params.maxQty, 0));
     if (q > 0) scrapped[k] = q;
   });
-  var entryScrapSum = {};
-  entries.forEach(function (o) {
-    if (o.kind === 'count') {
-      var ck = String(o.storeId) + '|' + o.inv;
-      if (o.day > 0 && !(counts[ck] >= o.day) &&
-          Object.keys(counts).length < 1000) counts[ck] = o.day;
-    } else if (o.kind === 'scrap' && o.batchId &&
-        o.batchId.indexOf('pool|') !== 0) {
-      entryScrapSum[o.batchId] =
-        _inv358Round1((entryScrapSum[o.batchId] || 0) + o.qty);
-    }
-  });
-  /* 小账与凭证量取大不叠加：新凭证记的是真扣仓的量，
-   * 小账记的是整批处置量，两边说的是同一批货。 */
-  Object.keys(entryScrapSum).forEach(function (k) {
-    if (!scrapped[k] && Object.keys(scrapped).length >= 500) return;
-    scrapped[k] = Math.min(_inv358Params.maxQty,
-      Math.max(scrapped[k] || 0, entryScrapSum[k]));
-  });
+  if (!hasCounts || !hasScrapped) {
+    var entryScrapSum = {};
+    entries.forEach(function (o) {
+      if (o.kind === 'count' && !hasCounts) {
+        var ck = '*|' + o.inv;
+        if (o.day > 0 && !(counts[ck] >= o.day) &&
+            Object.keys(counts).length < 1000) counts[ck] = o.day;
+      } else if (o.kind === 'scrap' && !hasScrapped && o.batchId &&
+          o.batchId.indexOf('pool|') !== 0) {
+        entryScrapSum[o.batchId] =
+          _inv358Round1((entryScrapSum[o.batchId] || 0) + o.qty);
+      }
+    });
+    Object.keys(entryScrapSum).forEach(function (k) {
+      if (!scrapped[k] && Object.keys(scrapped).length >= 500) return;
+      scrapped[k] = Math.min(_inv358Params.maxQty,
+        Math.max(scrapped[k] || 0, entryScrapSum[k]));
+    });
+  }
   return {
     v: 1,
     seq: Math.max(seqSeen, Math.round(_inv358Num(st.seq, 0, 1000000, entries.length))),
@@ -445,14 +463,56 @@ function _inv358SupplyBatches(storeId, inv, today) {
     });
   } catch (e) {}
   out.sort(function (a, b) { return a.inDay - b.inDay; });
+  /* 采购单重号时批次号依次加尾巴分开，与食材档案那张
+   * 卡照同一顺序认同一批，两单同号不串成一批处置。 */
+  var seenBatch = Object.create(null);
+  out.forEach(function (b) {
+    var n = (seenBatch[b.id] || 0) + 1;
+    seenBatch[b.id] = n;
+    if (n > 1) b.id = b.id + '#' + n;
+  });
   return out;
 }
 /* 已报废量读小账（清洗时已与凭证对平）：同一批报废过
  * 多少，这里扣多少，凭证被挤掉也不恢复。 */
 function _inv358ScrappedByBatch(st) {
   var map = Object.create(null);
-  if (!st || !st.scrapped) return map;
-  Object.keys(st.scrapped).forEach(function (k) { map[k] = st.scrapped[k]; });
+  var put = function (k, q) {
+    if (!k || String(k).indexOf('pool|') === 0) return;
+    q = +q;
+    if (isFinite(q) && q > 0) {
+      map[k] = Math.max(map[k] || 0,
+        Math.min(_inv358Params.maxQty, _inv358Round1(q)));
+    }
+  };
+  if (st && st.scrapped) {
+    Object.keys(st.scrapped).forEach(function (k) { put(k, st.scrapped[k]); });
+  }
+  /* 食材档案那张卡领走报损过的同一批，这里认它的已处
+   * 置小账，两卡共用一本处置账，同一批不在两处重复报
+   * 废真扣仓。旧档那边没有小账，才照它的记录重建。 */
+  try {
+    var cross = (typeof GAME !== 'undefined' && GAME.state)
+      ? GAME.state.cross : null;
+    var ing = cross && cross.ingredient380 &&
+      typeof cross.ingredient380 === 'object' &&
+      !Array.isArray(cross.ingredient380) ? cross.ingredient380 : null;
+    if (ing && ing.disposed && typeof ing.disposed === 'object' &&
+        !Array.isArray(ing.disposed)) {
+      Object.keys(ing.disposed).slice(0, 1000).forEach(function (k) {
+        put(k, ing.disposed[k]);
+      });
+    } else if (ing && Array.isArray(ing.entries)) {
+      var sum = Object.create(null);
+      ing.entries.forEach(function (e) {
+        if (e && e.batchId && e.batchId.indexOf('pool|') !== 0) {
+          sum[e.batchId] =
+            _inv358Round1((sum[e.batchId] || 0) + (+e.qty || 0));
+        }
+      });
+      Object.keys(sum).forEach(function (k) { put(k, sum[k]); });
+    }
+  } catch (e) {}
   return map;
 }
 /* 批次摆法（先进先出）：仓里未分批的排最先，其后采购单批次
@@ -540,7 +600,11 @@ function _inv358Batches(store, inv, main, stock, st, today) {
       status: status, statusTxt: statusTxt,
       canScrap: atRisk > 0 && (status === 'near' || status === 'expired'),
     };
-    cumBefore = _inv358Round1(cumBefore + remain);
+    /* 先进先出的排队只累还能用的批次：过期批不能上桌，
+     * 不占后面的量，也不把后面批次的临期量抬高。 */
+    if (!(daysLeft != null && daysLeft < 0)) {
+      cumBefore = _inv358Round1(cumBefore + remain);
+    }
     return out;
   });
 }
@@ -655,6 +719,7 @@ function _inv358SetStockQty(inv, nextQty) {
   var stock = _inv358StockRow(inv);
   if (!stock || stock.qty == null) return false;
   var next = Math.max(0, _inv358Round1(nextQty));
+  var delta = _inv358Round1(next - stock.qty);
   if (Array.isArray(stock.row)) {
     stock.row[1] = _inv358QtyTxt(next) + (stock.unit ? ' ' + stock.unit : '');
     if (stock.dailyUse > 0 && typeof stock.row[3] === 'number') {
@@ -671,7 +736,11 @@ function _inv358SetStockQty(inv, nextQty) {
         typeof dishState === 'function') {
       var ds = dishState();
       if (ds && ds.stock && ds.stock[inv] && isFinite(+ds.stock[inv].qty)) {
-        ds.stock[inv].qty = next;
+        /* 菜品那边同步的那份只照这一回的增减走，不拿库存
+         * 账的数覆写：两边原本对不齐时，覆写会凭空添货
+         * 或扣货。 */
+        ds.stock[inv].qty = Math.max(0,
+          _inv358Round1(+ds.stock[inv].qty + delta));
       }
     }
   } catch (e) {}
@@ -733,14 +802,13 @@ function inv358Count(storeId, invName, actualQty) {
       ' 份量多出一大截，像是数错了，再数一遍，仓里和账上一分没动。');
   }
   var st0 = _inv358Peek();
-  var countedToday = st0 && (st0.counts[String(store.id) + '|' + invName] === today ||
+  var countedToday = st0 && (st0.counts['*|' + invName] === today ||
     st0.entries.some(function (o) {
-      return o.kind === 'count' && o.day === today &&
-        String(o.storeId) === String(store.id) && o.inv === invName;
+      return o.kind === 'count' && o.day === today && o.inv === invName;
     }));
   if (countedToday) {
-    return _inv358Reject('counted', store.name + '的' + invName +
-      '今天已经盘过了，明天再盘，仓里和账上一分没动。');
+    return _inv358Reject('counted', invName +
+      '今天已经盘过一遍了，仓里是全公司共用一仓，换家店也不能同日再盘，明天再盘，仓里和账上一分没动。');
   }
   var spot = _inv358Spot(invName, today);
   var diff = _inv358Round1(actual - book);
@@ -764,7 +832,7 @@ function inv358Count(storeId, invName, actualQty) {
   var st = _inv358Ensure();
   if (st) {
     st.seq = Math.max(st.seq + 1, seq);
-    st.counts[String(store.id) + '|' + invName] = today;
+    st.counts['*|' + invName] = today;
     st.entries.unshift({
       id: 'inv358-' + seq, docNo: docNo, kind: 'count',
       storeId: store.id, storeName: String(store.name || ''),

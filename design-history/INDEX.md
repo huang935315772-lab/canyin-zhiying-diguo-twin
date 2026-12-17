@@ -155,3 +155,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.80（2026-12-17 上线）
 上线内容：五链做深两条跨系统完整链（菜品涨价怎么传到账上+外卖抽佣怎么传到账上）+食材数字化商品档案第一步（八类档案/批次先到期先出/配方联动，集团统一商品库单店80–120种、品种SKU批次三层、通用库加十二赛道专属库初期主库1500–3000种统一ID去重、五层级基础规格SKU批次加工配方）+总部分组第八步本摊急事汇总+地图渲染去掉（建筑挤出默认关回干净平面图，立体开关默认关）。快照目录：`v380/`（INGREDIENT-ARCHIVE-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、ACCEPTANCE-STANDARDS.md）。设计文档历史永久保留不删除。
+
+## v3.81（2026-12-17 上线）
+上线内容：全面深查+UI深优重点 v3.78–v3.80，修复业务10组+工程存档+UI一票否决（台账cap保冷却/入口清洗同规则/食材跨卡disposed共用/共用仓冷却影子增量/假记录不处置不设冷却/跨入口冷却、twinsave纳入拼版/九台账全量验真/深裁白名单、地图还原详细立体图默认开（撤销v3.80平面化）/导航埋卡/芯片摊位裁切/提示半切/右面板重叠/1920顶栏省略/计数营收口径/新卡常驻）。UI深查59修复后74返工档如实。快照目录：`v381/`（INGREDIENT-ARCHIVE-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、ACCEPTANCE-STANDARDS.md、MULTI-ENGINE-ROADMAP.md）。设计文档历史永久保留不删除。

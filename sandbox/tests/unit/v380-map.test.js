@@ -45,18 +45,17 @@ function runApply3D(d3, keepCam) {
   return { vis, calls };
 }
 
-test('默认关：layers.d3=false，开关芯片默认关且文案/aria 状态清楚', () => {
-  expect(SRC).toContain('d3: false');
-  expect(SRC).not.toContain('d3: true');
+test('默认开：layers.d3=true，开关芯片默认开（v3.81 还原）且文案/aria 状态清楚', () => {
+  expect(SRC).toContain('d3: true');
+  expect(SRC).not.toContain('d3: false');
   expect(SRC).toContain(
-    '<button class="crchip" data-l="d3" aria-pressed="false">立体建筑：关</button>');
-  expect(SRC).not.toContain('class="crchip on" data-l="d3"');
+    '<button class="crchip on" data-l="d3" aria-pressed="true">立体建筑：开</button>');
   // 点开/关时文案与 aria 同步切换
   expect(SRC).toContain("ch.textContent = layers.d3 ? '立体建筑：开' : '立体建筑：关'");
   expect(SRC).toContain("ch.setAttribute('aria-pressed', layers.d3 ? 'true' : 'false')");
-  // 设置页同一开关默认关，不与地图状态矛盾
+  // 设置页同一开关默认开，不与地图状态矛盾（v3.81 还原）
   expect(SUITE).toContain(
-    "['🏙', '3D 立体建筑', '默认关 · 地图上点「立体建筑」打开', false]");
+    "['🏙', '3D 立体建筑', '默认开 · 地图上点「立体建筑」可关', true]");
 });
 
 test('开局不自动打开：v3.74 自动打开逻辑已反转为按开关状态落层', () => {
@@ -109,17 +108,17 @@ test('挤出层建层初始即隐藏：样式内 b3 层 visibility none，迟到
   }
 });
 
-test('平面城市图保留：道路/河流/地名/商圈/交通层都在，足迹不再黄成一片', () => {
+test('详细城市图保留：道路/河流/地名/商圈/交通层都在，足迹色恢复层次（v3.81）', () => {
   for (const id of ['water', 'roads-highway', 'roads-major', 'labels-places',
     'labels-roads', 'buildings', 'trade-fill', 'heat', 'traffic-flow',
     'congestion', 'labels-pois']) {
     expect(SRC, id).toContain("id: '" + id + "'");
   }
-  // 白天平面足迹由黄褐 #B7A67F 调淡为中性浅灰米，清晨/黄昏同步调淡
-  expect(SRC).not.toContain("building: '#B7A67F'");
-  expect(SRC).toContain("building: '#C9C2AE'");
-  expect(SRC).not.toContain("building: '#D9C6A6'");
-  expect(SRC).not.toContain("building: '#D3B992'");
+  // v3.81 还原详细地图：足迹色恢复黄褐层次，不再调淡成一片白
+  expect(SRC).toContain("building: '#B7A67F'");
+  expect(SRC).not.toContain("building: '#C9C2AE'");
+  expect(SRC).toContain("building: '#D9C6A6'");
+  expect(SRC).toContain("building: '#D3B992'");
   // state 暴露 d3 供验收核对默认关
   expect(SRC).toContain('d3: !!layers.d3');
 });

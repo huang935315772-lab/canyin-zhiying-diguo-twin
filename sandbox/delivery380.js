@@ -269,6 +269,21 @@ function _del380JournalVerified() {
   });
   return hits;
 }
+/* 流水覆盖得到这天没有：总账在场且这天没被滚动淘汰，
+ * 真办过的必在流水里留凭证；对不上凭证的记录是假的，
+ * 不留、不设冷却（照信用那张卡原账对不上的口径）。总
+ * 账不在场或这天已被淘汰，验不了，不拿它卡记录。 */
+function _del380JournalCovered(day) {
+  var st = _del380State();
+  var money = st && _del380IsObj(st.money) ? st.money : null;
+  if (!money || !Array.isArray(money.journal)) return false;
+  try {
+    if (typeof LEDGER === 'undefined' || !LEDGER ||
+        typeof LEDGER.post !== 'function') return false;
+  } catch (e) { return false; }
+  var dropped = +money.journalDroppedDay;
+  return !(isFinite(dropped) && dropped >= day);
+}
 /* 办时读数：读不到记 null，清洗时逐格验范围，假格子
  * 整笔不留。比例与每单到手照单量金额重算对平。 */
 function _del380SnapField(o, key, cap, round1) {
@@ -359,6 +374,11 @@ function _del380Clean(st) {
       }
     }
   });
+  /* 流水覆盖得到却对不上凭证的假记录整笔不留，不设冷
+   * 却堵真干预；流水验不了的旧记录照留。 */
+  entries = entries.filter(function (e) {
+    return e.verified || !_del380JournalCovered(e.day);
+  });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
@@ -370,9 +390,22 @@ function _del380Clean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  var kept = [];
+  /* 截断先保每家店最近一笔且这部分不受上限截：店多记
+   * 录多时，旧记录再多也挤不掉某家店上回办理的日子、
+   * 让冷却提前失效；其余记录再照上限补。 */
+  var latestByStore = Object.create(null);
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap) return;
+    var cur = latestByStore[e.storeId];
+    if (!cur || e.day > cur.day ||
+        (e.day === cur.day && e.seqNo > cur.seqNo)) {
+      latestByStore[e.storeId] = e;
+    }
+  });
+  var kept = Object.keys(latestByStore).map(function (k) {
+    return latestByStore[k];
+  });
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
     var clash = kept.some(function (k) {
       return k.storeId === e.storeId && Math.abs(k.day - e.day) < P.coolDays;
     });
@@ -447,8 +480,25 @@ function _del380PlatBook() {
     pendingYuan: null, pendingCount: null, pendingDueTxt: '',
     negotiating: [], own: null, missing: [] };
   if (!p) { book.missing.push('平台账'); return book; }
-  if (Array.isArray(p.orders)) book.orders = p.orders.slice(0, 5000);
-  else book.missing.push('平台订单');
+  if (Array.isArray(p.orders)) {
+    /* 已取消的单不计数：没送成、没结钱，算进抽佣账会
+     * 把单量与费用都抬高；同一单号重复记的只认第一笔，
+     * 一单不算两遍。没单号的单各算各的，不互相吞。 */
+    var seenOrder = Object.create(null);
+    book.orders = [];
+    p.orders.slice(0, 20000).forEach(function (o) {
+      if (book.orders.length >= 5000) return;
+      if (!_del380IsObj(o)) return;
+      var status = String(o.status || o.state || '');
+      if (status === '已取消' || status === 'cancelled') return;
+      var oid = o.id == null || o.id === '' ? '' : String(o.id);
+      if (oid) {
+        if (seenOrder[oid]) return;
+        seenOrder[oid] = true;
+      }
+      book.orders.push(o);
+    });
+  } else book.missing.push('平台订单');
   if (Array.isArray(p.contracts)) {
     p.contracts.slice(0, 100).forEach(function (c) {
       if (!_del380IsObj(c) || c.status !== '生效' || !c.platformId) return;
@@ -762,6 +812,16 @@ function _del380Step(row, kind, today, cash, plat) {
   } else if (row.orders30 < P.minOrders) {
     why = row.name + '近三十天平台单只有 ' + row.orders30 +
       ' 单，抽走多少还看不清，单多起来再办';
+  } else if (!(row.grossYuan > 0) || row.feesYuan < 0 ||
+      row.netYuan < 0 || row.takePct > 100 || row.perNetYuan < 0 ||
+      row.grossYuan > 100000000 || row.feesYuan > 100000000 ||
+      row.netYuan > 100000000 || row.perNetYuan > 100000 ||
+      (row.sharePct != null && row.sharePct > 100) ||
+      (row.commissionPct != null && row.commissionPct > 100)) {
+    /* 入口预检与清洗同规则：净应收是负数、抽走超过全
+     * 部订单价这类账，办了记录也留不下、冷却设不上，
+     * 先把平台账核对清楚再办，免得钱花了还能连点。 */
+    why = row.name + '近三十天平台账对不上：费用与到手钱加起来比订单总价还多，像是记错了，先把平台账核对清楚再办';
   } else if (kind === 'negotiate' && !row.mainPlatformId) {
     why = '这家店的平台单认不出是哪一家平台，谈抽佣先找不着对面的人';
   } else if (kind === 'negotiate' && row.commissionPct == null) {

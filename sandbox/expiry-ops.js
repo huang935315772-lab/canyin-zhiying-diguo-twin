@@ -208,7 +208,7 @@ function _exoClean(st) {
   st.engagedDay = Math.min(today, Math.round(_exoNum(st.engagedDay, 0, 100000, 0)));
   var handled = {};
   var rawH = (st.handled && typeof st.handled === 'object' && !Array.isArray(st.handled)) ? st.handled : {};
-  Object.keys(rawH).slice(0, 400).forEach(function (k) {
+  Object.keys(rawH).forEach(function (k) {
     if (_exoBadId(k) || Object.keys(handled).length >= EXPIRY_OPS_PARAMS.handledCap) return;
     var at = k.lastIndexOf('@');
     if (at <= 0) return;

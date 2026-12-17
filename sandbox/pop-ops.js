@@ -142,7 +142,7 @@ function _popClean(st) {
   st.engagedDay = Math.min(today, Math.round(_popNum(st.engagedDay, 0, 100000, 0)));
   var surveys = {};
   var rawS = (st.surveys && typeof st.surveys === 'object' && !Array.isArray(st.surveys)) ? st.surveys : {};
-  Object.keys(rawS).slice(0, 400).forEach(function (k) {
+  Object.keys(rawS).forEach(function (k) {
     if (_popBadId(k) || Object.keys(surveys).length >= _popParams.areaCap) return;
     var r = rawS[k];
     if (!r || typeof r !== 'object' || Array.isArray(r)) return;
@@ -158,7 +158,7 @@ function _popClean(st) {
   st.surveys = surveys;
   var adjusts = {};
   var rawA = (st.adjusts && typeof st.adjusts === 'object' && !Array.isArray(st.adjusts)) ? st.adjusts : {};
-  Object.keys(rawA).slice(0, 400).forEach(function (k) {
+  Object.keys(rawA).forEach(function (k) {
     if (_popBadId(k) || Object.keys(adjusts).length >= _popParams.storeCap) return;
     var r = rawA[k];
     if (!r || typeof r !== 'object' || Array.isArray(r)) return;

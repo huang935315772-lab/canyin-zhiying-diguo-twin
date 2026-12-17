@@ -315,6 +315,7 @@ test('读档清洗：假记录挤不掉真记录，旧档清残留', () => {
     v: 1, seq: 99, engagedDay: 214,
     recs: { '1|五花肉（冷鲜）': { storeId: '1', inv: '五花肉（冷鲜）',
       lastDay: 214, count: 99 } },
+    disposed: saved.disposed,
     entries: [fakeValue, fakeFuture, dup, clash, good],
   })})`);
   const st = J(g, 'GAME.state.cross.ingredient380');
@@ -349,4 +350,126 @@ test('账不在场明说暂缺：没库存没菜单不编品种货值', () => {
   expect(html).not.toContain('¥0');
   expect(J(g, `({ inventory: GAME.state.inventory,
     cross: GAME.state.cross || null })`)).toEqual(before);
+});
+
+test('回归：过期批不占先到期先出的队，假记录藏不住过期批', () => {
+  const g = fresh();
+  const v = J(g, `ingredient380View(1, '五花肉（冷鲜）')`);
+  const expired = v.sel.batches.find(b => b.status === 'expired');
+  const near = v.sel.batches.find(b => b.id === 'sup|CG-20261202-002');
+  expect(expired.atRiskQty).toBe(100);
+  /* 临期批只按自己的量推算：日耗 40、还剩 2 天到期，
+   * 临期量 40，不是被过期批顶到整批 */
+  expect(near.atRiskQty).toBe(40);
+  /* 单塞一条假报损记录、小账是空的：对不上小账，不处
+   * 置、不设冷却，过期批照样摆出来 */
+  ev(g, `ingredient380Restore(${JSON.stringify({
+    v: 1, seq: 1, engagedDay: 214, disposed: {},
+    entries: [{ kind: 'scrap', storeId: '1', storeName: '行无疆·广州1店',
+      inv: '五花肉（冷鲜）', batchId: 'sup|CG-20261129-001',
+      batchTxt: '', qty: 100, unitPrice: 18.5, valueYuan: 1850,
+      atRiskBefore: 100, stockBefore: 200, coverBefore: 5,
+      expiryDayBefore: 213, daysLeftBefore: -1, day: 214,
+      docNo: 'IG-20261203-001', basis: '' }] })})`);
+  const st = J(g, 'GAME.state.cross.ingredient380');
+  expect(st.entries).toHaveLength(0);
+  const v2 = J(g, `ingredient380View(1, '五花肉（冷鲜）')`);
+  const expired2 = v2.sel.batches.find(b => b.id === 'sup|CG-20261129-001');
+  expect(expired2.status).toBe('expired');
+  expect(expired2.remainQty).toBe(100);
+  expect(expired2.canScrap).toBe(true);
+});
+
+test('回归：共用仓换店绕不过冷却，影子库存只减增量', () => {
+  const g = fresh();
+  ev(g, `GAME.state.inventory.items[2] = ['青菜（时令）', '100', '10', 10, '正常'];
+    GAME.state.__dish = { stock: { '青菜（时令）': { qty: 55 } } };
+    DISH_READY = true;
+    dishState = function () { return GAME.state.__dish; };`);
+  const r = J(g, `ingredient380Help(1, '青菜（时令）', 'usefirst',
+    'pool|1|青菜（时令）', true)`);
+  expect(r.ok).toBe(true);
+  expect(r.qty).toBe(10);
+  /* 菜品那边同步的那份只减这一回的 10，不被库存账覆写 */
+  expect(ev(g, `GAME.state.__dish.stock['青菜（时令）'].qty`)).toBe(45);
+  /* 换深圳店办同一味料的未分批批次：全公司共用一仓，
+   * 冷却照样算 */
+  const mid = snap(g);
+  const again = J(g, `ingredient380Help(2, '青菜（时令）', 'usefirst',
+    'pool|2|青菜（时令）', true)`);
+  expect(again.ok).toBe(false);
+  expect(again.msg).toContain('之后再办下一回');
+  expect(snap(g)).toEqual(mid);
+});
+
+test('回归：报损后库存损耗卡不能再报废同批，反过来也一样', () => {
+  const g = fresh();
+  load(g, 'inv358.js');
+  const r = J(g, `ingredient380Help(1, '五花肉（冷鲜）', 'scrap',
+    'sup|CG-20261129-001', true)`);
+  expect(r.ok).toBe(true);
+  expect(J(g, `ingredient380View(1, '五花肉（冷鲜）').sel.stockQty`))
+    .toBe(100);
+  const iv = J(g, `inv358View(1, '五花肉（冷鲜）')`);
+  const batch = iv.batches.find(b => b.id === 'sup|CG-20261129-001');
+  expect(batch.remainQty).toBe(0);
+  expect(batch.canScrap).toBe(false);
+  const again = J(g, `inv358Scrap(1, '五花肉（冷鲜）',
+    'sup|CG-20261129-001')`);
+  expect(again.ok).toBe(false);
+  expect(J(g, `ingredient380View(1, '五花肉（冷鲜）').sel.stockQty`))
+    .toBe(100); /* 同一批不真扣两遍 */
+  /* 反过来先在库存损耗卡报废，食材档案这边认同一本账 */
+  const g2 = fresh();
+  load(g2, 'inv358.js');
+  const scrap = J(g2, `inv358Scrap(1, '五花肉（冷鲜）',
+    'sup|CG-20261129-001')`);
+  expect(scrap.ok).toBe(true);
+  const v2 = J(g2, `ingredient380View(1, '五花肉（冷鲜）')`);
+  const batch2 = v2.sel.batches.find(b => b.id === 'sup|CG-20261129-001');
+  expect(batch2.remainQty).toBe(0);
+  expect(batch2.canScrap).toBe(false);
+});
+
+test('回归：采购单重号批次分开认，截断保最近一笔同日认大单号', () => {
+  const g = fresh();
+  load(g, 'inv358.js');
+  ev(g, `GAME.state.cross.supply356.orders.push(
+    { docNo: 'CG-20261129-001', storeId: 1, inv: '五花肉（冷鲜）',
+      supName: '白云肉联食品', qty: 50, unitPrice: 18.5,
+      day: 209, arriveDay: 211 });`);
+  const v = J(g, `ingredient380View(1, '五花肉（冷鲜）')`);
+  const ids = v.sel.batches.map(b => b.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids).toContain('sup|CG-20261129-001#2');
+  const dup = v.sel.batches.find(b => b.id === 'sup|CG-20261129-001#2');
+  expect(dup.remainQty).toBe(50);
+  const iv = J(g, `inv358View(1, '五花肉（冷鲜）')`);
+  expect(iv.batches.map(b => b.id)).toEqual(ids); /* 两卡认同一批 */
+  /* 同日两笔同店同料：留单号大的最近一笔；九十家店旧
+   * 记录堆满台账也挤不掉每键最近一笔 */
+  const base = { kind: 'scrap', storeName: '门店',
+    inv: '五花肉（冷鲜）', batchTxt: '', qty: 10,
+    unitPrice: 10, valueYuan: 100, atRiskBefore: 100,
+    stockBefore: 200, coverBefore: 5, expiryDayBefore: 213,
+    daysLeftBefore: -1, day: 214, basis: '' };
+  const entries = [
+    { ...base, storeId: '999', batchId: 'sup|A-1',
+      docNo: 'IG-20261203-001' },
+    { ...base, storeId: '999', batchId: 'sup|A-2',
+      docNo: 'IG-20261203-002' },
+  ];
+  for (let i = 0; i < 90; i++) {
+    entries.push({ ...base, storeId: String(100 + i),
+      batchId: 'sup|B-' + i,
+      docNo: 'IG-20261203-' + String(100 + i) });
+  }
+  ev(g, `ingredient380Restore(${JSON.stringify({
+    v: 1, seq: 999, engagedDay: 214, entries })})`);
+  const st = J(g, 'GAME.state.cross.ingredient380');
+  expect(st.entries.length).toBeGreaterThan(80);
+  expect(st.recs['999|五花肉（冷鲜）'].lastDay).toBe(214);
+  const kept999 = st.entries.filter(e => e.storeId === '999');
+  expect(kept999).toHaveLength(1);
+  expect(kept999[0].docNo).toBe('IG-20261203-002');
 });

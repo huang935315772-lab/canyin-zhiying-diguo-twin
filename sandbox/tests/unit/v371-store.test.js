@@ -351,3 +351,47 @@ test('按钮绑定与挂载：Bind 加班选店办得成，Mount 摆得上且只
   expect(hasKey(g2)).toBe(false);
   expect(snap(g2)).toEqual(before);
 });
+
+test('回归：人手卡加过的临时班这里认同一回，截断保每店最近一笔', () => {
+  const g = fresh();
+  ev(g, `GAME.state.cross = GAME.state.cross || {};
+    GAME.state.cross.people378 = { v: 1, seq: 1, engagedDay: 214,
+      entries: [{ kind: 'shift', storeId: '1', day: 214 }] };`);
+  const v = view(g, 1);
+  const row = rowOf(v, 1);
+  expect(row.canHelp).toBe(false);
+  expect(row.nextHelpDay).toBe(221);
+  const before = snap(g);
+  const blocked = J(g, 'store371Help(1)');
+  expect(blocked.ok).toBe(false);
+  expect(blocked.reason).toBe('helpCooldown');
+  expect(snap(g)).toEqual(before);
+  /* 假记录不设冷却；七十家店旧记录堆满也挤不掉最近一笔 */
+  ev(g, 'delete GAME.state.cross.people378;');
+  const r = J(g, 'store371Help(1)');
+  expect(r.ok).toBe(true);
+  const good = J(g, 'GAME.state.cross.store371.entries[0]');
+  const fake = { ...good, storeId: '2',
+    docNo: good.docNo.replace('-001', '-002') };
+  ev(g, `store371Restore(${JSON.stringify({
+    v: 1, seq: 2, engagedDay: 214, entries: [fake, good] })})`);
+  let st = J(g, 'GAME.state.cross.store371');
+  expect(st.entries).toHaveLength(1);
+  expect(st.stores['2']).toBeUndefined();
+  ev(g, `for (var i = 0; i < 70; i++) {
+    GAME.state.stores.list.push({ id: 100 + i,
+      name: '行无疆·分店' + i, city: '广州', kind: '快餐',
+      status: '营业中', revenue: 1000, mgr: '店长' + i });
+  }
+  GAME.state.money.journalDroppedDay = 214;`);
+  const clones = [];
+  for (let i = 0; i < 70; i++) {
+    clones.push({ ...good, storeId: String(100 + i),
+      docNo: good.docNo.replace('-001', '-' + String(100 + i)) });
+  }
+  ev(g, `store371Restore(${JSON.stringify({
+    v: 1, seq: 999, engagedDay: 214, entries: [...clones, good] })})`);
+  st = J(g, 'GAME.state.cross.store371');
+  expect(st.entries.length).toBeGreaterThan(60);
+  expect(st.stores['1'].lastHelpDay).toBe(214);
+});

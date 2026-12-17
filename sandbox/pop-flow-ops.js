@@ -186,7 +186,7 @@ function _pflowClean(st) {
   st.engagedDay = Math.min(today, Math.round(_pflowNum(st.engagedDay, 0, 100000, 0)));
   var programs = {};
   var raw = (st.programs && typeof st.programs === 'object' && !Array.isArray(st.programs)) ? st.programs : {};
-  Object.keys(raw).slice(0, 400).forEach(function (k) {
+  Object.keys(raw).forEach(function (k) {
     if (_pflowBadId(k) || Object.keys(programs).length >= _pflowParams.storeCap) return;
     var r = raw[k];
     if (!r || typeof r !== 'object' || Array.isArray(r) || !_pflowSlot(r.slot)) return;

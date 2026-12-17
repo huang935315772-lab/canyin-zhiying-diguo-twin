@@ -247,7 +247,7 @@ function _cpnClean(st) {
   st.engagedDay = Math.min(today, Math.round(_cpnNum(st.engagedDay, 0, 100000, 0)));
   var seen = Object.create(null);
   var kept = [];
-  (Array.isArray(st.batches) ? st.batches : []).slice(0, 400).forEach(function (raw) {
+  (Array.isArray(st.batches) ? st.batches : []).forEach(function (raw) {
     var b = _cpnCleanBatch(raw, today);
     if (!b || seen[b.id]) return;
     /* 与发券同一规矩清洗：同一类客人七天内只发一批、同时在发

@@ -165,5 +165,5 @@ test('开局按立体开关落层（v3.80 反转 v3.74 自动打开）：setup �
   // 当前状态落层（默认关压住挤出层），不再开局自动打开
   expect(CITYREAL_SRC).toContain('if (setupDone) apply3D(true);');
   expect(CITYREAL_SRC).not.toContain('if (setupDone && layers.d3) apply3D();');
-  expect(CITYREAL_SRC).toContain('d3: false');
+  expect(CITYREAL_SRC).toContain('d3: true');
 });
