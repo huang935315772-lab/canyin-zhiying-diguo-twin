@@ -53,6 +53,7 @@ var _hqsplit370Known = {
   compliance360: 'reg', reg364: 'reg', reg366: 'reg',
   causal367: 'reg',
   employee362: 'people',
+  fin371: 'fin', store371: 'ops', org370: 'people',
   causal363: 'life', family367: 'life',
   residents368: 'life', wealth368: 'life',
 };

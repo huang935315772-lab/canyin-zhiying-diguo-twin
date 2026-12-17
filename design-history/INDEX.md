@@ -125,3 +125,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.70（2026-12-17 上线）
 上线内容：总部长页拆分第一步分组查看（56卡分五摊）+组织主线部门办事进度+地图纵深柔光暗角与零重叠加固。快照目录：`v370/`（ORG-ARCHITECTURE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
+
+## v3.71（2026-12-17 上线）
+上线内容：金融轮动钱够不够周转（现金能撑天数+提前还贷）+门店轮动哪家店最忙不过来（忙闲排行+加一班临时人手）+总部分组第二步记住那摊与先看提示+地图纵深雾层光晕与零重叠加固。快照目录：`v371/`（ECONOMIC-FINANCIAL-ENGINE-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。

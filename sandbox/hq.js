@@ -712,6 +712,10 @@ function secHQ(B, tab) {
       try { if (typeof wealth368Mount === 'function') wealth368Mount(_wealth368Box); } catch (e) {}
       var _org370Box = document.createElement('div'); _org370Box.id = 'org370Box'; B.appendChild(_org370Box);
       try { if (typeof org370Mount === 'function') org370Mount(_org370Box); } catch (e) {}
+      var _fin371Box = document.createElement('div'); _fin371Box.id = 'fin371Box'; B.appendChild(_fin371Box);
+      try { if (typeof fin371Mount === 'function') fin371Mount(_fin371Box); } catch (e) {}
+      var _store371Box = document.createElement('div'); _store371Box.id = 'store371Box'; B.appendChild(_store371Box);
+      try { if (typeof store371Mount === 'function') store371Mount(_store371Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
