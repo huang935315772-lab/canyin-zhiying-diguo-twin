@@ -164,3 +164,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.83（2026-12-17）
 五链两条（设备坏了/商圈热闹）+资产标准第一步（九库登记统一ID精度材质性能复用）+UI半切行清（去渐隐遮罩底留白末行整行露行看全提示）。快照 v383/（ASSET-STANDARD.md、ACCEPTANCE-STANDARDS.md）。设计文档历史永久保留。
+
+## v3.84（2026-12-17）
+五链两条（人走了/抽检）+资产第二步（人物车辆特效三册开册）+UI回到顶部摊位定位浮钮弹层钳制。快照 v384/（ASSET-STANDARD.md）。设计文档历史永久保留。
