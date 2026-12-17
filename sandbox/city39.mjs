@@ -1,0 +1,25 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof pmtiles === 'object', null, { timeout: 60000 });
+const probe = await p.evaluate(async () => {
+  const out = {};
+  const pt = new pmtiles.PMTiles('assets/maps/guangzhou.pmtiles');
+  const t = await pt.getZxy(13, 6675, 3553);
+  out.browserTile = t ? t.data.byteLength : null;
+  const protocol = new pmtiles.Protocol();
+  maplibregl.addProtocol('pmtiles', protocol.tile);
+  const div = document.createElement('div');
+  div.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:500px;z-index:9999;background:#fff';
+  document.body.appendChild(div);
+  const m = new maplibregl.Map({ container: div, center: [113.33, 23.133], zoom: 13.6, style: { version: 8, sources: { b: { type: 'vector', url: 'pmtiles://http://127.0.0.1:8896/assets/maps/guangzhou.pmtiles' } }, layers: [{ id: 'earth', type: 'fill', source: 'b', 'source-layer': 'earth', paint: { 'fill-color': '#EDE9DC' } }, { id: 'water', type: 'fill', source: 'b', 'source-layer': 'water', paint: { 'fill-color': '#A9CCE8' } }, { id: 'roads', type: 'line', source: 'b', 'source-layer': 'roads', paint: { 'line-color': '#fff', 'line-width': 2 } }] } });
+  out.errs = [];
+  m.on('error', e => out.errs.push(String(e.error && e.error.message || e).slice(0, 150)));
+  await new Promise(r => { m.on('load', r); setTimeout(r, 10000); });
+  out.loaded = m.loaded(); out.tilesLoaded = m.areTilesLoaded();
+  return out;
+});
+console.log('abs-url probe:', JSON.stringify(probe));
+await p.screenshot({ path: '../ui-framework/fw26-probe2.png', timeout: 30000 });
+await b.close();

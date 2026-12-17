@@ -1,0 +1,22 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 120)));
+p.on('console', m => { if (m.type() === 'error') errs.push('console: ' + m.text().slice(0, 120)); });
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+await p.waitForTimeout(25000);
+console.log(JSON.stringify(await p.evaluate(() => {
+  const m = window.CITYREAL._map();
+  const src = m.getSource('trains');
+  const before = src && src._data ? src._data.features.length : 'no-src';
+  src.setData({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [113.3237, 23.1355] }, properties: { color: '#D2232A', label: '5' } }] });
+  const after = src._data ? src._data.features.length : 'no-data';
+  return { before, after, hasTrainsLayer: !!m.getLayer('trains'), vis: m.getLayoutProperty('trains', 'visibility') };
+})));
+await p.waitForTimeout(3000);
+await p.screenshot({ path: '../ui-framework/fw43-train-test.png', timeout: 90000 });
+console.log('errs:', JSON.stringify(errs.slice(0, 4)));
+await b.close();

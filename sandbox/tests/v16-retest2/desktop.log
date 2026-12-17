@@ -1,0 +1,64 @@
+[v16-retest2-desktop] 加载 http://127.0.0.1:8896/twin.html
+  ✅ 页面加载完成，顶栏现金牌渲染
+  ✅ 暂停时间生效（3 秒内游戏分钟不动） — {"m0":633.9012999999998,"m1":633.9012999999998}
+  ✅ ① 晨报：弹出晨报 — 早安，董事长
+  ✅ ① 晨报：点「知道了」关闭弹层 — 点击方式：dom-fallback
+  ✅ ① 晨报：doneLog 记 ok — {"id":"IMM-214-27","kind":"morning","title":"早安，董事长","day":214,"result":"ok","sourceKey":"morning-214"}
+  ✅ ② 投诉信：1星投诉入队成信 — {"id":"C-TEST-214","itemId":"IMM-214-28","title":"顾客来信：行无疆·上海1店"}
+  ✅ ② 投诉信：弹出顾客来信 — 顾客来信：行无疆·上海1店
+  ✅ ② 投诉信：点「先晾着」关闭弹层 — 点击方式：not-found
+  ✅ ② 投诉信：doneLog 记 wait — {"id":"IMM-214-28","kind":"complaint","title":"顾客来信：行无疆·上海1店","day":214,"result":"wait","sourceKey":"complaint-C-TEST-214"}
+  ✅ ② 投诉信：现金不变、投诉仍未处理 — cash 271317 → 271317 handled=false
+  ✅ ③ 大单：¥6 万三级审批走完 → 已批准 — {"status":"已批准","execDone":false}
+  ✅ ③ 大单：批准后请款即时入队（pay-big 项出现） — {"id":"IMM-214-29","kind":"pay","title":"大额请款：复测大额付款"}
+  ✅ ③ 大单：弹出大额请款 — 大额请款：复测大额付款
+  ✅ ③ 大单：付款后扣款 ¥60,000、单子已付款 — cash 271317 → 211317 status=已付款
+  ✅ ③ 汇总：17:00 汇总路径不受影响（小单汇总入队，sourceKey pay-当天，总额 ¥5,000） — {"id":"IMM-214-30","sourceKey":"pay-214","total":5000}
+  ✅ ③ 汇总：弹出汇总请款 — 有 1 笔款等着付（共 ¥5,000）
+  ✅ ③ 汇总：先不付后单子仍为已批准待执行、弹层关闭 — {"status":"已批准","overlay":false}
+  ✅ ④/全链路：卡片批准+签字仪式走完 → 已批准 — 已批准
+  ✅ ④ 默认视图（待办事项）：已批准后出现「执行付款」按钮
+  ✅ ④ 执行付款后扣款 ¥5,000、状态已付款 — 已付款 cash 211317 → 206317
+  ✅ ④ 执行后移出默认视图（按钮消失、标题不在待办列表） — {"status":"已付款","cash":206317,"stillInDefault":false,"titleGone":true}
+  ✅ ④ 切「全部状态」可见归档（标题+已付款） — {"hasTitle":true,"hasPaid":true}
+  ✅ #1 晨报：doneLog 有 morning/ok（见 Bug ①）
+  ✅ #2 请示：差评发酵入队（店长请示） — {"made":7,"itemId":"IMM-214-31","title":"行无疆·上海1店差评压不住了"}
+  ✅ #2 请示：直达弹出差评请示 — 行无疆·上海1店差评压不住了
+  ✅ #2 请示：点选项后结案进 doneLog（result watch）、出队 — {"dl":{"id":"IMM-214-31","kind":"ask","title":"行无疆·上海1店差评压不住了","day":214,"result":"watch","sourceKey":"ask-badreview-1-214"},"stillQ":false}
+  ✅ #3 签字仪式：审批链路中签字仪式弹层出现（见 Bug ④）
+  ✅ #5 对手快讯：贴身开店快讯弹出 — 本地餐饮头条：味先生要开新店
+  ✅ #5 对手快讯：点选项后结案进 doneLog — opt=see dl={"id":"IMM-214-38","kind":"rival","title":"本地餐饮头条：味先生要开新店","day":214,"result":"see","sourceKey":"rival-weixiansheng-rs-wei-kechun-open-214"}
+  ✅ #6 危机急报：食安苗头登记后急报入队 — {"omenId":"OM1","itemId":"IMM-214-39","title":"苗头：行无疆·上海1店的「食安抽检」"}
+  ✅ #6 危机急报：点选项后结案进 doneLog — {"id":"IMM-214-39","kind":"crisis","title":"苗头：行无疆·上海1店的「食安抽检」","day":214,"result":"watch","sourceKey":"crisis-OM1"}
+  ✅ #7 声望：immPrestige 有数值/头衔、顶栏有显示 — {"value":47,"title":"稳健经营者","top":"董事长 · 稳健经营者声望 47本地餐饮头条：行无疆还在起步，街坊们都在观望。"}
+  ✅ #8 找老板：离职风险谈话入队 — {"empId":1,"empName":"林静姝","itemId":"IMM-214-40"}
+  ✅ #8 找老板：点选项后结案进 doneLog — {"id":"IMM-214-40","kind":"talk","title":"林静姝想跟您聊聊","day":214,"result":"letgo","sourceKey":"talk-leave-1-214"}
+  ✅ #10 供应商：指数异动后谈价入队 — {"itemId":"IMM-214-41","title":"白云肉联的李老板亲自来了"}
+  ✅ #10 供应商：点选项后结案进 doneLog — {"id":"IMM-214-41","kind":"supplier","title":"白云肉联的李老板亲自来了","day":214,"result":"accept","sourceKey":"supplier-肉类-214"}
+  ✅ #11 投诉信：doneLog 有 complaint/wait（见 Bug ②）
+  ✅ #12 付款仪式：pay-big 付款完成（见 Bug ③）
+  ✅ #14 媒体来信：采访邀约入队 — {"itemId":"IMM-214-42","title":"本地餐饮头条想约采访"}
+  ✅ #14 媒体来信：点选项后结案进 doneLog — {"id":"IMM-214-42","kind":"letter","title":"本地餐饮头条想约采访","day":214,"result":"decline","sourceKey":"press-30"}
+  ✅ #15 周例会：周一例会入队且有议程 — {"id":"IMM-218-53","agenda":1}
+  ✅ #15 周例会：弹出例会 — 周例会 · 第 32 周
+  ✅ #15 周例会：议程拍板已决
+  ✅ #15 周例会：散会纪要进任务督办
+  ✅ #9-A stale出队：immShowNext 返回 null、队列清空、doneLog 记 expired — {"orderId":"D138","handled":true,"itemId":"IMM-218-54","next":null,"qLen":0,"dlId":"IMM-218-54","dlResult":"expired"}
+  ✅ #9-B 弹窗已弹出配送异常 — 配送出状况了：D139
+  ✅ #9-B 点选项后弹窗关闭、不再卡住 — overlay=false title=（点击方式：not-found）
+  ✅ #9-B 点选项后队列清空、doneLog 记 expired — qLen=0 dl=IMM-218-55/expired
+  ✅ #4 广州1店：视察见店长 马俊杰，读数 70/70 — 店长状态 满意度 70 · 心情 70 · 压力 40
+  ✅ #4 广州1店：表扬后读数 75/75 — 店长状态 满意度 75 · 心情 75 · 压力 40
+  ✅ #4 进店视察：表扬数值可见（见上两项）
+  ✅ #9 stale 配送单可关闭（见 #9-A/#9-B）
+  ✅ #13 发薪：发薪单入队 — {"ok":true,"itemId":"IMM-218-56","total":3345035}
+  ✅ #13 发薪：弹出薪单 — 本月发薪单据请签字
+  ✅ #13 发薪：签字后现金减少、弹窗关闭 — cash 20000000 → 16594965 overlay=false
+  ✅ #13 发薪：签字日记为当天 — signedDay=218 day=218 slip=已发
+  ✅ #13 发薪日仪式：发薪单据全流程通过
+[v16-retest2-cloud-local] 加载 http://127.0.0.1:8896/twin.html（全新 profile）
+  ✅ 云存档本地段：手动保存写 twin_save_v1（format 1） — {"format":1,"savedDay":214}
+  ✅ 云存档本地段：重载后读档恢复（天/门店数一致，现金在活模拟进账容差内） — {"before":{"day":214,"cash":271317,"stores":8},"after":{"day":214,"cash":271344,"stores":8}}
+
+[v16-retest2-desktop] 59/59 通过；pageerror 0 条（console error 0 条）
+[v16-retest2-desktop] ✅ 全部通过

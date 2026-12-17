@@ -1,0 +1,14 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 110)));
+await p.goto('http://127.0.0.1:8896/twin.html', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(9000);
+await p.evaluate(() => document.querySelectorAll('#rail button')[1].click());
+await p.waitForTimeout(1500);
+await p.evaluate(() => document.querySelector('#storeTbl .tabulator-row .actBtn').click());
+await p.waitForTimeout(1800);
+await p.screenshot({ path: '/tmp/pro-storedetail.png', timeout: 60000 });
+console.log('detail title:', await p.evaluate(() => document.getElementById('sheetSub').textContent), '| errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

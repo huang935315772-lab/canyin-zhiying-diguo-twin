@@ -1,0 +1,17 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 90)));
+await p.goto('http://127.0.0.1:8896/twin.html', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(15000);
+await p.evaluate(() => { gMin = 19 * 60 + 12; });
+await p.waitForTimeout(6000);
+await p.screenshot({ path: '/tmp/cyc-dusk.png', timeout: 60000 });
+const td = await p.evaluate(() => document.getElementById('ckTime').textContent);
+await p.evaluate(() => { gMin = 21 * 60 + 40; });
+await p.waitForTimeout(6000);
+await p.screenshot({ path: '/tmp/cyc-night.png', timeout: 60000 });
+const tn = await p.evaluate(() => document.getElementById('ckTime').textContent);
+console.log('dusk:', td, '| night:', tn, '| errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

@@ -1,0 +1,19 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 100)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+let n = 0;
+for (let i = 0; i < 12; i++) { await p.waitForTimeout(8000); n = await p.evaluate(() => document.querySelectorAll('.cr-poi').length); if (n >= 90) break; }
+console.log('badges:', n);
+console.log(JSON.stringify(await p.evaluate(() => {
+  const by = {};
+  document.querySelectorAll('.cr-poi').forEach(e => { const c = e.className.split(' ')[1]; (by[c] = by[c] || []).push(e.textContent); });
+  return Object.fromEntries(Object.entries(by).map(([k, v]) => [k, v.length + ': ' + v.slice(0, 3).join(' | ')]));
+}), null, 1));
+await p.screenshot({ path: '../ui-framework/fw37-badges-max.png', timeout: 90000 });
+console.log('errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

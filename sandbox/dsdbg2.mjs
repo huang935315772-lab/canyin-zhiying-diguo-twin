@@ -1,0 +1,13 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+p.on('pageerror', e => console.log('[pageerror]', e.message.slice(0, 160)));
+await p.goto('http://127.0.0.1:8896/desktop.html', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(12000);
+console.log('debug@overview:', JSON.stringify(await p.evaluate(() => window.DESKSCENE ? DESKSCENE.debug() : null)));
+await p.evaluate(() => document.querySelector('[data-v="stores"]').click());
+await p.waitForTimeout(1000);
+console.log('debug@+1s:', JSON.stringify(await p.evaluate(() => DESKSCENE.debug())));
+await p.waitForTimeout(4000);
+console.log('debug@+5s:', JSON.stringify(await p.evaluate(() => DESKSCENE.debug())));
+await b.close();

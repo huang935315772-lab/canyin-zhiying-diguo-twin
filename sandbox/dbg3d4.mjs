@@ -1,0 +1,16 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+p.on('pageerror', e => console.log('[pageerror]', e.message.slice(0, 160)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForTimeout(1500);
+await p.evaluate(() => { document.querySelector('[data-v="stores"]').click(); });
+await p.waitForTimeout(400);
+await p.evaluate(() => { [...document.querySelectorAll('.seg button')].find(x => x.dataset.seg === 'live').click(); });
+await p.waitForTimeout(5000);
+const probe = await p.evaluate(() => window.__probe());
+console.log('probe:', JSON.stringify(probe));
+await p.evaluate(() => { window.__cam.position.set(13, 15, 17); window.__cam.lookAt(0, 0, 0); });
+await p.waitForTimeout(1200);
+await p.screenshot({ path: '/home/hatch/workspace/game-dev/ui-framework/fw10-wide.png' });
+await b.close();

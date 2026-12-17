@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+await p.waitForTimeout(15000);
+console.log('pattern:', JSON.stringify(await p.evaluate(() => { const m = window.CITYREAL._map(); return { office: m.getPaintProperty('b3-office', 'fill-extrusion-pattern'), hasImg: m.hasImage('winpat'), light: JSON.stringify(m.getLight()).slice(0, 120) }; })));
+await p.evaluate(() => window.CITYREAL._map().jumpTo({ center: [113.3258, 23.1332], zoom: 16.5, pitch: 58 }));
+await p.waitForTimeout(12000);
+await p.screenshot({ path: '../ui-framework/fw51-buildings3.png', timeout: 90000 });
+await b.close();

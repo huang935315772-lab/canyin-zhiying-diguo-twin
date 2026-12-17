@@ -1,0 +1,11 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+p.on('pageerror', e => console.log('[pageerror]', e.message.slice(0, 100)));
+await p.goto('http://127.0.0.1:8896/twin.html', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(12000);
+console.log('flyTo type:', await p.evaluate(() => typeof (window.CITYREAL || {}).flyTo));
+await p.evaluate(() => CITYREAL.flyTo(113.325, 23.135, 13.4, 55));
+await p.waitForTimeout(3500);
+await p.screenshot({ path: '/tmp/tw3-tianhe.png', timeout: 60000 });
+await b.close();

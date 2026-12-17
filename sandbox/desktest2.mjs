@@ -1,0 +1,16 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 110)));
+await p.goto('http://127.0.0.1:8896/desktop.html', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(4000);
+await p.evaluate(() => document.querySelector('[data-v="map"]').click());
+await p.waitForTimeout(1200);
+await p.screenshot({ path: '/tmp/dt-mapview.png', timeout: 60000 });
+await p.evaluate(() => { const c = [...document.querySelectorAll('.citycard')].find(x => x.dataset.city === '广州市'); if (c) c.click(); });
+await p.waitForTimeout(20000);
+console.log('map:', JSON.stringify(await p.evaluate(() => { const s = CITYREAL.state(); return { segs: s.segs, pois: s.pois, clock: s.clock, hour: +s.hour.toFixed(2) }; })));
+await p.screenshot({ path: '/tmp/dt-map2.png', timeout: 60000 });
+console.log('errors:', JSON.stringify(errs.slice(0, 4)));
+await b.close();

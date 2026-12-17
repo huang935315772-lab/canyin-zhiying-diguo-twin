@@ -1,0 +1,20 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+p.on('console', m => { if (m.type() === 'error') console.log('console-error:', m.text().slice(0, 180)); });
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof maplibregl === 'object', null, { timeout: 60000 });
+const res = await p.evaluate(async () => {
+  const out = {};
+  const mk = () => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:400px;z-index:9999'; document.body.appendChild(d); return d; };
+  const m2 = new maplibregl.Map({ container: mk(), center: [113.33, 23.133], zoom: 13, style: { version: 8, sources: { g: { type: 'geojson', data: { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [113.33, 23.133] }, properties: {} }] } } }, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#0F0' } }, { id: 'pt', type: 'circle', source: 'g', paint: { 'circle-radius': 20, 'circle-color': '#00F' } }] } });
+  out.m2 = await new Promise(r => { const o = { load: false, events: [] }; m2.on('load', () => { o.load = true; r(o); }); m2.on('sourcedata', e => o.events.push('sourcedata:' + (e.sourceId || ''))); setTimeout(() => r(o), 8000); });
+  const protocol = new pmtiles.Protocol();
+  maplibregl.addProtocol('pmtiles', protocol.tile);
+  const m3 = new maplibregl.Map({ container: mk(), center: [113.33, 23.133], zoom: 13.6, style: { version: 8, sources: { b: { type: 'vector', url: 'pmtiles://assets/maps/guangzhou.pmtiles' } }, layers: [{ id: 'earth', type: 'fill', source: 'b', 'source-layer': 'earth', paint: { 'fill-color': '#EDE9DC' } }, { id: 'water', type: 'fill', source: 'b', 'source-layer': 'water', paint: { 'fill-color': '#A9CCE8' } }] } });
+  out.m3 = await new Promise(r => { const o = { load: false, events: [] }; m3.on('load', () => { o.load = true; o.tiles = m3.areTilesLoaded(); r(o); }); m3.on('sourcedata', e => { if (o.events.length < 6) o.events.push('sd:' + (e.sourceId || '') + ':' + (e.isSourceLoaded ? 'loaded' : '..')); }); m3.on('error', e => o.events.push('err:' + String(e.error && e.error.message || e).slice(0, 120))); setTimeout(() => r(o), 12000); });
+  return out;
+});
+console.log('probe2:', JSON.stringify(res, null, 1));
+await p.screenshot({ path: '../ui-framework/fw26-probe4.png', timeout: 30000 });
+await b.close();

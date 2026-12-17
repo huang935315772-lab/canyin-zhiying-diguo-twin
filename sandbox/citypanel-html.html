@@ -1,0 +1,49 @@
+  <aside id="cityPanel" class="glass">
+    <button id="cpClose" class="cpX" title="关闭">✕</button>
+    <h3>城市总览<span class="more" id="cpMore">更多 ›</span></h3>
+    <div class="cityHead">
+      <img src="assets/skyline.jpg" alt="广州">
+      <div style="flex:1">
+        <div class="cn">广州市</div><div class="ct">一线城市 · 华南中心</div>
+        <div class="cs"><span>人口</span><b id="cpPop">1,897.8 万</b></div>
+        <div class="cs"><span>GDP</span><b id="cpGdp">31,032.5 亿</b></div>
+        <div class="cs"><span>人均 GDP</span><b id="cpGdpPc">¥164,171</b></div>
+        <div class="cs"><span>社会消费品零售总额</span><b id="cpRetail">11,055.8 亿</b></div>
+        <div class="cs"><span>餐饮登记主体</span><b id="cpReg">24.8 万家</b></div>
+        <div class="cpSrc">2024年数据 · 统计公报；登记主体：市商务局</div>
+      </div>
+    </div>
+    <div class="rings">
+      <div class="ring">
+        <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="9"/><circle cx="50" cy="50" r="42" fill="none" stroke="#F5A83D" stroke-width="9" stroke-linecap="round" stroke-dasharray="264" stroke-dashoffset="66" transform="rotate(-90 50 50)"/></svg>
+        <div class="rv" id="cpMktDay">¥3,956万</div><div class="rl">今日全市餐饮消费</div><div class="rd" id="cpMktDaySub">年均 ¥2.86 亿/天</div>
+      </div>
+      <div class="ring">
+        <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="9"/><circle cx="50" cy="50" r="42" fill="none" stroke="#53B7F5" stroke-width="9" stroke-linecap="round" stroke-dasharray="264" stroke-dashoffset="92" transform="rotate(-90 50 50)"/></svg>
+        <div class="rv" id="cpStores">18.9 万家</div><div class="rl">全市餐饮门店</div><div class="rd" id="cpStoresSub">今日净变化 +0 家</div>
+      </div>
+    </div>
+    <div class="cpCap">门店数口径：《2024年广州国际美食餐饮产业大数据报告》（2024年上半年在营）</div>
+    <div class="cpSec">
+      <div class="cpT">行无疆在广州</div>
+      <div class="cpRow"><span>广州门店</span><b id="cpGzStores">8 家</b></div>
+      <div class="cpRow"><span>今日营收</span><b id="cpOurRev">¥7,161</b></div>
+      <div class="cpRow"><span>占全市份额</span><b id="cpShare" style="color:var(--gold)">0.018%</b></div>
+    </div>
+    <div class="cpSec">
+      <div class="cpT">今日客流曲线</div>
+      <canvas id="cpCurveCv" width="520" height="120"></canvas>
+      <div class="cpCap" id="cpCurveCap">全市今日客流 127.2 万人 · 截至 10:30 已到 25.8 万人</div>
+    </div>
+    <div class="cpSec">
+      <div class="cpT">各区商圈排行</div>
+      <div id="cpDistricts"></div>
+    </div>
+    <div class="cpSec">
+      <div class="cpT">竞争动态</div>
+      <div id="cpRivals"></div>
+    </div>
+    <h3 style="margin-top:14px">商圈热力图<span class="more">图层 ›</span></h3>
+    <canvas id="heatCv" width="520" height="208"></canvas>
+    <div class="heatLg"><span><i style="background:#FF5A4D"></i>高</span><span><i style="background:#F5C86B"></i>中</span><span><i style="background:#53B7F5"></i>低</span><span style="margin-left:auto">数据 · 今日客流</span></div>
+  </aside>

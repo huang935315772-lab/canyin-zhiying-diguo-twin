@@ -1,0 +1,16 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 100)));
+await p.goto('http://127.0.0.1:8896/desktop.html', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(13000);
+await p.screenshot({ path: '/tmp/dt6-overview.png', timeout: 60000 });
+await p.evaluate(() => document.querySelector('[data-v="stores"]').click());
+await p.waitForTimeout(5000);
+await p.screenshot({ path: '/tmp/dt6-stores.png', timeout: 60000 });
+await p.evaluate(() => document.getElementById('immBtn').click());
+await p.waitForTimeout(1500);
+await p.screenshot({ path: '/tmp/dt6-immersive.png', timeout: 60000 });
+console.log('cam:', JSON.stringify(await p.evaluate(() => DESKSCENE.debug().cam)), '| errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

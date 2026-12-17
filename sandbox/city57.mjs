@@ -1,0 +1,13 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const bad = [];
+p.on('response', r => { if (r.status() >= 400) bad.push(r.status() + ' ' + r.url().split('/').slice(-1)[0]); });
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店', '深圳海岸城店'], rev: 61.7, score: 88 }));
+await p.waitForFunction(() => window.CITYREAL.state().segs > 0, null, { timeout: 120000 });
+await p.waitForTimeout(20000);
+await p.screenshot({ path: '../ui-framework/fw29-labels-city3.png', timeout: 90000 });
+console.log('bad responses:', JSON.stringify([...new Set(bad)].slice(0, 5)));
+await b.close();

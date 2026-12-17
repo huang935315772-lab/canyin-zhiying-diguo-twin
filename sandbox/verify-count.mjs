@@ -1,0 +1,20 @@
+/* 复测门店计数：默认 8 家 → 搜「广州」变 2 家 → 清空回 8 家，并重拍修后图 */
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const errs = [];
+page.on('pageerror', e => errs.push(e.message.slice(0, 200)));
+await page.goto('http://127.0.0.1:8896/twin.html', { waitUntil: 'load', timeout: 90000 });
+await page.waitForTimeout(12000);
+await page.evaluate(() => document.querySelectorAll('#rail button')[1].click());
+await page.waitForTimeout(2500);
+const c1 = await page.evaluate(() => (document.querySelector('#stCount') || {}).textContent);
+await page.evaluate(() => { const q = document.querySelector('#stQ'); q.value = '广州'; q.dispatchEvent(new Event('input', { bubbles: true })); });
+await page.waitForTimeout(1200);
+const c2 = await page.evaluate(() => (document.querySelector('#stCount') || {}).textContent);
+await page.evaluate(() => { const q = document.querySelector('#stQ'); q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true })); });
+await page.waitForTimeout(1200);
+const c3 = await page.evaluate(() => (document.querySelector('#stCount') || {}).textContent);
+await page.screenshot({ path: '/home/hatch/workspace/game-dev/ui-framework/desktop-shots/79-fix-stores.png', timeout: 60000 });
+console.log('默认：' + c1 + ' / 搜广州：' + c2 + ' / 清空：' + c3 + ' / pageerror ' + errs.length);
+await browser.close();

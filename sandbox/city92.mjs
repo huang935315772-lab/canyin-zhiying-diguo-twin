@@ -1,0 +1,23 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 100)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+await p.waitForTimeout(18000);
+await p.evaluate(() => { [...document.querySelectorAll('.crchip')].find(x => x.getAttribute('data-l') === 'bus').click(); });
+await p.waitForTimeout(10000);
+// highlight bus route 130 via API (same path as chip click)
+await p.evaluate(() => window.CITYREAL.hiBus('130'));
+await p.waitForTimeout(3500);
+console.log('hi130:', JSON.stringify(await p.evaluate(() => { const m = window.CITYREAL._map(); return { feats: m.getSource('hiline')._data.features.length, terms: m.getSource('hiterm')._data.features.length, dimmed: m.getLayer('bus-lines') ? m.getPaintProperty('bus-lines', 'line-opacity') : 'n/a', sheet: document.getElementById('crSheet').innerText.replace(/\n/g, ' ').slice(0, 90), zoom: m.getZoom().toFixed(1) }; })));
+await p.screenshot({ path: '../ui-framework/fw47-hi-bus.png', timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.clearHi());
+await p.evaluate(() => window.CITYREAL.hiMetro('3'));
+await p.waitForTimeout(3500);
+console.log('hiMetro3:', JSON.stringify(await p.evaluate(() => { const m = window.CITYREAL._map(); return { feats: m.getSource('hiline')._data.features.length, sheet: document.getElementById('crSheet').innerText.replace(/\n/g, ' ').slice(0, 90) }; })));
+await p.screenshot({ path: '../ui-framework/fw48-hi-metro.png', timeout: 90000 });
+console.log('errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

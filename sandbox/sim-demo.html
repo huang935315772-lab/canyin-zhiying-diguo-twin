@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>实时模拟引擎 · 演示</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0b1626; color: #e8eef6; font-family: "PingFang SC", "Microsoft YaHei", sans-serif; padding: 16px 20px 40px; }
+  h1 { font-size: 20px; letter-spacing: 1px; }
+  h1 span { color: #d4a437; font-size: 13px; font-weight: 400; margin-left: 10px; }
+  .sub { color: #8fa3b8; font-size: 12px; margin-top: 4px; }
+  .topbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 14px 0; padding: 12px 16px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.09); border-radius: 10px; }
+  .chip { background: rgba(212,164,55,.14); border: 1px solid rgba(212,164,55,.4); color: #f2cd72; border-radius: 6px; padding: 5px 10px; font-size: 13px; }
+  .chip b { font-variant-numeric: tabular-nums; }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  button { background: #1c2f47; color: #dce8f5; border: 1px solid rgba(255,255,255,.16); border-radius: 7px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+  button:hover { background: #26405f; }
+  button.on { background: #d4a437; color: #1a1206; border-color: #d4a437; font-weight: 700; }
+  button.warn { border-color: rgba(230,120,90,.6); color: #f0a58f; }
+  .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; }
+  .card { background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.09); border-radius: 10px; padding: 14px 16px; }
+  .card h2 { font-size: 15px; margin-bottom: 10px; color: #f2cd72; }
+  .card h2 small { color: #8fa3b8; font-weight: 400; margin-left: 8px; font-size: 12px; }
+  .nums { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .num { background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.07); border-radius: 8px; padding: 8px 6px; text-align: center; }
+  .num .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; }
+  .num .v.gold { color: #f2cd72; }
+  .num .k { font-size: 11px; color: #8fa3b8; margin-top: 2px; }
+  .flowbar { display: flex; gap: 4px; margin-top: 12px; }
+  .flowbar div { flex: 1; text-align: center; font-size: 11px; color: #8fa3b8; background: rgba(0,0,0,.28); border-radius: 6px; padding: 6px 2px; }
+  .flowbar div b { display: block; font-size: 16px; color: #fff; }
+  .custs { margin-top: 10px; font-size: 12px; color: #b9c8d8; line-height: 1.9; }
+  .custs .st { display: inline-block; min-width: 52px; text-align: center; border-radius: 4px; background: rgba(212,164,55,.18); color: #f2cd72; padding: 0 6px; margin-right: 6px; font-size: 11px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; color: #8fa3b8; font-weight: 400; padding: 5px 4px; border-bottom: 1px solid rgba(255,255,255,.12); }
+  td { padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.05); font-variant-numeric: tabular-nums; }
+  .bar { height: 8px; background: rgba(255,255,255,.1); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+  .bar i { display: block; height: 100%; background: #d4a437; }
+  .log { font-size: 12.5px; line-height: 1.8; max-height: 300px; overflow-y: auto; }
+  .log .t { color: #8fa3b8; font-variant-numeric: tabular-nums; }
+  .log .k { display: inline-block; min-width: 44px; text-align: center; border-radius: 4px; background: rgba(120,180,255,.16); color: #9cc4f5; font-size: 11px; padding: 0 5px; margin: 0 6px; }
+  .empty { color: #5f7288; font-size: 12.5px; }
+  .feed li, .task li { list-style: none; font-size: 12.5px; line-height: 1.7; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
+  .feed li .t, .task li .t { color: #8fa3b8; margin-right: 6px; }
+  .pill { display: inline-block; border-radius: 4px; background: rgba(212,164,55,.18); color: #f2cd72; font-size: 11px; padding: 1px 6px; margin-left: 6px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } .nums { grid-template-columns: repeat(3, 1fr); } }
+</style>
+</head>
+<body>
+<h1>实时模拟引擎 <span>SIM · 独立演示（只加载 sim.js + 桩数据）</span></h1>
+<p class="sub">时间连续推进 · 门店客流从到店到结账全程跑通 · 总部按业务信号主动行动。默认 4×，数字每秒跳动。</p>
+
+<div class="topbar">
+  <span class="chip">第 <b id="cDay">214</b> 天 · <b id="cWeek">周六</b></span>
+  <span class="chip"><b id="cClock">10:30</b> · <span id="cSeason">秋季</span></span>
+  <span class="chip">现金 <b id="cCash">¥265,700</b></span>
+  <span class="chip">门店 <b id="cStores">8</b> 家</span>
+  <span class="chip">速度 <b id="cSpeed">4×</b></span>
+  <span class="chip" id="cPerf">tick — · 事件 — · 在店 —</span>
+  <div class="btns">
+    <button data-speed="0">暂停</button>
+    <button data-speed="1">1×</button>
+    <button data-speed="2">2×</button>
+    <button data-speed="4" class="on">4×</button>
+    <button id="bFF">快进 1 天</button>
+    <button id="bSettle">立即结算（今日）</button>
+    <button id="bDown" class="warn">模拟门店下滑</button>
+    <button id="bDept">触发总部协同</button>
+    <button id="bTrain">安排培训</button>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>旗舰店实时流程<small>天河城店 · 逐客明细：到店 → 排队 → 入座 → 点单 → 制作 → 出餐 / 配送 → 用餐 → 结账</small></h2>
+    <div class="nums">
+      <div class="num"><div class="v" id="fArrived">0</div><div class="k">今日到店</div></div>
+      <div class="num"><div class="v" id="fQueued">0</div><div class="k">排队中</div></div>
+      <div class="num"><div class="v" id="fSeated">0</div><div class="k">在座顾客</div></div>
+      <div class="num"><div class="v" id="fCooking">0</div><div class="k">厨房在制</div></div>
+      <div class="num"><div class="v gold" id="fRev">¥0</div><div class="k">今日营收</div></div>
+      <div class="num"><div class="v" id="fReady">0</div><div class="k">待出餐</div></div>
+      <div class="num"><div class="v" id="fDelivering">0</div><div class="k">配送中</div></div>
+      <div class="num"><div class="v" id="fEating">0</div><div class="k">用餐中</div></div>
+      <div class="num"><div class="v" id="fPaying">0</div><div class="k">结账中</div></div>
+      <div class="num"><div class="v gold" id="fPaid">0</div><div class="k">已结账</div></div>
+    </div>
+    <div class="flowbar" id="flowbar"></div>
+    <div class="custs" id="custs"></div>
+  </div>
+
+  <div class="card">
+    <h2>今日结算进度<small>全部门店今日累计 · 午夜结算入账</small></h2>
+    <div class="nums" style="grid-template-columns:repeat(3,1fr)">
+      <div class="num"><div class="v gold" id="tRev">¥0</div><div class="k">今日营收</div></div>
+      <div class="num"><div class="v" id="tOrders">0</div><div class="k">今日订单</div></div>
+      <div class="num"><div class="v" id="tCust">0</div><div class="k">今日到店</div></div>
+    </div>
+    <div class="bar"><i id="dayBar" style="width:43%"></i></div>
+    <p style="font-size:12px;color:#8fa3b8;margin-top:6px">今日进度 <span id="dayPct">43%</span> · 昨日结算：<span id="lastSettle">暂无（午夜后生成）</span></p>
+    <h2 style="margin-top:16px">全部门店今日<small>聚合流量</small></h2>
+    <table><thead><tr><th>门店</th><th>健康</th><th>排队</th><th>已结账</th><th>今日营收</th></tr></thead><tbody id="storeRows"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>待办事件队列<small>到点自动触发，可链式安排后续事件</small></h2>
+    <div class="log" id="queue"></div>
+    <h2 style="margin-top:16px">企业动态<small>总部行动与门店事件播报</small></h2>
+    <ul class="feed" id="feed"></ul>
+  </div>
+
+  <div class="card">
+    <h2>引擎事件日志<small>最新 20 条</small></h2>
+    <div class="log" id="log"></div>
+    <h2 style="margin-top:16px">审批与任务<small>总部协同的真实落点</small></h2>
+    <ul class="task" id="apprTask"></ul>
+  </div>
+</div>
+
+<script>
+/* ================= 桩数据（仅演示用，不依赖 twin.html） ================= */
+var gDay = 214, gMin = 630;
+var GAME_CASH = 265700, GAME_LOAN = 1800000;
+
+var DEPTS = [
+  { id: 'ceo', name: 'CEO 办公室', lead: '林静姝 · 董事会秘书', hc: 8, budget: 120, used: 62, eff: 88 },
+  { id: 'ops', name: '运营管理中心', lead: '王建国 · 运营副总裁', hc: 46, budget: 300, used: 71, eff: 84 },
+  { id: 'scm', name: '供应链中心', lead: '赵天宇 · 供应链总监', hc: 22, budget: 260, used: 68, eff: 82 },
+  { id: 'mkt', name: '品牌营销中心', lead: '孙悦 · 品牌总监', hc: 18, budget: 200, used: 88, eff: 80 },
+  { id: 'fin', name: '财务管理中心', lead: '郑会计 · 财务总监', hc: 16, budget: 150, used: 55, eff: 86 },
+  { id: 'hr', name: '人力资源中心', lead: '林小梅 · HR 总监', hc: 12, budget: 110, used: 60, eff: 83 },
+  { id: 'it', name: '信息技术中心', lead: '陈工 · 技术总监', hc: 14, budget: 180, used: 64, eff: 85 },
+  { id: 'exp', name: '拓展建设中心', lead: '刘志强 · 拓展总监', hc: 10, budget: 160, used: 58, eff: 81 },
+  { id: 'qa', name: '质量安全中心', lead: '周敏 · 品控总监', hc: 12, budget: 90, used: 52, eff: 87 },
+  { id: 'law', name: '法务合规中心', lead: '吴律师 · 法务总监', hc: 8, budget: 80, used: 48, eff: 84 },
+  { id: 'aud', name: '审计风控中心', lead: '郑丽娟 · 审计总监', hc: 9, budget: 70, used: 44, eff: 86 },
+  { id: 'str', name: '战略数据中心', lead: '数据总监 · 沈亦舟', hc: 11, budget: 100, used: 57, eff: 85 },
+  { id: 'cs', name: '客户服务中心', lead: '客服总监 · 何晓彤', hc: 17, budget: 90, used: 66, eff: 82 }
+];
+
+function mkEmp(id, name, dept, pos, level, ability, perf, potential, salary, workload) {
+  return { id, name, dept, pos, slot: pos, level, ability, yrs: 3 + (id % 8), salary, workload,
+    perf, skills: ['沟通协调', '数据分析'], risk: '低', potential, joinDay: 180, status: '在职', succ: '',
+    mood: 72, stress: 45, energy: 78, satisfaction: 76, reputation: 70, state: '工作中', trainDue: 0, leaveDays: 0 };
+}
+var EMP = [
+  mkEmp(1, '王建国', 'ops', '运营副总裁', '总监', 88, 92, '高', 22000, 110),
+  mkEmp(2, '李秀英', 'ops', '运营副总监', '副总监', 82, 90, '高', 16000, 104),
+  mkEmp(3, '陈晨', 'ops', '区域经理', '经理', 85, 91, '高', 13500, 112),
+  mkEmp(4, '刘洋', 'mkt', '营销经理', '经理', 83, 89, '高', 12800, 108),
+  mkEmp(5, '赵天宇', 'scm', '供应链总监', '总监', 84, 88, '高', 21000, 106),
+  mkEmp(6, '林小梅', 'hr', 'HR 总监', '总监', 80, 86, '中', 19000, 98),
+  mkEmp(7, '沈亦舟', 'str', '数据总监', '总监', 90, 94, '高', 23000, 100),
+  mkEmp(8, '周敏', 'qa', '品控总监', '总监', 83, 87, '中', 18500, 96),
+  mkEmp(9, '郑会计', 'fin', '财务总监', '总监', 86, 90, '中', 20000, 92),
+  mkEmp(10, '陈工', 'it', '技术总监', '总监', 85, 89, '中', 20500, 101),
+  mkEmp(11, '孙悦', 'mkt', '品牌总监', '总监', 82, 85, '中', 17500, 99),
+  mkEmp(12, '何晓彤', 'cs', '客服总监', '总监', 81, 88, '中', 15000, 103)
+];
+
+var BIZ = {
+  storesX: [
+    { id: 1, name: '天河城店', city: '广州', zone: '天河区', revenue: 21000, profit: 4200, rating: 4.8, staff: 12, status: '营业中', lat: 23.133, lng: 113.322, seats: 60, area: 320, health: 88, mgr: '陈晨' },
+    { id: 2, name: '北京路店', city: '广州', zone: '越秀区', revenue: 16800, profit: 3100, rating: 4.6, staff: 10, status: '营业中', lat: 23.125, lng: 113.264, seats: 48, area: 260, health: 84, mgr: '刘洋' },
+    { id: 3, name: '江南西店', city: '广州', zone: '海珠区', revenue: 14200, profit: 2600, rating: 4.5, staff: 8, status: '营业中', lat: 23.097, lng: 113.318, seats: 40, area: 220, health: 81, mgr: '陈晨' },
+    { id: 4, name: '白云新城店', city: '广州', zone: '白云区', revenue: 11800, profit: 2100, rating: 4.4, staff: 7, status: '营业中', lat: 23.184, lng: 113.276, seats: 36, area: 200, health: 79, mgr: '李秀英' },
+    { id: 5, name: '科学城店', city: '广州', zone: '黄埔区', revenue: 9600, profit: 1700, rating: 4.3, staff: 6, status: '营业中', lat: 23.172, lng: 113.443, seats: 32, area: 180, health: 86, mgr: '陈晨' },
+    { id: 6, name: '三里屯店', city: '北京', zone: '朝阳区', revenue: 19800, profit: 3800, rating: 4.7, staff: 10, status: '营业中', lat: 39.937, lng: 116.447, seats: 52, area: 280, health: 90, mgr: '李秀英' },
+    { id: 7, name: '外滩店', city: '上海', zone: '黄浦区', revenue: 22400, profit: 4500, rating: 4.9, staff: 13, status: '营业中', lat: 31.240, lng: 121.490, seats: 64, area: 340, health: 92, mgr: '刘洋' },
+    { id: 8, name: '海岸城店', city: '深圳', zone: '南山区', revenue: 17600, profit: 3400, rating: 4.6, staff: 10, status: '营业中', lat: 22.517, lng: 113.936, seats: 48, area: 260, health: 85, mgr: '陈晨' }
+  ],
+  inv: [
+    ['青菜（时令）', '390 斤', '260 斤', 1.5, '告急'],
+    ['五花肉（冷鲜）', '1,240 斤', '186 斤', 6.7, '正常'],
+    ['大米（东北）', '2,150 斤', '480 斤', 6.2, '正常'],
+    ['食用油（大豆）', '860 升', '120 升', 7.1, '正常'],
+    ['虾仁（冻品）', '420 斤', '90 斤', 5.4, '正常'],
+    ['辣椒（干）', '180 斤', '40 斤', 8.9, '正常']
+  ],
+  pos: [['PO-2026-0901', '白云肉联食品', '肉类', 28600, '已发货']]
+};
+
+/* 演示桩：审批 / 任务 / 动态（sim.js 的适配层会优先调用它们） */
+var XTASK = [];
+var APPR = [];
+var DEMO_FEED = [];
+function newAppr(type, dept, applicant, amount, title, detail) {
+  var a = { id: 'AP-' + (1000 + APPR.length), type, dept, applicant, amount, title, detail, status: '待审批', time: '第 ' + SIM.day + ' 天' };
+  APPR.unshift(a);
+  return a;
+}
+function feedAdd(dept, actor, text, kind) {
+  var hh = String(Math.floor(SIM.min / 60)).padStart(2, '0'), mm = String(Math.floor(SIM.min % 60)).padStart(2, '0');
+  DEMO_FEED.unshift({ day: SIM.day, time: hh + ':' + mm, dept, actor, text, kind: kind || '经营' });
+  if (DEMO_FEED.length > 30) DEMO_FEED.length = 30;
+}
+</script>
+<script src="sim.js"></script>
+<script>
+SIM.reset();
+SIM.bind();
+SIM.setSpeed(4);
+/* 预排事件：今天 11:40 供应商到货；明天 09:00 发薪日 */
+SIM.schedule({ day: 214, min: 700, kind: 'delivery', label: '供应商到货 PO-2026-0901' });
+SIM.schedule({ day: 215, min: 540, kind: 'payday', label: '发薪日（月结）' });
+SIM.log('引擎', '演示启动：第 214 天 10:30，速度 4×，已预排到货与发薪事件');
+
+var STAGE = { queued: '排队中', seated: '已入座', ordered: '已点单', cooking: '制作中', ready: '待出餐', delivering: '配送中', eating: '用餐中', paying: '结账中', left: '已离店' };
+var $ = id => document.getElementById(id);
+function fmt(n) { return '¥' + Math.round(n).toLocaleString(); }
+function hhmm(m) { return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.floor(m % 60)).padStart(2, '0'); }
+
+/* DOM 节流：tick 每 100ms 跑一次，但 DOM 最多每 250ms 真实时间刷一次；
+ * tick 耗时取滑动平均，进顶栏性能读数 */
+var lastPaint = 0, tickEma = 0, ffNote = '';
+function maybeRender() {
+  var now = performance.now();
+  if (now - lastPaint < 250) return;
+  lastPaint = now;
+  render();
+}
+
+function render() {
+  $('cDay').textContent = SIM.day;
+  $('cWeek').textContent = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][SIM.weekdayOf(SIM.day)];
+  $('cClock').textContent = hhmm(SIM.min);
+  $('cSeason').textContent = ['冬季', '冬季', '春季', '春季', '春季', '夏季', '夏季', '夏季', '秋季', '秋季', '秋季', '冬季'][SIM.dateOf(SIM.day).getMonth()];
+  $('cCash').textContent = fmt(GAME_CASH);
+  $('cStores').textContent = BIZ.storesX.length;
+  $('cSpeed').textContent = SIM.speed === 0 ? '暂停' : SIM.speed + '×';
+
+  var f = SIM.flagshipStages();
+  if (f) {
+    $('fArrived').textContent = f.arrived;
+    $('fQueued').textContent = f.queued;
+    $('fSeated').textContent = f.seated + f.ordered;
+    $('fCooking').textContent = f.cooking;
+    $('fRev').textContent = fmt(f.todayRev);
+    $('fReady').textContent = f.ready;
+    $('fDelivering').textContent = f.delivering;
+    $('fEating').textContent = f.eating;
+    $('fPaying').textContent = f.paying;
+    $('fPaid').textContent = f.paid;
+    $('flowbar').innerHTML = ['queued', 'seated', 'ordered', 'cooking', 'ready', 'delivering', 'eating', 'paying']
+      .map(k => '<div><b>' + (f[k] || 0) + '</b>' + STAGE[k] + '</div>').join('');
+    $('custs').innerHTML = f.customers.length ? f.customers.map(c =>
+      '<span class="st">' + STAGE[c.state] + '</span>顾客 #' + c.id + ' · ' + (c.delivery ? '外卖' : '堂食') + ' · ' + fmt(c.ticket)
+    ).join('<br>') : '<span class="empty">暂无在店顾客（客流随小时曲线变化，午市 11–13 点、晚市 17–20 点最旺）</span>';
+  }
+
+  $('tRev').textContent = fmt(SIM.today.rev);
+  $('tOrders').textContent = SIM.today.orders;
+  $('tCust').textContent = SIM.today.customers;
+  var pct = Math.round(SIM.min / 1440 * 100);
+  $('dayBar').style.width = pct + '%';
+  $('dayPct').textContent = pct + '%';
+  $('lastSettle').textContent = SIM.lastSettle
+    ? '第 ' + SIM.lastSettle.day + ' 天 · 营收 ' + fmt(SIM.lastSettle.rev) + ' · 利润 ' + fmt(SIM.lastSettle.profit) + ' · ' + SIM.lastSettle.orders + ' 单'
+    : '暂无（午夜后生成）';
+
+  $('storeRows').innerHTML = BIZ.storesX.map(s => {
+    var fl = SIM.flows[s.id];
+    return '<tr><td>' + s.name + '</td><td>' + (s.health || 80) + ' 分</td><td>' + (fl ? fl.queue : 0) + '</td><td>' + (fl ? fl.paid : 0) + '</td><td>' + fmt(fl ? fl.todayRev : 0) + '</td></tr>';
+  }).join('');
+
+  $('queue').innerHTML = SIM.queue.length ? SIM.peekQueue(8).map(e =>
+    '<div><span class="t">第 ' + e.day + ' 天 ' + hhmm(e.min) + '</span><span class="k">' + e.kind + '</span> ' + (e.label || e.kind) + '</div>'
+  ).join('') : '<span class="empty">队列为空</span>';
+
+  $('log').innerHTML = SIM.logArr.slice(0, 20).map(x =>
+    '<div><span class="t">第 ' + x.day + ' 天 ' + x.time + '</span><span class="k">' + x.kind + '</span>' + x.text + '</div>'
+  ).join('') || '<span class="empty">暂无日志</span>';
+
+  $('feed').innerHTML = DEMO_FEED.slice(0, 8).map(x =>
+    '<li><span class="t">第 ' + x.day + ' 天 ' + x.time + '</span>' + x.dept + ' · ' + x.actor + ' ' + x.text + '</li>'
+  ).join('') || '<li class="empty">暂无动态（总部协同触发后会出现）</li>';
+
+  var at = '';
+  APPR.slice(0, 4).forEach(a => { at += '<li><span class="t">审批</span>' + a.title + '<span class="pill">' + a.status + '</span></li>'; });
+  XTASK.slice(0, 4).forEach(t => { at += '<li><span class="t">任务</span>' + (t.name || t.title || '任务') + ' · 截止第 ' + (t.due || '-') + ' 天<span class="pill">' + (t.pr || 0) + '%</span></li>'; });
+  $('apprTask').innerHTML = at || '<li class="empty">暂无审批与任务（点「触发总部协同」或等青菜库存触发采购）</li>';
+
+  $('cPerf').textContent = 'tick ' + tickEma.toFixed(2) + 'ms · 事件 ' + SIM.queue.length + ' · 在店 ' + (f ? f.active : 0) + (ffNote ? ' · ' + ffNote : '');
+}
+
+document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => {
+  SIM.setSpeed(+b.dataset.speed);
+  document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
+  render();
+}));
+$('bFF').addEventListener('click', () => { var t0 = performance.now(); SIM.tick(1440); ffNote = '快进1天 ' + (performance.now() - t0).toFixed(0) + 'ms'; SIM.log('引擎', '快进 1 天：第 ' + SIM.day + ' 天'); render(); });
+$('bSettle').addEventListener('click', () => {
+  var tot = 0;
+  BIZ.storesX.forEach(s => { var r = SIM.settleDay(s, SIM.day); if (r) tot += r.profit; });
+  SIM.log('结算', '手动结算今日 ' + BIZ.storesX.length + ' 家门店，利润合计 ' + fmt(tot));
+  render();
+});
+$('bDown').addEventListener('click', () => {
+  BIZ.storesX[0].health = 62;
+  SIM.log('经营', '天河城店健康降至 62 分（模拟下滑）');
+  SIM.deptTick();
+  render();
+});
+$('bDept').addEventListener('click', () => { SIM.deptTick(); SIM.log('引擎', '手动触发总部协同扫描'); render(); });
+$('bTrain').addEventListener('click', () => {
+  var e = EMP.find(x => !x.trainDue) || EMP[0];
+  e.trainDue = SIM.day + 3; e.trainCourse = '专项技能提升'; e.state = '培训中';
+  SIM.schedule({ day: SIM.day + 3, min: 600, kind: 'training-done', payload: { empId: e.id }, label: '培训完成：' + e.name });
+  SIM.log('人力', '已安排 ' + e.name + ' 参加培训（3 天后完成，能力 +2）');
+  render();
+});
+
+/* 主循环：100ms 一 tick（1× = 1 游戏分钟/真实秒，速率与旧版 500ms 一致），DOM 节流到 250ms 一刷 */
+setInterval(() => {
+  var t0 = performance.now();
+  SIM.tick(0.1 * SIM.speed);
+  var dt = performance.now() - t0;
+  tickEma = tickEma ? tickEma * 0.9 + dt * 0.1 : dt;
+  maybeRender();
+}, 100);
+render();
+</script>
+</body>
+</html>

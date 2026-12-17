@@ -1,0 +1,23 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch();
+const out = process.env.OUTDIR;
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+await p.goto('http://127.0.0.1:8898/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForTimeout(3000);
+await p.getByText('开启新创业').first().click();
+await p.waitForTimeout(2000);
+await p.getByText('中式现炒快餐').first().click();
+await p.waitForTimeout(600);
+await p.getByText('一线城市').first().click();
+await p.waitForTimeout(600);
+await p.getByText(/^上海/).first().click();
+await p.waitForTimeout(600);
+await p.getByText('居民区').first().click();
+await p.waitForTimeout(600);
+// scroll main-scroll to bottom
+await p.evaluate(() => { const s = document.querySelector('.main-scroll'); if (s) s.scrollTop = s.scrollHeight; });
+await p.waitForTimeout(800);
+await p.screenshot({ path: out + '/06-setup-bottom.png' });
+const btns = await p.evaluate(() => [...document.querySelectorAll('button')].map(e => (e.innerText || '').trim().slice(0, 24)).filter(Boolean).slice(-14));
+console.log('bottom buttons:', JSON.stringify(btns));
+await b.close();

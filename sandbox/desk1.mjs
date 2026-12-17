@@ -1,0 +1,14 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+await p.goto('http://127.0.0.1:8895/', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(6000);
+await p.screenshot({ path: '/tmp/desk-game.png', timeout: 120000 });
+console.log('shot game');
+await p.evaluate(() => document.getElementById('dctMapBtn').click());
+await p.waitForTimeout(800);
+await p.evaluate(() => { const b = [...document.querySelectorAll('#dctMapPick .city')].find(x => x.textContent === '广州市'); if (b) b.click(); });
+await p.waitForTimeout(15000);
+await p.screenshot({ path: '/tmp/desk-map.png', timeout: 120000 });
+console.log('shot map');
+await b.close();

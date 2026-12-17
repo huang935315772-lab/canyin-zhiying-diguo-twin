@@ -1,0 +1,16 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch();
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 100)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForTimeout(4000);
+await p.screenshot({ path: '/home/hatch/workspace/game-dev/ui-framework/fw5-rain.png' });
+await p.evaluate(() => { wxIdx = 4; applyWeather(); });
+await p.waitForTimeout(1600);
+await p.screenshot({ path: '/home/hatch/workspace/game-dev/ui-framework/fw5-snow.png' });
+await p.evaluate(() => { wxIdx = 3; applyWeather(); phaseIdx = 3; applyPhase(); });
+await p.waitForTimeout(1600);
+await p.screenshot({ path: '/home/hatch/workspace/game-dev/ui-framework/fw5-storm.png' });
+console.log('errors:', JSON.stringify(errs));
+await b.close();

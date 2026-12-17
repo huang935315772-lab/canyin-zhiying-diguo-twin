@@ -1,0 +1,23 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ args: ['--disable-gpu-vsync'] });
+const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+const page = await ctx.newPage();
+const errs = [];
+page.on('pageerror', e => errs.push(e.message.slice(0, 200)));
+await page.goto('http://127.0.0.1:8896/mobile.html', { waitUntil: 'load', timeout: 90000 });
+await page.waitForFunction(() => window.__mobileReady === true, null, { timeout: 60000 });
+await page.waitForTimeout(2000);
+await page.evaluate(() => { const b = document.querySelector('.spd button[data-spd="0"]'); if (b) b.click(); });
+await page.waitForTimeout(300);
+await page.evaluate(() => { const b = document.querySelector('#btnMenu'); if (b) b.click(); });
+await page.waitForTimeout(500);
+await page.evaluate(() => { const b = document.querySelector('#rail button[data-k="capital"]'); if (b) b.click(); });
+await page.waitForTimeout(1000);
+await page.evaluate(() => { const b = document.querySelector('[data-captab="stocks"]'); if (b) b.click(); });
+await page.waitForTimeout(1200);
+// 把表滚到视口内再截图
+await page.evaluate(() => { const t = document.querySelector('#capBody table.tbl.cap-stocks'); if (t) t.scrollIntoView({ block: 'start' }); });
+await page.waitForTimeout(800);
+await page.screenshot({ path: '/home/hatch/workspace/game-dev/team-prep/v152/shots/mobile-cap-table-v152.png' });
+console.log('pageerrors:', errs.length);
+await browser.close();

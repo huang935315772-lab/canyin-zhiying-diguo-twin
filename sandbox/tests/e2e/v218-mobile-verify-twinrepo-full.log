@@ -1,0 +1,104 @@
+[mobile-verify] 加载 http://127.0.0.1:8899/mobile.html（844×390 横屏真触屏）
+     暂停验证：{"m0":632.7192,"m1":632.7192}
+     开局弹层已处理 0 个：
+  ✅ 主界面：顶栏品牌 行无疆 — 行无疆
+  ✅ 主界面：顶栏日期/天气/现金 — 2026年12月3日 / 晴 26°C · 上午 / ¥270,966
+  ✅ 主界面：门店数 68（数值实时更新） — 68
+  ✅ 主界面：左导航 11 项（与 PC 一致，v1.3 新增资本市场） — map,stores,analysis,hq,supply,delivery,hr,market,develop,capital,settings
+  ✅ 主界面：底部条实时累计（今日营收/订单/客流） — ¥15,345 / 465 / 500
+  ✅ 主界面：动态栏有文案，城市事件角标 ≥2（模拟推送会增长） — 天河城商圈今日客流同比上升 12.6%， / badge=2
+  ✅ 地图：真实地图画布加载（广州 PMTiles）
+  ✅ 地图：点商圈芯片弹出商圈卡片 — 天河商圈
+  ✅ 地图：城市切换菜单 6 城 — 广州 · 2 家店 · 在途 0 单 | 深圳 · 1 家店 · 在途 0 单 | 上海 · 2 家店 · 在途 0 单 | 北京 · 2 家店 · 在途 0 
+  ✅ 地图：切到深圳 — 深圳
+  ✅ 城市总览：面板滑出，人口/GDP/今日消费/门店数 — 1,897.8 万 / ¥31,032.5 亿 / ¥3,956万 / 18.9 万家
+  ✅ 城市总览：我方广州 8 家 · 份额 — 8 家 / 0.039%
+  ✅ 城市总览：客流曲线/各区排行/竞争动态 — distRows=6 rivalsLen=108
+  ✅ 城市市场：广州市场页签 — len=529
+  ✅ 城市市场：天气与品类页签（天气/品类热度/外卖堂食） — len=253
+  ✅ 城市市场：价格与事件页签（食材价格指数/城市事件） — len=290
+  ✅ 门店管理：总览表 8 家档案店 — rows=8
+  ✅ 门店管理：日均总营收 KPI + 差评预警仅在有评分<4 的店时出现 — len=736 lowRated=true
+  ✅ 门店管理：搜索「广州」筛出 2 家 — rows=2
+  ✅ 单店详情：档案/近 14 天营收/本店菜单·今日销量前五/配送工作台 — len=1356
+  ✅ 经营分析：损益总览（合并损益表/净利润） — len=237
+  ✅ 经营分析：单店对比（柱+线） — len=16
+  ✅ 经营分析：成本中心（食材成本/人力成本/成本合计，或旧账 partial 空态） — len=148
+  ✅ 经营分析：城市市场页签 — len=515
+  ✅ 总部总览：14 大中心密集表 — rows=14
+  ✅ 总部总览：办公评分/效率/预算消耗/待审批列 — len=623
+  ✅ 总部：组织架构（创始人/CEO 办公室/各中心/华南大区） — len=275
+  ✅ 审批中心：待审批卡片列出 — cards=40
+  ✅ 审批中心：完整审批链（多级 .apprLv） — levels=108
+  ✅ 审批中心：发起审批表单 + 预算占用 KPI — len=11048
+  ✅ 审批：点「批准」后审批记录增长 1 条 — {"id":40,"hist":1,"pend":40,"status":"待审批"} → {"id":39,"hist":1,"pend":39,"status":"待审批"}
+  ✅ 审批：左滑批准后审批记录再增长 1 条 — {"id":39,"hist":1,"pend":39,"status":"待审批"} → {"id":39,"hist":2,"pend":39,"status":"待审批"}
+  ✅ 审批：多级批完进入已批准待执行 — {"status":"已批准","execDone":false}
+  ✅ 审批：已批准单现出执行按钮（批准 ≠ 已付款） — hasExec=true
+  ✅ 审批：点执行后付款/执行完成 — {"status":"已执行","execDone":true}
+  ✅ 跨部门系统：8 大系统齐全 — len=482
+  ✅ 跨部门：项目管理中心（项目列表） — len=616
+  ✅ 项目详情：任务与甘特页签 + 甘特图 — {"has":true,"tabs":"任务拆分 · 10 个任务 · 整体进度 30%|甘特图 · 11/28 → 12/12"}
+  ✅ 部门工作台：16 项内部导航 — count=16
+  ✅ 部门工作台：负责人/编制/效率/预算 — len=1877
+  ✅ 部门工作台：项目管理页签 — len=286
+  ✅ 部门工作台：审批管理页签 — len=388
+  ✅ 部门工作台：返回总部总览 — len=621
+  ✅ 总部总览：找到配送管理中心行 — row=13
+  ✅ 配送管理中心：10 模块齐全（含平台运营） — mods=10
+  ✅ 配送管理中心：今日配送 KPI — len=783
+  ✅ 配送管理中心：订单调度（在途订单表） — len=510
+  ✅ 配送管理中心：配送费用（毛利台账） — len=876
+  ✅ 配送管理中心：「在城市地图上看」关弹层回地图
+  ✅ 供应链：库存监控（中央仓/青菜告急/一键补货） — len=782
+  ✅ 供应链：采购订单（PO-2026-0841/批准） — len=199
+  ✅ 供应链：价格行情（标题 + 价格曲线图） — len=20
+  ✅ 供应链：供应商表 — rows=6
+  ✅ 配送：今日订单页签（今日配送 KPI/在途订单/来一单） — len=690
+  ✅ 配送：骑手页签（骑手 · N 人） — len=1472
+  ✅ 配送：费用结算页签（菜品收入/配送毛利） — len=1474
+  ✅ 人才管理：人才总览（总部在岗/人力健康/离职风险） — len=1147
+  ✅ 人才管理：员工档案表（分页 15 行） — rows=15
+  ✅ 人才管理：员工档案详情（性格五维/学历/人际关系） — len=757
+  ✅ 人才管理：员工头像 <img> 真加载（assets/portraits/*.webp，naturalWidth>0） — {"total":1,"loaded":1,"src":"assets/portraits/p001.webp"}
+  ✅ 人才管理：协作矩阵 14×14（196 格） — cells=196
+  ✅ 人才管理：点协作矩阵格子出两部门详情 — CEO 办公室 × 运营管理中心：协作效率 85 分 · 共同参与项目 1 个（大区架构调整）。
+  ✅ 人才管理：企业生态页签（企业实时动态/自主行动/关系网络） — len=1646
+  ✅ 营销活动：进行中活动（新建表单/抖音团购） — len=433
+  ✅ 营销活动：会员 CRM（124,380 会员/复购率） — len=256
+  ✅ 营销活动：口碑评价（差评需处理） — len=1079
+  ✅ 营销活动：竞品情报（粤陈记/威胁等级） — len=198
+  ✅ 城市发展：全国版图（中国地图/城市布局） — len=193
+  ✅ 城市发展：选址评估（候选铺位/立项） — len=331
+  ✅ 城市发展：开店管线（新建计划表单/在建看板） — len=431
+  ✅ 城市发展：立项广州 1 家店进管线 — len=884
+  ✅ 城市发展：取消计划进已取消 — len=718
+  ✅ 系统设置：云同步开关 + 云同步盒子 — len=222
+  ✅ 系统设置：云同步模块已接（TwinCloud.status/syncNow 存在，未登录） — {"enabled":false,"loggedIn":false,"email":"","lastSyncAt":null,"lastResult":"","lastAction":"","pendingConflict":false,"pendingCloudAt":null,"pendingLocalAt":null,"slot":"twin-main","slots":{"twin-main":{"label":"主存档","kind":"save","lastSyncAt":null,"lastResult":"","lastAction":"","lastPushedDigest":"","pendingConflict":false,"pendingCloudAt":null,"pendingLocalAt":null,"queued":false,"queueTries":0},"twin-slot-1":{"label":"存档槽 1","kind":"save","lastSyncAt":null,"lastResult":"","lastAction":"","lastPushedDigest":"","pendingConflict":false,"pendingCloudAt":null,"pendingLocalAt":null,"queued":false,"queueTries":0},"twin-slot-2":{"label":"存档槽 2","kind":"save","lastSyncAt":null,"lastResult":"","lastAction":"","lastPushedDigest":"","pendingConflict":false,"pendingCloudAt":null,"pendingLocalAt":null,"queued":false,"queueTries":0},"twin-slot-3":{"label":"存档槽 3","kind":"save","lastSyncAt":null,"lastResult":"","lastAction":"","lastPushedDigest":"","pendingConflict":false,"pendingCloudAt":null,"pendingLocalAt":null,"queued":false,"queueTries":0},"twin-settings":{"label":"游戏设置","kind":"settings","lastSyncAt":null,"lastResult":"","lastAction":"","lastPushedDigest":"","pendingConflict":false,"pendingCloudAt":null,"pendingLocalAt":null,"queued":false,"queueTries":0}},"queue":[],"authExpired":false,"device":"我的电脑","magicLinkVisible":false}
+  ✅ 系统设置：版本 v2.18 + 保存进度按钮 — len=222
+  ✅ 系统设置：点保存进度写本地存档 — 已保存：2026年12月3日 · 2026-12-12T03:11:45.677Z
+  ✅ 触控：抽查页签/顶栏/关闭/操作按钮 ≥44px — n=10 bad=
+  ✅ 触控：左导航 11 项高度 ≥44px — bad=
+  ✅ 存档：手机端已写 twin_save_v1（format=1） — {"format":1,"savedDay":214,"stores":8,"names":["行无疆·上海1店","行无疆·北京1店","行无疆·广州1店","行无疆·深圳1店","行无疆·杭州1店","行无疆·上海2店","行无疆·北京2店","行无疆·广州2店"]}
+[mobile-verify] 切到电脑端 twin.html 开一家店
+  ✅ 电脑端：开店并手动保存 — {"ok":true,"total":69,"list":9}
+  ✅ 存档：电脑端保存后仍是 format=1，档案店 9 家 — {"format":1,"savedDay":214,"stores":9,"names":["行无疆·上海1店","行无疆·北京1店","行无疆·广州1店","行无疆·深圳1店","行无疆·杭州1店","行无疆·上海2店","行无疆·北京2店","行无疆·广州2店","行无疆·手机验证店"]}
+[mobile-verify] 回到手机端读同一份存档
+  ✅ 手机端：看到电脑端开的同一家店 — count=9
+  ✅ 电脑端：读到手机端保存的同一家店 — {"list":9,"has":true}
+[mobile-verify] 横屏 932×430 复核
+  ✅ 932×430：打开「门店管理」 — 门店管理
+  ✅ 932×430：打开「经营分析」 — 经营分析
+  ✅ 932×430：打开「行无疆总部」 — 行无疆总部
+  ✅ 932×430：打开「供应链」 — 供应链
+  ✅ 932×430：打开「配送」 — 配送
+  ✅ 932×430：打开「人才管理」 — 人才管理
+  ✅ 932×430：打开「营销活动」 — 营销活动
+  ✅ 932×430：打开「城市发展」 — 城市发展
+  ✅ 932×430：打开「系统设置」 — 系统设置
+[mobile-verify] 竖屏 390×844 只测横屏提示
+  ✅ 竖屏：显示横屏提示 — {"display":"flex","text":"建议横屏查看，体验更好\n旋转手机，视野更完整\n继续竖屏查看"}
+
+[mobile-verify] 93/93 通过；pageerror 0 条（console error 0 条，无害噪音 0 条）
+[mobile-verify] ✅ 全部通过
+EXIT=0
