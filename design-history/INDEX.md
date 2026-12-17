@@ -128,3 +128,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.71（2026-12-17 上线）
 上线内容：金融轮动钱够不够周转（现金能撑天数+提前还贷）+门店轮动哪家店最忙不过来（忙闲排行+加一班临时人手）+总部分组第二步记住那摊与先看提示+地图纵深雾层光晕与零重叠加固。快照目录：`v371/`（ECONOMIC-FINANCIAL-ENGINE-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
+
+## v3.72（2026-12-17 上线）
+上线内容：居民营销街坊的口味变没变（请街坊试新品）+财富中心第二步个人钱往哪放（占比一屏+提前还个人欠款）+总部分组第三步摊内小目录计数徽标+地图纵深暖光光晕与零重叠加固。快照目录：`v372/`（VIRTUAL-POPULATION-DESIGN.md、MARKETING-ENGINE-DESIGN.md、PERSONAL-FINANCE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。

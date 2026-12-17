@@ -716,6 +716,10 @@ function secHQ(B, tab) {
       try { if (typeof fin371Mount === 'function') fin371Mount(_fin371Box); } catch (e) {}
       var _store371Box = document.createElement('div'); _store371Box.id = 'store371Box'; B.appendChild(_store371Box);
       try { if (typeof store371Mount === 'function') store371Mount(_store371Box); } catch (e) {}
+      var _res372Box = document.createElement('div'); _res372Box.id = 'res372Box'; B.appendChild(_res372Box);
+      try { if (typeof res372Mount === 'function') res372Mount(_res372Box); } catch (e) {}
+      var _wealth372Box = document.createElement('div'); _wealth372Box.id = 'wealth372Box'; B.appendChild(_wealth372Box);
+      try { if (typeof wealth372Mount === 'function') wealth372Mount(_wealth372Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
