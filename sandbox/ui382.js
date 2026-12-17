@@ -85,7 +85,14 @@ var V382_CSS = [
     'max-width:100%;white-space:normal;overflow-wrap:anywhere}',
   '#bottom .kpi3 .l,#bottom .card *{overflow-wrap:anywhere}',
   '#rail{overflow-y:auto;scrollbar-gutter:stable;' +
-    'padding-bottom:24px!important}',
+    'padding-bottom:24px!important;max-height:calc(100dvh - 210px)}',
+  /* 审计真遮挡修复：双区县条去重、步进钮不互叠、底卡可滚 */
+  '#crDistSw{display:none!important}',
+  '.uiStepBtn{position:static!important;display:inline-flex!important}',
+  '#bottom .bcard{overflow-y:auto!important;' +
+    'scrollbar-gutter:stable}',
+  '@media (min-width:1600px){#oppCard{max-height:42dvh;' +
+    'overflow-y:auto}}',
   /* —— 窄宽折行：摊位钮三列、再窄两列，全露不裁 —— */
   '@media (min-width:961px) and (max-width:1280px){' +
     '#hqsplit370Bar [data-hqsplit370-group],#v377DirToggle{' +
