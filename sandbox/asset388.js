@@ -249,6 +249,28 @@ function _a388BookOf(key) {
   ASSET388_BOOKS.forEach(function (b) { if (b.key === key) hit = b; });
   return hit;
 }
+/* 品种别名归一：与上一册同一口径——面粉（高筋）就是
+ * 高筋面粉，五花肉（冷鲜）就是五花肉。去重、缺口、
+ * 同名核对都照归一后的名字对。 */
+var _a388Alias = {
+  '面粉（高筋）': '高筋面粉', '面粉（低筋）': '低筋面粉',
+  '面粉（中筋）': '中筋面粉', '辣椒（干）': '干辣椒',
+  '食用油（大豆）': '大豆油',
+};
+function _a388NormName(name) {
+  var s = String(name == null ? '' : name).trim().replace(/\s+/g, '');
+  if (!s) return '';
+  if (_a388Alias[s]) return _a388Alias[s];
+  var t = s.replace(/[（(][^）)]*[）)]$/, '')
+    .replace(/\d+(\.\d+)?(kg|g|ml|l|斤|克|千克|升|毫升|个|枚|包|袋|箱|瓶|盒|件|套|只|条|块)装?$/i, '')
+    .replace(/(整箱|整包|散装|袋装|盒装|瓶装)$/, '');
+  return t || s;
+}
+function _a388CatOf(name) {
+  var n = String(name || '');
+  if (/纸杯|餐盒|包装|封口|竹签|吸管|杯盖/.test(n)) return 'packing';
+  return 'misc';
+}
 
 /* ---------- 编号校验（照总册规矩，九册册码都认） ---------- */
 function asset388IdCheck(id, bookKey) {
@@ -302,8 +324,8 @@ function _a388StockNames(st) {
     if (Array.isArray(row)) name = row[0];
     else if (_a388Obj(row)) name = row.name;
     if (typeof name !== 'string' || !name.trim()) return;
-    name = name.trim().slice(0, 40);
-    if (_a388BadId(name) || seen[name]) return;
+    name = _a388NormName(name.trim().slice(0, 40));
+    if (!name || _a388BadId(name) || seen[name]) return;
     seen[name] = true;
     out.push(name);
   });
@@ -313,26 +335,33 @@ function _a388RecipeUse(st) {
   var dishes = st && _a388Obj(st.dishes) ? st.dishes : null;
   if (!dishes || !_a388Arr(dishes.menu) || !_a388Arr(dishes.library)) return null;
   var byId = Object.create(null);
+  var truncated = dishes.library.length > ASSET388_PARAMS.rowCap ||
+    dishes.menu.length > ASSET388_PARAMS.rowCap;
   dishes.library.slice(0, ASSET388_PARAMS.rowCap).forEach(function (d) {
     if (_a388Obj(d) && !_a388BadId(d.id)) byId[String(d.id)] = d;
   });
-  var byInv = Object.create(null), dishCount = 0;
+  var byInv = Object.create(null), dishCount = 0, unresolved = 0;
   dishes.menu.slice(0, ASSET388_PARAMS.rowCap).forEach(function (id) {
     var dish = byId[String(id)];
-    if (!dish || !_a388Arr(dish.recipe)) return;
+    if (!dish || !_a388Arr(dish.recipe)) { unresolved++; return; }
     dishCount++;
+    if (dish.recipe.length > 200) truncated = true;
     dish.recipe.slice(0, 200).forEach(function (r) {
-      if (!_a388Obj(r) || typeof r.inv !== 'string' || !r.inv.trim()) return;
-      var inv = r.inv.trim().slice(0, 40);
-      if (_a388BadId(inv)) return;
+      if (!_a388Obj(r) || typeof r.inv !== 'string' || !r.inv.trim()) {
+        unresolved++; return;
+      }
+      var qty = +r.qty;
+      if (!isFinite(qty) || !(qty > 0)) { unresolved++; return; }
+      var inv = _a388NormName(r.inv.trim().slice(0, 40));
+      if (!inv || _a388BadId(inv)) { unresolved++; return; }
       var a = byInv[inv] || (byInv[inv] = { dishes: [] });
       var dName = String(dish.name || '在售菜').slice(0, 40);
       if (a.dishes.indexOf(dName) < 0) a.dishes.push(dName);
     });
   });
-  return { byInv: byInv, dishCount: dishCount };
+  return { byInv: byInv, dishCount: dishCount,
+    unresolved: unresolved, truncated: truncated };
 }
-
 /* ---------- 收齐九册登记（只带样子的事，不带经营数值） ---------- */
 function _a388CleanEntry(book, e) {
   if (!_a388Obj(e)) return null;
@@ -425,7 +454,9 @@ function _a388Collect() {
   var foodEntries = got.food ? got.food.entries.slice() : [];
   var foodByName = Object.create(null);
   foodEntries.forEach(function (e) {
-    if (!foodByName[e.name]) foodByName[e.name] = e;
+    var nk = _a388NormName(e.name);
+    if (!foodByName[nk]) foodByName[nk] = e;
+    if (e.unit === '味') e.count = null;
   });
   var statusText = function (name) {
     var inStock = stockNames === null ? null : !!stockSet[name];
@@ -447,21 +478,46 @@ function _a388Collect() {
   ASSET388_SAMPLE.forEach(function (s) {
     var trackNames = s.tracks.map(_a388TrackName).filter(Boolean);
     var stt = statusText(s.name);
-    var old = foodByName[s.name] || null;
+    var old = foodByName[_a388NormName(s.name)] || null;
     if (old) {
       /* 现账或第一批已经登记过这一味：同一件、沿用原编
        * 号，第二批只把赛道共用写清，不重复登记一件。 */
       mergedCount++;
-      if (old.sample && old.batch === 1) overlapFirst++;
+      var wasFirst = !!(old.sample && old.batch === 1);
+      if (wasFirst) overlapFirst++;
       trackNames.forEach(function (t) {
         if (old.tracks.indexOf(t) < 0) old.tracks.push(t);
       });
+      /* 抽样编号照 slug 恒定，优先于现账照名字算的短号：
+       * 合并后册上那件同步成第二批抽样，类名与说法照
+       * 抽样那味，不留现账旧样子。第一批已登记的沿用
+       * 第一批编号与批次。 */
+      if (!wasFirst) {
+        var canon = 'xw-' + foodBook.code + '-' + s.cat + '-' +
+          s.slug + '-001';
+        if (old.id !== canon && !seenIds[canon]) {
+          if (old.id) delete seenIds[old.id];
+          old.id = canon; seenIds[canon] = true;
+        } else if (old.id !== canon) {
+          var nid = _a388MakeId(foodBook.code, s.cat, s.slug, seenIds);
+          if (nid) { if (old.id) delete seenIds[old.id]; old.id = nid; }
+        }
+        old.sample = true; old.batch = 2;
+        old.catName = _a388CatNames[s.cat] || '其他食材';
+        old.tierName = foodBook.tierName; old.unit = '味';
+        old.count = null;
+        old.desc = '十二赛道抽样第二批登记的典型食材，' +
+          (trackNames.length > 1
+            ? trackNames.join('、') + '赛道共用这一件。'
+            : trackNames.join('、') + '赛道用的这一件。');
+      }
       batch2.push({
         id: old.id, name: s.name, catName: _a388CatNames[s.cat] || '其他食材',
         tierName: foodBook.tierName, unit: '味', tracks: trackNames,
         merged: true, inStock: stt.inStock, called: stt.called,
-        countText: '现账里已经登记过这一味，第二批沿用原编号' +
-          (old.id ? ' ' + old.id : '（原编号暂缺）') +
+        countText: '现账里已经登记过这一味，第二批' +
+          (wasFirst ? '沿用原编号' : '照抽样编号') +
+          (old.id ? ' ' + old.id : '（编号暂缺）') +
           '，不重复登记。' + stt.text,
         examples: recipeUse && recipeUse.byInv[s.name]
           ? recipeUse.byInv[s.name].dishes.slice(0, ASSET388_PARAMS.cardNameCap)
@@ -475,16 +531,18 @@ function _a388Collect() {
       catName: _a388CatNames[s.cat] || '其他食材',
       tierName: foodBook.tierName, unit: '味',
       desc: '十二赛道抽样第二批登记的典型食材，' +
-        trackNames.join('、') + '赛道共用这一件。',
+        (trackNames.length > 1
+          ? trackNames.join('、') + '赛道共用这一件。'
+          : trackNames.join('、') + '赛道用的这一件。'),
       reuse: foodBook.reuse,
-      count: (stt.inStock === null && stt.called === null) ? null : 1,
+      count: null,
       countText: stt.text,
       examples: recipeUse && recipeUse.byInv[s.name]
         ? recipeUse.byInv[s.name].dishes.slice(0, ASSET388_PARAMS.cardNameCap)
         : [],
       tracks: trackNames, sample: true, batch: 2, idOk: false, idText: '',
     };
-    foodByName[s.name] = e;
+    foodByName[_a388NormName(s.name)] = e;
     foodEntries.push(e);
     batch2.push({
       id: id, name: s.name, catName: e.catName,
@@ -498,9 +556,9 @@ function _a388Collect() {
     var entries, status;
     if (book.key === 'food') {
       entries = foodEntries;
-      status = got.food
-        ? (got.food.status === 'partial' ? 'partial' : 'registered')
-        : 'partial';
+      status = (got.food && got.food.status !== 'partial' &&
+          stockNames !== null && recipeUse !== null)
+        ? 'registered' : 'partial';
     } else if (got[book.key]) {
       entries = got[book.key].entries;
       status = got[book.key].status === 'missing' ? 'partial'
@@ -519,11 +577,14 @@ function _a388Collect() {
       key: book.key, code: book.code, name: book.name,
       tierName: book.tierName, desc: book.desc, reuse: book.reuse,
       status: status, entries: entries,
-      registered: status === 'missing' ? null : entries.length,
+      registered: (status === 'missing' || status === 'partial')
+        ? null : entries.length,
       knownCount: known.length,
       countText: status === 'missing'
         ? '这一册的登记还没对上，逐件登记先不报数。'
-        : '逐件登记了' + entries.length + '件样子。',
+        : status === 'partial'
+          ? '这一册只对上一截，登记件数暂缺，已摆出的照编号在册。'
+          : '逐件登记了' + entries.length + '件样子。',
     };
   });
   return {
@@ -555,7 +616,8 @@ function _a388AuditOf(col) {
       var bName = _a388BookOf(e.bookKey).name;
       if (row.books.indexOf(bName) < 0) row.books.push(bName);
     }
-    var nm = byName[e.name] || (byName[e.name] = { name: e.name, ids: [], books: [] });
+    var nk = e.bookKey === 'food' ? _a388NormName(e.name) : e.name;
+    var nm = byName[nk] || (byName[nk] = { name: nk, ids: [], books: [] });
     if (e.id && nm.ids.indexOf(e.id) < 0) nm.ids.push(e.id);
     var bn = _a388BookOf(e.bookKey).name;
     if (nm.books.indexOf(bn) < 0) nm.books.push(bn);
@@ -592,8 +654,11 @@ function _a388AuditOf(col) {
     !dup.length && !bad.length && !sameName.length && !tierMissing.length;
   var cap = ASSET388_PARAMS.listNameCap;
   var text = '九册摆到一处核对：眼下收齐' +
-    (9 - missingBooks.length) + '册、登记' + registered +
-    '件样子，能照账数清' + known + '件' +
+    (9 - missingBooks.length - partialBooks.length) + '册' +
+    (missingBooks.length || partialBooks.length
+      ? '、对上的册登记' + registered + '件样子（没对上的不算进这个数）'
+      : '、登记' + registered + '件样子') +
+    '，能照账数清' + known + '件' +
     (missingBooks.length
       ? '；' + missingBooks.join('、') + '的登记还没对上，那几册先不报数、也不算核对过'
       : '') +
@@ -610,8 +675,8 @@ function _a388AuditOf(col) {
   } else if (!pool.length) {
     checkText = '编号无从对起，先不说对得上。';
   } else {
-    checkText = '编号逐个对过，' + pool.length +
-      '件没有重号、没有对错册的' +
+    checkText = '已摆出的' + pool.length +
+      '件编号逐个对过，没有重号、没有对错册的' +
       (sameName.length
         ? '；同名多件' + sameName.length +
           '组摆出来待核对，是不是同一件重复登记，不擅自合并'
@@ -658,12 +723,19 @@ function _a388SampleOf(col) {
     var calledNames = Object.keys(col.recipeUse.byInv).sort();
     var missingNames = calledNames.filter(function (n) { return !stockSet[n]; });
     var cap = ASSET388_PARAMS.listNameCap;
+    var missingPacking = missingNames.filter(function (n) {
+      return _a388CatOf(n) === 'packing';
+    });
     gap = {
       calledCount: calledNames.length,
       stockCount: col.stockNames.length,
       missingCount: missingNames.length,
       missingNames: missingNames.slice(0, cap),
+      missingPackingCount: missingPacking.length,
       dishCount: col.recipeUse.dishCount,
+      unresolved: col.recipeUse.unresolved || 0,
+      truncated: !!col.recipeUse.truncated ||
+        col.stockNames.length >= ASSET388_PARAMS.rowCap,
       text: '门店照在售菜单调用' + calledNames.length + '味，仓里登记了' +
         col.stockNames.length + '味；菜单用到、仓里还没登记的有' +
         missingNames.length + '味' +
@@ -671,6 +743,16 @@ function _a388SampleOf(col) {
           ? '：' + missingNames.slice(0, cap).join('、') +
             (missingNames.length > cap ? '等，其余照样是缺口' : '')
           : '') +
+        (missingPacking.length
+          ? '；其中包装消耗' + missingPacking.length +
+            '件另算，不算食材味' : '') +
+        (col.recipeUse.unresolved
+          ? '；另有' + col.recipeUse.unresolved +
+            '处配方没写清味名或用量，没算进调用' : '') +
+        (col.recipeUse.truncated ||
+            col.stockNames.length >= ASSET388_PARAMS.rowCap
+          ? '；账上行数多，这回只翻了前' + ASSET388_PARAMS.rowCap +
+            '行，其余没摆进来' : '') +
         '。缺口只摆出来看，不在这册里补账。',
     };
   }
@@ -694,12 +776,18 @@ function _a388SampleOf(col) {
     mergedCount: col.mergedCount,
     firstBatchCount: col.firstBatchCount,
     cumulativeCount: cumulative,
+    packingCount: ASSET388_SAMPLE.filter(function (x) {
+      return x.cat === 'packing';
+    }).length,
     sharedCount: shared.length,
     sharedNames: shared.map(function (s) { return s.name; }),
     batch2GapNames: batch2Gap.map(function (e) { return e.name; }),
     planText: planText, gap: gap,
     text: '十二个赛道第二批各抽几味典型食材登记进食材册，共' +
-      ASSET388_SAMPLE.length + '味；其中' + shared.length +
+      ASSET388_SAMPLE.length + '件，其中包装消耗' +
+      ASSET388_SAMPLE.filter(function (x) {
+        return x.cat === 'packing';
+      }).length + '件另算、不算食材味；' + shared.length +
       '味多条赛道共用，只登记一件、一个编号，不按赛道重复建' +
       (col.mergedCount
         ? '；' + col.mergedCount +
@@ -719,7 +807,9 @@ function asset388View(selKey) {
   var audit = _a388AuditOf(col);
   var sample = _a388SampleOf(col);
   var tabs = [
-    { key: 'audit', name: audit.name, registered: audit.registered },
+    { key: 'audit', name: audit.name,
+      registered: (audit.missingBooks.length ||
+        audit.partialBooks.length) ? null : audit.registered },
     { key: 'sample2', name: sample.name, registered: sample.sampleCount },
   ].concat(col.books.map(function (b) {
     return { key: b.key, name: b.name, registered: b.registered };
@@ -735,6 +825,7 @@ function asset388View(selKey) {
     books: col.books, audit: audit, sample: sample, tabs: tabs,
     selected: sel, selectedAudit: selAudit, selectedSample: selSample,
     registered: audit.registered, knownCount: audit.knownCount,
+    missingBooks: audit.missingBooks, partialBooks: audit.partialBooks,
     dateText: day !== null ? '册子核对到' + _a388Date(day) + '。' : '',
     text: audit.text, checkText: audit.checkText,
   };
@@ -743,7 +834,11 @@ function asset388CardHTML(selKey) {
   var v = asset388View(selKey);
   var html = '<div class="asset388-card">';
   html += '<div style="opacity:.85;font-size:12px">' +
-    '九册登记齐了，这回摆到一处核对复用；十二个赛道的典型食材再抽样登记第二批，菜单调用的缺口只摆出来看。' +
+    ((v.missingBooks.length || v.partialBooks.length)
+      ? '九册摆到一处核对复用，' +
+        v.missingBooks.concat(v.partialBooks).join('、') +
+        '还没对上、件数暂缺；十二个赛道的典型食材再抽样登记第二批，菜单调用的缺口只摆出来看。'
+      : '九册登记齐了，这回摆到一处核对复用；十二个赛道的典型食材再抽样登记第二批，菜单调用的缺口只摆出来看。') +
     (v.dateText ? _a388Esc(v.dateText) : '') + '</div>';
   html += '<div style="margin:6px 0">' + _a388Esc(v.text) + '</div>';
   html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">';
@@ -835,7 +930,9 @@ function asset388CardHTML(selKey) {
         '</span> <span style="opacity:.75;font-size:12px">' +
         _a388Esc(e.catName) + ' · ' + _a388Esc(e.tierName) + ' · 编号 ' +
         _a388Esc(e.id || '暂缺') + ' · ' +
-        e.tracks.map(_a388Esc).join('、') + '赛道共用</span></div>';
+        e.tracks.map(_a388Esc).join('、') +
+        (e.tracks.length > 1 ? '赛道共用' : '赛道用的') +
+        '</span></div>';
       html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
         _a388Esc(e.countText) + '</div>';
       if (e.examples.length) {

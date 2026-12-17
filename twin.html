@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.88）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.89）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -37372,6 +37372,18 @@ function secHQ(B, tab) {
       try { if (typeof chain386bMount === 'function') chain386bMount(_chain386bBox); } catch (e) {}
       var _asset386Box = document.createElement('div'); _asset386Box.id = 'asset386Box'; B.appendChild(_asset386Box);
       try { if (typeof asset386Mount === 'function') asset386Mount(_asset386Box); } catch (e) {}
+      var _chain387aBox = document.createElement('div'); _chain387aBox.id = 'chain387aBox'; B.appendChild(_chain387aBox);
+      try { if (typeof chain387aMount === 'function') chain387aMount(_chain387aBox); } catch (e) {}
+      var _chain387bBox = document.createElement('div'); _chain387bBox.id = 'chain387bBox'; B.appendChild(_chain387bBox);
+      try { if (typeof chain387bMount === 'function') chain387bMount(_chain387bBox); } catch (e) {}
+      var _asset387Box = document.createElement('div'); _asset387Box.id = 'asset387Box'; B.appendChild(_asset387Box);
+      try { if (typeof asset387Mount === 'function') asset387Mount(_asset387Box); } catch (e) {}
+      var _chain388aBox = document.createElement('div'); _chain388aBox.id = 'chain388aBox'; B.appendChild(_chain388aBox);
+      try { if (typeof chain388aMount === 'function') chain388aMount(_chain388aBox); } catch (e) {}
+      var _chain388bBox = document.createElement('div'); _chain388bBox.id = 'chain388bBox'; B.appendChild(_chain388bBox);
+      try { if (typeof chain388bMount === 'function') chain388bMount(_chain388bBox); } catch (e) {}
+      var _asset388Box = document.createElement('div'); _asset388Box.id = 'asset388Box'; B.appendChild(_asset388Box);
+      try { if (typeof asset388Mount === 'function') asset388Mount(_asset388Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -149094,23 +149106,29 @@ function _ch386aClean(st) {
    * 上架天数与一天营收，假记录换一道菜、换个种类抢不
    * 到真记录那笔流水；认领次序按记录内容定死，不靠存
    * 档里摆的先后。 */
+  var hitsByDoc = Object.create(null);
+  hits.forEach(function (h) {
+    (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
+  });
+  entries.forEach(function (e) { e._sortKey = JSON.stringify(e); });
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
-    var ja = JSON.stringify(a), jb = JSON.stringify(b);
-    return ja < jb ? -1 : ja > jb ? 1 : 0;
+    return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
   }).forEach(function (e) {
-    for (var i = 0; i < hits.length; i++) {
-      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-          hits[i].amountYuan === e.totalYuan &&
-          hits[i].bizId === e.dishId && hits[i].kind === e.kind &&
-          hits[i].ageDays === e.ageDaysBefore &&
-          hits[i].dayRevYuan === e.dayRevBefore) {
-        hits.splice(i, 1);
+    var bucket = hitsByDoc[e.docNo] || [];
+    for (var i = 0; i < bucket.length; i++) {
+      if (bucket[i].docNo === e.docNo && bucket[i].day === e.day &&
+          bucket[i].amountYuan === e.totalYuan &&
+          bucket[i].bizId === e.dishId && bucket[i].kind === e.kind &&
+          bucket[i].ageDays === e.ageDaysBefore &&
+          bucket[i].dayRevYuan === e.dayRevBefore) {
+        bucket.splice(i, 1);
         e.verified = true;
         break;
       }
     }
   });
+  entries.forEach(function (e) { delete e._sortKey; });
   entries = entries.filter(function (e) {
     return e.verified || !_ch386aJournalCovered(e.day);
   });
@@ -149125,7 +149143,7 @@ function _ch386aClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  /* 截断先保每道菜最近一笔且这部分不受上限截：菜多记
+  /* 截断先保每道菜最近一笔、至多留上限四倍：菜多记
    * 录多时，旧记录再多也挤不掉某道菜上回办理的日子、
    * 让冷却提前失效；其余记录再照上限补。 */
   var latestByDish = Object.create(null);
@@ -149136,15 +149154,26 @@ function _ch386aClean(st) {
       latestByDish[e.dishId] = e;
     }
   });
-  var kept = Object.keys(latestByDish).map(function (k) {
-    return latestByDish[k];
+  /* 每家最近一笔至多留上限四倍：按已排好的先后（验真
+   * 在前、日子新在前）取，坏档塞十万家也放大不了。 */
+  var kept = [];
+  var keptSet = new Set();
+  var keptDays = Object.create(null);
+  var keepOne = function (e) {
+    kept.push(e); keptSet.add(e);
+    (keptDays[e.dishId] || (keptDays[e.dishId] = [])).push(e.day);
+  };
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap * 4) return;
+    if (latestByDish[e.dishId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
-    var clash = kept.some(function (k) {
-      return k.dishId === e.dishId && Math.abs(k.day - e.day) < P.coolDays;
+    if (kept.length >= P.entryCap || keptSet.has(e)) return;
+    var days = keptDays[e.dishId] || [];
+    var clash = days.some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
     });
-    if (!clash) kept.push(e);
+    if (!clash) keepOne(e);
   });
   entries = kept;
   entries.sort(function (a, b) {
@@ -149221,7 +149250,7 @@ function _ch386aUnitCost(d, price, today) {
   }
   var rate = +d.costRate;
   if (price != null && price > 0 && isFinite(rate) && rate > 0 && rate <= 3) {
-    return _ch386aRound2(price * rate);
+    return _ch386aRound2(Math.min(price * rate, 10000));
   }
   return null;
 }
@@ -150581,22 +150610,28 @@ function _ch386bClean(st) {
    * 与月报数，假记录换一家店、换个种类抢不到真记录那
    * 笔流水；认领次序按记录内容定死，不靠存档里摆的先
    * 后。 */
+  var hitsByDoc = Object.create(null);
+  hits.forEach(function (h) {
+    (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
+  });
+  entries.forEach(function (e) { e._sortKey = JSON.stringify(e); });
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
-    var ja = JSON.stringify(a), jb = JSON.stringify(b);
-    return ja < jb ? -1 : ja > jb ? 1 : 0;
+    return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
   }).forEach(function (e) {
-    for (var i = 0; i < hits.length; i++) {
-      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-          hits[i].amountYuan === e.totalYuan &&
-          hits[i].bizId === e.storeId && hits[i].kind === e.kind &&
-          hits[i].monthlyRevYuan === e.monthlyRevBefore) {
-        hits.splice(i, 1);
+    var bucket = hitsByDoc[e.docNo] || [];
+    for (var i = 0; i < bucket.length; i++) {
+      if (bucket[i].docNo === e.docNo && bucket[i].day === e.day &&
+          bucket[i].amountYuan === e.totalYuan &&
+          bucket[i].bizId === e.storeId && bucket[i].kind === e.kind &&
+          bucket[i].monthlyRevYuan === e.monthlyRevBefore) {
+        bucket.splice(i, 1);
         e.verified = true;
         break;
       }
     }
   });
+  entries.forEach(function (e) { delete e._sortKey; });
   entries = entries.filter(function (e) {
     return e.verified || !_ch386bJournalCovered(e.day);
   });
@@ -150611,7 +150646,7 @@ function _ch386bClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  /* 截断先保每家店最近一笔且这部分不受上限截：店数多
+  /* 截断先保每家店最近一笔、至多留上限四倍：店数多
    * 记录多时，旧记录再多也挤不掉某家店上回办理的日
    * 子、让冷却提前失效；其余记录再照上限补。 */
   var latestByStore = Object.create(null);
@@ -150622,15 +150657,26 @@ function _ch386bClean(st) {
       latestByStore[e.storeId] = e;
     }
   });
-  var kept = Object.keys(latestByStore).map(function (k) {
-    return latestByStore[k];
+  /* 每家最近一笔至多留上限四倍：按已排好的先后（验真
+   * 在前、日子新在前）取，坏档塞十万家也放大不了。 */
+  var kept = [];
+  var keptSet = new Set();
+  var keptDays = Object.create(null);
+  var keepOne = function (e) {
+    kept.push(e); keptSet.add(e);
+    (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
+  };
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap * 4) return;
+    if (latestByStore[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
-    var clash = kept.some(function (k) {
-      return k.storeId === e.storeId && Math.abs(k.day - e.day) < P.coolDays;
+    if (kept.length >= P.entryCap || keptSet.has(e)) return;
+    var days = keptDays[e.storeId] || [];
+    var clash = days.some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
     });
-    if (!clash) kept.push(e);
+    if (!clash) keepOne(e);
   });
   entries = kept;
   entries.sort(function (a, b) {
@@ -151794,6 +151840,8 @@ var ASSET386_PARAMS = {
   rowCap: 2000,
   /* 批次流水卡上至多摆最近这么多笔，其余报总数 */
   flowShowCap: 12,
+  /* 一册展开至多摆这么多件，其余报总数照编号在册 */
+  entryShowCap: 60,
 };
 
 /* ---------- 三册册面（件照现账逐件派生，不写死清单） ---------- */
@@ -151972,7 +152020,7 @@ function _a386CatalogBook(book, catalog, placed, seen) {
   if (!catalog) {
     return { key: book.key, code: book.code, name: book.name,
       tierName: book.tierName, desc: book.desc, reuse: book.reuse,
-      status: 'missing', entries: [], registered: 0, knownCount: 0,
+      status: 'missing', entries: [], registered: null, knownCount: 0,
       countText: book.missing };
   }
   var entries = [];
@@ -152016,39 +152064,55 @@ function _a386BuildingBook(book, tiers, stores, seen) {
   if (!tiers) {
     return { key: book.key, code: book.code, name: book.name,
       tierName: book.tierName, desc: book.desc, reuse: book.reuse,
-      status: 'missing', entries: [], registered: 0, knownCount: 0,
+      status: 'missing', entries: [], registered: null, knownCount: 0,
       countText: book.missing };
   }
-  var noArea = 0;
+  /* 面积照连续区间对档：这一档从它的下限起、到下一档
+   * 下限止（119.5㎡也落得进小店），一家店只落一档；
+   * 比最小一档还小的店单独报，不硬塞进小店。 */
+  var sorted = tiers.slice(0, 64)
+    .filter(function (t) { return _a386Obj(t) && !_a386BadId(t.id); })
+    .sort(function (x, y) { return (+x.areaMin || 0) - (+y.areaMin || 0); });
+  var noArea = 0, belowSmall = 0;
+  var byTier = Object.create(null);
   if (stores) {
-    stores.forEach(function (s) {
-      var area = +s.area;
-      if (!isFinite(area) || area <= 0) noArea++;
+    stores.forEach(function (st) {
+      var area = +st.area;
+      if (!isFinite(area) || area <= 0) { noArea++; return; }
+      var hit = null;
+      sorted.forEach(function (t) {
+        var lo = +t.areaMin;
+        if (isFinite(lo) && area >= lo) hit = t;
+      });
+      if (!hit) { belowSmall++; return; }
+      var row = byTier[String(hit.id)] ||
+        (byTier[String(hit.id)] = { count: 0, names: [] });
+      row.count++;
+      if (row.names.length < ASSET386_PARAMS.cardNameCap) {
+        row.names.push(String(st.name || '没名字的店').slice(0, 40) +
+          ' ' + Math.round(area) + '㎡');
+      }
     });
   }
   var entries = [];
-  tiers.slice(0, 64).forEach(function (t) {
-    if (!_a386Obj(t) || _a386BadId(t.id)) return;
+  sorted.forEach(function (t, i) {
     var id = _a386MakeId(book.code, 'store', t.id, seen);
-    var lo = +t.areaMin, hi = +t.areaMax;
-    var names = [], count = null;
-    if (stores) {
-      count = 0;
-      stores.forEach(function (s) {
-        var area = +s.area;
-        if (!isFinite(area) || area <= 0) return;
-        if (isFinite(lo) && area < lo) return;
-        if (isFinite(hi) && area > hi) return;
-        count++;
-        if (names.length < ASSET386_PARAMS.cardNameCap) {
-          names.push(String(s.name || '没名字的店').slice(0, 40) +
-            ' ' + Math.round(area) + '㎡');
-        }
-      });
+    var lo = +t.areaMin;
+    var nextLo = i + 1 < sorted.length ? +sorted[i + 1].areaMin : NaN;
+    var got = byTier[String(t.id)];
+    var count = stores ? (got ? got.count : 0) : null;
+    var areaTxt = isFinite(lo)
+      ? (isFinite(nextLo)
+        ? Math.round(lo) + '㎡起、不到' + Math.round(nextLo) + '㎡'
+        : Math.round(lo) + '㎡起')
+      : '面积暂缺';
+    var notes = [];
+    if (stores && noArea) {
+      notes.push('还有' + noArea + '家店没记面积，没硬安档位。');
     }
-    var areaTxt = isFinite(lo) && isFinite(hi)
-      ? Math.round(lo) + '–' + Math.round(hi) + '㎡'
-      : isFinite(lo) ? Math.round(lo) + '㎡起' : '面积暂缺';
+    if (stores && belowSmall && i === 0) {
+      notes.push('还有' + belowSmall + '家店比最小一档还小，单独报、没硬塞进这一档。');
+    }
     entries.push({
       id: id, refId: String(t.id),
       name: String(t.name || t.id).slice(0, 40) + '店面',
@@ -152058,9 +152122,8 @@ function _a386BuildingBook(book, tiers, stores, seen) {
       countText: count !== null
         ? '眼下' + count + '家店是这一档（' + areaTxt + '）。'
         : '门店名单还没对上，几家店是这一档暂缺（' + areaTxt + '）。',
-      note: stores && noArea
-        ? '还有' + noArea + '家店没记面积，没硬安档位。' : '',
-      examples: names,
+      note: notes.join(''),
+      examples: got ? got.names : [],
       idOk: !!id && !!asset386IdCheck(id, book.key),
       idText: id ? '编号 ' + id : '编号暂缺，这件的名字拼不出编号，不硬编。',
     });
@@ -152070,9 +152133,12 @@ function _a386BuildingBook(book, tiers, stores, seen) {
     tierName: book.tierName, desc: book.desc, reuse: book.reuse,
     status: entries.length ? 'registered' : 'empty',
     entries: entries, registered: entries.length,
-    knownCount: known.length,
+    knownCount: known.length, belowSmall: stores ? belowSmall : null,
+    noArea: stores ? noArea : null,
     countText: entries.length
-      ? '逐件登记了' + entries.length + '件样子。'
+      ? '逐件登记了' + entries.length + '件样子。' +
+        (stores && belowSmall
+          ? '比最小一档还小的店有' + belowSmall + '家，单独报。' : '')
       : '店面规格眼下一件都没有，明说是零。' };
 }
 function asset386Books() {
@@ -152108,11 +152174,25 @@ function _a386FlowRow(kind, kindName, o, day, qty, extra) {
     supName: String(o.supName || '').slice(0, 40),
     trackName: String(o.trackName || '').slice(0, 20),
     docNo: docNo, day: Math.floor(day), dateTxt: _a386Date(day),
-    qty: (qty !== null && isFinite(qty) && qty >= 0)
-      ? Math.min(1000000, Math.round(qty * 10) / 10) : null,
+    qty: (qty !== null && isFinite(qty) && qty >= 0) ? qty : null,
+    qtyText: extra.qtyText != null ? String(extra.qtyText).slice(0, 24)
+      : (qty !== null && isFinite(qty) ? String(qty) : ''),
+    unit: String(extra.unit || o.unit || '').slice(0, 12),
     note: extra.note || '',
     id: null, idText: docNo ? '' : '单号暂缺，这笔不编编号。',
   };
+}
+/* 流水编号照单号算稳定短号：同一单号永远同号，不随
+ * 账上先后与同日排序变。 */
+function _a386FlowHash(docNo) {
+  var s = String(docNo || ''), h = 5381;
+  for (var i = 0; i < s.length; i++) {
+    h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  }
+  return 'f' + h.toString(36);
+}
+function _a386DocNums(docNo) {
+  return String(docNo || '').match(/\d+/g) || [];
 }
 function asset386FoodFlow() {
   var st = _a386State();
@@ -152130,16 +152210,19 @@ function asset386FoodFlow() {
     { key: 'inv358', name: '盘点与报废登记' },
     { key: 'ingredient382', name: '赛道食材清单核对' },
   ];
-  var rows = [], present = Object.create(null);
+  var rows = [], present = Object.create(null), voidedChecks = 0;
+  var truncatedSources = [];
   /* 一、采购到货入仓：只认已到货的采购单 */
   var sup = _a386CrossBox(st, 'supply356');
   var orders = sup ? _a386Arr(sup.orders) : null;
   if (orders) {
+    if (orders.length > ASSET386_PARAMS.rowCap) truncatedSources.push('采购到货入仓');
     present.supply = true;
     orders.slice(0, ASSET386_PARAMS.rowCap).forEach(function (o) {
       if (!_a386Obj(o) || !(+o.qty > 0)) return;
       var row = _a386FlowRow('supply', '到货入仓', o, +o.arriveDay,
         +o.qty, { storeName: storeNameOf(o.storeId),
+          qtyText: o.qty, unit: o.unit,
           note: '哪批先出照到期先后走，先到期先出。' });
       if (row) rows.push(row);
     });
@@ -152148,6 +152231,7 @@ function asset386FoodFlow() {
   var ing380 = _a386CrossBox(st, 'ingredient380');
   var e380 = ing380 ? _a386Arr(ing380.entries) : null;
   if (e380) {
+    if (e380.length > ASSET386_PARAMS.rowCap) truncatedSources.push('临期领料与报损登记');
     present.ingredient380 = true;
     e380.slice(0, ASSET386_PARAMS.rowCap).forEach(function (o) {
       if (!_a386Obj(o) || !(+o.qty > 0)) return;
@@ -152155,7 +152239,7 @@ function asset386FoodFlow() {
         : o.kind === 'scrap' ? '报损登记' : '';
       if (!kindName) return;
       var row = _a386FlowRow(o.kind, kindName, o, +o.day, +o.qty,
-        { note: o.kind === 'scrap'
+        { qtyText: o.qty, unit: o.unit, note: o.kind === 'scrap'
           ? '过期或临期的量封存清运，不上桌。'
           : '临期批次先领到后厨先用。' });
       if (row) rows.push(row);
@@ -152165,18 +152249,24 @@ function asset386FoodFlow() {
   var inv358 = _a386CrossBox(st, 'inv358');
   var e358 = inv358 ? _a386Arr(inv358.entries) : null;
   if (e358) {
+    if (e358.length > ASSET386_PARAMS.rowCap) truncatedSources.push('盘点与报废登记');
     present.inv358 = true;
     e358.slice(0, ASSET386_PARAMS.rowCap).forEach(function (o) {
       if (!_a386Obj(o)) return;
       if (o.kind === 'count') {
+        var bq = +o.bookQty, aq = +o.actualQty;
         var row = _a386FlowRow('count', '盘点登记', o, +o.day, null,
-          { note: '账面 ' + _a386QtyTxt(+o.bookQty || 0) +
-            '、实盘 ' + _a386QtyTxt(+o.actualQty || 0) +
-            '，账面改成实盘数。' });
+          { note: '账面 ' +
+            (isFinite(bq) && bq >= 0 ? _a386QtyTxt(bq) : '暂缺') +
+            '、实盘 ' +
+            (isFinite(aq) && aq >= 0 ? _a386QtyTxt(aq) : '暂缺') +
+            (isFinite(bq) && isFinite(aq)
+              ? '，账面改成实盘数。' : '，数没记清，先不改账面。') });
         if (row) rows.push(row);
       } else if (o.kind === 'scrap' && +o.qty > 0) {
         var row2 = _a386FlowRow('scrap358', '报废登记', o, +o.day,
-          +o.qty, { note: '报废多少从仓里现有量里扣多少，只扣一处。' });
+          +o.qty, { qtyText: o.qty, unit: o.unit,
+            note: '报废多少从仓里现有量里扣多少，只扣一处。' });
         if (row2) rows.push(row2);
       }
     });
@@ -152185,20 +152275,27 @@ function asset386FoodFlow() {
   var ing382 = _a386CrossBox(st, 'ingredient382');
   var e382 = ing382 ? _a386Arr(ing382.entries) : null;
   if (e382) {
+    if (e382.length > ASSET386_PARAMS.rowCap) truncatedSources.push('赛道食材清单核对');
     present.ingredient382 = true;
     e382.slice(0, ASSET386_PARAMS.rowCap).forEach(function (o) {
       if (!_a386Obj(o) || o.kind !== 'check') return;
       var called = Math.round(+o.calledBefore);
       var missing = Math.round(+o.missingBefore);
+      var calledOk = isFinite(called) && called >= 0;
+      var missingOk = isFinite(missing) && missing >= 0;
+      if (calledOk && missingOk && missing > called) {
+        voidedChecks++;
+        return;
+      }
       var row = _a386FlowRow('check', '赛道清单核对',
         { inv: o.trackName ? o.trackName + '赛道清单' : '',
           docNo: o.docNo, storeName: o.storeName,
           trackName: o.trackName },
         +o.day, null,
-        { note: isFinite(called) && called >= 0
-          ? '核对时菜单调用 ' + called + ' 味、仓里没登记 ' +
-            (isFinite(missing) && missing >= 0 ? missing : '暂缺') + ' 味。'
-          : '核对时调用几味暂缺。' });
+        { note: '核对时菜单调用 ' +
+            (calledOk ? called + ' 味' : '几味暂缺') +
+            '、仓里没登记 ' +
+            (missingOk ? missing + ' 味' : '几味暂缺') + '。' });
       if (row) rows.push(row);
     });
   }
@@ -152206,12 +152303,19 @@ function asset386FoodFlow() {
    * 编号认这笔流水，重单号顺延序号不重号。 */
   rows.sort(function (a, b) {
     if (b.day !== a.day) return b.day - a.day;
-    return a.docNo < b.docNo ? 1 : a.docNo > b.docNo ? -1 : 0;
+    var na = _a386DocNums(a.docNo), nb = _a386DocNums(b.docNo);
+    for (var i = 0; i < Math.max(na.length, nb.length); i++) {
+      var d = (+nb[i] || 0) - (+na[i] || 0);
+      if (d) return d;
+    }
+    if (a.docNo !== b.docNo) return a.docNo < b.docNo ? 1 : -1;
+    if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+    return a.inv < b.inv ? -1 : a.inv > b.inv ? 1 : 0;
   });
   var seen = Object.create(null);
   rows.forEach(function (r) {
     if (!r.docNo) return;
-    r.id = _a386MakeId('fod', 'flow', 'b' + r.docNo, seen);
+    r.id = _a386MakeId('fod', 'flow', _a386FlowHash(r.docNo), seen);
     r.idText = r.id ? '编号 ' + r.id
       : '编号暂缺，这笔的单号拼不出编号，不硬编。';
   });
@@ -152228,12 +152332,21 @@ function asset386FoodFlow() {
     status: !anyPresent ? 'missing' : (rows.length ? 'registered' : 'empty'),
     rows: rows, total: rows.length, byKind: byKind,
     missingSources: missingSources,
+    voidedChecks: voidedChecks, truncatedSources: truncatedSources,
     shown: rows.slice(0, ASSET386_PARAMS.flowShowCap),
     text: !anyPresent
       ? '食材的四本账都还没对上，批次流水暂缺，不编流水。'
       : rows.length
         ? '现账里真发生过的食材流水共' + rows.length +
-          '笔，照日子从新到旧排；只照原单摆，不重算钱、不改仓里量。' +
+          '笔，照日子从新到旧排，卡上留最近' +
+          Math.min(rows.length, ASSET386_PARAMS.flowShowCap) +
+          '笔；只照原单摆，不重算钱、不改仓里量。' +
+          (voidedChecks
+            ? '另有' + voidedChecks +
+              '笔核对数对不上（没登记的比调用的还多），作废不认。' : '') +
+          (truncatedSources.length
+            ? truncatedSources.join('、') + '那本账笔数多，这回只翻了前' +
+              ASSET386_PARAMS.rowCap + '笔，其余没摆进来。' : '') +
           (missingSources.length
             ? missingSources.join('、') + '那本账还没对上，那一类暂缺。' : '')
         : '账对上了，眼下还没有一笔食材流水，明说是零；' +
@@ -152260,7 +152373,7 @@ function asset386View(selKey) {
   if (!sel && !selFlow) sel = books[0];
   var registered = 0, known = 0, missingBooks = [];
   books.forEach(function (b) {
-    registered += b.registered;
+    if (b.registered !== null) registered += b.registered;
     known += b.knownCount;
     if (b.status === 'missing') missingBooks.push(b.name);
   });
@@ -152275,16 +152388,21 @@ function asset386View(selKey) {
     books: books, flow: flow, tabs: tabs,
     selected: selFlow ? null : sel, selectedFlow: selFlow,
     registered: registered, knownCount: known, check: check,
-    text: '设备、家具、建筑三册逐件登记，共登记' + registered +
-      '件样子；眼下能照账数清' + known + '件' +
+    missingBooks: missingBooks,
+    text: '设备、家具、建筑三册逐件登记' +
       (missingBooks.length
-        ? '；' + missingBooks.join('、') + '的账还没对上，先不报数' : '') +
+        ? '，对上的册共登记' + registered + '件样子；' +
+          missingBooks.join('、') + '的账还没对上，件数暂缺、不算进这个数'
+        : '，共登记' + registered + '件样子') +
+      '；眼下能照账数清' + known + '件' +
       '。同一件多处摆、换个颜色还是同一编号。' +
       '食材批次流水眼下' +
       (flow.status === 'missing' ? '暂缺' : flow.total + '笔') + '。',
     checkText: check.total
       ? (check.ok
-        ? '编号逐个对过，' + check.total + '件没有重号、没有对错册的。'
+        ? '已摆出的' + check.total +
+          '件编号逐个对过，没有重号、没有对错册的' +
+          (missingBooks.length ? '；没对上的那几册还不能算核对齐。' : '。')
         : '编号有对不上的，先别照这册取用。')
       : '三册的账都还没对上，编号无从对起，先不说对得上。',
   };
@@ -152293,7 +152411,11 @@ function asset386CardHTML(selKey) {
   var v = asset386View(selKey);
   var html = '<div class="asset386-card">';
   html += '<div style="opacity:.85;font-size:12px">' +
-    '此前只报了件数的设备、家具和店面，这回逐件登记进来；食材进出仓的流水也排成一条线。' +
+    (v.missingBooks.length
+      ? '此前只报了件数的设备、家具和店面逐件登记中，' +
+        v.missingBooks.join('、') +
+        '还没对上、件数暂缺；食材进出仓的流水也排成一条线。'
+      : '此前只报了件数的设备、家具和店面，这回逐件登记进来；食材进出仓的流水也排成一条线。') +
     '</div>';
   html += '<div style="margin:6px 0">' + _a386Esc(v.text) + '</div>';
   html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">';
@@ -152305,7 +152427,7 @@ function asset386CardHTML(selKey) {
       'border:1px solid rgba(128,128,128,.45);background:' +
       (on ? 'rgba(201,162,75,.28)' : 'transparent') + ';color:inherit">' +
       _a386Esc(b.name) + ' ' +
-      (b.status === 'missing' ? '暂缺'
+      (b.registered === null || b.status === 'missing' ? '暂缺'
         : b.registered + (b.key === 'foodflow' ? '笔' : '件')) +
       '</button>';
   });
@@ -152326,7 +152448,8 @@ function asset386CardHTML(selKey) {
         '</span></div>';
       html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
         (r.qty !== null
-          ? '这一笔量是 ' + _a386QtyTxt(r.qty) + '，单位照原单。'
+          ? '这一笔量是 ' + _a386Esc(r.qtyText || r.qty) +
+            (r.unit ? ' ' + _a386Esc(r.unit) : '，单位原单没记') + '。'
           : '') +
         _a386Esc(r.note) + '</div>';
       html += '<div style="opacity:.75;font-size:12px">' +
@@ -152349,7 +152472,7 @@ function asset386CardHTML(selKey) {
       _a386Esc(sel.desc) + '</div>';
     html += '<div style="opacity:.85;font-size:12px;margin:4px 0">' +
       _a386Esc(sel.reuse) + ' ' + _a386Esc(sel.countText) + '</div>';
-    sel.entries.forEach(function (e) {
+    sel.entries.slice(0, ASSET386_PARAMS.entryShowCap).forEach(function (e) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a386Esc(e.name) +
         '</span> <span style="opacity:.75;font-size:12px">' +
@@ -152368,6 +152491,12 @@ function asset386CardHTML(selKey) {
       }
       html += '</div>';
     });
+    if (sel.entries.length > ASSET386_PARAMS.entryShowCap) {
+      html += '<div style="opacity:.85;font-size:12px;margin-top:6px">' +
+        '这一册先摆' + ASSET386_PARAMS.entryShowCap + '件，其余' +
+        (sel.entries.length - ASSET386_PARAMS.entryShowCap) +
+        '件照编号在册，不在这张卡里逐件摆。</div>';
+    }
     html += '</div>';
   }
   html += '<div style="opacity:.85;font-size:12px;margin-top:8px">' +
@@ -152606,7 +152735,7 @@ function _ch387aLostRev(mode, closeDays, dailyRevYuan) {
       !(closeDays > 0) || !(dailyRevYuan > 0)) return null;
   var pct = mode === 'half'
     ? (100 - _ch387aParams.halfTrafficPct) / 100 : 1;
-  return Math.round(dailyRevYuan * closeDays * pct);
+  return Math.min(1000000000, Math.round(dailyRevYuan * closeDays * pct));
 }
 function _ch387aMonthlyDepr(renoCostYuan) {
   if (!(renoCostYuan > 0)) return null;
@@ -152772,23 +152901,29 @@ function _ch387aClean(st) {
    * 停业天数与装修投入，假记录换一家店、换个种类抢不
    * 到真记录那笔流水；认领次序按记录内容定死，不靠存
    * 档里摆的先后。停业天数暂缺的记录摘要里记零天。 */
+  var hitsByDoc = Object.create(null);
+  hits.forEach(function (h) {
+    (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
+  });
+  entries.forEach(function (e) { e._sortKey = JSON.stringify(e); });
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
-    var ja = JSON.stringify(a), jb = JSON.stringify(b);
-    return ja < jb ? -1 : ja > jb ? 1 : 0;
+    return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
   }).forEach(function (e) {
-    for (var i = 0; i < hits.length; i++) {
-      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-          hits[i].amountYuan === e.totalYuan &&
-          hits[i].bizId === e.storeId && hits[i].kind === e.kind &&
-          hits[i].closeDays === (e.closeDaysBefore || 0) &&
-          hits[i].renoCostYuan === e.renoCostBefore) {
-        hits.splice(i, 1);
+    var bucket = hitsByDoc[e.docNo] || [];
+    for (var i = 0; i < bucket.length; i++) {
+      if (bucket[i].docNo === e.docNo && bucket[i].day === e.day &&
+          bucket[i].amountYuan === e.totalYuan &&
+          bucket[i].bizId === e.storeId && bucket[i].kind === e.kind &&
+          bucket[i].closeDays === (e.closeDaysBefore || 0) &&
+          bucket[i].renoCostYuan === e.renoCostBefore) {
+        bucket.splice(i, 1);
         e.verified = true;
         break;
       }
     }
   });
+  entries.forEach(function (e) { delete e._sortKey; });
   entries = entries.filter(function (e) {
     return e.verified || !_ch387aJournalCovered(e.day);
   });
@@ -152803,7 +152938,7 @@ function _ch387aClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  /* 截断先保每家店最近一笔且这部分不受上限截：店多记
+  /* 截断先保每家店最近一笔、至多留上限四倍：店多记
    * 录多时，旧记录再多也挤不掉某家店上回办理的日子、
    * 让冷却提前失效；其余记录再照上限补。 */
   var latestByStore = Object.create(null);
@@ -152814,15 +152949,26 @@ function _ch387aClean(st) {
       latestByStore[e.storeId] = e;
     }
   });
-  var kept = Object.keys(latestByStore).map(function (k) {
-    return latestByStore[k];
+  /* 每家最近一笔至多留上限四倍：按已排好的先后（验真
+   * 在前、日子新在前）取，坏档塞十万家也放大不了。 */
+  var kept = [];
+  var keptSet = new Set();
+  var keptDays = Object.create(null);
+  var keepOne = function (e) {
+    kept.push(e); keptSet.add(e);
+    (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
+  };
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap * 4) return;
+    if (latestByStore[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
-    var clash = kept.some(function (k) {
-      return k.storeId === e.storeId && Math.abs(k.day - e.day) < P.coolDays;
+    if (kept.length >= P.entryCap || keptSet.has(e)) return;
+    var days = keptDays[e.storeId] || [];
+    var clash = days.some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
     });
-    if (!clash) kept.push(e);
+    if (!clash) keepOne(e);
   });
   entries = kept;
   entries.sort(function (a, b) {
@@ -152972,7 +153118,7 @@ function _ch387aRow(s, today) {
     reopenDay > startDay && reopenDay - startDay <= 90)
     ? reopenDay - startDay : null;
   var remainDays = constructing && reopenDay != null
-    ? Math.max(0, reopenDay - today) : null;
+    ? Math.min(90, Math.max(0, reopenDay - today)) : null;
   var elapsedDays = constructing && startDay != null
     ? Math.max(0, today - startDay) : null;
   var sinceReopen = reopenDay != null && !constructing
@@ -154332,7 +154478,7 @@ function _ch387bClean(st) {
       }
       var occupy = null;
       if (o.occupyBefore != null) {
-        var on = _ch387bNum(o.occupyBefore, -1, 1000, -1);
+        var on = _ch387bNum(o.occupyBefore, -1, 1000000, -1);
         if (!(on >= 0)) return;
         occupy = Math.round(on);
       }
@@ -154373,22 +154519,28 @@ function _ch387bClean(st) {
    * 与合同额，假记录换一家店、换个种类抢不到真记录那
    * 笔流水；认领次序按记录内容定死，不靠存档里摆的先
    * 后。 */
+  var hitsByDoc = Object.create(null);
+  hits.forEach(function (h) {
+    (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
+  });
+  entries.forEach(function (e) { e._sortKey = JSON.stringify(e); });
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
-    var ja = JSON.stringify(a), jb = JSON.stringify(b);
-    return ja < jb ? -1 : ja > jb ? 1 : 0;
+    return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
   }).forEach(function (e) {
-    for (var i = 0; i < hits.length; i++) {
-      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-          hits[i].amountYuan === e.totalYuan &&
-          hits[i].bizId === e.storeId && hits[i].kind === e.kind &&
-          hits[i].totalYuan === e.totalBefore) {
-        hits.splice(i, 1);
+    var bucket = hitsByDoc[e.docNo] || [];
+    for (var i = 0; i < bucket.length; i++) {
+      if (bucket[i].docNo === e.docNo && bucket[i].day === e.day &&
+          bucket[i].amountYuan === e.totalYuan &&
+          bucket[i].bizId === e.storeId && bucket[i].kind === e.kind &&
+          bucket[i].totalYuan === e.totalBefore) {
+        bucket.splice(i, 1);
         e.verified = true;
         break;
       }
     }
   });
+  entries.forEach(function (e) { delete e._sortKey; });
   entries = entries.filter(function (e) {
     return e.verified || !_ch387bJournalCovered(e.day);
   });
@@ -154403,7 +154555,7 @@ function _ch387bClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  /* 截断先保每家店最近一笔且这部分不受上限截：店数多
+  /* 截断先保每家店最近一笔、至多留上限四倍：店数多
    * 记录多时，旧记录再多也挤不掉某家店上回办理的日
    * 子、让冷却提前失效；其余记录再照上限补。 */
   var latestByStore = Object.create(null);
@@ -154414,15 +154566,26 @@ function _ch387bClean(st) {
       latestByStore[e.storeId] = e;
     }
   });
-  var kept = Object.keys(latestByStore).map(function (k) {
-    return latestByStore[k];
+  /* 每家最近一笔至多留上限四倍：按已排好的先后（验真
+   * 在前、日子新在前）取，坏档塞十万家也放大不了。 */
+  var kept = [];
+  var keptSet = new Set();
+  var keptDays = Object.create(null);
+  var keepOne = function (e) {
+    kept.push(e); keptSet.add(e);
+    (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
+  };
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap * 4) return;
+    if (latestByStore[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
-    var clash = kept.some(function (k) {
-      return k.storeId === e.storeId && Math.abs(k.day - e.day) < P.coolDays;
+    if (kept.length >= P.entryCap || keptSet.has(e)) return;
+    var days = keptDays[e.storeId] || [];
+    var clash = days.some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
     });
-    if (!clash) kept.push(e);
+    if (!clash) keepOne(e);
   });
   entries = kept;
   entries.sort(function (a, b) {
@@ -154523,7 +154686,7 @@ function _ch387bLegacyActive(storeId) {
 function _ch387bRow(b, storeById, today) {
   var store = storeById ? storeById[String(b.storeId)] || null : null;
   var seats = store ? _ch387bReadNum(store.seats, 1000) : null;
-  seats = seats > 0 ? Math.round(seats) : null;
+  seats = seats > 0 ? Math.max(1, Math.round(seats)) : null;
   var guests = _ch387bReadNum(b.guests, 10000);
   guests = guests > 0 ? Math.round(guests) : null;
   var total = _ch387bReadNum(b.total, 100000000);
@@ -154568,7 +154731,7 @@ function _ch387bRow(b, storeById, today) {
     storeStatus: store ? String(store.status || '营业中').slice(0, 20) : '',
     seats: seats,
     occupyPct: (guests != null && seats != null)
-      ? Math.round(guests / seats * 100) : null,
+      ? Math.min(1000000, Math.round(guests / seats * 100)) : null,
     storeRevenue: store ? _ch387bReadNum(store.revenue, 100000000) : null,
     storeHealth: store ? _ch387bReadNum(store.health, 100) : null,
     legacy: _ch387bLegacyActive(b.storeId),
@@ -155519,6 +155682,8 @@ var ASSET387_PARAMS = {
   rowCap: 2000,
   /* 缺口点名至多摆这么多味，其余报总数 */
   gapNameCap: 12,
+  /* 一册展开至多摆这么多件，其余报总数照编号在册 */
+  entryShowCap: 60,
 };
 
 /* ---------- 三册册面 ---------- */
@@ -155734,6 +155899,24 @@ function _a387TrackName(key) {
   ASSET387_TRACKS.forEach(function (t) { if (t.key === key) hit = t.name; });
   return hit;
 }
+/* 品种别名归一：仓里菜单里写的规格名与册上品种名是
+ * 同一味——面粉（高筋）就是高筋面粉，五花肉（冷鲜）
+ * 就是五花肉。去重、缺口、同名核对都照归一后的名字
+ * 对，不把同一味登记两件、也不报假缺口。 */
+var _a387Alias = {
+  '面粉（高筋）': '高筋面粉', '面粉（低筋）': '低筋面粉',
+  '面粉（中筋）': '中筋面粉', '辣椒（干）': '干辣椒',
+  '食用油（大豆）': '大豆油',
+};
+function _a387NormName(name) {
+  var s = String(name == null ? '' : name).trim().replace(/\s+/g, '');
+  if (!s) return '';
+  if (_a387Alias[s]) return _a387Alias[s];
+  var t = s.replace(/[（(][^）)]*[）)]$/, '')
+    .replace(/\d+(\.\d+)?(kg|g|ml|l|斤|克|千克|升|毫升|个|枚|包|袋|箱|瓶|盒|件|套|只|条|块)装?$/i, '')
+    .replace(/(整箱|整包|散装|袋装|盒装|瓶装)$/, '');
+  return t || s;
+}
 
 /* ---------- 编号校验（照总册规矩） ---------- */
 function asset387IdCheck(id, bookKey) {
@@ -155819,8 +156002,8 @@ function _a387StockNames(st) {
     if (Array.isArray(row)) name = row[0];
     else if (_a387Obj(row)) name = row.name;
     if (typeof name !== 'string' || !name.trim()) return;
-    name = name.trim().slice(0, 40);
-    if (_a387BadId(name) || seen[name]) return;
+    name = _a387NormName(name.trim().slice(0, 40));
+    if (!name || _a387BadId(name) || seen[name]) return;
     seen[name] = true;
     out.push(name);
   });
@@ -155832,24 +156015,33 @@ function _a387RecipeUse(st) {
   var dishes = st && _a387Obj(st.dishes) ? st.dishes : null;
   if (!dishes || !_a387Arr(dishes.menu) || !_a387Arr(dishes.library)) return null;
   var byId = Object.create(null);
+  var truncated = dishes.library.length > ASSET387_PARAMS.rowCap ||
+    dishes.menu.length > ASSET387_PARAMS.rowCap;
   dishes.library.slice(0, ASSET387_PARAMS.rowCap).forEach(function (d) {
     if (_a387Obj(d) && !_a387BadId(d.id)) byId[String(d.id)] = d;
   });
-  var byInv = Object.create(null), dishCount = 0;
+  var byInv = Object.create(null), dishCount = 0, unresolved = 0;
   dishes.menu.slice(0, ASSET387_PARAMS.rowCap).forEach(function (id) {
     var dish = byId[String(id)];
-    if (!dish || !_a387Arr(dish.recipe)) return;
+    if (!dish || !_a387Arr(dish.recipe)) { unresolved++; return; }
     dishCount++;
+    if (dish.recipe.length > 200) truncated = true;
     dish.recipe.slice(0, 200).forEach(function (r) {
-      if (!_a387Obj(r) || typeof r.inv !== 'string' || !r.inv.trim()) return;
-      var inv = r.inv.trim().slice(0, 40);
-      if (_a387BadId(inv)) return;
+      if (!_a387Obj(r) || typeof r.inv !== 'string' || !r.inv.trim()) {
+        unresolved++; return;
+      }
+      /* 用量没写清或不是正数，不算菜单真调用了这一味 */
+      var qty = +r.qty;
+      if (!isFinite(qty) || !(qty > 0)) { unresolved++; return; }
+      var inv = _a387NormName(r.inv.trim().slice(0, 40));
+      if (!inv || _a387BadId(inv)) { unresolved++; return; }
       var a = byInv[inv] || (byInv[inv] = { dishes: [] });
       var dName = String(dish.name || '在售菜').slice(0, 40);
       if (a.dishes.indexOf(dName) < 0) a.dishes.push(dName);
     });
   });
-  return { byInv: byInv, dishCount: dishCount };
+  return { byInv: byInv, dishCount: dishCount,
+    unresolved: unresolved, truncated: truncated };
 }
 /* 现账味名归通用六类：认不出的归其他食材，不硬塞 */
 function _a387CatOf(name) {
@@ -155900,10 +156092,14 @@ function _a387FoodBook(book, stockNames, recipeUse, seen) {
       catName: _a387CatNames[s.cat] || '其他食材',
       tierName: book.tierName, unit: '味',
       desc: '十二赛道抽样登记的典型食材，' +
-        trackNames.join('、') + '赛道共用这一件。',
+        (trackNames.length > 1
+          ? trackNames.join('、') + '赛道共用这一件。'
+          : trackNames.join('、') + '赛道用的这一件。'),
       reuse: book.reuse, tracks: trackNames,
       inStock: st.inStock, called: st.called,
-      count: (st.inStock === null && st.called === null) ? null : 1,
+      /* 食材只认登记与调用，眼下多少没一本量账，不拿
+       * 一件冒充数得清 */
+      count: null,
       countText: st.text,
       examples: recipeUse && recipeUse.byInv[s.name]
         ? recipeUse.byInv[s.name].dishes.slice(0, ASSET387_PARAMS.cardNameCap)
@@ -155932,7 +156128,7 @@ function _a387FoodBook(book, stockNames, recipeUse, seen) {
       tierName: book.tierName, unit: '味',
       desc: '现账里真有的一味，照名字登记进来，同一味多家店调用还是这一件。',
       reuse: book.reuse, tracks: [],
-      inStock: st.inStock, called: st.called, count: 1,
+      inStock: st.inStock, called: st.called, count: null,
       countText: st.text,
       examples: recipeUse && recipeUse.byInv[name]
         ? recipeUse.byInv[name].dishes.slice(0, ASSET387_PARAMS.cardNameCap)
@@ -155944,9 +156140,11 @@ function _a387FoodBook(book, stockNames, recipeUse, seen) {
     entries.push(e);
   });
   var known = entries.filter(function (e) { return e.count !== null; });
+  var partial = stockNames === null || recipeUse === null;
   return { key: book.key, code: book.code, name: book.name,
     tierName: book.tierName, desc: book.desc, reuse: book.reuse,
-    status: 'registered', entries: entries, registered: entries.length,
+    status: partial ? 'partial' : 'registered', entries: entries,
+    registered: partial ? null : entries.length,
     knownCount: known.length, sampleCount: ASSET387_SAMPLE.length,
     extraCount: extra.length, ledgerKnown: ledgerKnown,
     countText: '抽样登记了' + ASSET387_SAMPLE.length + '味典型食材' +
@@ -156032,7 +156230,7 @@ function _a387EnvPropBook(book, use, seen) {
   return { key: book.key, code: book.code, name: book.name,
     tierName: book.tierName, desc: book.desc, reuse: book.reuse,
     status: catalogKnown ? 'registered' : 'partial',
-    entries: entries, registered: entries.length,
+    entries: entries, registered: catalogKnown ? entries.length : null,
     knownCount: known.length, catalogKnown: catalogKnown,
     countText: catalogKnown
       ? '逐件登记了' + entries.length + '件样子。'
@@ -156070,12 +156268,19 @@ function asset387TrackSample() {
     stockNames.forEach(function (n) { stockSet[n] = true; });
     var calledNames = Object.keys(recipeUse.byInv).sort();
     var missingNames = calledNames.filter(function (n) { return !stockSet[n]; });
+    var missingPacking = missingNames.filter(function (n) {
+      return _a387CatOf(n) === 'packing';
+    });
     gap = {
       calledCount: calledNames.length,
       stockCount: stockNames.length,
       missingCount: missingNames.length,
       missingNames: missingNames.slice(0, ASSET387_PARAMS.gapNameCap),
+      missingPackingCount: missingPacking.length,
       dishCount: recipeUse.dishCount,
+      unresolved: recipeUse.unresolved || 0,
+      truncated: !!recipeUse.truncated ||
+        stockNames.length >= ASSET387_PARAMS.rowCap,
       text: '门店照在售菜单调用' + calledNames.length + '味，仓里登记了' +
         stockNames.length + '味；菜单用到、仓里还没登记的有' +
         missingNames.length + '味' +
@@ -156084,6 +156289,16 @@ function asset387TrackSample() {
             (missingNames.length > ASSET387_PARAMS.gapNameCap
               ? '等，其余照样是缺口' : '')
           : '') +
+        (missingPacking.length
+          ? '；其中包装消耗' + missingPacking.length +
+            '件另算，不算食材味' : '') +
+        (recipeUse.unresolved
+          ? '；另有' + recipeUse.unresolved +
+            '处配方没写清味名或用量，没算进调用' : '') +
+        (recipeUse.truncated ||
+            stockNames.length >= ASSET387_PARAMS.rowCap
+          ? '；账上行数多，这回只翻了前' + ASSET387_PARAMS.rowCap +
+            '行，其余没摆进来' : '') +
         '。缺口只摆出来看，不在这册里补账。',
     };
   }
@@ -156092,14 +156307,20 @@ function asset387TrackSample() {
     ASSET387_PLAN.storeHigh + '种，都是规划参考，不是现账已经建好的数；' +
     '眼下只是抽样登记了' + ASSET387_SAMPLE.length +
     '味典型食材，不冒充整库建好，门店照自家菜单按需调用。';
+  var packingCount = ASSET387_SAMPLE.filter(function (x) {
+    return x.cat === 'packing';
+  }).length;
   return {
     key: 'tracksample', name: '十二赛道食材抽样',
     tracks: tracks, sampleCount: ASSET387_SAMPLE.length,
+    packingCount: packingCount,
+    foodCount: ASSET387_SAMPLE.length - packingCount,
     sharedCount: shared.length,
     sharedNames: shared.map(function (s) { return s.name; }),
     planText: planText, gap: gap,
     text: '十二个赛道各抽几味典型食材登记进食材册，共' +
-      ASSET387_SAMPLE.length + '味；其中' + shared.length +
+      ASSET387_SAMPLE.length + '件，其中包装消耗' + packingCount +
+      '件另算、不算食材味；' + shared.length +
       '味多条赛道共用，只登记一件、一个编号，不按赛道重复建。' + planText +
       (gap ? gap.text
         : '仓账或菜单还没对上，门店菜单调用与缺口暂缺，不编数。'),
@@ -156123,7 +156344,7 @@ function asset387View(selKey) {
   if (!sel && !selSample) sel = books[0];
   var registered = 0, known = 0, partialBooks = [];
   books.forEach(function (b) {
-    registered += b.registered;
+    if (b.registered !== null) registered += b.registered;
     known += b.knownCount;
     if (b.status === 'partial') partialBooks.push(b.name);
   });
@@ -156140,15 +156361,21 @@ function asset387View(selKey) {
     selected: selSample ? null : sel, selectedSample: selSample,
     registered: registered, knownCount: known, check: check,
     dateText: day !== null ? '册子核对到' + _a387Date(day) + '。' : '',
-    text: '食材、环境、道具三册逐件登记，共登记' + registered +
-      '件样子；眼下能照账数清' + known + '件' +
+    partialBooks: partialBooks,
+    text: '食材、环境、道具三册逐件登记' +
       (partialBooks.length
-        ? '；' + partialBooks.join('、') + '的图册还没对上，那几件先不报数' : '') +
-      '。同一件多处摆、多条赛道共用，还是同一编号。' +
-      '九册到此每册都有逐件登记。',
+        ? '，对上的册共登记' + registered + '件样子；' +
+          partialBooks.join('、') +
+          '只对上一截，那几册登记件数暂缺、不算进这个数'
+        : '，共登记' + registered + '件样子') +
+      '；眼下能照账数清' + known + '件。' +
+      '同一件多处摆、多条赛道共用，还是同一编号。' +
+      (partialBooks.length ? '' : '九册到此每册都有逐件登记。'),
     checkText: check.total
       ? (check.ok
-        ? '编号逐个对过，' + check.total + '件没有重号、没有对错册的。'
+        ? '已摆出的' + check.total +
+          '件编号逐个对过，没有重号、没有对错册的' +
+          (partialBooks.length ? '；没对上的那几册还不能算核对齐。' : '。')
         : '编号有对不上的，先别照这册取用。')
       : '编号无从对起，先不说对得上。',
   };
@@ -156157,7 +156384,10 @@ function asset387CardHTML(selKey) {
   var v = asset387View(selKey);
   var html = '<div class="asset387-card">';
   html += '<div style="opacity:.85;font-size:12px">' +
-    '总册剩下三册这回逐件登记进来；十二个赛道的典型食材先抽样登记，菜单调用的缺口只摆出来看。' +
+    (v.partialBooks.length
+      ? '总册剩下三册逐件登记中，' + v.partialBooks.join('、') +
+        '还没对上、件数暂缺；十二个赛道的典型食材先抽样登记，菜单调用的缺口只摆出来看。'
+      : '总册剩下三册这回逐件登记进来；十二个赛道的典型食材先抽样登记，菜单调用的缺口只摆出来看。') +
     (v.dateText ? _a387Esc(v.dateText) : '') + '</div>';
   html += '<div style="margin:6px 0">' + _a387Esc(v.text) + '</div>';
   html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">';
@@ -156168,8 +156398,10 @@ function asset387CardHTML(selKey) {
       ' style="min-height:44px;padding:6px 12px;border-radius:10px;cursor:pointer;' +
       'border:1px solid rgba(128,128,128,.45);background:' +
       (on ? 'rgba(201,162,75,.28)' : 'transparent') + ';color:inherit">' +
-      _a387Esc(b.name) + ' ' + b.registered +
-      (b.key === 'tracksample' ? '味抽样' : '件') + '</button>';
+      _a387Esc(b.name) + ' ' +
+      (b.registered === null ? '暂缺'
+        : b.registered + (b.key === 'tracksample' ? '件抽样' : '件')) +
+      '</button>';
   });
   html += '</div>';
   if (v.selectedSample) {
@@ -156201,7 +156433,7 @@ function asset387CardHTML(selKey) {
       _a387Esc(sel.desc) + '</div>';
     html += '<div style="opacity:.85;font-size:12px;margin:4px 0">' +
       _a387Esc(sel.reuse) + ' ' + _a387Esc(sel.countText) + '</div>';
-    sel.entries.forEach(function (e) {
+    sel.entries.slice(0, ASSET387_PARAMS.entryShowCap).forEach(function (e) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a387Esc(e.name) +
         '</span> <span style="opacity:.75;font-size:12px">' +
@@ -156220,6 +156452,12 @@ function asset387CardHTML(selKey) {
       }
       html += '</div>';
     });
+    if (sel.entries.length > ASSET387_PARAMS.entryShowCap) {
+      html += '<div style="opacity:.85;font-size:12px;margin-top:6px">' +
+        '这一册先摆' + ASSET387_PARAMS.entryShowCap + '件，其余' +
+        (sel.entries.length - ASSET387_PARAMS.entryShowCap) +
+        '件照编号在册，不在这张卡里逐件摆。</div>';
+    }
     html += '</div>';
   }
   html += '<div style="opacity:.85;font-size:12px;margin-top:8px">' +
@@ -156513,7 +156751,7 @@ function _ch388aJournalVerified() {
     var kind = memo.indexOf('夜市口迎客 ') === 0 ? 'stall'
       : memo.indexOf('夜班备货守摊 ') === 0 ? 'late' : '';
     if (!kind) return;
-    var m = /ZX-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
+    var m = /(?:YS|ZX)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
     var hM = / 夜市人流约平常百分之(\d+) 夜里约占全天百分之([\d.]+)（单号 /.exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
@@ -156599,7 +156837,7 @@ function _ch388aClean(st) {
           Math.round(_ch388aNum(o.subYuan, 0, 1e12, 0)) !== cost.subYuan ||
           Math.round(_ch388aNum(o.totalYuan, 0, 1e12, 0)) !== cost.totalYuan) return;
       var docNo = String(o.docNo || '');
-      var m = /^ZX-(\d{8})-(\d{3,9})$/.exec(docNo);
+      var m = /^(?:YS|ZX)-(\d{8})-(\d{3,9})$/.exec(docNo);
       if (!m || m[1] !== _ch388aYmd(day)) return;
       entries.push({
         id: 'chain388a-' + (+m[2]), docNo: docNo, kind: kind,
@@ -156622,23 +156860,29 @@ function _ch388aClean(st) {
    * 夜市人流与夜里占比，假记录换一家店、换个种类抢不
    * 到真记录那笔流水；认领次序按记录内容定死，不靠存
    * 档里摆的先后。 */
+  var hitsByDoc = Object.create(null);
+  hits.forEach(function (h) {
+    (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
+  });
+  entries.forEach(function (e) { e._sortKey = JSON.stringify(e); });
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
-    var ja = JSON.stringify(a), jb = JSON.stringify(b);
-    return ja < jb ? -1 : ja > jb ? 1 : 0;
+    return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
   }).forEach(function (e) {
-    for (var i = 0; i < hits.length; i++) {
-      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-          hits[i].amountYuan === e.totalYuan &&
-          hits[i].bizId === e.storeId && hits[i].kind === e.kind &&
-          hits[i].nightPedPct === e.nightPedPctBefore &&
-          hits[i].nightSharePct === e.nightSharePctBefore) {
-        hits.splice(i, 1);
+    var bucket = hitsByDoc[e.docNo] || [];
+    for (var i = 0; i < bucket.length; i++) {
+      if (bucket[i].docNo === e.docNo && bucket[i].day === e.day &&
+          bucket[i].amountYuan === e.totalYuan &&
+          bucket[i].bizId === e.storeId && bucket[i].kind === e.kind &&
+          bucket[i].nightPedPct === e.nightPedPctBefore &&
+          bucket[i].nightSharePct === e.nightSharePctBefore) {
+        bucket.splice(i, 1);
         e.verified = true;
         break;
       }
     }
   });
+  entries.forEach(function (e) { delete e._sortKey; });
   entries = entries.filter(function (e) {
     return e.verified || !_ch388aJournalCovered(e.day);
   });
@@ -156653,7 +156897,7 @@ function _ch388aClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  /* 截断先保每家店最近一笔且这部分不受上限截：店多记
+  /* 截断先保每家店最近一笔、至多留上限四倍：店多记
    * 录多时，旧记录再多也挤不掉某家店上回办理的日子、
    * 让冷却提前失效；其余记录再照上限补。 */
   var latestByStore = Object.create(null);
@@ -156664,15 +156908,26 @@ function _ch388aClean(st) {
       latestByStore[e.storeId] = e;
     }
   });
-  var kept = Object.keys(latestByStore).map(function (k) {
-    return latestByStore[k];
+  /* 每家最近一笔至多留上限四倍：按已排好的先后（验真
+   * 在前、日子新在前）取，坏档塞十万家也放大不了。 */
+  var kept = [];
+  var keptSet = new Set();
+  var keptDays = Object.create(null);
+  var keepOne = function (e) {
+    kept.push(e); keptSet.add(e);
+    (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
+  };
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap * 4) return;
+    if (latestByStore[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
-    var clash = kept.some(function (k) {
-      return k.storeId === e.storeId && Math.abs(k.day - e.day) < P.coolDays;
+    if (kept.length >= P.entryCap || keptSet.has(e)) return;
+    var days = keptDays[e.storeId] || [];
+    var clash = days.some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
     });
-    if (!clash) kept.push(e);
+    if (!clash) keepOne(e);
   });
   entries = kept;
   entries.sort(function (a, b) {
@@ -157504,7 +157759,7 @@ function chain388aHelp(storeId, kindName, confirmed, opts) {
   step = freshStep;
   st = _ch388aPeek() || st;
   var seq = _ch388aNextSeq(st);
-  var docNo = 'ZX-' + _ch388aYmd(today) + '-' + String(seq).padStart(3, '0');
+  var docNo = 'YS-' + _ch388aYmd(today) + '-' + String(seq).padStart(3, '0');
   var basis = row.name + '今晚' + row.weatherName +
     '，夜市人流约平常百分之' + row.nightPedPct +
     '，夜里约占全天百分之' + row.nightSharePct +
@@ -158136,7 +158391,7 @@ function _ch388bClean(st) {
       var dueDay = null;
       if (o.dueDayBefore != null) {
         var dn = _ch388bNum(o.dueDayBefore, -1, 100000, -1);
-        if (!(dn >= day - 60) || dn > day + 60 || Math.round(dn) !== dn) return;
+        if (!(dn >= day - 366) || dn > day + 60 || Math.round(dn) !== dn) return;
         dueDay = Math.round(dn);
       }
       var docNo = String(o.docNo || '');
@@ -158162,22 +158417,28 @@ function _ch388bClean(st) {
    * 与账单额，假记录换一家店、换个种类抢不到真记录那
    * 笔流水；认领次序按记录内容定死，不靠存档里摆的先
    * 后。 */
+  var hitsByDoc = Object.create(null);
+  hits.forEach(function (h) {
+    (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
+  });
+  entries.forEach(function (e) { e._sortKey = JSON.stringify(e); });
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
-    var ja = JSON.stringify(a), jb = JSON.stringify(b);
-    return ja < jb ? -1 : ja > jb ? 1 : 0;
+    return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
   }).forEach(function (e) {
-    for (var i = 0; i < hits.length; i++) {
-      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-          hits[i].amountYuan === e.totalYuan &&
-          hits[i].bizId === e.storeId && hits[i].kind === e.kind &&
-          hits[i].totalYuan === e.totalBefore) {
-        hits.splice(i, 1);
+    var bucket = hitsByDoc[e.docNo] || [];
+    for (var i = 0; i < bucket.length; i++) {
+      if (bucket[i].docNo === e.docNo && bucket[i].day === e.day &&
+          bucket[i].amountYuan === e.totalYuan &&
+          bucket[i].bizId === e.storeId && bucket[i].kind === e.kind &&
+          bucket[i].totalYuan === e.totalBefore) {
+        bucket.splice(i, 1);
         e.verified = true;
         break;
       }
     }
   });
+  entries.forEach(function (e) { delete e._sortKey; });
   entries = entries.filter(function (e) {
     return e.verified || !_ch388bJournalCovered(e.day);
   });
@@ -158192,7 +158453,7 @@ function _ch388bClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  /* 截断先保每家店最近一笔且这部分不受上限截：店数多
+  /* 截断先保每家店最近一笔、至多留上限四倍：店数多
    * 记录多时，旧记录再多也挤不掉某家店上回办理的日
    * 子、让冷却提前失效；其余记录再照上限补。 */
   var latestByStore = Object.create(null);
@@ -158203,15 +158464,26 @@ function _ch388bClean(st) {
       latestByStore[e.storeId] = e;
     }
   });
-  var kept = Object.keys(latestByStore).map(function (k) {
-    return latestByStore[k];
+  /* 每家最近一笔至多留上限四倍：按已排好的先后（验真
+   * 在前、日子新在前）取，坏档塞十万家也放大不了。 */
+  var kept = [];
+  var keptSet = new Set();
+  var keptDays = Object.create(null);
+  var keepOne = function (e) {
+    kept.push(e); keptSet.add(e);
+    (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
+  };
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap * 4) return;
+    if (latestByStore[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
-    var clash = kept.some(function (k) {
-      return k.storeId === e.storeId && Math.abs(k.day - e.day) < P.coolDays;
+    if (kept.length >= P.entryCap || keptSet.has(e)) return;
+    var days = keptDays[e.storeId] || [];
+    var clash = days.some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
     });
-    if (!clash) kept.push(e);
+    if (!clash) keepOne(e);
   });
   entries = kept;
   entries.sort(function (a, b) {
@@ -159475,6 +159747,28 @@ function _a388BookOf(key) {
   ASSET388_BOOKS.forEach(function (b) { if (b.key === key) hit = b; });
   return hit;
 }
+/* 品种别名归一：与上一册同一口径——面粉（高筋）就是
+ * 高筋面粉，五花肉（冷鲜）就是五花肉。去重、缺口、
+ * 同名核对都照归一后的名字对。 */
+var _a388Alias = {
+  '面粉（高筋）': '高筋面粉', '面粉（低筋）': '低筋面粉',
+  '面粉（中筋）': '中筋面粉', '辣椒（干）': '干辣椒',
+  '食用油（大豆）': '大豆油',
+};
+function _a388NormName(name) {
+  var s = String(name == null ? '' : name).trim().replace(/\s+/g, '');
+  if (!s) return '';
+  if (_a388Alias[s]) return _a388Alias[s];
+  var t = s.replace(/[（(][^）)]*[）)]$/, '')
+    .replace(/\d+(\.\d+)?(kg|g|ml|l|斤|克|千克|升|毫升|个|枚|包|袋|箱|瓶|盒|件|套|只|条|块)装?$/i, '')
+    .replace(/(整箱|整包|散装|袋装|盒装|瓶装)$/, '');
+  return t || s;
+}
+function _a388CatOf(name) {
+  var n = String(name || '');
+  if (/纸杯|餐盒|包装|封口|竹签|吸管|杯盖/.test(n)) return 'packing';
+  return 'misc';
+}
 
 /* ---------- 编号校验（照总册规矩，九册册码都认） ---------- */
 function asset388IdCheck(id, bookKey) {
@@ -159528,8 +159822,8 @@ function _a388StockNames(st) {
     if (Array.isArray(row)) name = row[0];
     else if (_a388Obj(row)) name = row.name;
     if (typeof name !== 'string' || !name.trim()) return;
-    name = name.trim().slice(0, 40);
-    if (_a388BadId(name) || seen[name]) return;
+    name = _a388NormName(name.trim().slice(0, 40));
+    if (!name || _a388BadId(name) || seen[name]) return;
     seen[name] = true;
     out.push(name);
   });
@@ -159539,26 +159833,33 @@ function _a388RecipeUse(st) {
   var dishes = st && _a388Obj(st.dishes) ? st.dishes : null;
   if (!dishes || !_a388Arr(dishes.menu) || !_a388Arr(dishes.library)) return null;
   var byId = Object.create(null);
+  var truncated = dishes.library.length > ASSET388_PARAMS.rowCap ||
+    dishes.menu.length > ASSET388_PARAMS.rowCap;
   dishes.library.slice(0, ASSET388_PARAMS.rowCap).forEach(function (d) {
     if (_a388Obj(d) && !_a388BadId(d.id)) byId[String(d.id)] = d;
   });
-  var byInv = Object.create(null), dishCount = 0;
+  var byInv = Object.create(null), dishCount = 0, unresolved = 0;
   dishes.menu.slice(0, ASSET388_PARAMS.rowCap).forEach(function (id) {
     var dish = byId[String(id)];
-    if (!dish || !_a388Arr(dish.recipe)) return;
+    if (!dish || !_a388Arr(dish.recipe)) { unresolved++; return; }
     dishCount++;
+    if (dish.recipe.length > 200) truncated = true;
     dish.recipe.slice(0, 200).forEach(function (r) {
-      if (!_a388Obj(r) || typeof r.inv !== 'string' || !r.inv.trim()) return;
-      var inv = r.inv.trim().slice(0, 40);
-      if (_a388BadId(inv)) return;
+      if (!_a388Obj(r) || typeof r.inv !== 'string' || !r.inv.trim()) {
+        unresolved++; return;
+      }
+      var qty = +r.qty;
+      if (!isFinite(qty) || !(qty > 0)) { unresolved++; return; }
+      var inv = _a388NormName(r.inv.trim().slice(0, 40));
+      if (!inv || _a388BadId(inv)) { unresolved++; return; }
       var a = byInv[inv] || (byInv[inv] = { dishes: [] });
       var dName = String(dish.name || '在售菜').slice(0, 40);
       if (a.dishes.indexOf(dName) < 0) a.dishes.push(dName);
     });
   });
-  return { byInv: byInv, dishCount: dishCount };
+  return { byInv: byInv, dishCount: dishCount,
+    unresolved: unresolved, truncated: truncated };
 }
-
 /* ---------- 收齐九册登记（只带样子的事，不带经营数值） ---------- */
 function _a388CleanEntry(book, e) {
   if (!_a388Obj(e)) return null;
@@ -159651,7 +159952,9 @@ function _a388Collect() {
   var foodEntries = got.food ? got.food.entries.slice() : [];
   var foodByName = Object.create(null);
   foodEntries.forEach(function (e) {
-    if (!foodByName[e.name]) foodByName[e.name] = e;
+    var nk = _a388NormName(e.name);
+    if (!foodByName[nk]) foodByName[nk] = e;
+    if (e.unit === '味') e.count = null;
   });
   var statusText = function (name) {
     var inStock = stockNames === null ? null : !!stockSet[name];
@@ -159673,21 +159976,46 @@ function _a388Collect() {
   ASSET388_SAMPLE.forEach(function (s) {
     var trackNames = s.tracks.map(_a388TrackName).filter(Boolean);
     var stt = statusText(s.name);
-    var old = foodByName[s.name] || null;
+    var old = foodByName[_a388NormName(s.name)] || null;
     if (old) {
       /* 现账或第一批已经登记过这一味：同一件、沿用原编
        * 号，第二批只把赛道共用写清，不重复登记一件。 */
       mergedCount++;
-      if (old.sample && old.batch === 1) overlapFirst++;
+      var wasFirst = !!(old.sample && old.batch === 1);
+      if (wasFirst) overlapFirst++;
       trackNames.forEach(function (t) {
         if (old.tracks.indexOf(t) < 0) old.tracks.push(t);
       });
+      /* 抽样编号照 slug 恒定，优先于现账照名字算的短号：
+       * 合并后册上那件同步成第二批抽样，类名与说法照
+       * 抽样那味，不留现账旧样子。第一批已登记的沿用
+       * 第一批编号与批次。 */
+      if (!wasFirst) {
+        var canon = 'xw-' + foodBook.code + '-' + s.cat + '-' +
+          s.slug + '-001';
+        if (old.id !== canon && !seenIds[canon]) {
+          if (old.id) delete seenIds[old.id];
+          old.id = canon; seenIds[canon] = true;
+        } else if (old.id !== canon) {
+          var nid = _a388MakeId(foodBook.code, s.cat, s.slug, seenIds);
+          if (nid) { if (old.id) delete seenIds[old.id]; old.id = nid; }
+        }
+        old.sample = true; old.batch = 2;
+        old.catName = _a388CatNames[s.cat] || '其他食材';
+        old.tierName = foodBook.tierName; old.unit = '味';
+        old.count = null;
+        old.desc = '十二赛道抽样第二批登记的典型食材，' +
+          (trackNames.length > 1
+            ? trackNames.join('、') + '赛道共用这一件。'
+            : trackNames.join('、') + '赛道用的这一件。');
+      }
       batch2.push({
         id: old.id, name: s.name, catName: _a388CatNames[s.cat] || '其他食材',
         tierName: foodBook.tierName, unit: '味', tracks: trackNames,
         merged: true, inStock: stt.inStock, called: stt.called,
-        countText: '现账里已经登记过这一味，第二批沿用原编号' +
-          (old.id ? ' ' + old.id : '（原编号暂缺）') +
+        countText: '现账里已经登记过这一味，第二批' +
+          (wasFirst ? '沿用原编号' : '照抽样编号') +
+          (old.id ? ' ' + old.id : '（编号暂缺）') +
           '，不重复登记。' + stt.text,
         examples: recipeUse && recipeUse.byInv[s.name]
           ? recipeUse.byInv[s.name].dishes.slice(0, ASSET388_PARAMS.cardNameCap)
@@ -159701,16 +160029,18 @@ function _a388Collect() {
       catName: _a388CatNames[s.cat] || '其他食材',
       tierName: foodBook.tierName, unit: '味',
       desc: '十二赛道抽样第二批登记的典型食材，' +
-        trackNames.join('、') + '赛道共用这一件。',
+        (trackNames.length > 1
+          ? trackNames.join('、') + '赛道共用这一件。'
+          : trackNames.join('、') + '赛道用的这一件。'),
       reuse: foodBook.reuse,
-      count: (stt.inStock === null && stt.called === null) ? null : 1,
+      count: null,
       countText: stt.text,
       examples: recipeUse && recipeUse.byInv[s.name]
         ? recipeUse.byInv[s.name].dishes.slice(0, ASSET388_PARAMS.cardNameCap)
         : [],
       tracks: trackNames, sample: true, batch: 2, idOk: false, idText: '',
     };
-    foodByName[s.name] = e;
+    foodByName[_a388NormName(s.name)] = e;
     foodEntries.push(e);
     batch2.push({
       id: id, name: s.name, catName: e.catName,
@@ -159724,9 +160054,9 @@ function _a388Collect() {
     var entries, status;
     if (book.key === 'food') {
       entries = foodEntries;
-      status = got.food
-        ? (got.food.status === 'partial' ? 'partial' : 'registered')
-        : 'partial';
+      status = (got.food && got.food.status !== 'partial' &&
+          stockNames !== null && recipeUse !== null)
+        ? 'registered' : 'partial';
     } else if (got[book.key]) {
       entries = got[book.key].entries;
       status = got[book.key].status === 'missing' ? 'partial'
@@ -159745,11 +160075,14 @@ function _a388Collect() {
       key: book.key, code: book.code, name: book.name,
       tierName: book.tierName, desc: book.desc, reuse: book.reuse,
       status: status, entries: entries,
-      registered: status === 'missing' ? null : entries.length,
+      registered: (status === 'missing' || status === 'partial')
+        ? null : entries.length,
       knownCount: known.length,
       countText: status === 'missing'
         ? '这一册的登记还没对上，逐件登记先不报数。'
-        : '逐件登记了' + entries.length + '件样子。',
+        : status === 'partial'
+          ? '这一册只对上一截，登记件数暂缺，已摆出的照编号在册。'
+          : '逐件登记了' + entries.length + '件样子。',
     };
   });
   return {
@@ -159781,7 +160114,8 @@ function _a388AuditOf(col) {
       var bName = _a388BookOf(e.bookKey).name;
       if (row.books.indexOf(bName) < 0) row.books.push(bName);
     }
-    var nm = byName[e.name] || (byName[e.name] = { name: e.name, ids: [], books: [] });
+    var nk = e.bookKey === 'food' ? _a388NormName(e.name) : e.name;
+    var nm = byName[nk] || (byName[nk] = { name: nk, ids: [], books: [] });
     if (e.id && nm.ids.indexOf(e.id) < 0) nm.ids.push(e.id);
     var bn = _a388BookOf(e.bookKey).name;
     if (nm.books.indexOf(bn) < 0) nm.books.push(bn);
@@ -159818,8 +160152,11 @@ function _a388AuditOf(col) {
     !dup.length && !bad.length && !sameName.length && !tierMissing.length;
   var cap = ASSET388_PARAMS.listNameCap;
   var text = '九册摆到一处核对：眼下收齐' +
-    (9 - missingBooks.length) + '册、登记' + registered +
-    '件样子，能照账数清' + known + '件' +
+    (9 - missingBooks.length - partialBooks.length) + '册' +
+    (missingBooks.length || partialBooks.length
+      ? '、对上的册登记' + registered + '件样子（没对上的不算进这个数）'
+      : '、登记' + registered + '件样子') +
+    '，能照账数清' + known + '件' +
     (missingBooks.length
       ? '；' + missingBooks.join('、') + '的登记还没对上，那几册先不报数、也不算核对过'
       : '') +
@@ -159836,8 +160173,8 @@ function _a388AuditOf(col) {
   } else if (!pool.length) {
     checkText = '编号无从对起，先不说对得上。';
   } else {
-    checkText = '编号逐个对过，' + pool.length +
-      '件没有重号、没有对错册的' +
+    checkText = '已摆出的' + pool.length +
+      '件编号逐个对过，没有重号、没有对错册的' +
       (sameName.length
         ? '；同名多件' + sameName.length +
           '组摆出来待核对，是不是同一件重复登记，不擅自合并'
@@ -159884,12 +160221,19 @@ function _a388SampleOf(col) {
     var calledNames = Object.keys(col.recipeUse.byInv).sort();
     var missingNames = calledNames.filter(function (n) { return !stockSet[n]; });
     var cap = ASSET388_PARAMS.listNameCap;
+    var missingPacking = missingNames.filter(function (n) {
+      return _a388CatOf(n) === 'packing';
+    });
     gap = {
       calledCount: calledNames.length,
       stockCount: col.stockNames.length,
       missingCount: missingNames.length,
       missingNames: missingNames.slice(0, cap),
+      missingPackingCount: missingPacking.length,
       dishCount: col.recipeUse.dishCount,
+      unresolved: col.recipeUse.unresolved || 0,
+      truncated: !!col.recipeUse.truncated ||
+        col.stockNames.length >= ASSET388_PARAMS.rowCap,
       text: '门店照在售菜单调用' + calledNames.length + '味，仓里登记了' +
         col.stockNames.length + '味；菜单用到、仓里还没登记的有' +
         missingNames.length + '味' +
@@ -159897,6 +160241,16 @@ function _a388SampleOf(col) {
           ? '：' + missingNames.slice(0, cap).join('、') +
             (missingNames.length > cap ? '等，其余照样是缺口' : '')
           : '') +
+        (missingPacking.length
+          ? '；其中包装消耗' + missingPacking.length +
+            '件另算，不算食材味' : '') +
+        (col.recipeUse.unresolved
+          ? '；另有' + col.recipeUse.unresolved +
+            '处配方没写清味名或用量，没算进调用' : '') +
+        (col.recipeUse.truncated ||
+            col.stockNames.length >= ASSET388_PARAMS.rowCap
+          ? '；账上行数多，这回只翻了前' + ASSET388_PARAMS.rowCap +
+            '行，其余没摆进来' : '') +
         '。缺口只摆出来看，不在这册里补账。',
     };
   }
@@ -159920,12 +160274,18 @@ function _a388SampleOf(col) {
     mergedCount: col.mergedCount,
     firstBatchCount: col.firstBatchCount,
     cumulativeCount: cumulative,
+    packingCount: ASSET388_SAMPLE.filter(function (x) {
+      return x.cat === 'packing';
+    }).length,
     sharedCount: shared.length,
     sharedNames: shared.map(function (s) { return s.name; }),
     batch2GapNames: batch2Gap.map(function (e) { return e.name; }),
     planText: planText, gap: gap,
     text: '十二个赛道第二批各抽几味典型食材登记进食材册，共' +
-      ASSET388_SAMPLE.length + '味；其中' + shared.length +
+      ASSET388_SAMPLE.length + '件，其中包装消耗' +
+      ASSET388_SAMPLE.filter(function (x) {
+        return x.cat === 'packing';
+      }).length + '件另算、不算食材味；' + shared.length +
       '味多条赛道共用，只登记一件、一个编号，不按赛道重复建' +
       (col.mergedCount
         ? '；' + col.mergedCount +
@@ -159945,7 +160305,9 @@ function asset388View(selKey) {
   var audit = _a388AuditOf(col);
   var sample = _a388SampleOf(col);
   var tabs = [
-    { key: 'audit', name: audit.name, registered: audit.registered },
+    { key: 'audit', name: audit.name,
+      registered: (audit.missingBooks.length ||
+        audit.partialBooks.length) ? null : audit.registered },
     { key: 'sample2', name: sample.name, registered: sample.sampleCount },
   ].concat(col.books.map(function (b) {
     return { key: b.key, name: b.name, registered: b.registered };
@@ -159961,6 +160323,7 @@ function asset388View(selKey) {
     books: col.books, audit: audit, sample: sample, tabs: tabs,
     selected: sel, selectedAudit: selAudit, selectedSample: selSample,
     registered: audit.registered, knownCount: audit.knownCount,
+    missingBooks: audit.missingBooks, partialBooks: audit.partialBooks,
     dateText: day !== null ? '册子核对到' + _a388Date(day) + '。' : '',
     text: audit.text, checkText: audit.checkText,
   };
@@ -159969,7 +160332,11 @@ function asset388CardHTML(selKey) {
   var v = asset388View(selKey);
   var html = '<div class="asset388-card">';
   html += '<div style="opacity:.85;font-size:12px">' +
-    '九册登记齐了，这回摆到一处核对复用；十二个赛道的典型食材再抽样登记第二批，菜单调用的缺口只摆出来看。' +
+    ((v.missingBooks.length || v.partialBooks.length)
+      ? '九册摆到一处核对复用，' +
+        v.missingBooks.concat(v.partialBooks).join('、') +
+        '还没对上、件数暂缺；十二个赛道的典型食材再抽样登记第二批，菜单调用的缺口只摆出来看。'
+      : '九册登记齐了，这回摆到一处核对复用；十二个赛道的典型食材再抽样登记第二批，菜单调用的缺口只摆出来看。') +
     (v.dateText ? _a388Esc(v.dateText) : '') + '</div>';
   html += '<div style="margin:6px 0">' + _a388Esc(v.text) + '</div>';
   html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">';
@@ -160061,7 +160428,9 @@ function asset388CardHTML(selKey) {
         '</span> <span style="opacity:.75;font-size:12px">' +
         _a388Esc(e.catName) + ' · ' + _a388Esc(e.tierName) + ' · 编号 ' +
         _a388Esc(e.id || '暂缺') + ' · ' +
-        e.tracks.map(_a388Esc).join('、') + '赛道共用</span></div>';
+        e.tracks.map(_a388Esc).join('、') +
+        (e.tracks.length > 1 ? '赛道共用' : '赛道用的') +
+        '</span></div>';
       html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
         _a388Esc(e.countText) + '</div>';
       if (e.examples.length) {
@@ -197704,7 +198073,8 @@ var V385_CSS = [
     'max-height:calc(100dvh - 82px)!important;' +
     'margin:0 auto;box-sizing:border-box}}',
   /* —— 五、启动屏盖严实，底下红牌不露半截 —— */
-  '#twin-start-screen{z-index:100000!important;inset:0!important;margin:0!important;width:100vw!important;height:100dvh!important;transform:none!important}',
+  '#twin-start-screen{z-index:100000!important}',
+  '#twin-start-screen{inset:0!important;margin:0!important;width:100vw!important;height:100dvh!important;transform:none!important}',
   'html:has(#twin-start-screen) #twin{visibility:hidden!important}',
     'html:has(#twin-start-screen) #twin{visibility:hidden!important}',
   '#twin-start-cover{z-index:100001!important}',
@@ -198038,8 +198408,8 @@ function _v386TitleOf(card) {
   return '';
 }
 /* 钮上的话跟着收没收走，读屏也听得清是哪张卡。 */
-function _v386PaintBtn(card, btn) {
-  var folded = !!_v386Folded[card.id];
+function _v386PaintBtn(card, btn, foldId) {
+  var folded = !!_v386Folded[foldId || card.id];
   var title = _v386TitleOf(card);
   btn.textContent = folded ? '▸ 展开这张' : '▾ 收起这张';
   if (btn.setAttribute) {
@@ -198053,9 +198423,10 @@ function _v386PaintBtn(card, btn) {
 }
 /* 给一张长卡摆收起钮：只摆一份，摆在题头下面自己
  * 一行；卡重新摆过就按记着的样子收好或展开。 */
-function _v386EnsureFold(card) {
+function _v386EnsureFold(card, foldId) {
   try {
-    if (!card || !card.id) return false;
+    if (!card || !(foldId || card.id)) return false;
+    foldId = foldId || card.id;
     var row = null;
     _v386Kids(card).forEach(function (k) {
       if (_v386HasClass(k, 'v386FoldRow')) row = k;
@@ -198063,12 +198434,12 @@ function _v386EnsureFold(card) {
     if (row) {
       var btn0 = row.querySelector &&
         row.querySelector('.v386FoldBtn');
-      if (btn0) _v386PaintBtn(card, btn0);
+      if (btn0) _v386PaintBtn(card, btn0, foldId);
       return true;
     }
     var kids = _v386Kids(card);
     var eligible = v386FoldEligible({
-      id: card.id,
+      id: foldId,
       height: +card.offsetHeight || 0,
       childCount: kids.length,
       hasTitle: !!_v386TitleOf(card),
@@ -198087,8 +198458,8 @@ function _v386EnsureFold(card) {
     btn.className = 'v386FoldBtn';
     if (btn.addEventListener) {
       btn.addEventListener('click', function () {
-        v386ToggleFold(card.id);
-        _v386PaintBtn(card, btn);
+        v386ToggleFold(foldId);
+        _v386PaintBtn(card, btn, foldId);
       });
     }
     row.appendChild(btn);
@@ -198096,7 +198467,7 @@ function _v386EnsureFold(card) {
     if (card.insertBefore) card.insertBefore(row, ref || null);
     else if (card.appendChild) card.appendChild(row);
     else return false;
-    _v386PaintBtn(card, btn);
+    _v386PaintBtn(card, btn, foldId);
     return true;
   } catch (e) { return false; }
 }
@@ -198107,7 +198478,16 @@ function _v386SyncFolds() {
   if (!_v386ById('hqsplit370Bar')) return 0;
   var n = 0;
   _v386Kids(body).forEach(function (card) {
-    if (_v386EnsureFold(card)) n += 1;
+    /* 卡多半是外层盒子包着一张 miniCard：收起钮要摆进
+     * 里层卡的题头下，照外层数孩子只有一截、永远够不
+     * 着长卡门槛，钮就一直挂不上。 */
+    var target = card;
+    var kids = _v386Kids(card);
+    if (kids.length === 1 && _v386Kids(kids[0]).length >= 2 &&
+        _v386TitleOf(kids[0])) {
+      target = kids[0];
+    }
+    if (_v386EnsureFold(target, card.id)) n += 1;
   });
   return n;
 }
@@ -198872,6 +199252,258 @@ function v388Install() {
 function ui388Mount() { return v388Install(); }
 v388Install();
 /* ================= 总部界面改进结束 v3.88 ================= */
+/* ================= 深查遮挡清零 v3.89（sandbox/ui389.js） =================
+ * 集成说明（集成组）：拼版排在 ui388.js 之后（新块
+ * start 标记即本文件首行，须同步把 ui388.js 块的
+ * end 标记改成本行，再加本块、end 指向企业项目管理系
+ * 统那行）；同步 twin 仓库 sandbox/ 镜像再拼版。本文件
+ * 自执行（文件末尾 v389Install()），也可显式调
+ * ui389Mount()，重复调不会摆出第二份。
+ * 只动摆法与标签，不改一笔经营数值、不落存档键：
+ * 一、地图加载只留右下小牌：整屏那层透掉，地图照常
+ *     看得见，小牌让开底卡与回到页首浮钮。
+ * 二、总部分组钮照字宽摆，不裁字；状态小牌照字宽
+ *     摆、长话折行，不切半截。
+ * 三、粘顶条上沿贴齐并带顶衬，不再半截露在页边；
+ *     逐张看卡跳过去时卡头让开粘顶条实高，浮钮让开
+ *     底卡。功能页底留足一整行，末行整行露。
+ * 四、底栏收进屏内四像素，底卡末行整行露；左导航
+ *     窄宽时字照样全露，钮一律至少四十四像素高。
+ * 五、供应链等宽表列宽照内容摆，窄了在卡里明滚，
+ *     不挤成一团；提醒条挪到右上，不盖功能页正文。
+ * 六、本版新卡（389Box）同口径加固并归摊置顶。
+ * 界面话只说游戏世界的事。 */
+var V389_CSS = [
+  /* —— 一、地图加载透明，只留小牌 —— */
+  '#crLoad{background:transparent!important;background-image:none!important;' +
+    'pointer-events:none!important;backdrop-filter:none!important;' +
+    '-webkit-backdrop-filter:none!important}',
+  '#crLoad .cr-load-card{position:absolute;right:16px;bottom:224px;' +
+    'left:auto;top:auto;transform:none;' +
+    'width:min(300px,calc(100vw - 32px));max-width:calc(100vw - 32px);' +
+    'box-sizing:border-box;padding:14px 16px;' +
+    'background:rgba(10,24,44,.96)!important;' +
+    'backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
+  '#crLoad.v377Slow .cr-load-card{width:min(320px,calc(100vw - 32px))}',
+  /* —— 二、分组钮与状态小牌照字宽摆 —— */
+  '#hqsplit370Bar [data-hqsplit370-group],#v377DirToggle,' +
+    '#v387DensityBtn,#v388WalkBtn{flex:0 1 auto!important;' +
+    'width:auto!important;max-width:100%;min-width:44px;' +
+    'min-height:44px!important;white-space:normal!important;' +
+    'overflow:visible!important;text-overflow:clip!important;' +
+    'overflow-wrap:anywhere;box-sizing:border-box}',
+  '.pill{width:auto!important;max-width:100%;height:auto;' +
+    'min-height:24px;white-space:normal!important;' +
+    'overflow:visible!important;text-overflow:clip!important;' +
+    'overflow-wrap:anywhere;line-height:1.35;box-sizing:border-box}',
+  '#sheetBody .pill{display:inline-flex;align-items:center}',
+  /* —— 三、粘顶贴齐带顶衬，锚点让开实高 —— */
+  '#hqsplit370Bar{top:0!important;' +
+    'box-shadow:0 12px 28px rgba(2,8,18,.45),' +
+    'inset 0 1px 0 rgba(245,200,107,.35)}',
+  '#v365Dir{top:0!important;' +
+    'box-shadow:0 10px 24px rgba(2,8,18,.40)}',
+  '#cityPanel>h3,#bottom .bcard>h3{top:0!important;margin-top:0!important}',
+  '#sheetBody thead th{top:0;z-index:2;' +
+    'background:rgba(13,30,52,.97);' +
+    'box-shadow:inset 0 -1px 0 rgba(245,200,107,.35)}',
+  '#sheetBody{scroll-padding-top:var(--v382-sticky-h,156px);' +
+    'scroll-padding-bottom:88px;padding-bottom:88px!important}',
+  '#sheetBody>*{scroll-margin-top:var(--v382-sticky-h,156px);' +
+    'scroll-margin-bottom:88px}',
+  '#sheetBody>* .v388Here,#sheetBody>.v388Here{' +
+    'scroll-margin-top:var(--v382-sticky-h,156px);' +
+    'scroll-margin-bottom:96px}',
+  '#sheetBody tr,#sheetBody li{scroll-margin-top:' +
+    'var(--v382-sticky-h,156px);scroll-margin-bottom:88px}',
+  '#sheetBody>*:last-child{margin-bottom:28px}',
+  /* 浮钮让开底卡与加载小牌 */
+  '#uiBackTop{right:16px!important;bottom:224px!important;' +
+    'min-height:44px;max-width:calc(100vw - 32px);box-sizing:border-box}',
+  /* —— 四、底栏收进屏内、底卡末行整行露 —— */
+  '#bottom{box-sizing:border-box;max-width:100vw;' +
+    'padding-left:4px!important;padding-right:4px!important;' +
+    'overflow:hidden}',
+  '#bottom .bcard{box-sizing:border-box;min-width:0;' +
+    'max-height:100%;overflow-y:auto;overscroll-behavior:contain;' +
+    'padding-bottom:40px!important;scroll-padding-bottom:40px;' +
+    'scroll-padding-top:44px}',
+  '#bottom .bcard>*:last-child{margin-bottom:20px}',
+  '#bottom button{max-width:calc(100% - 4px);min-height:44px;' +
+    'box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}',
+  '#bottom .rankRow,#bottom .todoRow{height:auto!important;' +
+    'min-height:0!important;line-height:1.45}',
+  /* —— 左导航窄宽全露、钮高四十四 —— */
+  '#rail button,#top button,#hqsplit370Bar button,' +
+    '#sheetTabs button,#mapTools button,.actBtn{' +
+    'min-height:44px!important;box-sizing:border-box}',
+  '#rail button{height:auto!important;white-space:normal;' +
+    'overflow:visible!important;line-height:1.3}',
+  '#rail button .lb,#rail button span{white-space:normal!important;' +
+    'overflow:visible!important;text-overflow:clip!important;' +
+    'overflow-wrap:anywhere;max-width:100%}',
+  '@media (min-width:961px) and (max-width:1400px){' +
+    '#rail{width:92px!important;min-width:92px!important;' +
+    'padding:8px 5px 16px!important}' +
+    '#rail button{font-size:11.5px;padding:5px 2px!important}' +
+    '#top .tbtn,#top #immBell{width:44px!important;' +
+    'min-width:44px!important;height:44px!important}}',
+  /* —— 五、宽表列宽照内容，窄了卡里明滚 —— */
+  '#sheetBody .miniCard{overflow-x:auto;scrollbar-gutter:stable;' +
+    'overscroll-behavior:contain}',
+  '#sheetBody table.pl{width:100%;min-width:640px;' +
+    'table-layout:auto;border-collapse:collapse}',
+  '#sheetBody table.pl td,#sheetBody table.pl th{' +
+    'overflow-wrap:anywhere;white-space:normal;line-height:1.45;' +
+    'vertical-align:middle}',
+  '#sheetBody table.pl td.r,#sheetBody table.pl th.r{' +
+    'white-space:nowrap;width:1%}',
+  '#sheetBody table.pl td:first-child,#sheetBody table.pl th:first-child{' +
+    'min-width:120px}',
+  '@media (max-width:760px){#sheetBody table.pl{min-width:560px}}',
+  /* 提醒条右上让开正文与底卡 */
+  '#toast{top:70px!important;bottom:auto!important;left:auto!important;' +
+    'right:min(412px,calc(100vw - 462px))!important;' +
+    'width:min(430px,calc(100vw - 32px))!important;' +
+    'max-width:calc(100vw - 32px)!important;box-sizing:border-box;' +
+    'transform:translateY(-16px)!important;overflow-wrap:anywhere}',
+  '#toast.on{transform:translateY(0)!important}',
+  '#toast button{min-height:44px;max-width:100%;' +
+    'white-space:normal;overflow-wrap:anywhere}',
+  /* 页签与区县条折行全露 */
+  '#sheetTabs,#districts{display:flex;flex-wrap:wrap;gap:6px;' +
+    'max-width:100%;box-sizing:border-box}',
+  '#sheetTabs button,#districts button{flex:0 1 auto;width:auto;' +
+    'max-width:100%;white-space:normal;overflow-wrap:anywhere}',
+  '#cityPanel{max-width:min(380px,calc(100vw - 140px));' +
+    'box-sizing:border-box}',
+  '@media (max-width:1280px){#cityPanel{' +
+    'max-width:min(340px,calc(100vw - 128px))}}',
+  /* —— 六、本版新卡同口径加固 —— */
+  '#sheetBody [id$="389Box"]{max-width:100%;min-width:0;' +
+    'box-sizing:border-box;overflow-x:hidden;overflow-wrap:anywhere;' +
+    'outline:1px solid rgba(245,200,107,.55);outline-offset:-1px}',
+  '#sheetBody [id$="389Box"]:empty{display:none!important;' +
+    'padding:0!important;border:0!important;margin:0!important}',
+  '#sheetBody [id$="389Box"] *{min-width:0;box-sizing:border-box}',
+  '#sheetBody [id$="389Box"] button{min-height:44px;max-width:100%;' +
+    'white-space:normal;overflow-wrap:anywhere;line-height:1.3}',
+  '@media (prefers-reduced-motion: reduce){' +
+    '#sheetBody{scroll-behavior:auto}}',
+].join('\n');
+
+/* 新卡归哪一摊：与上一版同一摊口径。 */
+function v389Classify(id, title) {
+  try {
+    if (typeof v388Classify === 'function') {
+      return v388Classify(id, title);
+    }
+  } catch (e) {}
+  try {
+    if (typeof v386Classify === 'function') {
+      return v386Classify(id, title);
+    }
+  } catch (e) {}
+  return '';
+}
+function _v389All(sel) {
+  try {
+    if (typeof document === 'undefined' || !document.querySelectorAll) {
+      return [];
+    }
+    return Array.prototype.slice.call(document.querySelectorAll(sel));
+  } catch (e) { return []; }
+}
+function _v389ById(id) {
+  try {
+    return (typeof document !== 'undefined' && document.getElementById)
+      ? document.getElementById(id) : null;
+  } catch (e) { return null; }
+}
+function _v389TitleOf(card) {
+  try {
+    var h = card.querySelector && card.querySelector('h4');
+    if (h && h.textContent) return String(h.textContent).trim();
+  } catch (e) {}
+  return '';
+}
+/* 粘顶条实高量好写进预留：逐张看卡与锚点跳过去时
+ * 卡头整行露在条下，不被条盖住半截。 */
+function _v389StickyH() {
+  var body = _v389ById('sheetBody');
+  var bar = _v389ById('hqsplit370Bar');
+  if (!body || !bar) return 0;
+  var h = (+bar.offsetHeight || 0) + 16;
+  if (h > 16 && body.style && body.style.setProperty) {
+    body.style.setProperty('--v382-sticky-h', h + 'px');
+  }
+  return h;
+}
+/* 本版新卡归组 + 置顶，只摆一次。 */
+function _v389NewCards() {
+  var body = _v389ById('sheetBody');
+  var bar = _v389ById('hqsplit370Bar');
+  if (!body || !bar) return 0;
+  var moved = 0;
+  _v389All('#sheetBody [id$="389Box"]').forEach(function (card) {
+    try {
+      var group = v389Classify(card.id, _v389TitleOf(card));
+      if (group && typeof _hqsplit370Known !== 'undefined' &&
+          _hqsplit370Known) {
+        var nid = String(card.id).toLowerCase().replace(/box$/, '');
+        if (!_hqsplit370Known[nid]) _hqsplit370Known[nid] = group;
+      }
+      if (card.dataset && !card.dataset.v389Top) {
+        card.dataset.v389Top = '1';
+        if (card.style) card.style.order = '-22';
+        if (body.insertBefore && card.parentNode === body) {
+          body.insertBefore(card, bar.nextSibling || null);
+          moved += 1;
+        }
+      }
+    } catch (e) {}
+  });
+  return moved;
+}
+function _v389Sync() {
+  _v389NewCards();
+  _v389StickyH();
+  return 1;
+}
+function v389Guard() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var el = _v389ById('v389-style');
+    var cssOk = el && el.textContent === V389_CSS;
+    _v389Sync();
+    if (cssOk) return false;
+    return v389Install();
+  } catch (e) { return false; }
+}
+var _v389Watching = false;
+function v389Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = _v389ById('v389-style');
+    if (old) { old.textContent = V389_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'v389-style';
+      el.textContent = V389_CSS;
+      document.head.appendChild(el);
+    }
+    _v389Sync();
+    if (!_v389Watching && typeof setInterval === 'function') {
+      _v389Watching = true;
+      setInterval(v389Guard, 1500);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+/* 集成组显式挂载口：与自执行同一件事，重复调不重摆 */
+function ui389Mount() { return v389Install(); }
+v389Install();
+/* ================= 深查遮挡清零结束 v3.89 ================= */
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -210449,7 +211081,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.88';
+var TWIN_GAME_VERSION = 'v3.89';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。

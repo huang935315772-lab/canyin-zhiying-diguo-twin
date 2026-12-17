@@ -300,7 +300,7 @@ function _ch388bClean(st) {
       var dueDay = null;
       if (o.dueDayBefore != null) {
         var dn = _ch388bNum(o.dueDayBefore, -1, 100000, -1);
-        if (!(dn >= day - 60) || dn > day + 60 || Math.round(dn) !== dn) return;
+        if (!(dn >= day - 366) || dn > day + 60 || Math.round(dn) !== dn) return;
         dueDay = Math.round(dn);
       }
       var docNo = String(o.docNo || '');
@@ -326,22 +326,28 @@ function _ch388bClean(st) {
    * 与账单额，假记录换一家店、换个种类抢不到真记录那
    * 笔流水；认领次序按记录内容定死，不靠存档里摆的先
    * 后。 */
+  var hitsByDoc = Object.create(null);
+  hits.forEach(function (h) {
+    (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
+  });
+  entries.forEach(function (e) { e._sortKey = JSON.stringify(e); });
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
-    var ja = JSON.stringify(a), jb = JSON.stringify(b);
-    return ja < jb ? -1 : ja > jb ? 1 : 0;
+    return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
   }).forEach(function (e) {
-    for (var i = 0; i < hits.length; i++) {
-      if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-          hits[i].amountYuan === e.totalYuan &&
-          hits[i].bizId === e.storeId && hits[i].kind === e.kind &&
-          hits[i].totalYuan === e.totalBefore) {
-        hits.splice(i, 1);
+    var bucket = hitsByDoc[e.docNo] || [];
+    for (var i = 0; i < bucket.length; i++) {
+      if (bucket[i].docNo === e.docNo && bucket[i].day === e.day &&
+          bucket[i].amountYuan === e.totalYuan &&
+          bucket[i].bizId === e.storeId && bucket[i].kind === e.kind &&
+          bucket[i].totalYuan === e.totalBefore) {
+        bucket.splice(i, 1);
         e.verified = true;
         break;
       }
     }
   });
+  entries.forEach(function (e) { delete e._sortKey; });
   entries = entries.filter(function (e) {
     return e.verified || !_ch388bJournalCovered(e.day);
   });
@@ -356,7 +362,7 @@ function _ch388bClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  /* 截断先保每家店最近一笔且这部分不受上限截：店数多
+  /* 截断先保每家店最近一笔、至多留上限四倍：店数多
    * 记录多时，旧记录再多也挤不掉某家店上回办理的日
    * 子、让冷却提前失效；其余记录再照上限补。 */
   var latestByStore = Object.create(null);
@@ -367,15 +373,26 @@ function _ch388bClean(st) {
       latestByStore[e.storeId] = e;
     }
   });
-  var kept = Object.keys(latestByStore).map(function (k) {
-    return latestByStore[k];
+  /* 每家最近一笔至多留上限四倍：按已排好的先后（验真
+   * 在前、日子新在前）取，坏档塞十万家也放大不了。 */
+  var kept = [];
+  var keptSet = new Set();
+  var keptDays = Object.create(null);
+  var keepOne = function (e) {
+    kept.push(e); keptSet.add(e);
+    (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
+  };
+  entries.forEach(function (e) {
+    if (kept.length >= P.entryCap * 4) return;
+    if (latestByStore[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap || kept.indexOf(e) >= 0) return;
-    var clash = kept.some(function (k) {
-      return k.storeId === e.storeId && Math.abs(k.day - e.day) < P.coolDays;
+    if (kept.length >= P.entryCap || keptSet.has(e)) return;
+    var days = keptDays[e.storeId] || [];
+    var clash = days.some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
     });
-    if (!clash) kept.push(e);
+    if (!clash) keepOne(e);
   });
   entries = kept;
   entries.sort(function (a, b) {

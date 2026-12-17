@@ -206,8 +206,8 @@ function _v386TitleOf(card) {
   return '';
 }
 /* 钮上的话跟着收没收走，读屏也听得清是哪张卡。 */
-function _v386PaintBtn(card, btn) {
-  var folded = !!_v386Folded[card.id];
+function _v386PaintBtn(card, btn, foldId) {
+  var folded = !!_v386Folded[foldId || card.id];
   var title = _v386TitleOf(card);
   btn.textContent = folded ? '▸ 展开这张' : '▾ 收起这张';
   if (btn.setAttribute) {
@@ -221,9 +221,10 @@ function _v386PaintBtn(card, btn) {
 }
 /* 给一张长卡摆收起钮：只摆一份，摆在题头下面自己
  * 一行；卡重新摆过就按记着的样子收好或展开。 */
-function _v386EnsureFold(card) {
+function _v386EnsureFold(card, foldId) {
   try {
-    if (!card || !card.id) return false;
+    if (!card || !(foldId || card.id)) return false;
+    foldId = foldId || card.id;
     var row = null;
     _v386Kids(card).forEach(function (k) {
       if (_v386HasClass(k, 'v386FoldRow')) row = k;
@@ -231,12 +232,12 @@ function _v386EnsureFold(card) {
     if (row) {
       var btn0 = row.querySelector &&
         row.querySelector('.v386FoldBtn');
-      if (btn0) _v386PaintBtn(card, btn0);
+      if (btn0) _v386PaintBtn(card, btn0, foldId);
       return true;
     }
     var kids = _v386Kids(card);
     var eligible = v386FoldEligible({
-      id: card.id,
+      id: foldId,
       height: +card.offsetHeight || 0,
       childCount: kids.length,
       hasTitle: !!_v386TitleOf(card),
@@ -255,8 +256,8 @@ function _v386EnsureFold(card) {
     btn.className = 'v386FoldBtn';
     if (btn.addEventListener) {
       btn.addEventListener('click', function () {
-        v386ToggleFold(card.id);
-        _v386PaintBtn(card, btn);
+        v386ToggleFold(foldId);
+        _v386PaintBtn(card, btn, foldId);
       });
     }
     row.appendChild(btn);
@@ -264,7 +265,7 @@ function _v386EnsureFold(card) {
     if (card.insertBefore) card.insertBefore(row, ref || null);
     else if (card.appendChild) card.appendChild(row);
     else return false;
-    _v386PaintBtn(card, btn);
+    _v386PaintBtn(card, btn, foldId);
     return true;
   } catch (e) { return false; }
 }
@@ -275,7 +276,16 @@ function _v386SyncFolds() {
   if (!_v386ById('hqsplit370Bar')) return 0;
   var n = 0;
   _v386Kids(body).forEach(function (card) {
-    if (_v386EnsureFold(card)) n += 1;
+    /* 卡多半是外层盒子包着一张 miniCard：收起钮要摆进
+     * 里层卡的题头下，照外层数孩子只有一截、永远够不
+     * 着长卡门槛，钮就一直挂不上。 */
+    var target = card;
+    var kids = _v386Kids(card);
+    if (kids.length === 1 && _v386Kids(kids[0]).length >= 2 &&
+        _v386TitleOf(kids[0])) {
+      target = kids[0];
+    }
+    if (_v386EnsureFold(target, card.id)) n += 1;
   });
   return n;
 }

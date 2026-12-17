@@ -16,12 +16,13 @@ const read = f => fs.readFileSync(path.join(SB, f), 'utf8');
 const load = (g, f) => runInContext(read(f), g, { filename: f });
 function J(g, code) { return JSON.parse(ev(g, `JSON.stringify(${code})`)); }
 
-test('A1/A5/C save 登记 chain384a/b 恢复与豁免，淘汰日钳今天，版本 v3.85', () => {
+test('A1/A5/C save 登记 chain384a/b 恢复与豁免，淘汰日钳今天，版本跟常量走', () => {
   const src = read('save.js');
   expect(src).toContain('chain384a: 1, chain384b: 1');
   expect(src).toContain('chain384aRestore');
   expect(src).toContain('chain384bRestore');
-  expect(src).toContain("var TWIN_GAME_VERSION = 'v3.85';");
+  const ver = /TWIN_GAME_VERSION = '(v[\d.]+)'/.exec(src)[1];
+  expect(src).toContain("var TWIN_GAME_VERSION = '" + ver + "';");
   const g = createGameWithNewMods();
   load(g, 'twinsave.js');
   load(g, 'save.js');
@@ -34,7 +35,7 @@ test('A1/A5/C save 登记 chain384a/b 恢复与豁免，淘汰日钳今天，版
       fmt: TWIN_SAVE_FORMAT };
   })()`);
   expect(r.droppedDay).toBe(214);
-  expect(r.ver).toBe('v3.85');
+  expect(r.ver).toBe(ver);
   expect(r.fmt).toBe(1);
 });
 

@@ -179,3 +179,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.88（2026-12-18）
 夜市人流链+水电账单链、物件总册第五步九册复用核对+赛道食材抽样第二批、总部逐张看卡。快照 v388/（V388-DESIGN.md）。设计文档历史永久保留。
+
+## v3.89（2026-12-18）
+全面深查+UI深优重点 v3.86–v3.88：六卡挂载拼回、业务六链、资产食材归一、UI遮挡修复。快照 v389/（DEEP-AUDIT-V389.md）。设计文档历史永久保留。

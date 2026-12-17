@@ -73,7 +73,8 @@ var V385_CSS = [
     'max-height:calc(100dvh - 82px)!important;' +
     'margin:0 auto;box-sizing:border-box}}',
   /* —— 五、启动屏盖严实，底下红牌不露半截 —— */
-  '#twin-start-screen{z-index:100000!important;inset:0!important;margin:0!important;width:100vw!important;height:100dvh!important;transform:none!important}',
+  '#twin-start-screen{z-index:100000!important}',
+  '#twin-start-screen{inset:0!important;margin:0!important;width:100vw!important;height:100dvh!important;transform:none!important}',
   'html:has(#twin-start-screen) #twin{visibility:hidden!important}',
     'html:has(#twin-start-screen) #twin{visibility:hidden!important}',
   '#twin-start-cover{z-index:100001!important}',

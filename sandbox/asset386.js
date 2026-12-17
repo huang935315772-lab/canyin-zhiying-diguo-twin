@@ -58,6 +58,8 @@ var ASSET386_PARAMS = {
   rowCap: 2000,
   /* 批次流水卡上至多摆最近这么多笔，其余报总数 */
   flowShowCap: 12,
+  /* 一册展开至多摆这么多件，其余报总数照编号在册 */
+  entryShowCap: 60,
 };
 
 /* ---------- 三册册面（件照现账逐件派生，不写死清单） ---------- */
@@ -236,7 +238,7 @@ function _a386CatalogBook(book, catalog, placed, seen) {
   if (!catalog) {
     return { key: book.key, code: book.code, name: book.name,
       tierName: book.tierName, desc: book.desc, reuse: book.reuse,
-      status: 'missing', entries: [], registered: 0, knownCount: 0,
+      status: 'missing', entries: [], registered: null, knownCount: 0,
       countText: book.missing };
   }
   var entries = [];
@@ -280,39 +282,55 @@ function _a386BuildingBook(book, tiers, stores, seen) {
   if (!tiers) {
     return { key: book.key, code: book.code, name: book.name,
       tierName: book.tierName, desc: book.desc, reuse: book.reuse,
-      status: 'missing', entries: [], registered: 0, knownCount: 0,
+      status: 'missing', entries: [], registered: null, knownCount: 0,
       countText: book.missing };
   }
-  var noArea = 0;
+  /* 面积照连续区间对档：这一档从它的下限起、到下一档
+   * 下限止（119.5㎡也落得进小店），一家店只落一档；
+   * 比最小一档还小的店单独报，不硬塞进小店。 */
+  var sorted = tiers.slice(0, 64)
+    .filter(function (t) { return _a386Obj(t) && !_a386BadId(t.id); })
+    .sort(function (x, y) { return (+x.areaMin || 0) - (+y.areaMin || 0); });
+  var noArea = 0, belowSmall = 0;
+  var byTier = Object.create(null);
   if (stores) {
-    stores.forEach(function (s) {
-      var area = +s.area;
-      if (!isFinite(area) || area <= 0) noArea++;
+    stores.forEach(function (st) {
+      var area = +st.area;
+      if (!isFinite(area) || area <= 0) { noArea++; return; }
+      var hit = null;
+      sorted.forEach(function (t) {
+        var lo = +t.areaMin;
+        if (isFinite(lo) && area >= lo) hit = t;
+      });
+      if (!hit) { belowSmall++; return; }
+      var row = byTier[String(hit.id)] ||
+        (byTier[String(hit.id)] = { count: 0, names: [] });
+      row.count++;
+      if (row.names.length < ASSET386_PARAMS.cardNameCap) {
+        row.names.push(String(st.name || '没名字的店').slice(0, 40) +
+          ' ' + Math.round(area) + '㎡');
+      }
     });
   }
   var entries = [];
-  tiers.slice(0, 64).forEach(function (t) {
-    if (!_a386Obj(t) || _a386BadId(t.id)) return;
+  sorted.forEach(function (t, i) {
     var id = _a386MakeId(book.code, 'store', t.id, seen);
-    var lo = +t.areaMin, hi = +t.areaMax;
-    var names = [], count = null;
-    if (stores) {
-      count = 0;
-      stores.forEach(function (s) {
-        var area = +s.area;
-        if (!isFinite(area) || area <= 0) return;
-        if (isFinite(lo) && area < lo) return;
-        if (isFinite(hi) && area > hi) return;
-        count++;
-        if (names.length < ASSET386_PARAMS.cardNameCap) {
-          names.push(String(s.name || '没名字的店').slice(0, 40) +
-            ' ' + Math.round(area) + '㎡');
-        }
-      });
+    var lo = +t.areaMin;
+    var nextLo = i + 1 < sorted.length ? +sorted[i + 1].areaMin : NaN;
+    var got = byTier[String(t.id)];
+    var count = stores ? (got ? got.count : 0) : null;
+    var areaTxt = isFinite(lo)
+      ? (isFinite(nextLo)
+        ? Math.round(lo) + '㎡起、不到' + Math.round(nextLo) + '㎡'
+        : Math.round(lo) + '㎡起')
+      : '面积暂缺';
+    var notes = [];
+    if (stores && noArea) {
+      notes.push('还有' + noArea + '家店没记面积，没硬安档位。');
     }
-    var areaTxt = isFinite(lo) && isFinite(hi)
-      ? Math.round(lo) + '–' + Math.round(hi) + '㎡'
-      : isFinite(lo) ? Math.round(lo) + '㎡起' : '面积暂缺';
+    if (stores && belowSmall && i === 0) {
+      notes.push('还有' + belowSmall + '家店比最小一档还小，单独报、没硬塞进这一档。');
+    }
     entries.push({
       id: id, refId: String(t.id),
       name: String(t.name || t.id).slice(0, 40) + '店面',
@@ -322,9 +340,8 @@ function _a386BuildingBook(book, tiers, stores, seen) {
       countText: count !== null
         ? '眼下' + count + '家店是这一档（' + areaTxt + '）。'
         : '门店名单还没对上，几家店是这一档暂缺（' + areaTxt + '）。',
-      note: stores && noArea
-        ? '还有' + noArea + '家店没记面积，没硬安档位。' : '',
-      examples: names,
+      note: notes.join(''),
+      examples: got ? got.names : [],
       idOk: !!id && !!asset386IdCheck(id, book.key),
       idText: id ? '编号 ' + id : '编号暂缺，这件的名字拼不出编号，不硬编。',
     });
@@ -334,9 +351,12 @@ function _a386BuildingBook(book, tiers, stores, seen) {
     tierName: book.tierName, desc: book.desc, reuse: book.reuse,
     status: entries.length ? 'registered' : 'empty',
     entries: entries, registered: entries.length,
-    knownCount: known.length,
+    knownCount: known.length, belowSmall: stores ? belowSmall : null,
+    noArea: stores ? noArea : null,
     countText: entries.length
-      ? '逐件登记了' + entries.length + '件样子。'
+      ? '逐件登记了' + entries.length + '件样子。' +
+        (stores && belowSmall
+          ? '比最小一档还小的店有' + belowSmall + '家，单独报。' : '')
       : '店面规格眼下一件都没有，明说是零。' };
 }
 function asset386Books() {
@@ -372,11 +392,25 @@ function _a386FlowRow(kind, kindName, o, day, qty, extra) {
     supName: String(o.supName || '').slice(0, 40),
     trackName: String(o.trackName || '').slice(0, 20),
     docNo: docNo, day: Math.floor(day), dateTxt: _a386Date(day),
-    qty: (qty !== null && isFinite(qty) && qty >= 0)
-      ? Math.min(1000000, Math.round(qty * 10) / 10) : null,
+    qty: (qty !== null && isFinite(qty) && qty >= 0) ? qty : null,
+    qtyText: extra.qtyText != null ? String(extra.qtyText).slice(0, 24)
+      : (qty !== null && isFinite(qty) ? String(qty) : ''),
+    unit: String(extra.unit || o.unit || '').slice(0, 12),
     note: extra.note || '',
     id: null, idText: docNo ? '' : '单号暂缺，这笔不编编号。',
   };
+}
+/* 流水编号照单号算稳定短号：同一单号永远同号，不随
+ * 账上先后与同日排序变。 */
+function _a386FlowHash(docNo) {
+  var s = String(docNo || ''), h = 5381;
+  for (var i = 0; i < s.length; i++) {
+    h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  }
+  return 'f' + h.toString(36);
+}
+function _a386DocNums(docNo) {
+  return String(docNo || '').match(/\d+/g) || [];
 }
 function asset386FoodFlow() {
   var st = _a386State();
@@ -394,16 +428,19 @@ function asset386FoodFlow() {
     { key: 'inv358', name: '盘点与报废登记' },
     { key: 'ingredient382', name: '赛道食材清单核对' },
   ];
-  var rows = [], present = Object.create(null);
+  var rows = [], present = Object.create(null), voidedChecks = 0;
+  var truncatedSources = [];
   /* 一、采购到货入仓：只认已到货的采购单 */
   var sup = _a386CrossBox(st, 'supply356');
   var orders = sup ? _a386Arr(sup.orders) : null;
   if (orders) {
+    if (orders.length > ASSET386_PARAMS.rowCap) truncatedSources.push('采购到货入仓');
     present.supply = true;
     orders.slice(0, ASSET386_PARAMS.rowCap).forEach(function (o) {
       if (!_a386Obj(o) || !(+o.qty > 0)) return;
       var row = _a386FlowRow('supply', '到货入仓', o, +o.arriveDay,
         +o.qty, { storeName: storeNameOf(o.storeId),
+          qtyText: o.qty, unit: o.unit,
           note: '哪批先出照到期先后走，先到期先出。' });
       if (row) rows.push(row);
     });
@@ -412,6 +449,7 @@ function asset386FoodFlow() {
   var ing380 = _a386CrossBox(st, 'ingredient380');
   var e380 = ing380 ? _a386Arr(ing380.entries) : null;
   if (e380) {
+    if (e380.length > ASSET386_PARAMS.rowCap) truncatedSources.push('临期领料与报损登记');
     present.ingredient380 = true;
     e380.slice(0, ASSET386_PARAMS.rowCap).forEach(function (o) {
       if (!_a386Obj(o) || !(+o.qty > 0)) return;
@@ -419,7 +457,7 @@ function asset386FoodFlow() {
         : o.kind === 'scrap' ? '报损登记' : '';
       if (!kindName) return;
       var row = _a386FlowRow(o.kind, kindName, o, +o.day, +o.qty,
-        { note: o.kind === 'scrap'
+        { qtyText: o.qty, unit: o.unit, note: o.kind === 'scrap'
           ? '过期或临期的量封存清运，不上桌。'
           : '临期批次先领到后厨先用。' });
       if (row) rows.push(row);
@@ -429,18 +467,24 @@ function asset386FoodFlow() {
   var inv358 = _a386CrossBox(st, 'inv358');
   var e358 = inv358 ? _a386Arr(inv358.entries) : null;
   if (e358) {
+    if (e358.length > ASSET386_PARAMS.rowCap) truncatedSources.push('盘点与报废登记');
     present.inv358 = true;
     e358.slice(0, ASSET386_PARAMS.rowCap).forEach(function (o) {
       if (!_a386Obj(o)) return;
       if (o.kind === 'count') {
+        var bq = +o.bookQty, aq = +o.actualQty;
         var row = _a386FlowRow('count', '盘点登记', o, +o.day, null,
-          { note: '账面 ' + _a386QtyTxt(+o.bookQty || 0) +
-            '、实盘 ' + _a386QtyTxt(+o.actualQty || 0) +
-            '，账面改成实盘数。' });
+          { note: '账面 ' +
+            (isFinite(bq) && bq >= 0 ? _a386QtyTxt(bq) : '暂缺') +
+            '、实盘 ' +
+            (isFinite(aq) && aq >= 0 ? _a386QtyTxt(aq) : '暂缺') +
+            (isFinite(bq) && isFinite(aq)
+              ? '，账面改成实盘数。' : '，数没记清，先不改账面。') });
         if (row) rows.push(row);
       } else if (o.kind === 'scrap' && +o.qty > 0) {
         var row2 = _a386FlowRow('scrap358', '报废登记', o, +o.day,
-          +o.qty, { note: '报废多少从仓里现有量里扣多少，只扣一处。' });
+          +o.qty, { qtyText: o.qty, unit: o.unit,
+            note: '报废多少从仓里现有量里扣多少，只扣一处。' });
         if (row2) rows.push(row2);
       }
     });
@@ -449,20 +493,27 @@ function asset386FoodFlow() {
   var ing382 = _a386CrossBox(st, 'ingredient382');
   var e382 = ing382 ? _a386Arr(ing382.entries) : null;
   if (e382) {
+    if (e382.length > ASSET386_PARAMS.rowCap) truncatedSources.push('赛道食材清单核对');
     present.ingredient382 = true;
     e382.slice(0, ASSET386_PARAMS.rowCap).forEach(function (o) {
       if (!_a386Obj(o) || o.kind !== 'check') return;
       var called = Math.round(+o.calledBefore);
       var missing = Math.round(+o.missingBefore);
+      var calledOk = isFinite(called) && called >= 0;
+      var missingOk = isFinite(missing) && missing >= 0;
+      if (calledOk && missingOk && missing > called) {
+        voidedChecks++;
+        return;
+      }
       var row = _a386FlowRow('check', '赛道清单核对',
         { inv: o.trackName ? o.trackName + '赛道清单' : '',
           docNo: o.docNo, storeName: o.storeName,
           trackName: o.trackName },
         +o.day, null,
-        { note: isFinite(called) && called >= 0
-          ? '核对时菜单调用 ' + called + ' 味、仓里没登记 ' +
-            (isFinite(missing) && missing >= 0 ? missing : '暂缺') + ' 味。'
-          : '核对时调用几味暂缺。' });
+        { note: '核对时菜单调用 ' +
+            (calledOk ? called + ' 味' : '几味暂缺') +
+            '、仓里没登记 ' +
+            (missingOk ? missing + ' 味' : '几味暂缺') + '。' });
       if (row) rows.push(row);
     });
   }
@@ -470,12 +521,19 @@ function asset386FoodFlow() {
    * 编号认这笔流水，重单号顺延序号不重号。 */
   rows.sort(function (a, b) {
     if (b.day !== a.day) return b.day - a.day;
-    return a.docNo < b.docNo ? 1 : a.docNo > b.docNo ? -1 : 0;
+    var na = _a386DocNums(a.docNo), nb = _a386DocNums(b.docNo);
+    for (var i = 0; i < Math.max(na.length, nb.length); i++) {
+      var d = (+nb[i] || 0) - (+na[i] || 0);
+      if (d) return d;
+    }
+    if (a.docNo !== b.docNo) return a.docNo < b.docNo ? 1 : -1;
+    if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+    return a.inv < b.inv ? -1 : a.inv > b.inv ? 1 : 0;
   });
   var seen = Object.create(null);
   rows.forEach(function (r) {
     if (!r.docNo) return;
-    r.id = _a386MakeId('fod', 'flow', 'b' + r.docNo, seen);
+    r.id = _a386MakeId('fod', 'flow', _a386FlowHash(r.docNo), seen);
     r.idText = r.id ? '编号 ' + r.id
       : '编号暂缺，这笔的单号拼不出编号，不硬编。';
   });
@@ -492,12 +550,21 @@ function asset386FoodFlow() {
     status: !anyPresent ? 'missing' : (rows.length ? 'registered' : 'empty'),
     rows: rows, total: rows.length, byKind: byKind,
     missingSources: missingSources,
+    voidedChecks: voidedChecks, truncatedSources: truncatedSources,
     shown: rows.slice(0, ASSET386_PARAMS.flowShowCap),
     text: !anyPresent
       ? '食材的四本账都还没对上，批次流水暂缺，不编流水。'
       : rows.length
         ? '现账里真发生过的食材流水共' + rows.length +
-          '笔，照日子从新到旧排；只照原单摆，不重算钱、不改仓里量。' +
+          '笔，照日子从新到旧排，卡上留最近' +
+          Math.min(rows.length, ASSET386_PARAMS.flowShowCap) +
+          '笔；只照原单摆，不重算钱、不改仓里量。' +
+          (voidedChecks
+            ? '另有' + voidedChecks +
+              '笔核对数对不上（没登记的比调用的还多），作废不认。' : '') +
+          (truncatedSources.length
+            ? truncatedSources.join('、') + '那本账笔数多，这回只翻了前' +
+              ASSET386_PARAMS.rowCap + '笔，其余没摆进来。' : '') +
           (missingSources.length
             ? missingSources.join('、') + '那本账还没对上，那一类暂缺。' : '')
         : '账对上了，眼下还没有一笔食材流水，明说是零；' +
@@ -524,7 +591,7 @@ function asset386View(selKey) {
   if (!sel && !selFlow) sel = books[0];
   var registered = 0, known = 0, missingBooks = [];
   books.forEach(function (b) {
-    registered += b.registered;
+    if (b.registered !== null) registered += b.registered;
     known += b.knownCount;
     if (b.status === 'missing') missingBooks.push(b.name);
   });
@@ -539,16 +606,21 @@ function asset386View(selKey) {
     books: books, flow: flow, tabs: tabs,
     selected: selFlow ? null : sel, selectedFlow: selFlow,
     registered: registered, knownCount: known, check: check,
-    text: '设备、家具、建筑三册逐件登记，共登记' + registered +
-      '件样子；眼下能照账数清' + known + '件' +
+    missingBooks: missingBooks,
+    text: '设备、家具、建筑三册逐件登记' +
       (missingBooks.length
-        ? '；' + missingBooks.join('、') + '的账还没对上，先不报数' : '') +
+        ? '，对上的册共登记' + registered + '件样子；' +
+          missingBooks.join('、') + '的账还没对上，件数暂缺、不算进这个数'
+        : '，共登记' + registered + '件样子') +
+      '；眼下能照账数清' + known + '件' +
       '。同一件多处摆、换个颜色还是同一编号。' +
       '食材批次流水眼下' +
       (flow.status === 'missing' ? '暂缺' : flow.total + '笔') + '。',
     checkText: check.total
       ? (check.ok
-        ? '编号逐个对过，' + check.total + '件没有重号、没有对错册的。'
+        ? '已摆出的' + check.total +
+          '件编号逐个对过，没有重号、没有对错册的' +
+          (missingBooks.length ? '；没对上的那几册还不能算核对齐。' : '。')
         : '编号有对不上的，先别照这册取用。')
       : '三册的账都还没对上，编号无从对起，先不说对得上。',
   };
@@ -557,7 +629,11 @@ function asset386CardHTML(selKey) {
   var v = asset386View(selKey);
   var html = '<div class="asset386-card">';
   html += '<div style="opacity:.85;font-size:12px">' +
-    '此前只报了件数的设备、家具和店面，这回逐件登记进来；食材进出仓的流水也排成一条线。' +
+    (v.missingBooks.length
+      ? '此前只报了件数的设备、家具和店面逐件登记中，' +
+        v.missingBooks.join('、') +
+        '还没对上、件数暂缺；食材进出仓的流水也排成一条线。'
+      : '此前只报了件数的设备、家具和店面，这回逐件登记进来；食材进出仓的流水也排成一条线。') +
     '</div>';
   html += '<div style="margin:6px 0">' + _a386Esc(v.text) + '</div>';
   html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">';
@@ -569,7 +645,7 @@ function asset386CardHTML(selKey) {
       'border:1px solid rgba(128,128,128,.45);background:' +
       (on ? 'rgba(201,162,75,.28)' : 'transparent') + ';color:inherit">' +
       _a386Esc(b.name) + ' ' +
-      (b.status === 'missing' ? '暂缺'
+      (b.registered === null || b.status === 'missing' ? '暂缺'
         : b.registered + (b.key === 'foodflow' ? '笔' : '件')) +
       '</button>';
   });
@@ -590,7 +666,8 @@ function asset386CardHTML(selKey) {
         '</span></div>';
       html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
         (r.qty !== null
-          ? '这一笔量是 ' + _a386QtyTxt(r.qty) + '，单位照原单。'
+          ? '这一笔量是 ' + _a386Esc(r.qtyText || r.qty) +
+            (r.unit ? ' ' + _a386Esc(r.unit) : '，单位原单没记') + '。'
           : '') +
         _a386Esc(r.note) + '</div>';
       html += '<div style="opacity:.75;font-size:12px">' +
@@ -613,7 +690,7 @@ function asset386CardHTML(selKey) {
       _a386Esc(sel.desc) + '</div>';
     html += '<div style="opacity:.85;font-size:12px;margin:4px 0">' +
       _a386Esc(sel.reuse) + ' ' + _a386Esc(sel.countText) + '</div>';
-    sel.entries.forEach(function (e) {
+    sel.entries.slice(0, ASSET386_PARAMS.entryShowCap).forEach(function (e) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a386Esc(e.name) +
         '</span> <span style="opacity:.75;font-size:12px">' +
@@ -632,6 +709,12 @@ function asset386CardHTML(selKey) {
       }
       html += '</div>';
     });
+    if (sel.entries.length > ASSET386_PARAMS.entryShowCap) {
+      html += '<div style="opacity:.85;font-size:12px;margin-top:6px">' +
+        '这一册先摆' + ASSET386_PARAMS.entryShowCap + '件，其余' +
+        (sel.entries.length - ASSET386_PARAMS.entryShowCap) +
+        '件照编号在册，不在这张卡里逐件摆。</div>';
+    }
     html += '</div>';
   }
   html += '<div style="opacity:.85;font-size:12px;margin-top:8px">' +
