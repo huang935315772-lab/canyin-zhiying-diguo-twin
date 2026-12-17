@@ -183,7 +183,7 @@ test('推套餐因果链：真扣钱管 21 天、增量随日子走、到期回�
   const r2 = J(g, "popSocialPushDo(3, 'couple', {})");
   expect(r2.ok).toBe(true);
   expect(cash(g)).toBe(cash1 - q2.cost);
-  expect(r2.untilDay).toBe(q.untilDay + 21);
+  expect(r2.untilDay).toBe(251); /* v3.33:换档从换档日起管21天,不白得旧档剩余 */
   expect(soc(g, 3).pkg.group).toBe('couple');
   // 到期回落：增量归零、系数回 1、提醒一次
   adv(g, 30);

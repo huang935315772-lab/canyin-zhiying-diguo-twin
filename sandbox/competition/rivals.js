@@ -547,7 +547,7 @@ function rivalLog(st, brandId, kind, text, day) {
 }
 function rivalEvent(text, sub) {
   try {
-    if (typeof EVENTS !== 'undefined' && Array.isArray(EVENTS)) EVENTS.unshift({ ic: '🆚', tx: text, sub: sub || '竞品动态 · 实时推送', fly: null });
+    if (typeof EVENTS !== 'undefined' && Array.isArray(EVENTS)) EVENTS.unshift({ ic: '🆚', tx: text, sub: sub || '竞品动态', fly: null });
   } catch (e) {}
   try { if (typeof feedAdd === 'function') feedAdd('品牌营销中心', '竞品情报', text, '经营'); } catch (e) {}
 }

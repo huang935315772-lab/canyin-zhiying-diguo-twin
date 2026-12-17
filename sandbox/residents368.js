@@ -177,7 +177,7 @@ function _residents368Clean(st) {
 }
 function _residents368Peek() {
   if (!_residents368HasState()) return null;
-  try { return _residents368Clean(GAME.state.cross.residents368); }
+  try { return _residents368Clean(JSON.parse(JSON.stringify(GAME.state.cross.residents368))); }
   catch (e) { return null; }
 }
 function _residents368Ensure() {

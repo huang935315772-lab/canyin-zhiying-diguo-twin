@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.68）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.69）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -35956,7 +35956,7 @@ function cityMarketBlocksHTML() {
   if (!v) return '<div class="cpNote">市场数据尚未就绪。</div>';
   var h = '<div class="kpiRow">' + [
     ['今日全市餐饮消费', cpMoney(v.mktDaySoFar), v.mktAnnual == null ? '暂无全年餐饮收入数据' : '年均 ' + cpYi(v.mktAnnual / 365, 2) + '/天'],
-    ['全市餐饮门店', v.stores == null ? '暂无' : cpWan(v.stores) + '家', v.compNet == null ? '暂无净变化数据' : '今日净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家'],
+    ['全市餐饮门店（今年约数）', v.stores == null ? '暂无' : cpWan(v.stores) + '家', v.compNet == null ? '暂无净变化数据' : '今日净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家'],
     ['行无疆在' + v.city, v.cityStores + ' 家', '今日营收 ' + (typeof fmt === 'function' ? fmt(v.ourRev) : '¥' + v.ourRev)],
     ['占全市份额', cpPct(v.share, 3), v.shareTrend.recorded ? '近 7 天平均 ' + cpPct(v.shareTrend.avg, 3) : '暂无记录']
   ].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
@@ -35976,7 +35976,7 @@ function cityMarketBlocksHTML() {
       : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">各区客流、人均消费与竞品数暂无可信来源，只列我们门店数与营收。</div>') +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">数据来源：' + v.source +
     (v.city === '广州'
-      ? '；门店数 18.9 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店。'
+      ? '；门店数 18.9 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店；今年约数按人口增速推算。'
       : '；餐饮收入、门店数等暂无官方公布数。') + '</div></div>';
   h += '<div class="miniCard glass"><h4>份额走势</h4><div style="display:flex;gap:8px;margin-bottom:8px"><button class="actBtn" data-share="7">近 7 天</button><button class="actBtn" data-share="30">近 30 天</button><span id="chShareNote" style="font-size:12px;color:var(--mut);font-weight:700;align-self:center"></span></div><div id="chShare" style="height:260px"></div></div>';
   return h;
@@ -35986,7 +35986,7 @@ function secCity(B, tab) {
   try { v = (typeof GAME !== 'undefined' && GAME.sel && GAME.sel.cityPanelValues) ? GAME.sel.cityPanelValues() : cityPanelValues(gDay, gMin); } catch (e) { v = null; }
   var cityName = (v && v.cityName) || '广州市';
   setTabs([cityName + '市场', '天气与品类', '价格与事件'], tab);
-  $('#sheetSub').textContent = (v && v.city ? v.city : '广州') + ' · 实时市场数据';
+  $('#sheetSub').textContent = (v && v.city ? v.city : '广州') + ' · 今天的市场';
   if (!v) { B.innerHTML = '<div class="cpNote">市场数据尚未就绪。</div>'; return; }
   if (tab === '天气与品类') {
     var w = v.weather;
@@ -37776,7 +37776,7 @@ function wbSettings(el, B, d, x) {
   const cands = [leadName(d), x.vp, '张伟（储备干部）'];
   el.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>部门负责人任免</h4><div style="display:flex;gap:8px;align-items:center;font-size:12.5px;font-weight:700;color:var(--mut)">现任总监 <b style="color:#fff">' + d.lead + '</b><select id="leadSel" style="background:rgba(18,40,68,.7);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;font-family:inherit;font-size:12.5px;font-weight:600;padding:7px 10px">' + cands.map(c => '<option>' + c + '</option>').join('') + '</select><button class="actBtn" id="leadBtn">任免生效</button></div><div id="leadMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">任免需经 CEO 办公室与人力资源中心联签，记录进入人事档案。</div></div>' +
     plCard('部门间协作与工作交接', [{ t: '协作部门' }, { t: '交接事项' }, { t: '状态' }], collab) +
-    kvCard('部门设置', [['通知偏好', '审批 / 预警实时推送'], ['数据权限', '本部门全量 · 跨部门只读'], ['界面配色', '深色（默认）']]);
+    kvCard('部门设置', [['通知偏好', '审批 / 预警提醒'], ['数据权限', '本部门全量 · 跨部门只读'], ['界面配色', '深色（默认）']]);
   $('#leadBtn').addEventListener('click', () => { const v = $('#leadSel').value; const role = leadRole(d); d.lead = v + ' · ' + role; $('#leadMsg').textContent = '✔ 负责人已变更为 ' + v + '，任免文件已归档。'; setTimeout(() => deptWorkbench(B, d, 15), 900); });
 }
 
@@ -61456,7 +61456,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v3.60</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>' + (typeof TWIN_GAME_VERSION !== 'undefined' ? TWIN_GAME_VERSION : '') + '</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -98881,9 +98881,7 @@ function _tax367Clean(st) {
 function _tax367Peek() {
   if (!_tax367HasState()) return null;
   try {
-    var clean = _tax367Clean(GAME.state.cross.tax367);
-    if (clean) GAME.state.cross.tax367 = clean;
-    return clean;
+    return _tax367Clean(JSON.parse(JSON.stringify(GAME.state.cross.tax367)));
   } catch (e) { return null; }
 }
 function _tax367Ensure() {
@@ -98895,7 +98893,8 @@ function _tax367Ensure() {
   if (!_tax367HasState()) {
     GAME.state.cross.tax367 = _tax367Blank(_tax367Day());
   }
-  return _tax367Peek();
+  GAME.state.cross.tax367 = _tax367Clean(GAME.state.cross.tax367);
+  return GAME.state.cross.tax367;
 }
 /* 读档后以存档为准：传存档里的 tax367，旧档传 undefined
  * 删掉残留，不串档。 */
@@ -99610,7 +99609,7 @@ function _tax367Record(kind, docNo, rec) {
     upstreamDocNo: rec.upstreamDocNo || '',
     day: today, basis: rec.basis || '',
   });
-  _tax367Peek();
+  _tax367Clean(st);
   return st.entries[0];
 }
 function _tax367Target(view, returnId) {
@@ -102416,9 +102415,7 @@ function _reg366Clean(st) {
 function _reg366Peek() {
   if (!_reg366HasState()) return null;
   try {
-    var clean = _reg366Clean(GAME.state.cross.reg366);
-    if (clean) GAME.state.cross.reg366 = clean;
-    return clean;
+    return _reg366Clean(JSON.parse(JSON.stringify(GAME.state.cross.reg366)));
   } catch (e) { return null; }
 }
 function _reg366Ensure() {
@@ -102430,7 +102427,8 @@ function _reg366Ensure() {
   if (!_reg366HasState()) {
     GAME.state.cross.reg366 = _reg366Blank(_reg366Day());
   }
-  return _reg366Peek();
+  GAME.state.cross.reg366 = _reg366Clean(GAME.state.cross.reg366);
+  return GAME.state.cross.reg366;
 }
 /* 读档后以存档为准：传存档里的 reg366，旧档传 undefined
  * 删掉残留，不串档。 */
@@ -103324,7 +103322,7 @@ function _reg366Do(kind, storeId, opts) {
     clueKey: isSubmit ? action.clueKey : '',
     amountYuan: amount, basis: basis,
   });
-  _reg366Peek();
+  _reg366Clean(st);
   try {
     if (typeof feedAdd === 'function') {
       feedAdd('法务合规中心', '吴律师',
@@ -108904,6 +108902,12 @@ function _family367Clean(st) {
     costTotal: Math.round(_family367Num(stats.costTotal, 0, 100000000, 0)),
     savedTotal: Math.round(_family367Num(stats.savedTotal, 0, 100000000, 0)),
   };
+  /* 小目标攒下的钱只认真攒过的总数：改档塞的已攒金额不认，
+   * 不能凭空退回个人账户。 */
+  if (st.goal) {
+    st.goal.savedYuan = Math.min(st.goal.savedYuan, st.stats.savedTotal);
+    if (st.goal.savedYuan < st.goal.targetYuan) st.goal.doneDay = 0;
+  }
   Object.keys(st).forEach(function (k) {
     if (['v', 'seq', 'startedDay', 'lastTogetherDay', 'lastTogether',
       'goal', 'goalCooldownUntil', 'history', 'stats'].indexOf(k) < 0) {
@@ -108914,7 +108918,7 @@ function _family367Clean(st) {
 }
 function _family367Peek() {
   if (!_family367HasState()) return null;
-  try { return _family367Clean(GAME.state.cross.family367); } catch (e) { return null; }
+  try { return _family367Clean(JSON.parse(JSON.stringify(GAME.state.cross.family367))); } catch (e) { return null; }
 }
 function _family367Ensure() {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
@@ -109020,8 +109024,9 @@ function _family367WriteRel(person, deltas, memText, today) {
   ['familiar', 'trust', 'intimate', 'liking', 'conflict'].forEach(function (k) {
     var want = Math.max(-_family367Params.deltaCap,
       Math.min(_family367Params.deltaCap, deltas[k] || 0));
-    var next = Math.max(0, Math.min(100, entry[k] + want));
-    applied[k] = next - entry[k];
+    var cur = (typeof entry[k] === 'number' && isFinite(entry[k])) ? entry[k] : 0;
+    var next = Math.max(0, Math.min(100, cur + want));
+    applied[k] = next - cur;
     entry[k] = next;
   });
   if (!entry.metDay) entry.metDay = today;
@@ -109142,7 +109147,7 @@ function _family367LedgerLines(today) {
 }
 function _family367MonthlyView(house, today) {
   var mv = house.marry;
-  var familyMonthlyYuan = mv && typeof mv.familyMonthlyYuan === 'number'
+  var familyMonthlyYuan = mv && typeof mv.familyMonthlyYuan === 'number' && isFinite(mv.familyMonthlyYuan)
     ? mv.familyMonthlyYuan : null;
   var share = mv && mv.share ? mv.share : null;
   var lines = _family367LedgerLines(today);
@@ -110011,7 +110016,7 @@ function _residents368Clean(st) {
 }
 function _residents368Peek() {
   if (!_residents368HasState()) return null;
-  try { return _residents368Clean(GAME.state.cross.residents368); }
+  try { return _residents368Clean(JSON.parse(JSON.stringify(GAME.state.cross.residents368))); }
   catch (e) { return null; }
 }
 function _residents368Ensure() {
@@ -110843,7 +110848,7 @@ function _marketing368Clean(st) {
 }
 function _marketing368Peek() {
   if (!_marketing368HasState()) return null;
-  try { return _marketing368Clean(GAME.state.cross.marketing368); }
+  try { return _marketing368Clean(JSON.parse(JSON.stringify(GAME.state.cross.marketing368))); }
   catch (e) { return null; }
 }
 function _marketing368Ensure() {
@@ -111748,6 +111753,13 @@ function _wealth368Clean(st) {
     movedInTotal: Math.round(_wealth368Num(stats.movedInTotal, 0, 1000000000, 0)),
     movedOutTotal: Math.round(_wealth368Num(stats.movedOutTotal, 0, 1000000000, 0)),
   };
+  /* 备用金只认真挪进挪出的差额：账上没有挪入记录的钱不认，
+   * 改档塞进来的备用金不能凭空挪回个人账户。 */
+  st.reserveYuan = Math.min(st.reserveYuan,
+    Math.max(0, st.stats.movedInTotal - st.stats.movedOutTotal));
+  if (st.goal && st.goal.doneDay && st.reserveYuan < st.goal.targetYuan) {
+    st.goal.doneDay = 0;
+  }
   Object.keys(st).forEach(function (k) {
     if (['v', 'seq', 'startedDay', 'reserveYuan', 'lastMoveDay', 'goal',
       'goalCooldownUntil', 'history', 'stats'].indexOf(k) < 0) {
@@ -111758,7 +111770,7 @@ function _wealth368Clean(st) {
 }
 function _wealth368Peek() {
   if (!_wealth368HasState()) return null;
-  try { return _wealth368Clean(GAME.state.cross.wealth368); } catch (e) { return null; }
+  try { return _wealth368Clean(JSON.parse(JSON.stringify(GAME.state.cross.wealth368))); } catch (e) { return null; }
 }
 function _wealth368Ensure() {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
@@ -143183,6 +143195,140 @@ function v368Install() {
 }
 v368Install();
 /* ================= 地图纵深与表格表单零重叠结束 v3.68 ================= */
+/* ================= 界面深查修复与零重叠 v3.69（sandbox/ui-deep-v369.js） =================
+ * 全面深查（重点 v3.66–v3.68）后修一票否决层：左栏标签切字、
+ * 区县条双层探头、金额提示气泡常驻遮挡、底卡第三行半截、
+ * 现金日历条横溢裁死、总部新卡埋在长页深处无直达。
+ * 纯视觉与定位：不改经营数值、不落存档键。 */
+var V369_CSS = [
+  /* 左栏：去掉底部渐隐遮罩，标签完整露字；矮屏紧凑但不切字 */
+  '@media (min-width:961px){#rail{mask-image:none!important;' +
+    '-webkit-mask-image:none!important;overflow-y:auto;overflow-x:hidden}' +
+    '#rail button{flex:0 0 auto!important;min-height:42px!important;height:42px!important;' +
+    'padding:4px 1px!important;gap:1px!important;font-size:11.5px!important;white-space:nowrap!important;' +
+    'line-height:1.15!important;overflow:visible!important}' +
+    '#rail button .ic{font-size:14px!important;line-height:1.1!important;height:auto!important}' +
+    '#rail button .sub{display:none!important}}',
+  '@media (min-width:961px) and (max-height:860px){#rail{gap:1px!important;' +
+    'padding:6px 6px 8px!important}#rail button{flex:0 0 auto!important;min-height:40px!important;' +
+    'height:40px!important;font-size:11px!important;padding:2px!important}' +
+    '#rail button .ic{font-size:12px!important}}',
+  /* 区县条：单行横滚，不再折成双层探头压左栏 */
+  '#districts{display:flex!important;flex-wrap:nowrap!important;' +
+    'overflow-x:auto!important;overflow-y:hidden!important;' +
+    'max-width:calc(100vw - 430px);scrollbar-width:none;box-sizing:border-box}',
+  '#districts::-webkit-scrollbar{display:none}',
+  '#districts button{flex:0 0 auto!important;min-height:44px!important}',
+  '@media (max-width:1439px){#districts{max-width:calc(100vw - 150px)}}',
+  /* 金额提示：不挡操作，按钮可点、正文透传 */
+  '#ui329AmtHint{pointer-events:none;max-width:calc(100vw - 140px);box-sizing:border-box}',
+  '#ui329AmtHint button{pointer-events:auto}',
+  /* 底卡：整行露全，第三行不再半截；店名可读不挤成省略号 */
+  '#bottom .bcard{overflow-y:auto!important;overflow-x:hidden!important;' +
+    'scrollbar-gutter:stable;min-height:0!important}',
+  '#bottom .rankRow,#bottom .todoRow{min-height:32px!important;' +
+    'height:auto!important;overflow:visible!important;flex-wrap:nowrap}',
+  '#bottom .rankRow .nm,#bottom .todoRow .tx{min-width:0;flex:1 1 auto}',
+  /* 现金日历条：容器内横滚，日期不再溢出视口裁死 */
+  '.ccalStrip{max-width:100%!important;overflow-x:auto!important;' +
+    'overflow-y:hidden!important;box-sizing:border-box;scrollbar-gutter:stable}',
+  '.ccalDay{flex:0 0 auto!important}',
+  '#sheetBody .miniCard,#sheetBody .kpiS{min-width:0;max-width:100%;box-sizing:border-box}',
+  /* 顶栏与图层按钮够大好点 */
+  '#top .tbtn{min-width:44px!important;min-height:44px!important}',
+  '#mapTools button{min-height:44px!important}',
+  '#v365Dir button{min-height:44px!important}',
+  /* 地图底注实现说明不进界面 */
+  '#crBlockNote{display:none!important}',
+  /* 右面板来源小字可读、长词不孤字 */
+  '#cityPanel .cpSrc,#cityPanel .cpCap{font-size:12px!important;line-height:1.7!important}',
+  '@media (prefers-reduced-motion: reduce){#districts{scroll-behavior:auto}}',
+].join('\n');
+var V369_DIR = [
+  ['causal366Box', '建设传到店里'], ['reg366Box', '监管巡查'],
+  ['causal367Box', '食安传到账上'], ['tax367Box', '申报对账'],
+  ['family367Box', '一起过日子'], ['residents368Box', '街坊一周'],
+  ['marketing368Box', '活动值不值'], ['wealth368Box', '个人与财富'],
+];
+function v369Directory() {
+  try {
+    if (typeof document === 'undefined' || !document.getElementById) return false;
+    var nav = document.getElementById('v365Dir');
+    if (!nav) return false;
+    var added = false;
+    V369_DIR.forEach(function (d) {
+      if (!document.getElementById(d[0])) return;
+      if (nav.querySelector && nav.querySelector('[data-v369-go="' + d[0] + '"]')) return;
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = d[1];
+      b.setAttribute('data-v369-go', d[0]);
+      b.addEventListener('click', function () {
+        var el = document.getElementById(d[0]);
+        if (el && el.scrollIntoView) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+      nav.appendChild(b);
+      added = true;
+    });
+    return added;
+  } catch (e) { return false; }
+}
+var _v369HintArmed = false;
+function v369HintWatch() {
+  try {
+    if (typeof document === 'undefined' || !document.getElementById) return false;
+    var hint = document.getElementById('ui329AmtHint');
+    if (!hint || _v369HintArmed) return false;
+    _v369HintArmed = true;
+    /* 提示只停留一会儿就自己收走，不常驻遮挡面板与地图 */
+    setTimeout(function () {
+      try { if (hint.parentNode) hint.parentNode.removeChild(hint); } catch (e) {}
+    }, 12000);
+    return true;
+  } catch (e) { return false; }
+}
+function v369TrimBottom() {
+  try {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return false;
+    var cards = document.querySelectorAll('#bottom .bcard');
+    var done = false;
+    cards.forEach(function (card) {
+      var rows = card.querySelectorAll('.rankRow,.todoRow');
+      rows.forEach(function (row, i) {
+        if (i >= 2 && row.style.display !== 'none') {
+          row.style.display = 'none'; done = true;
+        }
+      });
+    });
+    return done;
+  } catch (e) { return false; }
+}
+var _v369Watching = false;
+function v369Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = document.getElementById && document.getElementById('v369-style');
+    if (old) { old.textContent = V369_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'v369-style';
+      el.textContent = V369_CSS;
+      document.head.appendChild(el);
+    }
+    v369Directory();
+    v369HintWatch();
+    v369TrimBottom();
+    if (!_v369Watching && typeof setInterval === 'function') {
+      _v369Watching = true;
+      setInterval(function () { v369Directory(); v369HintWatch(); v369TrimBottom(); }, 1200);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+v369Install();
+/* ================= 界面深查修复与零重叠结束 v3.69 ================= */
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -154225,7 +154371,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.68';
+var TWIN_GAME_VERSION = 'v3.69';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -155955,7 +156101,7 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof causal367Restore === 'function') causal367Restore(g && g.cross ? _saveClone(g.cross.causal367) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'causal367'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof tax367Restore === 'function') tax367Restore(g && g.cross ? _saveClone(g.cross.tax367) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'tax367'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof family367Restore === 'function') family367Restore(g && g.cross ? _saveClone(g.cross.family367) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'family367'); } catch (e) { notePartial('domain:cross:restore-threw'); }
-  /* v3.68 街坊日子/活动复盘/财富中心台账以存档为准强制覆盖，旧档无键清残留。 */
+  /* v3.69 街坊日子/活动复盘/财富中心台账以存档为准强制覆盖，旧档无键清残留。 */
   try { if (typeof residents368Restore === 'function') residents368Restore(g && g.cross ? _saveClone(g.cross.residents368) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'residents368'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof marketing368Restore === 'function') marketing368Restore(g && g.cross ? _saveClone(g.cross.marketing368) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'marketing368'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof wealth368Restore === 'function') wealth368Restore(g && g.cross ? _saveClone(g.cross.wealth368) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'wealth368'); } catch (e) { notePartial('domain:cross:restore-threw'); }
@@ -162767,7 +162913,7 @@ function rivalLog(st, brandId, kind, text, day) {
 }
 function rivalEvent(text, sub) {
   try {
-    if (typeof EVENTS !== 'undefined' && Array.isArray(EVENTS)) EVENTS.unshift({ ic: '🆚', tx: text, sub: sub || '竞品动态 · 实时推送', fly: null });
+    if (typeof EVENTS !== 'undefined' && Array.isArray(EVENTS)) EVENTS.unshift({ ic: '🆚', tx: text, sub: sub || '竞品动态', fly: null });
   } catch (e) {}
   try { if (typeof feedAdd === 'function') feedAdd('品牌营销中心', '竞品情报', text, '经营'); } catch (e) {}
 }
@@ -193191,7 +193337,7 @@ function franchiseSettleMonth(monthKey) {
     try { GAME.mut.money.earn(paidRoyalty, '特许权使用费收入'); } catch (e) {}
     frLedger(st, '权利金', paidRoyalty, p.id, s.id, '月结' + monthKey);
     try { GAME.mut.money.earn(paidSupply, '供货收入'); } catch (e) {}
-    frLedger(st, '供货款', paidSupply, p.id, s.id, '月结' + monthKey + '·聚合口径估算（批次汇总随后）');
+    frLedger(st, '供货款', paidSupply, p.id, s.id, '月结' + monthKey + '·供货款月结');
     if (late > 0) {
       frAddArrears(st, s, late, s.name + '月结拖欠');
       frLedger(st, '月结欠缴', 0, p.id, s.id, '月结' + monthKey + '拖欠' + frMoney(late) + '记欠款待催收');
@@ -229559,7 +229705,7 @@ function valDebtAdapter() {
      * 分子（仅估值口径）；补录参数为 0 时旧贷不计息、单列披露。 */
     var ps = valEnsureParamSet();
     var oldRateBp = (ps.values && ps.values.oldLoanRateBp) || 0;
-    if (out.oldLoanC > 0 && oldRateBp > 0) { wSum += out.oldLoanC * oldRateBp; wBal += out.oldLoanC; out.kdNote = '旧贷按补录利率 ' + _valPctBp(oldRateBp) + ' 计入债务成本（仅估值口径）'; }
+    if (out.oldLoanC > 0 && oldRateBp > 0) { wSum += out.oldLoanC * oldRateBp; wBal += out.oldLoanC; out.kdNote = '旧贷按补录利率 ' + _valPctBp(oldRateBp) + ' 计入债务成本'; }
     else if (out.oldLoanC > 0) out.kdNote = '旧贷没记下利率，未计入债务成本';
     out.kdBp = wBal > 0 ? Math.round(wSum / wBal) : null;
     if (out.kdBp == null) out.missing.push('无可计息债务，债务成本不可算');

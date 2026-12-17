@@ -210,7 +210,8 @@ const BLOCKS = [
   { file: 'sandbox/ui-deep-v365.js', start: '/* ================= 界面深查修复与零重叠 v3.65（sandbox/ui-deep-v365.js） =================', end: '/* ================= 地图纵深与内部层零重叠 v3.66（sandbox/ui-deep-v366.js） =================' },
   { file: 'sandbox/ui-deep-v366.js', start: '/* ================= 地图纵深与内部层零重叠 v3.66（sandbox/ui-deep-v366.js） =================', end: '/* ================= 地图纵深与弹层零重叠 v3.67（sandbox/ui-deep-v367.js） =================' },
   { file: 'sandbox/ui-deep-v367.js', start: '/* ================= 地图纵深与弹层零重叠 v3.67（sandbox/ui-deep-v367.js） =================', end: '/* ================= 地图纵深与表格表单零重叠 v3.68（sandbox/ui-deep-v368.js） =================' },
-  { file: 'sandbox/ui-deep-v368.js', start: '/* ================= 地图纵深与表格表单零重叠 v3.68（sandbox/ui-deep-v368.js） =================', end: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */' },
+  { file: 'sandbox/ui-deep-v368.js', start: '/* ================= 地图纵深与表格表单零重叠 v3.68（sandbox/ui-deep-v368.js） =================', end: '/* ================= 界面深查修复与零重叠 v3.69（sandbox/ui-deep-v369.js） =================' },
+  { file: 'sandbox/ui-deep-v369.js', start: '/* ================= 界面深查修复与零重叠 v3.69（sandbox/ui-deep-v369.js） =================', end: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */' },
   { file: 'sandbox/proj.js', start: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */', end: '/* ================= 法务合规中心 · 证照台账校准（sandbox/legal-center.js）v3.15 =================' },
   { file: 'sandbox/legal-center.js', start: '/* ================= 法务合规中心 · 证照台账校准（sandbox/legal-center.js）v3.15 =================', end: '/* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */' },
   { file: 'sandbox/appr.js', start: '/* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */', end: '/* ================= 城市数据 · 广州真实数据 + 游戏动态联动（sandbox/citystats.js 拼入，务必与源文件同步改） ================= */' },
@@ -223,8 +224,8 @@ for (const b of BLOCKS) {
   const i0 = html.indexOf(b.start);
   const i1 = html.indexOf(b.end, i0 + b.start.length);
   if (i0 < 0 || i1 < 0) {
-    console.warn(`[skip] marker not found for ${b.file}`);
-    continue;
+    console.error(`[fail] marker not found for ${b.file}，该块已脱离同步，拒绝拼版`);
+    process.exit(1);
   }
   const srcRaw = fs.readFileSync(path.join(root, b.file), 'utf8').trim();
   // 若源文件首行就是 start 标记本身（citypanel-render.js），比对/回写时去掉该标记行，

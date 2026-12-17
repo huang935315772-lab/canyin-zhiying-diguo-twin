@@ -240,6 +240,12 @@ function _family367Clean(st) {
     costTotal: Math.round(_family367Num(stats.costTotal, 0, 100000000, 0)),
     savedTotal: Math.round(_family367Num(stats.savedTotal, 0, 100000000, 0)),
   };
+  /* 小目标攒下的钱只认真攒过的总数：改档塞的已攒金额不认，
+   * 不能凭空退回个人账户。 */
+  if (st.goal) {
+    st.goal.savedYuan = Math.min(st.goal.savedYuan, st.stats.savedTotal);
+    if (st.goal.savedYuan < st.goal.targetYuan) st.goal.doneDay = 0;
+  }
   Object.keys(st).forEach(function (k) {
     if (['v', 'seq', 'startedDay', 'lastTogetherDay', 'lastTogether',
       'goal', 'goalCooldownUntil', 'history', 'stats'].indexOf(k) < 0) {
@@ -250,7 +256,7 @@ function _family367Clean(st) {
 }
 function _family367Peek() {
   if (!_family367HasState()) return null;
-  try { return _family367Clean(GAME.state.cross.family367); } catch (e) { return null; }
+  try { return _family367Clean(JSON.parse(JSON.stringify(GAME.state.cross.family367))); } catch (e) { return null; }
 }
 function _family367Ensure() {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
@@ -356,8 +362,9 @@ function _family367WriteRel(person, deltas, memText, today) {
   ['familiar', 'trust', 'intimate', 'liking', 'conflict'].forEach(function (k) {
     var want = Math.max(-_family367Params.deltaCap,
       Math.min(_family367Params.deltaCap, deltas[k] || 0));
-    var next = Math.max(0, Math.min(100, entry[k] + want));
-    applied[k] = next - entry[k];
+    var cur = (typeof entry[k] === 'number' && isFinite(entry[k])) ? entry[k] : 0;
+    var next = Math.max(0, Math.min(100, cur + want));
+    applied[k] = next - cur;
     entry[k] = next;
   });
   if (!entry.metDay) entry.metDay = today;
@@ -478,7 +485,7 @@ function _family367LedgerLines(today) {
 }
 function _family367MonthlyView(house, today) {
   var mv = house.marry;
-  var familyMonthlyYuan = mv && typeof mv.familyMonthlyYuan === 'number'
+  var familyMonthlyYuan = mv && typeof mv.familyMonthlyYuan === 'number' && isFinite(mv.familyMonthlyYuan)
     ? mv.familyMonthlyYuan : null;
   var share = mv && mv.share ? mv.share : null;
   var lines = _family367LedgerLines(today);

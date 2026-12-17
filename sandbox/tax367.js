@@ -202,9 +202,7 @@ function _tax367Clean(st) {
 function _tax367Peek() {
   if (!_tax367HasState()) return null;
   try {
-    var clean = _tax367Clean(GAME.state.cross.tax367);
-    if (clean) GAME.state.cross.tax367 = clean;
-    return clean;
+    return _tax367Clean(JSON.parse(JSON.stringify(GAME.state.cross.tax367)));
   } catch (e) { return null; }
 }
 function _tax367Ensure() {
@@ -216,7 +214,8 @@ function _tax367Ensure() {
   if (!_tax367HasState()) {
     GAME.state.cross.tax367 = _tax367Blank(_tax367Day());
   }
-  return _tax367Peek();
+  GAME.state.cross.tax367 = _tax367Clean(GAME.state.cross.tax367);
+  return GAME.state.cross.tax367;
 }
 /* 读档后以存档为准：传存档里的 tax367，旧档传 undefined
  * 删掉残留，不串档。 */
@@ -931,7 +930,7 @@ function _tax367Record(kind, docNo, rec) {
     upstreamDocNo: rec.upstreamDocNo || '',
     day: today, basis: rec.basis || '',
   });
-  _tax367Peek();
+  _tax367Clean(st);
   return st.entries[0];
 }
 function _tax367Target(view, returnId) {

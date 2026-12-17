@@ -219,7 +219,7 @@ function _marketing368Clean(st) {
 }
 function _marketing368Peek() {
   if (!_marketing368HasState()) return null;
-  try { return _marketing368Clean(GAME.state.cross.marketing368); }
+  try { return _marketing368Clean(JSON.parse(JSON.stringify(GAME.state.cross.marketing368))); }
   catch (e) { return null; }
 }
 function _marketing368Ensure() {

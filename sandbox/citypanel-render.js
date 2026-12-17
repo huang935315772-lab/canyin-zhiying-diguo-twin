@@ -145,7 +145,7 @@ function cityMarketBlocksHTML() {
   if (!v) return '<div class="cpNote">市场数据尚未就绪。</div>';
   var h = '<div class="kpiRow">' + [
     ['今日全市餐饮消费', cpMoney(v.mktDaySoFar), v.mktAnnual == null ? '暂无全年餐饮收入数据' : '年均 ' + cpYi(v.mktAnnual / 365, 2) + '/天'],
-    ['全市餐饮门店', v.stores == null ? '暂无' : cpWan(v.stores) + '家', v.compNet == null ? '暂无净变化数据' : '今日净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家'],
+    ['全市餐饮门店（今年约数）', v.stores == null ? '暂无' : cpWan(v.stores) + '家', v.compNet == null ? '暂无净变化数据' : '今日净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家'],
     ['行无疆在' + v.city, v.cityStores + ' 家', '今日营收 ' + (typeof fmt === 'function' ? fmt(v.ourRev) : '¥' + v.ourRev)],
     ['占全市份额', cpPct(v.share, 3), v.shareTrend.recorded ? '近 7 天平均 ' + cpPct(v.shareTrend.avg, 3) : '暂无记录']
   ].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
@@ -165,7 +165,7 @@ function cityMarketBlocksHTML() {
       : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">各区客流、人均消费与竞品数暂无可信来源，只列我们门店数与营收。</div>') +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">数据来源：' + v.source +
     (v.city === '广州'
-      ? '；门店数 18.9 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店。'
+      ? '；门店数 18.9 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店；今年约数按人口增速推算。'
       : '；餐饮收入、门店数等暂无官方公布数。') + '</div></div>';
   h += '<div class="miniCard glass"><h4>份额走势</h4><div style="display:flex;gap:8px;margin-bottom:8px"><button class="actBtn" data-share="7">近 7 天</button><button class="actBtn" data-share="30">近 30 天</button><span id="chShareNote" style="font-size:12px;color:var(--mut);font-weight:700;align-self:center"></span></div><div id="chShare" style="height:260px"></div></div>';
   return h;
@@ -175,7 +175,7 @@ function secCity(B, tab) {
   try { v = (typeof GAME !== 'undefined' && GAME.sel && GAME.sel.cityPanelValues) ? GAME.sel.cityPanelValues() : cityPanelValues(gDay, gMin); } catch (e) { v = null; }
   var cityName = (v && v.cityName) || '广州市';
   setTabs([cityName + '市场', '天气与品类', '价格与事件'], tab);
-  $('#sheetSub').textContent = (v && v.city ? v.city : '广州') + ' · 实时市场数据';
+  $('#sheetSub').textContent = (v && v.city ? v.city : '广州') + ' · 今天的市场';
   if (!v) { B.innerHTML = '<div class="cpNote">市场数据尚未就绪。</div>'; return; }
   if (tab === '天气与品类') {
     var w = v.weather;

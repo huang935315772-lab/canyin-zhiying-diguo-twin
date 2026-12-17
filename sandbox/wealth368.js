@@ -209,6 +209,13 @@ function _wealth368Clean(st) {
     movedInTotal: Math.round(_wealth368Num(stats.movedInTotal, 0, 1000000000, 0)),
     movedOutTotal: Math.round(_wealth368Num(stats.movedOutTotal, 0, 1000000000, 0)),
   };
+  /* 备用金只认真挪进挪出的差额：账上没有挪入记录的钱不认，
+   * 改档塞进来的备用金不能凭空挪回个人账户。 */
+  st.reserveYuan = Math.min(st.reserveYuan,
+    Math.max(0, st.stats.movedInTotal - st.stats.movedOutTotal));
+  if (st.goal && st.goal.doneDay && st.reserveYuan < st.goal.targetYuan) {
+    st.goal.doneDay = 0;
+  }
   Object.keys(st).forEach(function (k) {
     if (['v', 'seq', 'startedDay', 'reserveYuan', 'lastMoveDay', 'goal',
       'goalCooldownUntil', 'history', 'stats'].indexOf(k) < 0) {
@@ -219,7 +226,7 @@ function _wealth368Clean(st) {
 }
 function _wealth368Peek() {
   if (!_wealth368HasState()) return null;
-  try { return _wealth368Clean(GAME.state.cross.wealth368); } catch (e) { return null; }
+  try { return _wealth368Clean(JSON.parse(JSON.stringify(GAME.state.cross.wealth368))); } catch (e) { return null; }
 }
 function _wealth368Ensure() {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;

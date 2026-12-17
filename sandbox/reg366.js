@@ -243,9 +243,7 @@ function _reg366Clean(st) {
 function _reg366Peek() {
   if (!_reg366HasState()) return null;
   try {
-    var clean = _reg366Clean(GAME.state.cross.reg366);
-    if (clean) GAME.state.cross.reg366 = clean;
-    return clean;
+    return _reg366Clean(JSON.parse(JSON.stringify(GAME.state.cross.reg366)));
   } catch (e) { return null; }
 }
 function _reg366Ensure() {
@@ -257,7 +255,8 @@ function _reg366Ensure() {
   if (!_reg366HasState()) {
     GAME.state.cross.reg366 = _reg366Blank(_reg366Day());
   }
-  return _reg366Peek();
+  GAME.state.cross.reg366 = _reg366Clean(GAME.state.cross.reg366);
+  return GAME.state.cross.reg366;
 }
 /* 读档后以存档为准：传存档里的 reg366，旧档传 undefined
  * 删掉残留，不串档。 */
@@ -1151,7 +1150,7 @@ function _reg366Do(kind, storeId, opts) {
     clueKey: isSubmit ? action.clueKey : '',
     amountYuan: amount, basis: basis,
   });
-  _reg366Peek();
+  _reg366Clean(st);
   try {
     if (typeof feedAdd === 'function') {
       feedAdd('法务合规中心', '吴律师',

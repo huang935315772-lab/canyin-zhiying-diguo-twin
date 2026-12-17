@@ -1676,7 +1676,7 @@ function franchiseSettleMonth(monthKey) {
     try { GAME.mut.money.earn(paidRoyalty, '特许权使用费收入'); } catch (e) {}
     frLedger(st, '权利金', paidRoyalty, p.id, s.id, '月结' + monthKey);
     try { GAME.mut.money.earn(paidSupply, '供货收入'); } catch (e) {}
-    frLedger(st, '供货款', paidSupply, p.id, s.id, '月结' + monthKey + '·聚合口径估算（批次汇总随后）');
+    frLedger(st, '供货款', paidSupply, p.id, s.id, '月结' + monthKey + '·供货款月结');
     if (late > 0) {
       frAddArrears(st, s, late, s.name + '月结拖欠');
       frLedger(st, '月结欠缴', 0, p.id, s.id, '月结' + monthKey + '拖欠' + frMoney(late) + '记欠款待催收');

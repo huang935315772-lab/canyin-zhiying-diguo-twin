@@ -347,7 +347,7 @@ test('坏档清洗与读档：原型键/天文数/假状态收回界内，旧档
   expect(v.campaigns[0].budget).toBe(500000);
   expect(v.campaigns[0].traffic).toBe(0.12);
   expect(v.campaigns[0].days).toBe(30);
-  expect(v.campaigns[0].status).toBe('执行'); /* 花费超预算的假结算退回 */
+  expect(v.campaigns[0].status).toBe('立项'); /* v3.33:聚合占用超桶,假结算退回立项不占桶 */
   expect({}.polluted).toBeUndefined();
   /* 读档以存档为准，旧档传 undefined 删残留且来客恒零 */
   const saved = J(g, 'GAME.state.cross.mktledger330');

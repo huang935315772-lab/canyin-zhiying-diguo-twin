@@ -191,7 +191,7 @@ test('冷却防刷：正开通着拒绝重复花钱，临到期可续可换档',
   adv(g, 11); // 225，管到 227，还剩 2 天可换档
   const swap = J(g, 'popFlowOpenDo(1, "evening")');
   expect(swap.ok).toBe(true);
-  expect(swap.untilDay).toBe(227 + 14);
+  expect(swap.untilDay).toBe(238); /* v3.33:换档从换档日起管14天 */
   expect(cash(g)).toBe(500000 - 740 - swap.cost);
   expect(J(g, 'popFlowOf(1)').prog.slot).toBe('evening');
 });

@@ -166,7 +166,7 @@
     <button class="crchip on" data-l="rivals">竞品</button>
     <button class="crchip on" data-l="cand">候选铺位</button>
   </div>
-  <div id="crStage"><div id="crMap"></div><div id="crAtmo"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crLoad"><div class="cr-load-card"><div class="cr-load-t">正在加载地图…</div><div class="cr-load-bar"><i></i></div><div class="cr-load-s">正在准备城市街道</div></div></div><div id="crSheet"></div><div id="crBlockNote">浅色体量与远景楼群为街区示意；塔冠、桥梁拉索与江面倒影为近似示意，裙楼、屋顶、招牌、标线与绿化亦为示意，不代表真实楼栋与位置</div></div>`;
+  <div id="crStage"><div id="crMap"></div><div id="crAtmo"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crLoad"><div class="cr-load-card"><div class="cr-load-t">正在加载地图…</div><div class="cr-load-bar"><i></i></div><div class="cr-load-s">正在准备城市街道</div></div></div><div id="crSheet"></div><div id="crBlockNote"></div></div>`;
   document.body.appendChild(overlay);
   const sheet = overlay.querySelector('#crSheet');
   const clockEl = overlay.querySelector('#crClock');

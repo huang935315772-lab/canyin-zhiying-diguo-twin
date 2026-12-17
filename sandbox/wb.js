@@ -436,7 +436,7 @@ function wbSettings(el, B, d, x) {
   const cands = [leadName(d), x.vp, '张伟（储备干部）'];
   el.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>部门负责人任免</h4><div style="display:flex;gap:8px;align-items:center;font-size:12.5px;font-weight:700;color:var(--mut)">现任总监 <b style="color:#fff">' + d.lead + '</b><select id="leadSel" style="background:rgba(18,40,68,.7);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;font-family:inherit;font-size:12.5px;font-weight:600;padding:7px 10px">' + cands.map(c => '<option>' + c + '</option>').join('') + '</select><button class="actBtn" id="leadBtn">任免生效</button></div><div id="leadMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">任免需经 CEO 办公室与人力资源中心联签，记录进入人事档案。</div></div>' +
     plCard('部门间协作与工作交接', [{ t: '协作部门' }, { t: '交接事项' }, { t: '状态' }], collab) +
-    kvCard('部门设置', [['通知偏好', '审批 / 预警实时推送'], ['数据权限', '本部门全量 · 跨部门只读'], ['界面配色', '深色（默认）']]);
+    kvCard('部门设置', [['通知偏好', '审批 / 预警提醒'], ['数据权限', '本部门全量 · 跨部门只读'], ['界面配色', '深色（默认）']]);
   $('#leadBtn').addEventListener('click', () => { const v = $('#leadSel').value; const role = leadRole(d); d.lead = v + ' · ' + role; $('#leadMsg').textContent = '✔ 负责人已变更为 ' + v + '，任免文件已归档。'; setTimeout(() => deptWorkbench(B, d, 15), 900); });
 }
 

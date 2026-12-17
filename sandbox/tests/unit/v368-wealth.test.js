@@ -356,7 +356,7 @@ test('Restore 清洗：坏档收回界内、旧档清残留不串档', () => {
   ev(g, `wealth368Restore(${JSON.stringify(dirty)})`);
   const st = J(g, 'GAME.state.cross.wealth368');
   const today = ev(g, 'GAME.state.time.day');
-  expect(st.reserveYuan).toBe(1000000000);
+  expect(st.reserveYuan).toBe(0); // v3.69 勾稽：无挪入记录的备用金不认
   expect(st.lastMoveDay).toBeLessThanOrEqual(today);
   expect(st.goal.targetYuan).toBe(100000); // 目标金额认预设，不认坏档天文数
   expect(st.goalCooldownUntil).toBeLessThanOrEqual(today + 90);
@@ -368,7 +368,7 @@ test('Restore 清洗：坏档收回界内、旧档清残留不串档', () => {
   ev(g, `wealth368Restore({ reserveYuan: 8000,
     goal: { id: 'moon', targetYuan: 99999 }, history: [] })`);
   expect(view(g).goal).toBeNull();
-  expect(view(g).reserveYuan).toBe(8000);
+  expect(view(g).reserveYuan).toBe(0); // v3.69 勾稽同上
   // 旧档传 undefined 清残留
   ev(g, 'wealth368Restore(undefined)');
   expect(hasKey(g)).toBe(false);

@@ -403,7 +403,7 @@ test('Restore 清洗：坏档收回界内、旧档清残留不串档', () => {
   expect(st.lastTogether.cook).toBeLessThanOrEqual(today);
   expect(st.lastTogether.moon).toBeUndefined();
   expect(st.goal.targetYuan).toBe(6000); // 目标金额认预设，不认坏档天文数
-  expect(st.goal.savedYuan).toBe(6000);
+  expect(st.goal.savedYuan).toBe(1000); // v3.69 勾稽：已攒只认真攒过的总数
   expect(st.goalCooldownUntil).toBeLessThanOrEqual(today + 90);
   expect(st.history.every(h => h.kind !== 'hack')).toBe(true);
   expect(st.stats.costTotal).toBe(0);
