@@ -456,13 +456,21 @@ function _a395Gather() {
   /* 先收上一轮核对齐的九册（含前六批食材），哪册没对
    * 上再往前几册补，补不到的明说暂缺。 */
   try { if (typeof asset394Books === 'function') take(asset394Books); } catch (e) {}
+  if (Object.keys(got).length >= ASSET395_BOOKS.length) return got;
   try { if (typeof asset392Books === 'function') take(asset392Books); } catch (e) {}
+  if (Object.keys(got).length >= ASSET395_BOOKS.length) return got;
   try { if (typeof asset391Books === 'function') take(asset391Books); } catch (e) {}
+  if (Object.keys(got).length >= ASSET395_BOOKS.length) return got;
   try { if (typeof asset390Books === 'function') take(asset390Books); } catch (e) {}
+  if (Object.keys(got).length >= ASSET395_BOOKS.length) return got;
   try { if (typeof asset388Books === 'function') take(asset388Books); } catch (e) {}
+  if (Object.keys(got).length >= ASSET395_BOOKS.length) return got;
   try { if (typeof asset387Books === 'function') take(asset387Books); } catch (e) {}
+  if (Object.keys(got).length >= ASSET395_BOOKS.length) return got;
   try { if (typeof asset386Books === 'function') take(asset386Books); } catch (e) {}
+  if (Object.keys(got).length >= ASSET395_BOOKS.length) return got;
   try { if (typeof asset384Books === 'function') take(asset384Books); } catch (e) {}
+  if (Object.keys(got).length >= ASSET395_BOOKS.length) return got;
   return got;
 }
 /* 前七批抽样合计几味：上一轮的抽样页在场时照它数，
@@ -481,7 +489,28 @@ function _a395PrevBatchCount() {
 }
 
 /* ---------- 第七批登记：与已登记的同名就是同一件 ---------- */
+/* 收齐九册只算一遍：总部一屏里几张卡、核对与抽样页
+ * 反复要同一份册子，照现账样子记一份复用；现账变了
+ * （日子、门店、仓账、菜单任一变）就重算，不拿旧册
+ * 冒充眼下。 */
+var _a395CollectCache = null;
 function _a395Collect() {
+  var st = _a395State();
+  var key = null;
+  try {
+    key = JSON.stringify([st && st.time ? st.time.day : null,
+      st && st.stores ? st.stores.list : null,
+      st && st.inventory ? st.inventory.items : null,
+      st && st.dishes ? [st.dishes.menu, st.dishes.library] : null]);
+  } catch (e) { key = null; }
+  if (key != null && _a395CollectCache && _a395CollectCache.key === key) {
+    return _a395CollectCache.val;
+  }
+  var val = _a395CollectFresh();
+  if (key != null) _a395CollectCache = { key: key, val: val };
+  return val;
+}
+function _a395CollectFresh() {
   var st = _a395State();
   var stockNames = _a395StockNames(st);
   var recipeUse = _a395RecipeUse(st);

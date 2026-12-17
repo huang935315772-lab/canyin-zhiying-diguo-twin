@@ -670,3 +670,52 @@ test('深裁豁免只给白名单台账：未知 cross entries 封顶，已登�
   expect(r.proto === -1 || r.proto === 20000).toBe(true);
   expect(r.ctor === -1 || r.ctor === 20000).toBe(true);
 });
+
+/* 三方一致性（v3.97 深查）：恢复清单（save.js 逐格 Restore 登记）
+ * ↔ 深裁豁免白名单（_SAVE_ENTRIES_EXEMPT）↔ chain 模块文件。
+ * 历史漏登记：chain384a/b 曾两处都漏（v3.85 才补），读档不清洗、
+ * 两万假 entries 能挤掉真记录。此断言让新 chain 模块只要漏登记
+ * 任意一处就红，不再靠深查人工发现。 */
+test('三方一致：chain 模块 ↔ 恢复清单 ↔ 深裁豁免白名单', () => {
+  const exemptBlock = SAVE_SRC.match(/var _SAVE_ENTRIES_EXEMPT = \{([\s\S]*?)\};/);
+  expect(exemptBlock, 'save.js 应有 _SAVE_ENTRIES_EXEMPT 白名单').toBeTruthy();
+  const exempt = [...exemptBlock[1].matchAll(/([A-Za-z0-9_]+): 1/g)].map(m => m[1]);
+  const restoreKeys = [...SAVE_SRC.matchAll(/_saveClone\(g\.cross\.([A-Za-z0-9_]+)\)/g)]
+    .map(m => m[1]);
+  const forceKeys = [...SAVE_SRC.matchAll(
+    /_saveForceSubkey\(GAME\.state\.cross, g && g\.cross, '([A-Za-z0-9_]+)'\)/g)]
+    .map(m => m[1]);
+  const chainModules = fs.readdirSync(SB)
+    .filter(f => /^chain\d+[ab]\.js$/.test(f))
+    .map(f => f.slice(0, -3))
+    .sort();
+  expect(chainModules.length).toBeGreaterThan(0);
+  /* 恢复清单内部：每格 Restore 与兜底 _saveForceSubkey 同键、无重复登记 */
+  expect([...forceKeys].sort()).toEqual([...restoreKeys].sort());
+  expect(new Set(restoreKeys).size).toBe(restoreKeys.length);
+  expect(new Set(exempt).size).toBe(exempt.length);
+  /* 白名单每一项都已在恢复清单登记（白名单注释的承诺） */
+  expect(exempt.filter(k => !restoreKeys.includes(k)),
+    '豁免白名单有未登记恢复清单的台账').toEqual([]);
+  /* chain 三方集合相等：模块文件 = 白名单 chain 项 = 恢复清单 chain 项 */
+  expect(exempt.filter(k => k.startsWith('chain')).sort(),
+    '豁免白名单 chain 项与 chain 模块文件不一致').toEqual(chainModules);
+  expect(restoreKeys.filter(k => k.startsWith('chain')).sort(),
+    '恢复清单 chain 项与 chain 模块文件不一致').toEqual(chainModules);
+  /* 每个 chain 模块确实定义同名 Restore、挂同名 cross 台账、清洗 entries；
+   * 恢复清单确实以同名键调用该 Restore（不是只登记了键名） */
+  for (const k of chainModules) {
+    const src = fs.readFileSync(path.join(SB, k + '.js'), 'utf8');
+    expect(src.includes(`function ${k}Restore(`),
+      `${k}.js 应定义 ${k}Restore`).toBe(true);
+    expect(src.includes(`cross.${k}`),
+      `${k}.js 应挂 GAME.state.cross.${k}`).toBe(true);
+    expect(/\bentries\b/.test(src),
+      `${k}.js 台账应有 entries（豁免预截断的前提）`).toBe(true);
+    const callRe = new RegExp(
+      `typeof ${k}Restore === 'function'\\) ${k}Restore\\(g && g\\.cross \\? ` +
+      `_saveClone\\(g\\.cross\\.${k}\\)`);
+    expect(callRe.test(SAVE_SRC),
+      `恢复清单应以 g.cross.${k} 调用 ${k}Restore`).toBe(true);
+  }
+});

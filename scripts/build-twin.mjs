@@ -2,6 +2,9 @@
 /**
  * 将与 twin.html 区块边界完全一致的 sandbox/*.js 源码自动同步拼入 twin.html。
  * 用法：node scripts/build-twin.mjs [--check]
+ * 标题版本：拼版时从 sandbox/save.js 的 TWIN_GAME_VERSION 自动回写
+ * twin.html <title> 里的版本号（v3.96 曾滞留 v3.89 靠人工补）；
+ * --check 时标题版本与常量不一致同样报 out-of-sync 并 exit 1。
  * （save-cloud.js 首尾注释与启动尾行已对齐边界、v3.77 纳入自动同步，拼版后线上含 v3.17 云存档修复；store.js / delivery.js / expand.js / map-tabs.js 已于 v2.4 纳入；
  *  twinsave.js 紧贴 save.js 之前纳入，见下方区块注释，首次拼版须先在 twin.html 插入其起始标记）
  */
@@ -315,6 +318,31 @@ const BLOCKS = [
 let html = fs.readFileSync(twinPath, 'utf8');
 let changed = 0;
 
+/* 标题版本以 sandbox/save.js 的 TWIN_GAME_VERSION 为唯一事实源：
+ * 常量读不到、标题里没有可识别的版本号，一律拒绝拼版（fail-closed），
+ * 不静默留着旧版本号上线。 */
+const saveSrc = fs.readFileSync(path.join(root, 'sandbox/save.js'), 'utf8');
+const verMatch = saveSrc.match(/var TWIN_GAME_VERSION = '(v\d+\.\d+)';/);
+if (!verMatch) {
+  console.error('[fail] sandbox/save.js 里找不到 TWIN_GAME_VERSION 常量，拒绝拼版');
+  process.exit(1);
+}
+const gameVersion = verMatch[1];
+const titleRe = /(<title>[^<]*?（)(v\d+\.\d+)(）<\/title>)/;
+const titleMatch = html.match(titleRe);
+if (!titleMatch) {
+  console.error('[fail] twin.html 标题里找不到版本号（形如 <title>…（vX.XX）</title>），拒绝拼版');
+  process.exit(1);
+}
+const titleVersion = titleMatch[2];
+let titleChanged = false;
+if (titleVersion !== gameVersion) {
+  titleChanged = true;
+  if (!checkOnly) {
+    html = html.replace(titleRe, `$1${gameVersion}$3`);
+  }
+}
+
 for (const b of BLOCKS) {
   const i0 = html.indexOf(b.start);
   const i1 = html.indexOf(b.end, i0 + b.start.length);
@@ -336,12 +364,16 @@ for (const b of BLOCKS) {
 }
 
 if (checkOnly) {
-  console.log(changed ? `[out-of-sync] ${changed} block(s) differ from sandbox/*.js` : '[ok] twin.html is in sync');
-  process.exit(changed ? 1 : 0);
+  if (titleChanged) {
+    console.log(`[out-of-sync] twin.html 标题版本 ${titleVersion} != TWIN_GAME_VERSION ${gameVersion}`);
+  }
+  console.log(changed ? `[out-of-sync] ${changed} block(s) differ from sandbox/*.js` : '[ok] twin.html blocks in sync');
+  process.exit(changed || titleChanged ? 1 : 0);
 }
-if (changed) {
+if (changed || titleChanged) {
   fs.writeFileSync(twinPath, html, 'utf8');
-  console.log(`[synced] updated ${changed} block(s) in twin.html`);
+  console.log(`[synced] updated ${changed} block(s) in twin.html` +
+    (titleChanged ? `，标题版本 ${titleVersion} -> ${gameVersion}` : ''));
 } else {
   console.log('[ok] twin.html already up to date');
 }
