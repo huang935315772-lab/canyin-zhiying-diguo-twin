@@ -158,3 +158,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.81（2026-12-17 上线）
 上线内容：全面深查+UI深优重点 v3.78–v3.80，修复业务10组+工程存档+UI一票否决（台账cap保冷却/入口清洗同规则/食材跨卡disposed共用/共用仓冷却影子增量/假记录不处置不设冷却/跨入口冷却、twinsave纳入拼版/九台账全量验真/深裁白名单、地图还原详细立体图默认开（撤销v3.80平面化）/导航埋卡/芯片摊位裁切/提示半切/右面板重叠/1920顶栏省略/计数营收口径/新卡常驻）。UI深查59修复后74返工档如实。快照目录：`v381/`（INGREDIENT-ARCHIVE-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、ACCEPTANCE-STANDARDS.md、MULTI-ENGINE-ROADMAP.md）。设计文档历史永久保留不删除。
+
+## v3.82（2026-12-17）
+供应商账期链+会员复购链+食材主库第二步+食材3D资产规格+UI遮挡修复。快照 v382/。
