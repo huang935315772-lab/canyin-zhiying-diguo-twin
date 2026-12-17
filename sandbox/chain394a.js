@@ -359,7 +359,7 @@ function _ch394aJournalVerified() {
     var hM = new RegExp('^' + _ch394aKindNames[kind] +
       ' ([\\s\\S]+) 假期(\\S+) ' +
       (kind === 'reserve' ? '还剩' : '结束') +
-      '(\\d+)天（单号 ' + m[0] + '）$').exec(memo);
+      '(\\d+)天(?: 在岗(\\d+)人 日营收(\\d+)元 (\\d+)单)?（单号 ' + m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
     if (!biz || biz.type !== 'chain394a' || biz.id == null) return;
@@ -368,6 +368,9 @@ function _ch394aJournalVerified() {
       storeName: hM ? hM[1] : null,
       festivalName: hM ? hM[2] : null,
       offsetDays: hM ? parseInt(hM[3], 10) : null,
+      staff: hM && hM[4] ? +hM[4] : null,
+      dailyRevYuan: hM && hM[5] ? +hM[5] : null,
+      orders: hM && hM[6] ? +hM[6] : null,
       day: Math.floor(_ch394aNum(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_ch394aNum(e.amountC, -10000000000000, 0, 0) / 100),
       bizId: String(biz.id),
@@ -509,7 +512,10 @@ function _ch394aClean(st) {
           h.bizId === e.storeId && h.kind === e.kind &&
           h.storeName === e.storeName &&
           h.festivalName === e.festivalName &&
-          h.offsetDays === e.offsetDaysBefore;
+          h.offsetDays === e.offsetDaysBefore &&
+          (h.staff == null || (h.staff === e.staffBefore &&
+            h.dailyRevYuan === e.dailyRevBefore &&
+            h.orders === (e.dailyOrdersBefore || 0)));
   };
   entries.forEach(function (e) {
     e._sortKey = JSON.stringify(e);
@@ -552,34 +558,53 @@ function _ch394aClean(st) {
   /* 截断先保每家店最近一笔、至多留上限四倍：店多记
    * 录多时，旧记录再多也挤不掉某家店上回办理的日子、
    * 让冷却提前失效；其余记录再照上限补。 */
-  var latestByStore = Object.create(null);
-  entries.forEach(function (e) {
-    var cur = latestByStore[e.storeId];
-    if (!cur || e.day > cur.day ||
-        (e.day === cur.day && e.seqNo > cur.seqNo)) {
-      latestByStore[e.storeId] = e;
-    }
-  });
+  /* 截断优先保流水验真过的：验真过的先留（每家店最
+   * 近一笔先保、其余照上限补），没验真的后留且不许
+   * 挤掉验真过的、也不许占验真记录的冷却日子。 */
+  var latestOf = function (wantVerified) {
+    var m = Object.create(null);
+    entries.forEach(function (e) {
+      if (!!e.verified !== wantVerified) return;
+      var cur = m[e.storeId];
+      if (!cur || e.day > cur.day ||
+          (e.day === cur.day && e.seqNo > cur.seqNo)) m[e.storeId] = e;
+    });
+    return m;
+  };
+  var latestVerified = latestOf(true);
+  var latestUnverified = latestOf(false);
   var latestCap = Math.max(P.entryCap * 4,
-    Object.keys(latestByStore).length);
+    Object.keys(latestVerified).length +
+    Object.keys(latestUnverified).length);
   var kept = [];
   var keptSet = new Set();
   var keptDays = Object.create(null);
+  var clashOf = function (e) {
+    return (keptDays[e.storeId] || []).some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
+    });
+  };
   var keepOne = function (e) {
     kept.push(e); keptSet.add(e);
     (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
   };
   entries.forEach(function (e) {
-    if (kept.length >= latestCap) return;
-    if (latestByStore[e.storeId] === e) keepOne(e);
+    if (!e.verified || kept.length >= latestCap) return;
+    if (latestVerified[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap || keptSet.has(e)) return;
-    var days = keptDays[e.storeId] || [];
-    var clash = days.some(function (d) {
-      return Math.abs(d - e.day) < P.coolDays;
-    });
-    if (!clash) keepOne(e);
+    if (!e.verified || kept.length >= P.entryCap ||
+        keptSet.has(e)) return;
+    if (!clashOf(e)) keepOne(e);
+  });
+  entries.forEach(function (e) {
+    if (e.verified || kept.length >= latestCap) return;
+    if (latestUnverified[e.storeId] === e && !clashOf(e)) keepOne(e);
+  });
+  entries.forEach(function (e) {
+    if (e.verified || kept.length >= P.entryCap ||
+        keptSet.has(e)) return;
+    if (!clashOf(e)) keepOne(e);
   });
   entries = kept;
   entries.sort(function (a, b) {
@@ -588,7 +613,9 @@ function _ch394aClean(st) {
   });
   var storeRecs = {};
   try { Object.setPrototypeOf(storeRecs, null); } catch (e) {}
-  var seq = 0;
+  /* 单号序号保留存档里记的与留存记录里最大的那个，
+   * 记录被截断淘汰后也不重用旧单号，免得重复扣款。 */
+  var seq = Math.round(_ch394aNum(st.seq, 0, 999999999, 0));
   entries.forEach(function (e) {
     seq = Math.max(seq, e.seqNo);
     var rec = storeRecs[e.storeId] ||
@@ -603,13 +630,12 @@ function _ch394aClean(st) {
     stores: storeRecs, entries: entries,
   };
 }
+/* 只看不写回：清洗只在手里算一份，状态原格一字不动，
+ * 看卡、看链条、选店都不改存档里的样子。 */
 function _ch394aPeek() {
   if (!_ch394aHasState()) return null;
-  try {
-    var clean = _ch394aClean(GAME.state.cross.chain394a);
-    if (clean) GAME.state.cross.chain394a = clean;
-    return clean;
-  } catch (e) { return null; }
+  try { return _ch394aClean(GAME.state.cross.chain394a); }
+  catch (e) { return null; }
 }
 function _ch394aEnsure() {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
@@ -618,7 +644,9 @@ function _ch394aEnsure() {
     GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
   }
   if (!_ch394aHasState()) GAME.state.cross.chain394a = _ch394aBlank(_ch394aDay());
-  return _ch394aPeek();
+  var clean = _ch394aPeek();
+  if (clean) GAME.state.cross.chain394a = clean;
+  return clean;
 }
 /* 读档后以存档为准：传存档里的 chain394a，旧档传
  * undefined 删掉残留，不串档。 */
@@ -1391,7 +1419,7 @@ function chain394aHelp(storeId, kindName, confirmed, opts) {
   }
   row = freshRow;
   step = freshStep;
-  st = _ch394aPeek() || st;
+  st = _ch394aEnsure() || st;
   var seq = _ch394aNextSeq(st);
   var docNo = _ch394aDocPrefix[kind] + '-' + _ch394aYmd(today) + '-' +
     String(seq).padStart(3, '0');
@@ -1409,6 +1437,8 @@ function chain394aHelp(storeId, kindName, confirmed, opts) {
   var why = step.kindName + ' ' + row.name +
     ' 假期' + row.festivalName + ' ' +
     (kind === 'reserve' ? '还剩' : '结束') + row.offsetDays + '天' +
+    ' 在岗' + row.staff + '人 日营收' + row.dailyRevYuan +
+    '元 ' + (row.dailyOrders || 0) + '单' +
     '（单号 ' + docNo + '）';
   if (!_ch394aPayCompany(step.totalYuan, why, row.rawId)) {
     undoKey();
@@ -1441,7 +1471,8 @@ function chain394aHelp(storeId, kindName, confirmed, opts) {
     totalYuan: step.totalYuan,
     day: today, basis: basis, seqNo: seq, verified: true,
   });
-  _ch394aPeek(); /* 照白名单再收一遍，次数与日子现算 */
+  var _cleaned = _ch394aPeek();
+  if (_cleaned) GAME.state.cross.chain394a = _cleaned;
   if (!_ch394aRecordAlive(docNo)) {
     var refunded = _ch394aRefundCompany(step.totalYuan, docNo, row.rawId);
     _ch394aGateRollback(gateOpts);

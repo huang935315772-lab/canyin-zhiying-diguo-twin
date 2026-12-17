@@ -56,55 +56,55 @@ var UI394_CSS = [
     'background:linear-gradient(165deg,#F5C86B,#D9A441);color:#17352B}',
   /* —— 二、本版新卡同口径加固（带 a/b 的编号逐个认，
    * 不靠 394Box 尾巴，免得像前几版那样漏掉） —— */
-  '#sheetBody [id^="chain394"][id$="Box"],' +
-    '#sheetBody [id^="asset394"][id$="Box"]{max-width:100%;' +
+  '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]),' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]){max-width:100%;' +
     'min-width:0;box-sizing:border-box;overflow-x:hidden;' +
     'overflow-wrap:anywhere;' +
     'outline:1px solid rgba(245,200,107,.55);outline-offset:-1px}',
-  '#sheetBody [id^="chain394"][id$="Box"]:empty,' +
-    '#sheetBody [id^="asset394"][id$="Box"]:empty{' +
+  '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]):empty,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]):empty{' +
     'display:none!important;padding:0!important;' +
     'border:0!important;margin:0!important}',
-  '#sheetBody [id^="chain394"][id$="Box"] *,' +
-    '#sheetBody [id^="asset394"][id$="Box"] *{min-width:0;' +
+  '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) *,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) *{min-width:0;' +
     'box-sizing:border-box}',
-  '#sheetBody [id^="chain394"][id$="Box"] table,' +
-    '#sheetBody [id^="asset394"][id$="Box"] table{display:block;' +
+  '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) table,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) table{display:block;' +
     'max-width:100%;overflow-x:auto;overflow-y:hidden;' +
     'scrollbar-gutter:stable;scroll-padding-bottom:56px;' +
     'padding-bottom:8px;font-variant-numeric:tabular-nums}',
-  '#sheetBody [id^="chain394"][id$="Box"] td,' +
-    '#sheetBody [id^="chain394"][id$="Box"] th,' +
-    '#sheetBody [id^="asset394"][id$="Box"] td,' +
-    '#sheetBody [id^="asset394"][id$="Box"] th{' +
+  '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) td,' +
+    '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) th,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) td,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) th{' +
     'overflow-wrap:anywhere;line-height:1.45}',
-  '#sheetBody [id^="chain394"][id$="Box"] tr,' +
-    '#sheetBody [id^="chain394"][id$="Box"] li,' +
-    '#sheetBody [id^="asset394"][id$="Box"] tr,' +
-    '#sheetBody [id^="asset394"][id$="Box"] li{height:auto!important;' +
+  '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) tr,' +
+    '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) li,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) tr,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) li{height:auto!important;' +
     'min-height:40px;line-height:1.45}',
-  '#sheetBody [id^="chain394"][id$="Box"] button,' +
-    '#sheetBody [id^="asset394"][id$="Box"] button{min-height:44px;' +
+  '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) button,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) button{min-height:44px;' +
     'max-width:100%;white-space:normal;overflow-wrap:anywhere;' +
     'line-height:1.3}',
-  '#sheetBody [id^="chain394"][id$="Box"] input,' +
-    '#sheetBody [id^="chain394"][id$="Box"] select,' +
-    '#sheetBody [id^="chain394"][id$="Box"] textarea,' +
-    '#sheetBody [id^="asset394"][id$="Box"] input,' +
-    '#sheetBody [id^="asset394"][id$="Box"] select,' +
-    '#sheetBody [id^="asset394"][id$="Box"] textarea{' +
+  '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) input,' +
+    '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) select,' +
+    '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) textarea,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) input,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) select,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) textarea{' +
     'max-width:100%;min-width:0}',
-  '#sheetBody [id^="chain394"][id$="Box"] img,' +
-    '#sheetBody [id^="chain394"][id$="Box"] svg,' +
-    '#sheetBody [id^="chain394"][id$="Box"] canvas,' +
-    '#sheetBody [id^="asset394"][id$="Box"] img,' +
-    '#sheetBody [id^="asset394"][id$="Box"] svg,' +
-    '#sheetBody [id^="asset394"][id$="Box"] canvas{' +
+  '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) img,' +
+    '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) svg,' +
+    '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) canvas,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) img,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) svg,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) canvas{' +
     'max-width:100%;height:auto}',
-  '#sheetBody [id^="chain394"][id$="Box"] pre,' +
-    '#sheetBody [id^="chain394"][id$="Box"] code,' +
-    '#sheetBody [id^="asset394"][id$="Box"] pre,' +
-    '#sheetBody [id^="asset394"][id$="Box"] code{max-width:100%;' +
+  '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) pre,' +
+    '#sheetBody [id^="chain394"][id$="Box"]:not([id$="CardBox"]) code,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) pre,' +
+    '#sheetBody [id^="asset394"][id$="Box"]:not([id$="CardBox"]) code{max-width:100%;' +
     'white-space:pre-wrap;overflow-wrap:anywhere}',
   /* —— 三、两档空当：只改卡间空当、卡里留白与行距。
    * 不写 display / visibility，不定高、不藏字，全收、
@@ -155,6 +155,7 @@ var UI394_CSS = [
  * 再往下认 ui393 / ui392 的旧登记。 */
 function ui394Classify(id, title) {
   var nid = String(id == null ? '' : id).trim().toLowerCase();
+  if (/cardbox$/.test(nid)) return ''; /* 卡里的内层盒子不是一张卡 */
   var bare = nid.replace(/box$/, '');
   try {
     if (typeof _hqsplit370Known !== 'undefined' &&
@@ -327,30 +328,72 @@ function _ui394EnsureBtn() {
     return true;
   } catch (e) { return false; }
 }
-/* 本版新卡归摊登记 + 置顶，只摆一次，照 ui393 的样
- * 子：登记进分组那本册子（已经登记过的不改口），
- * 先后序只在卡自己没排过时才给，不挪卡的位置。 */
+/* 本版新卡归摊登记 + 置顶，只摆一次：登记先行——卡
+ * 还没摆上页也先把本摊三张记进分组那本册子（已经
+ * 登记过的不改口），分组条首访数张数时就认得，不等
+ * 巡检补登记；登记是这一拍补上的，就把分组条按钮上
+ * 的张数原地对齐。置顶真挪位到分组条后（长页不是
+ * 一排摆的，光写先后序挪不动卡），卡自己已经排了
+ * 先后的不抢；没分组条或卡不在长页直属时不记号，
+ * 下一拍再挪。卡里的内层盒子（编号以 CardBox 结
+ * 尾）不是一张卡，不登记、不挪位、不描金边。 */
 function _ui394NewCards() {
-  var moved = 0;
-  _ui394All('#sheetBody [id^="chain394"][id$="Box"],' +
-    '#sheetBody [id^="asset394"][id$="Box"]').forEach(function (card) {
+  var moved = 0, registered = 0;
+  try {
+    if (typeof _hqsplit370Known !== 'undefined' &&
+        _hqsplit370Known) {
+      Object.keys(UI394_CARDS).forEach(function (nid) {
+        var bare = nid.replace(/box$/, '');
+        if (!_hqsplit370Known[bare]) {
+          _hqsplit370Known[bare] = UI394_CARDS[nid];
+          registered += 1;
+        }
+      });
+    }
+  } catch (e) {}
+  var body = _ui394ById('sheetBody');
+  var bar = _ui394ById('hqsplit370Bar');
+  var anchor = bar;
+  /* 更晚一摊的新卡已经摆在条后时让它在前，不抢它的位 */
+  while (anchor && anchor.nextSibling &&
+      /^(chain395|chain396|asset395|asset396)[ab]?Box$/.test(String(anchor.nextSibling.id || ''))) {
+    anchor = anchor.nextSibling;
+  }
+  _ui394All('#sheetBody [id^="chain394"][id$="Box"]' +
+    ':not([id$="CardBox"]),' +
+    '#sheetBody [id^="asset394"][id$="Box"]' +
+    ':not([id$="CardBox"])').forEach(function (card) {
     try {
+      if (/CardBox$/.test(String(card.id || ''))) return;
       var group = ui394Classify(card.id, '');
       var nid = String(card.id || '').trim().toLowerCase()
         .replace(/box$/, '');
       if (group && typeof _hqsplit370Known !== 'undefined' &&
           _hqsplit370Known && !_hqsplit370Known[nid]) {
         _hqsplit370Known[nid] = group;
-        moved += 1;
+        registered += 1;
       }
       if (card.dataset && !card.dataset.ui394Top) {
-        card.dataset.ui394Top = '1';
-        if (card.style && !card.style.order) {
-          card.style.order = '-26';
+        if (card.style && card.style.order) {
+          card.dataset.ui394Top = '1'; /* 卡自己排了先后，不抢 */
+        } else if (body && bar && body.insertBefore &&
+            card.parentNode === body) {
+          card.dataset.ui394Top = '1';
+          if (card.style) card.style.order = '-26';
+          body.insertBefore(card, anchor.nextSibling || null);
+          anchor = card;
+          moved += 1;
         }
       }
     } catch (e) {}
   });
+  if (registered > 0 && body) {
+    try {
+      if (typeof hqsplit370RefreshCounts === 'function') {
+        hqsplit370RefreshCounts(body);
+      }
+    } catch (e) {}
+  }
   return moved;
 }
 function _ui394Sync() {

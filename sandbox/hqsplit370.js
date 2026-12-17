@@ -27,7 +27,10 @@
  *     hqsplit370BarHTML(counts, current) 配
  *     hqsplit370Bind(bar, B)，只数卡数调
  *     hqsplit370Counts(B)，摆哪一摊调
- *     hqsplit370Apply(B, group)。
+ *     hqsplit370Apply(B, group)；登记后补认了新卡、
+ *     只想把按钮上的张数对齐，调
+ *     hqsplit370RefreshCounts(B)（原地改字，不重摆
+ *     整条，条里后来添的钮不会被冲掉）。
  * 函数名查重：hqsplit370 / _hqsplit370 前缀在 sandbox 内
  * 无重名（2026-12-17 grep 核过）。 */
 var _hqsplit370Groups = [
@@ -280,6 +283,39 @@ function hqsplit370Bind(bar, root) {
     });
   });
   return true;
+}
+/* 只把分组条按钮上的张数对齐：登记补认了新卡后调，
+ * 原地改字、不重摆整条，条里后来添的钮与正在看的
+ * 那一摊都照旧。 */
+function hqsplit370RefreshCounts(root) {
+  if (!root) return false;
+  var bar = null;
+  try {
+    if (root.querySelector) bar = root.querySelector('#hqsplit370Bar');
+  } catch (e) {}
+  if (!bar && root.id === 'hqsplit370Bar') bar = root;
+  if (!bar || !bar.querySelectorAll) return false;
+  var counts = hqsplit370Counts(root);
+  var btns = bar.querySelectorAll('[data-hqsplit370-group]');
+  if (!btns || !btns.length) return false;
+  var done = 0;
+  Array.prototype.forEach.call(btns, function (b) {
+    var key = b.getAttribute
+      ? b.getAttribute('data-hqsplit370-group') : '';
+    var g = null;
+    _hqsplit370Groups.forEach(function (x) {
+      if (x.key === key) g = x;
+    });
+    if (!g) return;
+    var on = key === _hqsplit370Current;
+    b.textContent = g.mark + ' ' + g.label + ' · ' +
+      (+counts[key] || 0) + ' 张' + (on ? ' · 正在看' : '');
+    if (b.setAttribute) {
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    done += 1;
+  });
+  return done > 0;
 }
 /* 总部页顶部摆分组条：secHQ 所有卡挂完后调用。重新
  * 打开总部页从「全部」看起，不记上回看的是哪一摊。 */

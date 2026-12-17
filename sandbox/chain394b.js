@@ -7,7 +7,8 @@
  * 部运营财务、客人四方谁连着谁，一张卡看清；老板亲
  * 手选一件办，钱真从公司现金出、留单号凭证；一个月
  * 后回看当时与眼下对照。
- *   ① 链条只读现账守卫：门店名单只窥视门店原格（店
+ *   ① 链条只读现账守卫（v3.97 起扣点认提成租约租金
+ *      对账流水：应交减合同保底为提成那截）：门店名单只窥视门店原格（店
  *      名、城市、商圈、业态、店长、状态、座位、评
  *      分、店况、昨日营收单量与净利）；本月扣点、营
  *      收、租金、商场结算到账只窥视总账流水原格里
@@ -250,7 +251,7 @@ function _ch394bJournalVerified() {
     var m = /(?:KT|DC)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
     var hM = new RegExp('^' + _ch394bKindNames[kind] +
-      ' ([\\s\\S]+) 扣点比例(\\d+(?:\\.\\d+)?)% 本月扣点(\\d+)元（单号 ' +
+      ' ([\\s\\S]+) 扣点比例(\\d+(?:\\.\\d+)?)% 本月扣点(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
       m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
@@ -262,6 +263,10 @@ function _ch394bJournalVerified() {
       amountYuan: Math.round(-_ch394bNum(e.amountC, -10000000000000, 0, 0) / 100),
       ratePct: hM ? +hM[2] : null,
       deductYuan: hM ? +hM[3] : null,
+      monthRevYuan: hM && hM[4] ? +hM[4] : null,
+      deductCount: hM && hM[5] ? +hM[5] : null,
+      dailyRevYuan: hM && hM[6] ? +hM[6] : null,
+      orders: hM && hM[7] ? +hM[7] : null,
       bizId: String(biz.id),
     });
   });
@@ -367,7 +372,12 @@ function _ch394bClean(st) {
           h.bizId === e.storeId && h.kind === e.kind &&
           h.storeName === e.storeName &&
           h.ratePct === e.ratePctBefore &&
-          h.deductYuan === e.deductYuanBefore;
+          h.deductYuan === e.deductYuanBefore &&
+          (h.monthRevYuan == null ||
+            (h.monthRevYuan === e.monthRevYuanBefore &&
+             h.deductCount === e.deductCountBefore &&
+             h.dailyRevYuan === e.dailyRevBefore &&
+             h.orders === (e.ordersBefore || 0)));
   };
   entries.forEach(function (e) {
     e._sortKey = JSON.stringify(e);
@@ -407,34 +417,53 @@ function _ch394bClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  var latestByStore = Object.create(null);
-  entries.forEach(function (e) {
-    var cur = latestByStore[e.storeId];
-    if (!cur || e.day > cur.day ||
-        (e.day === cur.day && e.seqNo > cur.seqNo)) {
-      latestByStore[e.storeId] = e;
-    }
-  });
+  /* 截断优先保流水验真过的：验真过的先留（每家店最
+   * 近一笔先保、其余照上限补），没验真的后留且不许
+   * 挤掉验真过的、也不许占验真记录的冷却日子。 */
+  var latestOf = function (wantVerified) {
+    var m = Object.create(null);
+    entries.forEach(function (e) {
+      if (!!e.verified !== wantVerified) return;
+      var cur = m[e.storeId];
+      if (!cur || e.day > cur.day ||
+          (e.day === cur.day && e.seqNo > cur.seqNo)) m[e.storeId] = e;
+    });
+    return m;
+  };
+  var latestVerified = latestOf(true);
+  var latestUnverified = latestOf(false);
   var latestCap = Math.max(P.entryCap * 4,
-    Object.keys(latestByStore).length);
+    Object.keys(latestVerified).length +
+    Object.keys(latestUnverified).length);
   var kept = [];
   var keptSet = new Set();
   var keptDays = Object.create(null);
+  var clashOf = function (e) {
+    return (keptDays[e.storeId] || []).some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
+    });
+  };
   var keepOne = function (e) {
     kept.push(e); keptSet.add(e);
     (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
   };
   entries.forEach(function (e) {
-    if (kept.length >= latestCap) return;
-    if (latestByStore[e.storeId] === e) keepOne(e);
+    if (!e.verified || kept.length >= latestCap) return;
+    if (latestVerified[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap || keptSet.has(e)) return;
-    var days = keptDays[e.storeId] || [];
-    var clash = days.some(function (d) {
-      return Math.abs(d - e.day) < P.coolDays;
-    });
-    if (!clash) keepOne(e);
+    if (!e.verified || kept.length >= P.entryCap ||
+        keptSet.has(e)) return;
+    if (!clashOf(e)) keepOne(e);
+  });
+  entries.forEach(function (e) {
+    if (e.verified || kept.length >= latestCap) return;
+    if (latestUnverified[e.storeId] === e && !clashOf(e)) keepOne(e);
+  });
+  entries.forEach(function (e) {
+    if (e.verified || kept.length >= P.entryCap ||
+        keptSet.has(e)) return;
+    if (!clashOf(e)) keepOne(e);
   });
   entries = kept;
   entries.sort(function (a, b) {
@@ -443,7 +472,9 @@ function _ch394bClean(st) {
   });
   var storeRecs = {};
   try { Object.setPrototypeOf(storeRecs, null); } catch (e) {}
-  var seq = 0;
+  /* 单号序号保留存档里记的与留存记录里最大的那个，
+   * 记录被截断淘汰后也不重用旧单号，免得重复扣款。 */
+  var seq = Math.round(_ch394bNum(st.seq, 0, 999999999, 0));
   entries.forEach(function (e) {
     seq = Math.max(seq, e.seqNo);
     var rec = storeRecs[e.storeId] ||
@@ -458,13 +489,12 @@ function _ch394bClean(st) {
     stores: storeRecs, entries: entries,
   };
 }
+/* 只看不写回：清洗只在手里算一份，状态原格一字不动，
+ * 看卡、看链条、选店都不改存档里的样子。 */
 function _ch394bPeek() {
   if (!_ch394bHasState()) return null;
-  try {
-    var clean = _ch394bClean(GAME.state.cross.chain394b);
-    if (clean) GAME.state.cross.chain394b = clean;
-    return clean;
-  } catch (e) { return null; }
+  try { return _ch394bClean(GAME.state.cross.chain394b); }
+  catch (e) { return null; }
 }
 function _ch394bEnsure() {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
@@ -473,7 +503,9 @@ function _ch394bEnsure() {
     GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
   }
   if (!_ch394bHasState()) GAME.state.cross.chain394b = _ch394bBlank(_ch394bDay());
-  return _ch394bPeek();
+  var clean = _ch394bPeek();
+  if (clean) GAME.state.cross.chain394b = clean;
+  return clean;
 }
 /* 读档后以存档为准：传存档里的 chain394b，旧档传
  * undefined 删掉残留，不串档。 */
@@ -524,23 +556,73 @@ function _ch394bJournalBook(today) {
   if (!Array.isArray(journal)) return null;
   var ym = _ch394bYm(today);
   var byStore = Object.create(null);
+  /* 提成租约合同只窥视原格：保底多少照合同读，不落键。 */
+  var contracts = state && _ch394bIsObj(state.cross) &&
+    _ch394bIsObj(state.cross.rentops) &&
+    _ch394bIsObj(state.cross.rentops.contracts)
+    ? state.cross.rentops.contracts : null;
   journal.slice(0, 20000).forEach(function (e) {
     if (!_ch394bIsObj(e) || !_ch394bIsObj(e.bizRef) ||
-        e.bizRef.type !== 'store' || e.bizRef.id == null) return;
+        (e.bizRef.type !== 'store' && e.bizRef.type !== 'rentops') ||
+        e.bizRef.id == null) return;
     if (typeof e.day !== 'number' || !isFinite(e.day) || e.day < 1 ||
         e.day > today) return;
     var amtC = _ch394bReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
-    var isSettle = amtC > 0 && (memo.indexOf('商场结算') >= 0 ||
+    /* 跨链摘要去重：团购、半成品、夜宵、午市的流水不进扣点账 */
+    if (/团购|半成品|预制菜|夜宵|午市/.test(memo)) return;
+    var isSettle = amtC > 0 && e.bizRef.type === 'store' &&
+      (memo.indexOf('商场结算') >= 0 ||
       memo.indexOf('联营结算') >= 0 || memo.indexOf('对账结算') >= 0);
     var key = String(e.bizRef.id);
     var rec = byStore[key] || (byStore[key] = {
       deductYuan: 0, deductCount: 0, monthRevYuan: 0, revCount: 0,
       rentYuan: 0, rentCount: 0,
-      settleYuan: 0, settleCount: 0, lastSettleDay: 0 });
+      settleYuan: 0, settleCount: 0, lastSettleDay: 0,
+      memoRevYuan: 0, memoRevCount: 0, dueYuan: 0, hasContract: false });
     if (isSettle && Math.floor(e.day) > rec.lastSettleDay) {
       rec.lastSettleDay = Math.floor(e.day);
+    }
+    /* 真实生产者：提成租约每月对账流水（rent 科目、挂店号，
+     * 摘要写明本月营收、应交与已按固定租金交）。提成那截
+     * = 应交减合同保底（纯提成保底为零）；合同读不到时只
+     * 认补交差额那截，不编保底。 */
+    if (e.bizRef.type === 'rentops') {
+      if (e.acct !== 'rent') return;
+      if (memo.indexOf('租金对账') >= 0 && memo.indexOf('提成') >= 0) {
+        if (Math.floor(e.day) > rec.lastSettleDay) {
+          rec.lastSettleDay = Math.floor(e.day);
+        }
+        if (_ch394bYm(e.day) !== ym) return;
+        var numOf = function (re) {
+          var mm = re.exec(memo);
+          return mm ? parseInt(mm[1].replace(/,/g, ''), 10) : null;
+        };
+        var memoRev = numOf(/营收 ¥([\d,]+)/);
+        var due = numOf(/应交 ¥([\d,]+)/);
+        var fixedPaid = numOf(/已按固定租金交 ¥([\d,]+)/);
+        if (memoRev > 0) { rec.memoRevYuan += memoRev; rec.memoRevCount++; }
+        if (due != null && due >= 0) {
+          rec.dueYuan += due;
+          rec.settleYuan += due;
+          rec.settleCount++;
+          var contract = contracts && _ch394bIsObj(contracts[key])
+            ? contracts[key] : null;
+          var base = contract
+            ? _ch394bReadNum(contract.baseMonthly, 0, 100000000) : null;
+          var part = base != null ? Math.max(0, due - base)
+            : fixedPaid != null ? Math.max(0, due - fixedPaid) : 0;
+          if (part > 0) { rec.deductYuan += part; rec.deductCount++; }
+        }
+        return;
+      }
+      if (amtC < 0 && _ch394bYm(e.day) === ym &&
+          (memo.indexOf('违约金') >= 0 || memo.indexOf('改约费') >= 0)) {
+        rec.rentYuan += Math.round(-amtC / 100);
+        rec.rentCount++;
+      }
+      return;
     }
     if (_ch394bYm(e.day) !== ym) return;
     if (amtC < 0 && (e.acct === 'rent' || e.acct === 'misc') &&
@@ -560,7 +642,41 @@ function _ch394bJournalBook(today) {
       rec.settleCount++;
     }
   });
-  return { ym: ym, byStore: byStore };
+  if (contracts) {
+    Object.keys(contracts).slice(0, 1000).forEach(function (key) {
+      if (!_ch394bIsObj(contracts[key])) return;
+      var rec = byStore[key] || (byStore[key] = {
+        deductYuan: 0, deductCount: 0, monthRevYuan: 0, revCount: 0,
+        rentYuan: 0, rentCount: 0,
+        settleYuan: 0, settleCount: 0, lastSettleDay: 0,
+        memoRevYuan: 0, memoRevCount: 0, dueYuan: 0, hasContract: false });
+      rec.hasContract = true;
+    });
+  }
+  Object.keys(byStore).forEach(function (key) {
+    var rec = byStore[key];
+    if (!(rec.monthRevYuan > 0) && rec.memoRevYuan > 0) {
+      rec.monthRevYuan = rec.memoRevYuan;
+      rec.revCount = rec.memoRevCount;
+    }
+    if (!(rec.rentYuan > 0) && rec.dueYuan > 0) {
+      rec.rentYuan = rec.dueYuan;
+      rec.rentCount = rec.settleCount;
+    }
+  });
+  /* 账本滚动淘汰过月初流水时，本月合计只剩后半截：
+   * 明说不完整，不冒充真记全月，干预也不照半截账办。 */
+  var droppedDay = state && _ch394bIsObj(state.money)
+    ? +state.money.journalDroppedDay : NaN;
+  var _dt = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+  try { if (typeof gameDate === 'function') _dt = gameDate(today); } catch (e) {}
+  var monthStartDay = Math.round(
+    (new Date(_dt.getFullYear(), _dt.getMonth(), 1) -
+     new Date(2026, 4, 4)) / 86400000) + 1;
+  return { ym: ym, byStore: byStore,
+    droppedDay: isFinite(droppedDay) ? droppedDay : null,
+    monthStartDay: monthStartDay,
+    incomplete: isFinite(droppedDay) && droppedDay >= monthStartDay };
 }
 function _ch394bRow(s, today, jb) {
   var ld = _ch394bIsObj(s.lastDay) ? s.lastDay : {};
@@ -593,6 +709,10 @@ function _ch394bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch394bPhaseOf(ratePct);
+  if (open && jb && rec && rec.hasContract && deductYuan == null) {
+    phase = 'missing';
+  }
+  if (open && jb && jb.incomplete) phase = 'missing';
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch394bReadNum(s.rating, 0, 5);
   var health0 = _ch394bReadNum(s.health, 0, 100);
@@ -613,6 +733,7 @@ function _ch394bRow(s, today, jb) {
     open: open,
     phase: phase, phaseName: _ch394bPhaseNames[phase],
     eligible: phase === 'heavy' || phase === 'paying',
+    hasContract: !!(jb && rec && rec.hasContract),
     seats: seats0 > 0 ? Math.floor(seats0) : null,
     deductYuan: open ? deductYuan : null,
     deductCount: open ? deductCount : null,
@@ -640,9 +761,13 @@ function _ch394bRow(s, today, jb) {
     helpCount: 0, lastDay: 0, lastTxt: '', nextDay: 0, nextTxt: '',
     missing: [],
   };
-  if (open && !jb) row.missing.push('总账流水');
+  if (open && jb && jb.incomplete) {
+    row.missing.push('本月月初流水（账本只剩后半截，合计不完整）');
+  } else if (open && !jb) row.missing.push('总账流水');
   else if (open && deductYuan != null && ratePct == null) {
     row.missing.push('本月营收流水');
+  } else if (open && row.hasContract && deductYuan == null) {
+    row.missing.push('租金对账流水（提成租约还没到对账日）');
   }
   if (dailyRev == null) row.missing.push('日营收');
   return row;
@@ -1037,6 +1162,9 @@ function chain394bView(selId) {
   }
   if (!sel) sel = book.rows[0] || null;
   var missing = [];
+  if (book.jb && book.jb.incomplete) {
+    missing.push('本月月初的流水已被账本滚动淘汰，本月合计不完整，只摆剩下的后半截，不冒充全月，照半截账不办干预。');
+  }
   if (!book.storeCount) {
     missing.push('门店名单暂缺，哪家店扣点吃紧先看不了，不编扣点。');
   } else if (!book.heavyCount && !book.payingCount) {
@@ -1248,7 +1376,7 @@ function chain394bHelp(storeId, kindName, confirmed, opts) {
   }
   row = freshRow;
   step = freshStep;
-  st = _ch394bPeek() || st;
+  st = _ch394bEnsure() || st;
   var seq = _ch394bNextSeq(st);
   var docNo = _ch394bDocPrefix[kind] + '-' + _ch394bYmd(today) + '-' +
     String(seq).padStart(3, '0');
@@ -1261,6 +1389,8 @@ function chain394bHelp(storeId, kindName, confirmed, opts) {
     '，钱从公司现金出，不改总账流水与扣点比例，真改比例真到账仍走合同与商场财务那条路。';
   var why = step.kindName + ' ' + row.name +
     ' 扣点比例' + row.ratePct + '% 本月扣点' + row.deductYuan + '元' +
+    ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
+    '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
     '（单号 ' + docNo + '）';
   if (!_ch394bPayCompany(step.totalYuan, why, row.rawId)) {
     undoKey();
@@ -1285,7 +1415,8 @@ function chain394bHelp(storeId, kindName, confirmed, opts) {
     totalYuan: step.totalYuan,
     day: today, basis: basis, seqNo: seq, verified: true,
   });
-  _ch394bPeek();
+  var _cleaned = _ch394bPeek();
+  if (_cleaned) GAME.state.cross.chain394b = _cleaned;
   if (!_ch394bRecordAlive(docNo)) {
     var refunded = _ch394bRefundCompany(step.totalYuan, docNo, row.rawId);
     _ch394bGateRollback(gateOpts);

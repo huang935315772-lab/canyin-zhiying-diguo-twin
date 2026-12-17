@@ -9,7 +9,8 @@
  * 部运营四方谁连着谁，一张卡看清；老板亲手选一件
  * 办，钱真从公司现金出、留单号凭证；一个月后回看
  * 当时与眼下对照。
- *   ① 只读现账：门店名单与总账流水原格守卫读取，午
+ *   ① 只读现账（午市到店人数读近七天日统计真账；午市
+ *      营收没分时段记就明说暂缺，不拿人数编营收）：门店名单与总账流水原格守卫读取，午
  *      市营收认摘要写午市、午高峰或写字楼午餐的进
  *      账，全店营收认门店营收科目进账（含午市那
  *      截，月结到账不重复进），午市加派人工认摘要
@@ -201,7 +202,7 @@ function _ch396bJournalVerified() {
     var m = /(?:WG|XZ)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
     var hM = new RegExp('^' + _ch396bKindNames[kind] +
-      ' ([\\s\\S]+) 午市占比(\\d+(?:\\.\\d+)?)% 本月午市营收(\\d+)元（单号 ' +
+      ' ([\\s\\S]+) 午市占比(\\d+(?:\\.\\d+)?)% 本月午市营收(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
       m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
@@ -213,6 +214,10 @@ function _ch396bJournalVerified() {
       amountYuan: Math.round(-_ch396bNum(e.amountC, -10000000000000, 0, 0) / 100),
       ratePct: hM ? +hM[2] : null,
       deductYuan: hM ? +hM[3] : null,
+      monthRevYuan: hM && hM[4] ? +hM[4] : null,
+      deductCount: hM && hM[5] ? +hM[5] : null,
+      dailyRevYuan: hM && hM[6] ? +hM[6] : null,
+      orders: hM && hM[7] ? +hM[7] : null,
       bizId: String(biz.id),
     });
   });
@@ -318,7 +323,12 @@ function _ch396bClean(st) {
           h.bizId === e.storeId && h.kind === e.kind &&
           h.storeName === e.storeName &&
           h.ratePct === e.ratePctBefore &&
-          h.deductYuan === e.deductYuanBefore;
+          h.deductYuan === e.deductYuanBefore &&
+          (h.monthRevYuan == null ||
+            (h.monthRevYuan === e.monthRevYuanBefore &&
+             h.deductCount === e.deductCountBefore &&
+             h.dailyRevYuan === e.dailyRevBefore &&
+             h.orders === (e.ordersBefore || 0)));
   };
   entries.forEach(function (e) {
     e._sortKey = JSON.stringify(e);
@@ -358,34 +368,53 @@ function _ch396bClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
-  var latestByStore = Object.create(null);
-  entries.forEach(function (e) {
-    var cur = latestByStore[e.storeId];
-    if (!cur || e.day > cur.day ||
-        (e.day === cur.day && e.seqNo > cur.seqNo)) {
-      latestByStore[e.storeId] = e;
-    }
-  });
+  /* 截断优先保流水验真过的：验真过的先留（每家店最
+   * 近一笔先保、其余照上限补），没验真的后留且不许
+   * 挤掉验真过的、也不许占验真记录的冷却日子。 */
+  var latestOf = function (wantVerified) {
+    var m = Object.create(null);
+    entries.forEach(function (e) {
+      if (!!e.verified !== wantVerified) return;
+      var cur = m[e.storeId];
+      if (!cur || e.day > cur.day ||
+          (e.day === cur.day && e.seqNo > cur.seqNo)) m[e.storeId] = e;
+    });
+    return m;
+  };
+  var latestVerified = latestOf(true);
+  var latestUnverified = latestOf(false);
   var latestCap = Math.max(P.entryCap * 4,
-    Object.keys(latestByStore).length);
+    Object.keys(latestVerified).length +
+    Object.keys(latestUnverified).length);
   var kept = [];
   var keptSet = new Set();
   var keptDays = Object.create(null);
+  var clashOf = function (e) {
+    return (keptDays[e.storeId] || []).some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
+    });
+  };
   var keepOne = function (e) {
     kept.push(e); keptSet.add(e);
     (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
   };
   entries.forEach(function (e) {
-    if (kept.length >= latestCap) return;
-    if (latestByStore[e.storeId] === e) keepOne(e);
+    if (!e.verified || kept.length >= latestCap) return;
+    if (latestVerified[e.storeId] === e) keepOne(e);
   });
   entries.forEach(function (e) {
-    if (kept.length >= P.entryCap || keptSet.has(e)) return;
-    var days = keptDays[e.storeId] || [];
-    var clash = days.some(function (d) {
-      return Math.abs(d - e.day) < P.coolDays;
-    });
-    if (!clash) keepOne(e);
+    if (!e.verified || kept.length >= P.entryCap ||
+        keptSet.has(e)) return;
+    if (!clashOf(e)) keepOne(e);
+  });
+  entries.forEach(function (e) {
+    if (e.verified || kept.length >= latestCap) return;
+    if (latestUnverified[e.storeId] === e && !clashOf(e)) keepOne(e);
+  });
+  entries.forEach(function (e) {
+    if (e.verified || kept.length >= P.entryCap ||
+        keptSet.has(e)) return;
+    if (!clashOf(e)) keepOne(e);
   });
   entries = kept;
   entries.sort(function (a, b) {
@@ -394,7 +423,9 @@ function _ch396bClean(st) {
   });
   var storeRecs = {};
   try { Object.setPrototypeOf(storeRecs, null); } catch (e) {}
-  var seq = 0;
+  /* 单号序号保留存档里记的与留存记录里最大的那个，
+   * 记录被截断淘汰后也不重用旧单号，免得重复扣款。 */
+  var seq = Math.round(_ch396bNum(st.seq, 0, 999999999, 0));
   entries.forEach(function (e) {
     seq = Math.max(seq, e.seqNo);
     var rec = storeRecs[e.storeId] ||
@@ -409,13 +440,12 @@ function _ch396bClean(st) {
     stores: storeRecs, entries: entries,
   };
 }
+/* 只看不写回：清洗只在手里算一份，状态原格一字不动，
+ * 看卡、看链条、选店都不改存档里的样子。 */
 function _ch396bPeek() {
   if (!_ch396bHasState()) return null;
-  try {
-    var clean = _ch396bClean(GAME.state.cross.chain396b);
-    if (clean) GAME.state.cross.chain396b = clean;
-    return clean;
-  } catch (e) { return null; }
+  try { return _ch396bClean(GAME.state.cross.chain396b); }
+  catch (e) { return null; }
 }
 function _ch396bEnsure() {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
@@ -424,7 +454,9 @@ function _ch396bEnsure() {
     GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
   }
   if (!_ch396bHasState()) GAME.state.cross.chain396b = _ch396bBlank(_ch396bDay());
-  return _ch396bPeek();
+  var clean = _ch396bPeek();
+  if (clean) GAME.state.cross.chain396b = clean;
+  return clean;
 }
 /* 读档后以存档为准：传存档里的 chain396b，旧档传
  * undefined 删掉残留，不串档。 */
@@ -484,6 +516,8 @@ function _ch396bJournalBook(today) {
     var amtC = _ch396bReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
+    /* 跨链摘要去重：别条链的流水不进午市账 */
+    if (/团购|扣点|半成品|预制菜|夜宵/.test(memo)) return;
     var isLunch = /(午市|午高峰|写字楼午餐|工作日午餐)/.test(memo);
     var isSettle = amtC > 0 && (isLunch || memo.indexOf('企业订餐') >= 0) &&
       /(结算|月结)/.test(memo);
@@ -514,7 +548,46 @@ function _ch396bJournalBook(today) {
       rec.settleCount++;
     }
   });
-  return { ym: ym, byStore: byStore };
+  /* 午市到店人数是现账真记的（近七天日统计，只读原格
+   * 不调会补格的入口）；午市营收没分时段记，不拿人数
+   * 乘客单编营收。 */
+  var dayStats = state && _ch396bIsObj(state.sim2) &&
+    _ch396bIsObj(state.sim2.cust) &&
+    _ch396bIsObj(state.sim2.cust.dayStats)
+    ? state.sim2.cust.dayStats : null;
+  if (dayStats) {
+    for (var _d = Math.max(1, today - 6); _d <= today; _d++) {
+      var perStore = dayStats[_d];
+      if (!_ch396bIsObj(perStore)) continue;
+      Object.keys(perStore).slice(0, 1000).forEach(function (sid) {
+        var ds = perStore[sid];
+        if (!_ch396bIsObj(ds)) return;
+        var lunch = _ch396bReadNum(ds.lunch, 0, 1000000);
+        var arrived = _ch396bReadNum(ds.arrived, 0, 1000000);
+        if (lunch == null && arrived == null) return;
+        var rec = byStore[sid] || (byStore[sid] = {
+          deductYuan: 0, deductCount: 0, monthRevYuan: 0, revCount: 0,
+          rentYuan: 0, rentCount: 0,
+          settleYuan: 0, settleCount: 0, lastSettleDay: 0 });
+        rec.lunchArrived = (rec.lunchArrived || 0) + Math.round(lunch || 0);
+        rec.arrivedTotal = (rec.arrivedTotal || 0) + Math.round(arrived || 0);
+        rec.lunchDays = (rec.lunchDays || 0) + 1;
+      });
+    }
+  }
+  /* 账本滚动淘汰过月初流水时，本月合计只剩后半截：
+   * 明说不完整，不冒充真记全月，干预也不照半截账办。 */
+  var droppedDay = state && _ch396bIsObj(state.money)
+    ? +state.money.journalDroppedDay : NaN;
+  var _dt = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+  try { if (typeof gameDate === 'function') _dt = gameDate(today); } catch (e) {}
+  var monthStartDay = Math.round(
+    (new Date(_dt.getFullYear(), _dt.getMonth(), 1) -
+     new Date(2026, 4, 4)) / 86400000) + 1;
+  return { ym: ym, byStore: byStore,
+    droppedDay: isFinite(droppedDay) ? droppedDay : null,
+    monthStartDay: monthStartDay,
+    incomplete: isFinite(droppedDay) && droppedDay >= monthStartDay };
 }
 
 function _ch396bRow(s, today, jb) {
@@ -546,8 +619,9 @@ function _ch396bRow(s, today, jb) {
   var phase = !open ? 'closed'
     : !jb ? 'missing'
     : deductYuan != null && ratePct == null ? 'missing'
-    : deductYuan == null ? 'calm'
+    : deductYuan == null ? 'missing'
     : _ch396bPhaseOf(ratePct);
+  if (open && jb && jb.incomplete) phase = 'missing';
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch396bReadNum(s.rating, 0, 5);
   var health0 = _ch396bReadNum(s.health, 0, 100);
@@ -568,6 +642,11 @@ function _ch396bRow(s, today, jb) {
     open: open,
     phase: phase, phaseName: _ch396bPhaseNames[phase],
     eligible: phase === 'heavy' || phase === 'paying',
+    lunchArrived7d: jb && rec && rec.lunchDays
+      ? rec.lunchArrived : null,
+    arrived7d: jb && rec && rec.lunchDays ? rec.arrivedTotal : null,
+    lunchSharePct: jb && rec && rec.lunchDays && rec.arrivedTotal > 0
+      ? _ch396bRound1(rec.lunchArrived / rec.arrivedTotal * 100) : null,
     seats: seats0 > 0 ? Math.floor(seats0) : null,
     deductYuan: open ? deductYuan : null,
     deductCount: open ? deductCount : null,
@@ -601,10 +680,13 @@ function _ch396bRow(s, today, jb) {
     helpCount: 0, lastDay: 0, lastTxt: '', nextDay: 0, nextTxt: '',
     missing: [],
   };
-  if (open && !jb) row.missing.push('总账流水');
+  if (open && jb && jb.incomplete) {
+    row.missing.push('本月月初流水（账本只剩后半截，合计不完整）');
+  } else if (open && !jb) row.missing.push('总账流水');
   else if (open && deductYuan != null && ratePct == null) {
     row.missing.push('本月全店营收流水');
   }
+  if (open && jb && deductYuan == null) row.missing.push('午市营收（现账只记午市到店人数、没分时段记营收）');
   if (dailyRev == null) row.missing.push('日营收');
   return row;
 }
@@ -732,6 +814,12 @@ function _ch396bChain(row, group) {
       _ch396bMoney(row.monthRevYuan) + '，午市约占全店营收的 ' + row.ratePct +
       '%。这个占比是拿本月真记的午市营收除全店营收流水现算的，中午几点到几点算午市、写字楼里多少人来吃，现账没单列，明说暂缺，不估午市单量。写字楼里的人中午下楼点单，钱才算进这家店，午市占比就是这串的头一环。';
     v1 = '午市约 ' + row.ratePct + '%';
+  }
+  if (row.lunchArrived7d != null) {
+    t1 += '近七天午市到店真记了 ' + row.lunchArrived7d + ' 人' +
+      (row.arrived7d ? '、全天到店 ' + row.arrived7d + ' 人，午市约占 ' +
+        row.lunchSharePct + '%' : '') +
+      '；这是人数不是营收，不拿人数乘客单编午市营收。';
   }
   steps.push({ key: 'rate', label: '一、午市占营收多少', known: row.eligible, value: v1, text: t1 });
   var t2;
@@ -917,6 +1005,9 @@ function chain396bView(selId) {
   }
   if (!sel) sel = book.rows[0] || null;
   var missing = [];
+  if (book.jb && book.jb.incomplete) {
+    missing.push('本月月初的流水已被账本滚动淘汰，本月合计不完整，只摆剩下的后半截，不冒充全月，照半截账不办干预。');
+  }
   if (!book.storeCount) {
     missing.push('门店名单暂缺，哪家店午市吃重先看不了，不编午市营收。');
   } else if (!book.heavyCount && !book.payingCount) {
@@ -1128,7 +1219,7 @@ function chain396bHelp(storeId, kindName, confirmed, opts) {
   }
   row = freshRow;
   step = freshStep;
-  st = _ch396bPeek() || st;
+  st = _ch396bEnsure() || st;
   var seq = _ch396bNextSeq(st);
   var docNo = _ch396bDocPrefix[kind] + '-' + _ch396bYmd(today) + '-' +
     String(seq).padStart(3, '0');
@@ -1141,6 +1232,8 @@ function chain396bHelp(storeId, kindName, confirmed, opts) {
     '，钱从公司现金出，不改总账流水与排班，真加派人手真到账仍走门店与企业客户那条路。';
   var why = step.kindName + ' ' + row.name +
     ' 午市占比' + row.ratePct + '% 本月午市营收' + row.deductYuan + '元' +
+    ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
+    '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
     '（单号 ' + docNo + '）';
   if (!_ch396bPayCompany(step.totalYuan, why, row.rawId)) {
     undoKey();
@@ -1165,7 +1258,8 @@ function chain396bHelp(storeId, kindName, confirmed, opts) {
     totalYuan: step.totalYuan,
     day: today, basis: basis, seqNo: seq, verified: true,
   });
-  _ch396bPeek();
+  var _cleaned = _ch396bPeek();
+  if (_cleaned) GAME.state.cross.chain396b = _cleaned;
   if (!_ch396bRecordAlive(docNo)) {
     var refunded = _ch396bRefundCompany(step.totalYuan, docNo, row.rawId);
     _ch396bGateRollback(gateOpts);
