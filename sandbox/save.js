@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.82';
+var TWIN_GAME_VERSION = 'v3.83';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -237,7 +237,7 @@ function _saveTrimDeep(root) {
     causal364: 1, causal366: 1, causal367: 1, compliance360: 1,
     credit378: 1, delivery376: 1, delivery380: 1, dish376: 1,
     employee362: 1, equip359: 1, fin371: 1, funds363: 1,
-    ingredient380: 1, ingredient382: 1, member382: 1, supplier382: 1, inv358: 1, member375: 1, org370: 1,
+    chain383a: 1, chain383b: 1, ingredient380: 1, ingredient382: 1, member382: 1, supplier382: 1, inv358: 1, member375: 1, org370: 1,
     org375: 1, people378: 1, price380: 1, reg364: 1, reg366: 1,
     rent379: 1, res372: 1, store371: 1, supply374: 1, tax363: 1,
     tax367: 1, wealth372: 1
@@ -1891,6 +1891,8 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof supplier382Restore === 'function') supplier382Restore(g && g.cross ? _saveClone(g.cross.supplier382) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'supplier382'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof member382Restore === 'function') member382Restore(g && g.cross ? _saveClone(g.cross.member382) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'member382'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof ingredient382Restore === 'function') ingredient382Restore(g && g.cross ? _saveClone(g.cross.ingredient382) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'ingredient382'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof chain383aRestore === 'function') chain383aRestore(g && g.cross ? _saveClone(g.cross.chain383a) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain383a'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof chain383bRestore === 'function') chain383bRestore(g && g.cross ? _saveClone(g.cross.chain383b) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain383b'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会

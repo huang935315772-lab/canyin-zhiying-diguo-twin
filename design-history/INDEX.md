@@ -161,3 +161,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.82（2026-12-17）
 供应商账期链+会员复购链+食材主库第二步+食材3D资产规格+UI遮挡修复。快照 v382/。
+
+## v3.83（2026-12-17）
+五链两条（设备坏了/商圈热闹）+资产标准第一步（九库登记统一ID精度材质性能复用）+UI半切行清（去渐隐遮罩底留白末行整行露行看全提示）。快照 v383/（ASSET-STANDARD.md、ACCEPTANCE-STANDARDS.md）。设计文档历史永久保留。
