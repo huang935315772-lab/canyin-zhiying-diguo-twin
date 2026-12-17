@@ -35,7 +35,7 @@ function drawCityCurvePanel(v) {
 /* 各区排行：无真实来源的格子（客流/营收/人均消费/竞品数）显示「暂无」，
  * 我们门店数/我们营收是游戏内真实数据，正常显示 */
 function cpDistrictRowsHTML(districts) {
-  return '<table class="cpTbl"><tr><th>商圈</th><th class="r">客流</th><th class="r">营收</th><th class="r">我方/竞品</th></tr>' +
+  return '<table class="cpTbl"><tr><th>商圈</th><th class="r">今日商圈客流</th><th class="r">今日商圈营收</th><th class="r">我方/竞品门店</th></tr>' +
     districts.map(function (d) {
       /* v1.9 顾客到店（SIM V2 阶段 2）：每行商圈下方加一行「今天这个商圈来了多少人、
        * 去了谁家」（我们店来了多少人、去了附近对手店多少人，商圈合计、不分品牌）；
@@ -130,7 +130,7 @@ function cityInitShareChart(days) {
   if (window._chShare) { try { window._chShare.dispose(); } catch (e) {} }
   var c = echarts.init(box);
   c.setOption({
-    tooltip: { trigger: 'axis', formatter: function (ps) { var p = ps[0]; return p.name + '<br>份额 ' + (p.value * 100).toFixed(3) + '% · 当日营收 ¥' + Math.round(t.rows[p.dataIndex].ourRev).toLocaleString('zh-CN'); } },
+    tooltip: { trigger: 'axis', formatter: function (ps) { var p = ps[0]; return p.name + '<br>份额 ' + (p.value * 100).toFixed(3) + '% · 当日我方营收 ¥' + Math.round(t.rows[p.dataIndex].ourRev).toLocaleString('zh-CN'); } },
     grid: { left: 56, right: 20, top: 30, bottom: 34 },
     xAxis: { type: 'category', data: t.rows.map(function (r) { return r.date; }), axisLabel: { color: '#8FA6BE' }, axisLine: { lineStyle: { color: 'rgba(255,255,255,.22)' } } },
     yAxis: { type: 'value', name: '份额 %', axisLabel: { color: '#8FA6BE', formatter: function (v) { return (v * 100).toFixed(3); } }, axisLine: { lineStyle: { color: 'rgba(255,255,255,.22)' } }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.07)' } } },
@@ -146,10 +146,10 @@ function cityMarketBlocksHTML() {
   var h = '<div class="kpiRow">' + [
     ['今日全市餐饮消费', cpMoney(v.mktDaySoFar), v.mktAnnual == null ? '暂无全年餐饮收入数据' : '年均 ' + cpYi(v.mktAnnual / 365, 2) + '/天'],
     ['全市餐饮门店（今年约数）', v.stores == null ? '暂无' : cpWan(v.stores) + '家', v.compNet == null ? '暂无净变化数据' : '今日净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家'],
-    ['行无疆在' + v.city, v.cityStores + ' 家', '今日营收 ' + (typeof fmt === 'function' ? fmt(v.ourRev) : '¥' + v.ourRev)],
+    ['行无疆在' + v.city, v.cityStores + ' 家', '本市今日营收 ' + (typeof fmt === 'function' ? fmt(v.ourRev) : '¥' + v.ourRev)],
     ['占全市份额', cpPct(v.share, 3), v.shareTrend.recorded ? '近 7 天平均 ' + cpPct(v.shareTrend.avg, 3) : '暂无记录']
   ].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
-  h += '<div class="miniCard glass"><h4>各区商圈排行 · 今日</h4><table class="pl"><tr><th>商圈</th><th class="r">今日客流</th><th class="r">今日营收</th><th class="r">人均消费</th><th class="r">我方门店</th><th class="r">竞品门店</th></tr>' +
+  h += '<div class="miniCard glass"><h4>各区商圈排行 · 今日</h4><table class="pl"><tr><th>商圈</th><th class="r">今日商圈客流</th><th class="r">今日商圈营收</th><th class="r">人均消费</th><th class="r">我方门店</th><th class="r">竞品门店</th></tr>' +
     v.districts.map(function (d) {
       /* v1.9 顾客到店（SIM V2 阶段 2）：每行商圈下方加一行「今天这个商圈来了多少人、
        * 去了谁家」（我们店来了多少人、去了附近对手店多少人，商圈合计、不分品牌）；
@@ -161,8 +161,8 @@ function cityMarketBlocksHTML() {
       return row;
     }).join('') + '</table>' +
     (v.city === '广州'
-      ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">我方门店按所在商圈统计。' + (v.totalStores != null ? '全公司 ' + v.totalStores + ' 家中有 ' + v.gzStores + ' 家在广州。' : '') + '</div>'
-      : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">各区客流、人均消费与竞品数暂无可信来源，只列我们门店数与营收。</div>') +
+      ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">我方门店按所在商圈统计。' + (v.totalStores != null ? '全国共 ' + v.totalStores + ' 家，其中 ' + v.gzStores + ' 家在广州。' : '') + '</div>'
+      : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">各区客流、人均消费与竞品数暂无可信来源，只列我们各区门店数，商圈客流与营收暂无。</div>') +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">数据来源：' + v.source +
     (v.city === '广州'
       ? '；门店数 18.9 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店；今年约数按人口增速推算。'

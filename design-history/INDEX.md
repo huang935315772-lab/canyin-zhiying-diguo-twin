@@ -134,3 +134,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.73（2026-12-17 上线）
 上线内容：全面深查+UI深优重点 v3.70–v3.72，修复 12 组（单号序号封顶/去重验真/先筛后截/负现金天数/厨房估算/还款费用、横向拉长溢出与空页签带零重叠、镜像测试与设计历史对齐）。快照目录：`v373/`（ORG-ARCHITECTURE-DESIGN.md、ECONOMIC-FINANCIAL-ENGINE-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
+
+## v3.74（2026-12-17 上线）
+上线内容：地图巨柱拉伸修复（地标分段压缩+挤出基底同尺度+开局建筑层打开）+供应链哪样食材最容易断供+数据口径统一（全国/本市/有档案/商圈标签分清）。快照目录：`v374/`（CITY-RENDERING-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。

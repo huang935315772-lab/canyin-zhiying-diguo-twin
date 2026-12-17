@@ -9,11 +9,11 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const SITES = [
-  { name: '广州塔', lngLat: [113.3240, 23.1089], build: cantonTower },
-  { name: '广州国际金融中心（西塔）', lngLat: [113.3256, 23.1189], build: ifcTower },
-  { name: '广州周大福金融中心（东塔）', lngLat: [113.3307, 23.1185], build: ctfTower },
-  { name: '中信广场', lngLat: [113.3252, 23.1419], build: citicTower },
-  { name: '天河体育中心', lngLat: [113.3205, 23.1408], build: tianheStadium }
+  { name: '广州塔', lngLat: [113.3240, 23.1089], heightM: 600, build: cantonTower },
+  { name: '广州国际金融中心（西塔）', lngLat: [113.3256, 23.1189], heightM: 439, build: ifcTower },
+  { name: '广州周大福金融中心（东塔）', lngLat: [113.3307, 23.1185], heightM: 530, build: ctfTower },
+  { name: '中信广场', lngLat: [113.3252, 23.1419], heightM: 391, build: citicTower },
+  { name: '天河体育中心', lngLat: [113.3205, 23.1408], heightM: 54, build: tianheStadium }
 ];
 
 const mats = [];
@@ -333,7 +333,7 @@ function sitesForCity(city) {
       const plan = DynCity.landmarkPlan({ city: c });
       if (plan && plan.known && plan.sites.length) {
         return plan.sites.map(s => ({
-          name: s.name, lngLat: s.lngLat,
+          name: s.name, lngLat: s.lngLat, heightM: s.heightM,
           shadowR: [Math.max(24, s.contactShadow.radiusM), Math.max(18, s.contactShadow.radiusM * 0.8)],
           build: () => genericLandmark(s)
         }));
@@ -384,6 +384,7 @@ function buildScene(map) {
   curSiteNames = sites.map(x => x.name);
   for (const site of sites) {
     const inner = site.build();
+    inner.userData.heightM = site.heightM;
     const shadowR = site.shadowR || (site.name.includes('体育') ? [150, 118] : site.name.includes('广州塔') ? [58, 44] : [72, 54]);
     inner.add(contactShadow(shadowR[0], shadowR[1], 0.2));
     const obj = new THREE.Group();
@@ -438,17 +439,13 @@ const layer = {
       sunLight.color.copy(SUN_DAY).lerp(SUN_NIGHT, darkSmooth);
     }
     if (scene.environmentIntensity !== undefined) scene.environmentIntensity = 0.68 - darkSmooth * 0.38;
-    // 高度夸张与周边楼同口径（HEXAG 停靠点折算六成，超高层不冲天）
+    // v3.74 巨柱修复：逐模型按真实高走 cityreal 同口径分段压缩，不再统一夸张拉长
     try {
       const z = curMap ? curMap.getZoom() : 13.7;
-      const stops = [[12.2, 3.0], [13.0, 2.2], [13.8, 1.65], [14.6, 1.35], [15.5, 1.18], [16.5, 1.08]];
-      let f = stops[stops.length - 1][1];
-      for (let i = 0; i < stops.length - 1; i++) {
-        if (z >= stops[i][0] && z <= stops[i + 1][0]) { f = stops[i][1] + (stops[i + 1][1] - stops[i][1]) * ((z - stops[i][0]) / (stops[i + 1][0] - stops[i][0])); break; }
+      for (const inner of siteInners) {
+        const h = inner.userData.heightM;
+        inner.scale.y = (h && window.CITYREAL && CITYREAL.landmarkScaleY) ? CITYREAL.landmarkScaleY(h, z) : 1;
       }
-      if (z < stops[0][0]) f = stops[0][1];
-      const sy = 1 + (f - 1) * 0.6;
-      for (const inner of siteInners) inner.scale.y = sy;
     } catch (e) {}
     camera.projectionMatrix = new THREE.Matrix4().fromArray(Array.isArray(args) ? args : args.defaultProjectionData.mainMatrix);
     renderer.resetState();

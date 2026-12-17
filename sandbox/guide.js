@@ -241,7 +241,7 @@ function _guideMonthRev() {
   list.forEach(function (s) {
     if (s && _guideNum(s.revenue) != null && s.revenue > 0) { daily += s.revenue; seen = true; }
   });
-  if (seen) return { yuan: Math.round(daily * 30), note: '按各店今日营收折算一个月' };
+  if (seen) return { yuan: Math.round(daily * 30), note: '按有档案门店今日营收折算一个月' };
   return { yuan: null, note: '营收账目暂无' };
 }
 /* 口碑分：客人对各店各层客人的印象分，先按客人构成加权、再各店平均。

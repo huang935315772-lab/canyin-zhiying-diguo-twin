@@ -121,21 +121,21 @@ var DB_METRICS = [
       var st = _dbState(); var v = st && st.money ? _dbNum(st.money.loan) : null;
       return { value: v, text: _dbMoney(v), note: v == null ? '暂无' : (v > 0 ? '还欠银行的钱' : '没有欠款') };
     } },
-  { id: 'revToday', label: '各店今日营收', read: function () {
+  { id: 'revToday', label: '有档案门店今日营收', read: function () {
       var l = _dbStores().filter(function (s) { return _dbNum(s.revenue) != null; });
       if (!l.length) return { value: null, text: '暂无', note: '还没有门店报上来今日营收' };
       var v = l.reduce(function (n, s) { return n + s.revenue; }, 0);
       var top = l.slice().sort(function (a, b) { return b.revenue - a.revenue; })[0];
       return { value: v, text: _dbMoney(v), note: '按 ' + l.length + ' 家有档案的门店合计 · 最高 ' + _dbStoreName(top) + ' ' + _dbMoney(top.revenue) };
     } },
-  { id: 'profitToday', label: '各店今日利润', read: function () {
+  { id: 'profitToday', label: '有档案门店今日利润', read: function () {
       var l = _dbStores().filter(function (s) { return _dbNum(s.profit) != null; });
       if (!l.length) return { value: null, text: '暂无', note: '还没有门店报上来今日利润' };
       var v = l.reduce(function (n, s) { return n + s.profit; }, 0);
       var neg = l.filter(function (s) { return s.profit < 0; }).length;
       return { value: v, text: _dbMoney(v), note: '按 ' + l.length + ' 家有档案的门店合计' + (neg ? ' · ' + neg + ' 家今天在亏' : ' · 今天没有亏钱的店') };
     } },
-  { id: 'rev7', label: '门店营收近几日日均', read: function () {
+  { id: 'rev7', label: '全国门店营收近几日日均', read: function () {
       var days = _dbJournalDays().slice(-7);
       if (!days.length) return { value: null, text: '暂无', note: '账目还没记下门店营收' };
       var sum = days.reduce(function (n, d) { return n + _dbAcctC(d, 'rev_store', 'inC'); }, 0);
@@ -156,12 +156,12 @@ var DB_METRICS = [
       var v = Math.floor(cash / burnYuan);
       return { value: v, text: v + ' 天', note: '按最近 ' + days.length + ' 天日均净出 ' + _dbMoney(burnYuan) + ' 估算' };
     } },
-  { id: 'storeCount', label: '门店总数', read: function () {
+  { id: 'storeCount', label: '全国门店总数', read: function () {
       var st = _dbState(); var v = st && st.stores ? _dbNum(st.stores.total) : null;
       if (v == null) return { value: null, text: '暂无', note: '暂无' };
       return { value: v, text: v + ' 家', note: '其中 ' + _dbStores().length + ' 家有详细档案' };
     } },
-  { id: 'avgHealth', label: '门店平均健康', read: function () {
+  { id: 'avgHealth', label: '有档案门店平均健康', read: function () {
       var l = _dbStores().filter(function (s) { return _dbNum(s.health) != null; });
       if (!l.length) return { value: null, text: '暂无', note: '还没有门店健康记录' };
       var v = Math.round(l.reduce(function (n, s) { return n + s.health; }, 0) / l.length);
@@ -937,7 +937,7 @@ function _dbOverseasHTML() {
     : st.marketName + '首店已经关了，账留档在下面';
   var h = '<h4 style="margin-top:14px">海外门店</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
-    '海外店不算进上面的门店总数和各店营收，它的钱只按人民币净额进出公司现金，' +
+    '海外店不算进上面的全国门店总数和有档案门店营收，它的钱只按人民币净额进出公司现金，' +
     '这里单独列，免得一笔钱算两遍。</div>';
   h += '<div class="kvR"><span>海外在营门店</span><b>' + s.operatingCount + ' 家</b></div>' +
     '<div class="kvR"><span>' + _dbEsc(statusText) +

@@ -2,12 +2,12 @@
 const DEPTS = [
   { id: 'ceo', icon: '👑', name: 'CEO 办公室', lead: '林静姝 · 董事会秘书', hc: 8, budget: 42, used: 46, eff: 96,
     kpis: [['待批事项', '6 件'], ['年度战略目标', '达成 78%'], ['董事会决议', '12 项'], ['重点督办', '4 项']],
-    mods: [{ t: 'CEO 经营总览', sp: 'ceohub' }, { t: '战略目标追踪', rows: [['全国门店 100 家', '68 家 · 68%', 'mid'], ['年营收 ¥3 亿', '¥1.93 亿 · 64%', 'mid'], ['新一线城市全覆盖', '11 / 15 城', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
+    mods: [{ t: 'CEO 经营总览', sp: 'ceohub' }, { t: '战略目标追踪', rows: [['全国门店目标 100 家', '全国 68 家 · 68%', 'mid'], ['本年营收目标 ¥3 亿', '本年账目暂无', 'mid'], ['新一线城市全覆盖', '11 / 15 城', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
     appr: [['华东大区 Q3 预算追加 ¥120 万', '财务管理中心'], ['新总部大楼购置合同终稿', '法务合规中心']],
     proj: [['集团五年战略规划', 62], ['组织架构升级（13 中心）', 85]] },
   { id: 'ops', icon: '🎯', name: '运营管理中心', lead: '王建国 · 运营总监', hc: 46, budget: 182, used: 64, eff: 92,
-    kpis: [['直营门店', '68 家'], ['门店平均健康度', '88.6 分'], ['本月巡店完成', '61 / 68 家'], ['异常门店', '3 家']],
-    mods: [{ t: '门店巡检', sp: 'diag' }, { t: '区域运营', rows: [['华南大区（广州/深圳）', '32 家 · 健康度 90.1', ''], ['华东大区（上海/杭州）', '21 家 · 健康度 87.4', ''], ['华北大区（北京）', '15 家 · 健康度 86.9', ''], ['区域经理绩效（月）', '华南 A · 华东 B+ · 华北 B', '']] }, { t: '营业标准与评级', rows: [['门店评级 S 级', '9 家', ''], ['门店评级 A 级', '31 家', ''], ['门店评级 C 级（整改中）', '3 家', 'warn'], ['出餐标准时长', '≤ 12 分钟 · 达标率 94%', '']] }, { t: '菜品研发', sp: 'dishes' }],
+    kpis: [['全国直营门店', '68 家'], ['有档案门店平均健康度', '88.6 分'], ['本月巡店完成（全国）', '61 / 68 家'], ['异常门店', '3 家']],
+    mods: [{ t: '门店巡检', sp: 'diag' }, { t: '区域运营', rows: [['华南大区（广州/深圳）', '广州 8 家 · 深圳 1 家', ''], ['华东大区（上海/杭州）', '上海 2 家 · 杭州 1 家', ''], ['华北大区（北京）', '北京 2 家', ''], ['其他城市', '54 家', ''], ['区域经理绩效（月）', '华南 A · 华东 B+ · 华北 B', '']] }, { t: '营业标准与评级', rows: [['门店评级 S 级', '9 家', ''], ['门店评级 A 级', '31 家', ''], ['门店评级 C 级（整改中）', '3 家', 'warn'], ['出餐标准时长', '≤ 12 分钟 · 达标率 94%', '']] }, { t: '菜品研发', sp: 'dishes' }],
     appr: [['行无疆·北京1店关停调整方案', '区域运营'], ['行无疆·天河城店营业时间延长申请', '门店']],
     proj: [['门店标准化手册 V3', 74], ['店长轮训计划', 48]] },
   { id: 'scm', icon: '🚚', name: '供应链中心', lead: '赵天宇 · 供应链总监', hc: 28, budget: 264, used: 71, eff: 88,
@@ -41,8 +41,8 @@ const DEPTS = [
     appr: [['行无疆·科学城店租赁合同签署', '法务合规中心'], ['行无疆·杭州店装修尾款 ¥96,000', '工程部']],
     proj: [['2027 拓展规划（+40 店）', 47], ['门店翻新标准 V2', 63]] },
   { id: 'qa', icon: '🛡', name: '质量安全中心', lead: '周敏 · 品控总监', hc: 10, budget: 58, used: 55, eff: 93,
-    kpis: [['门店质量均分', '91.2 分'], ['本月巡检', '64 / 68 家'], ['食品安全事件', '0 起'], ['整改关闭率', '96%']],
-    mods: [{ t: '独立否决权 · 重大隐患处置', sp: 'veto' }, { t: '加盟店巡店', sp: 'franchiseInspect' }, { t: '质量巡检与追溯', rows: [['食品留样合规率', '99.2%', ''], ['冷藏温度监控', '68 店在线 · 异常 1 次已处理', ''], ['批次追溯覆盖', '100%（供应商→门店）', ''], ['员工健康证', '3 人待续期', 'warn']] }, { t: '投诉与抽检', rows: [['食品投诉（本月）', '5 起 · 已闭环 4', 'mid'], ['产品质量抽检', '合格率 98.6%', '']] }],
+    kpis: [['有档案门店质量均分', '91.2 分'], ['本月巡检（全国）', '64 / 68 家'], ['食品安全事件', '0 起'], ['整改关闭率', '96%']],
+    mods: [{ t: '独立否决权 · 重大隐患处置', sp: 'veto' }, { t: '加盟店巡店', sp: 'franchiseInspect' }, { t: '质量巡检与追溯', rows: [['食品留样合规率', '99.2%', ''], ['冷藏温度监控', '全国 68 店在线 · 异常 1 次已处理', ''], ['批次追溯覆盖', '100%（供应商→门店）', ''], ['员工健康证', '3 人待续期', 'warn']] }, { t: '投诉与抽检', rows: [['食品投诉（本月）', '5 起 · 已闭环 4', 'mid'], ['产品质量抽检', '合格率 98.6%', '']] }],
     appr: [['行无疆·北京1店整改复查结论', '巡检组'], ['新供应商准入品控意见', '供应链中心']],
     proj: [['食安追溯二期', 72], ['明厨亮灶全覆盖', 55]] },
   { id: 'law', icon: '⚖️', name: '法务合规中心', lead: '吴律师 · 法务总监', hc: 6, budget: 48, used: 43, eff: 94,
@@ -139,6 +139,55 @@ function mountTable(sel, config, onReady, onFail) {
   }).catch(() => { _fail(); });
 }
 
+/* v3.74 数据口径：部门页眉与战略/区域行里的门店数、营收只读同一本账——
+ * 全国数读门店总数账，各城数读按城店数，本年营收读财务月账合计；
+ * 读不到就不改原字样，不拿开局数冒充现数。界面只写范围（全国/本年/各城）。 */
+function deptCaliberLive(d) {
+  if (!d) return d;
+  var total = null, byCity = null;
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.sel) {
+    if (typeof GAME.sel.storeCount === 'function') total = GAME.sel.storeCount();
+    if (typeof GAME.sel.ourStoreCounts === 'function') byCity = GAME.sel.ourStoreCounts();
+  } } catch (e) {}
+  if (total == null || !isFinite(total)) { try { total = (typeof GAME_STORES !== 'undefined') ? GAME_STORES : null; } catch (e) {} }
+  if (total == null || !isFinite(total)) return d;
+  total = Math.round(total);
+  var city = function (name) { return (byCity && isFinite(byCity[name])) ? Math.round(byCity[name]) : null; };
+  var known = ['广州', '深圳', '上海', '杭州', '北京'].reduce(function (n, c) { var v = city(c); return n + (v == null ? 0 : v); }, 0);
+  var yearRevTxt = null;
+  try {
+    if (typeof finLedgerMonths === 'function') {
+      var day = (typeof gDay !== 'undefined' && isFinite(gDay)) ? gDay : 214;
+      var ym = (typeof finYmOfDay === 'function') ? finYmOfDay(day) : null;
+      var year = ym ? +String(ym).slice(0, 4) : null;
+      if (year) {
+        var rows = finLedgerMonths(year, ym).filter(function (r) { return r && r.source !== 'empty' && r.revC != null; });
+        if (rows.length) {
+          var revC = rows.reduce(function (n, r) { return n + (r.revC || 0); }, 0);
+          yearRevTxt = '本年已入账 ¥' + (revC / 10000000000).toFixed(2) + ' 亿 · ' + Math.round(revC / 300000000) + '%';
+        }
+      }
+    }
+  } catch (e) {}
+  var fix = function (label, value) {
+    if (label === '全国直营门店') return total + ' 家';
+    if (label === '本月巡店完成（全国）' || label === '本月巡检（全国）') {
+      var done = parseInt(value, 10); if (!isFinite(done)) return value;
+      return Math.min(done, total) + ' / ' + total + ' 家';
+    }
+    if (label === '全国门店目标 100 家') return '全国 ' + total + ' 家 · ' + Math.round(total) + '%';
+    if (label === '本年营收目标 ¥3 亿') return yearRevTxt || '本年账目暂无';
+    if (label === '华南大区（广州/深圳）' && city('广州') != null && city('深圳') != null) return '广州 ' + city('广州') + ' 家 · 深圳 ' + city('深圳') + ' 家';
+    if (label === '华东大区（上海/杭州）' && city('上海') != null && city('杭州') != null) return '上海 ' + city('上海') + ' 家 · 杭州 ' + city('杭州') + ' 家';
+    if (label === '华北大区（北京）' && city('北京') != null) return '北京 ' + city('北京') + ' 家';
+    if (label === '其他城市' && byCity) return Math.max(0, total - known) + ' 家';
+    if (label === '冷藏温度监控') return String(value).replace(/全国\s*\d+\s*店/, '全国 ' + total + ' 店');
+    return value;
+  };
+  (d.kpis || []).forEach(function (k) { if (k) k[1] = fix(k[0], k[1]); });
+  (d.mods || []).forEach(function (m) { ((m && m.rows) || []).forEach(function (r) { if (r) r[1] = fix(r[0], r[1]); }); });
+  return d;
+}
 /* ================= 总部向参考图靠（v3.11） =================
  * 高层整层鸟瞰那张图的样子：右侧一列部门与人员、底部一
  * 条总部数据、指挥大屏盯着各家门店。3D 楼面本身（整面
@@ -508,7 +557,7 @@ function hqRefStripHTML(sum) {
       '满编率 ' + Math.round(sum.fillRate * 100) + '%') +
     cell('总部运营效率', sum.effAvg + '%', sum.effAvg >= 92 ? '高效' : '') +
     cell('日常运转成本', '¥' + sum.budgetMonthlyWan + ' 万/月', '各中心月预算合计') +
-    cell('覆盖门店', sum.stores + ' 家', '本市 ' + sum.storesGz + ' 家') +
+    cell('全国覆盖门店', sum.stores + ' 家', '广州本市 ' + sum.storesGz + ' 家') +
     cell('总部办公提升', bonus, '摆得越舒服，大家办事越顺', bonusColor) +
     '</div>';
 }
@@ -720,6 +769,8 @@ function secHQ(B, tab) {
       try { if (typeof res372Mount === 'function') res372Mount(_res372Box); } catch (e) {}
       var _wealth372Box = document.createElement('div'); _wealth372Box.id = 'wealth372Box'; B.appendChild(_wealth372Box);
       try { if (typeof wealth372Mount === 'function') wealth372Mount(_wealth372Box); } catch (e) {}
+      var _supply374Box = document.createElement('div'); _supply374Box.id = 'supply374Box'; B.appendChild(_supply374Box);
+      try { if (typeof supply374Mount === 'function') supply374Mount(_supply374Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -810,6 +861,7 @@ function deptWorkbench(B, d, modIx) {
   $('#sheetCrumb').textContent = '行无疆总部 › ' + d.name;
   $('#sheetSub').textContent = (typeof DEPT_MISSION !== 'undefined' && DEPT_MISSION[d.id]) ? DEPT_MISSION[d.id] : (d.lead + ' · 编制 ' + d.hc + ' 人');
   const mod = d.mods[modIx] || d.mods[0];
+  deptCaliberLive(d);
   const kpis = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d)
     : (d.id === 'cs' && typeof csOpsKpis === 'function') ? csOpsKpis()
     : (d.id === 'aud' && typeof auditOpsKpis === 'function') ? auditOpsKpis() : d.kpis;
@@ -3249,8 +3301,8 @@ function renderMod(el, d, mod) {
     const activePlans = (typeof PLANS !== 'undefined' && Array.isArray(PLANS)) ? PLANS.filter(p => p.status === 'active') : [];
     const okrs = [
       ['全国门店规模目标', totalStores + ' / 100 家', Math.min(100, Math.round(totalStores))],
-      ['年度营收目标（¥3.0 亿）', '年化 ¥' + annRevYi + ' 亿', Math.min(100, Math.round(annRevYi / 3 * 100))],
-      ['门店平均健康度（目标 90）', avgHealth + ' 分 · 均分 ' + avgRating, Math.min(100, Math.round(+avgHealth))],
+      ['年度营收目标（¥3.0 亿 · 按今日折算）', '折算年化 ¥' + annRevYi + ' 亿', Math.min(100, Math.round(annRevYi / 3 * 100))],
+      ['有档案门店平均健康度（目标 90）', avgHealth + ' 分 · 均分 ' + avgRating, Math.min(100, Math.round(+avgHealth))],
     ];
 
     // 3) CEO Sign-off Queue (APPR)
@@ -3290,7 +3342,7 @@ function renderMod(el, d, mod) {
 
     el.innerHTML =
       '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px">' +
-        [['可用现金 / 安全天数', _fmtC(_cashNow()), '可支撑约 ' + safeDays + ' 天'], ['银行贷款（3.85%）', _fmtC(_loanNow()), '日息约 ' + _fmtC(dailyInt)], ['今日实时 / 昨日营收', _fmtC(liveToday), lastSet ? ('昨日全店 ' + _fmtC(lastSet.rev) + ' · 净利 ' + _fmtC(lastSet.profit)) : ('8 店日均 ' + _fmtC(dayRevSum))], ['门店网络健康', totalStores + ' 家', '营业 ' + openCnt + ' / 异常停业 ' + stoppedCnt]].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:15.5px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('') +
+        [['可用现金 / 安全天数', _fmtC(_cashNow()), '可支撑约 ' + safeDays + ' 天'], ['银行贷款（3.85%）', _fmtC(_loanNow()), '日息约 ' + _fmtC(dailyInt)], ['全国今日实时 / 昨日营收', _fmtC(liveToday), lastSet ? ('昨日全国 ' + _fmtC(lastSet.rev) + ' · 净利 ' + _fmtC(lastSet.profit)) : ('有档案门店今日合计 ' + _fmtC(dayRevSum))], ['全国门店网络', totalStores + ' 家', '有档案 ' + stores.length + ' 家 · 营业 ' + openCnt + ' / 停业 ' + stoppedCnt]].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:15.5px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('') +
       '</div>' +
       '<div class="grid2" style="grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">' +
         '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">年度战略目标与扩张管线</b>' +

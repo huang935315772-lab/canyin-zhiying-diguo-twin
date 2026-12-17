@@ -37,7 +37,7 @@ var MAPTABS = (function () {
     '白云商圈': { flow: '5.1 万/日', spend: '¥64/人', grade: 'B 级', comp: '中等 · 77 家餐饮', hot: false },
     '科学城商圈': { flow: '3.1 万/日', spend: '¥95/人', grade: 'B 级', comp: '宽松 · 28 家餐饮', hot: false },
     '大学城商圈': { flow: '4.6 万/日', spend: '¥92/人', grade: '—', comp: '41 家餐饮', hot: false },
-    '广州全市': { flow: '186 万/日', spend: '¥92/人', grade: '—', comp: '8 家直营门店运营中', hot: false },
+    '广州全市': { flow: '186 万/日', spend: '¥92/人', grade: '—', comp: '广州直营门店 8 家运营中', hot: false },
   };
   /* 广州四区旧缩放（twin.html 原 DISTS 同数）；番禺新区与白云同级 12.4；深圳/成都各区 13.2 */
   var GZ_ZOOM = { 'tianhe': 13.2, 'yuexiu': 13.4, 'haizhu': 13.0, 'baiyun': 12.4, 'panyu': 12.4 };
@@ -107,7 +107,16 @@ var MAPTABS = (function () {
   /* 商圈卡片数据：只有广州有真实数；其余城市一律 null（调用方隐藏卡片，不编数） */
   function tradeFor(city, trade) {
     if (_cityKey(city) !== '广州' || !trade) return null;
-    return TRADES_GZ[trade] || null;
+    var t = TRADES_GZ[trade] || null;
+    if (!t) return null;
+    /* v3.74：「广州全市」卡上的直营店数读按城店数现算，不写死开局 8 家；
+     * 其余商圈卡的餐饮家数是商圈竞品数，与我方店数不是一回事。 */
+    if (trade === '广州全市') {
+      var n = null;
+      try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.ourStoreCountByCity === 'function') n = GAME.sel.ourStoreCountByCity('广州'); } catch (e) {}
+      if (n != null && isFinite(n)) return { flow: t.flow, spend: t.spend, grade: t.grade, comp: '广州直营门店 ' + Math.round(n) + ' 家运营中', hot: t.hot };
+    }
+    return t;
   }
   function _tradeCenter(name, city, center) {
     var vc = _validCenter(center);

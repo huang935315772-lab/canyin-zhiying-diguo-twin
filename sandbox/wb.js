@@ -73,6 +73,7 @@ function deptWorkbench(B, d, navIx, targetSp) {
     }
   }
   const x = deptX(d);
+  if (typeof deptCaliberLive === 'function') deptCaliberLive(d);
   const kpisShow = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d)
     : (d.id === 'aud' && typeof auditOpsKpis === 'function') ? auditOpsKpis() : d.kpis;
   if (d.id === 'dlv' && typeof dlvKpis === 'function') { try { d.kpis = dlvKpis(); } catch (e) {} } // 配送中心页眉指标读真实配送数据
