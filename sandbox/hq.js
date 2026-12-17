@@ -509,7 +509,7 @@ function hqRefStripHTML(sum) {
     cell('总部运营效率', sum.effAvg + '%', sum.effAvg >= 92 ? '高效' : '') +
     cell('日常运转成本', '¥' + sum.budgetMonthlyWan + ' 万/月', '各中心月预算合计') +
     cell('覆盖门店', sum.stores + ' 家', '本市 ' + sum.storesGz + ' 家') +
-    cell('总部办公加成', bonus, '摆得越舒服，大家办事越顺', bonusColor) +
+    cell('总部办公提升', bonus, '摆得越舒服，大家办事越顺', bonusColor) +
     '</div>';
 }
 /* 指挥大屏浮卡：进了总部装修，左上角一张小屏盯着门店、
@@ -576,7 +576,7 @@ function hqRefMountOverlay() {
             '</b></span>' +
             '<span>总部在岗<br><b style="color:#fff;font-size:16px">' + s.staff +
             ' 人</b></span>' +
-            '<span>办公加成<br><b style="color:#7BC98F;font-size:16px">' +
+            '<span>办公提升<br><b style="color:#7BC98F;font-size:16px">' +
             (s.bonusPct > 0 ? '+' : '') + s.bonusPct.toFixed(1) + '%</b></span>' +
             '</div>' +
             '<div style="margin-top:9px;border-top:1px solid #234a6b;' +
@@ -632,7 +632,7 @@ function secHQ(B, tab) {
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
   const hqSum = hqRefSummary();
   const hqBonus = (hqSum.bonusPct > 0 ? '+' : '') + hqSum.bonusPct.toFixed(1) + '%';
-  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部' + (hqSum.tierName ? ' · ' + _hqRefEsc(hqSum.tierName) : '') + (hqSum.area ? ' · ' + hqSum.area + '㎡' : '') + '</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>总部运营效率 <b style="color:#fff">' + hqSum.effAvg + '%</b></span><span>办公加成 <b style="color:' + (hqSum.bonusPct < 0 ? '#FF9D9D' : '#7BC98F') + '">' + hqBonus + '</b></span><span>总部员工 <b style="color:#fff">' + hqSum.staff + ' / ' + (hqSum.staffCap || totHc) + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + (hqSum.budgetMonthlyWan || totBud) + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">覆盖门店 ' + hqSum.stores + ' 家 · 本市 ' + hqSum.storesGz + ' 家</span><button type="button" class="actBtn" id="hqDecorBtn" style="margin-left:14px">进总部装修</button></div><div class="progWrap"><i style="width:' + Math.max(0, Math.min(100, Math.round(hqSum.fillRate * 100))) + '%"></i></div></div>' +
+  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部' + (hqSum.tierName ? ' · ' + _hqRefEsc(hqSum.tierName) : '') + (hqSum.area ? ' · ' + hqSum.area + '㎡' : '') + '</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>总部运营效率 <b style="color:#fff">' + hqSum.effAvg + '%</b></span><span>办公提升 <b style="color:' + (hqSum.bonusPct < 0 ? '#FF9D9D' : '#7BC98F') + '">' + hqBonus + '</b></span><span>总部员工 <b style="color:#fff">' + hqSum.staff + ' / ' + (hqSum.staffCap || totHc) + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + (hqSum.budgetMonthlyWan || totBud) + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">覆盖门店 ' + hqSum.stores + ' 家 · 本市 ' + hqSum.storesGz + ' 家</span><button type="button" class="actBtn" id="hqDecorBtn" style="margin-left:14px">进总部装修</button></div><div class="progWrap"><i style="width:' + Math.max(0, Math.min(100, Math.round(hqSum.fillRate * 100))) + '%"></i></div></div>' +
     '<div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1 1 520px;min-width:0"><div id="deptTbl"><div class="imm-empty" role="status" aria-live="polite">正在打开部门名单…</div></div></div>' +
     '<div style="flex:0 1 300px;min-width:250px">' + hqRefPanelHTML(hqSum) + '</div></div>' +
     hqRefStripHTML(hqSum);

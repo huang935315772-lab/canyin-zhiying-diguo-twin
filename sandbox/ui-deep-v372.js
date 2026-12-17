@@ -209,7 +209,11 @@ function _v372Cards(root) {
   _v372Children(root).forEach(function (card) {
     var tag = String(card.tagName == null ? '' : card.tagName).toLowerCase();
     if (tag === 'script' || tag === 'style') return;
-    if (card.id === 'hqsplit370Bar' || card.id === 'v372HqDir') return;
+    /* 去处条与分组条都不是卡，不计数——与分组条按钮上的
+     * 张数说同一个数（v3.73 深查修正：原先把去处条也算
+     * 进去，「全部 60 张」与「一共 61 张」对不上） */
+    if (card.id === 'hqsplit370Bar' || card.id === 'v372HqDir' ||
+        card.id === 'v365Dir') return;
     if (_v372IsEmpty(card)) return;
     if (card.style && card.style.display === 'none') { tucked += 1; return; }
     shown.push({ card: card, title: _v372TitleOf(card) });

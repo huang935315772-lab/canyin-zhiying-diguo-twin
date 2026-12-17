@@ -126,7 +126,7 @@ test('一条链摆清：扩张→用工工资→采购量→现金与店账→�
     { count: 2, totalYuan: 28040, overdueYuan: 8040, due7Yuan: 20000 });
   expect(v.cash.loan).toEqual({ count: 1, balanceYuan: 200000 });
   expect(v.cash.planRemainYuan).toBe(1200000);
-  expect(v.chain[3].text).toContain('分开摆、不加成一个数');
+  expect(v.chain[3].text).toContain('分开摆、不硬凑成一个数');
   expect(v.impact.month.revenueYuan).toBe(300000);
   expect(v.impact.month.profitYuan).toBe(107000);
   expect(v.impact.laborSharePct).toBe(20);

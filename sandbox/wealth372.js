@@ -410,47 +410,75 @@ function _wealth372HasState() {
 function _wealth372Blank(today) {
   return { v: 1, seq: 0, engagedDay: today, debts: {}, entries: [] };
 }
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，冷却记录不会因为序号太长被清洗丢掉。 */
+function _wealth372NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
 /* 个人流水里对得上凭证的还款：单号、日子、金额都对得上，
- * 摘要是还款出口写下的那句。清洗留记录时这类先留。 */
+ * 摘要是还款出口写下的那句，还认得出还的是哪笔欠款、还
+ * 完剩多少，清洗留记录时这类先留；同单号的假记录冒充不
+ * 了别的欠款。个人流水整本扫，不先截断，前面堆多少别的
+ * 流水也挤不掉这笔凭证。 */
 function _wealth372LedgerVerified() {
   var hits = [];
   var st = _wealth372State();
   var fl = st ? st.founderLife : null;
   var ledger = fl && typeof fl === 'object' && !Array.isArray(fl) ? fl.ledger : null;
   if (!Array.isArray(ledger)) return hits;
-  ledger.slice(0, 20000).forEach(function (e) {
+  ledger.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
     var note = String(e.note || '');
-    var m = /GR-(\d{8})-(\d{3,})/.exec(note);
-    if (!m || note.indexOf('提前还') < 0) return;
+    if (note.indexOf('提前还') < 0) return;
+    var m = /GR-(\d{8})-(\d{3,9})(?!\d)/.exec(note);
+    if (!m) return;
+    var nameM = /提前还了(.+?)¥[\d,]+个人欠款/.exec(note);
+    var leftM = /这笔还剩¥([\d,]+)/.exec(note);
     hits.push({
       docNo: m[0],
       day: Math.floor(_wealth372Num(e.day, 0, 100000, 0)),
       amountC: Math.round(-_wealth372Num(e.amountC, -10000000000000, 0, 0)),
+      debtName: nameM ? nameM[1] : '',
+      balanceAfterYuan: leftM
+        ? Math.round(+leftM[1].replace(/,/g, '')) : null,
     });
   });
   return hits;
 }
-/* 名下欠款账里认得出的欠款 id：账还没摆上桌返回 null，
- * 清洗时不拿它卡记录。 */
+/* 名下欠款账里认得出的欠款 id 与名字：账还没摆上桌返回
+ * null，清洗时不拿它卡记录。 */
 function _wealth372KnownDebtIds() {
   var st = _wealth372State();
   var fl = st ? st.founderLife : null;
   if (!fl || typeof fl !== 'object' || Array.isArray(fl) ||
       !Array.isArray(fl.debts)) return null;
   var ids = Object.create(null);
-  fl.debts.slice(0, 20000).forEach(function (d) {
-    if (d && _wealth372DebtIdOk(String(d.id || ''))) ids[String(d.id)] = true;
+  fl.debts.forEach(function (d) {
+    if (d && _wealth372DebtIdOk(String(d.id || ''))) {
+      ids[String(d.id)] = String(d.name || '一笔欠款').slice(0, 40);
+    }
   });
   return ids;
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、欠款样子认得
  * 出、金额在一档上限之内、还后余额正好是还前减这笔、
- * 单号样子对且单号里的日子与记录日子对得上、日子不在
- * 往后；重复单号只留一笔。先排好新旧再留最近六十笔，
- * 个人流水对得上的先留，假记录挤不掉真记录；每笔欠款
- * 上回还款日子与次数由留下的记录现算，单独塞的假日子
- * 不算数。只清洗已有状态，不给旧档添格。 */
+ * 单号样子对（序号至多九位，太长的单号不认，免得序号
+ * 撑爆、冷却失效连点重复扣款）且单号里的日子与记录日
+ * 子对得上、日子不在往后。合格记录先全筛出来再排新旧
+ * 截断，前面堆多少垃圾也挤不掉真记录；重复单号在个人
+ * 流水验真排序之后才去重，同单号优先留流水对得上的那
+ * 笔，假记录劫持不了真记录。先排好新旧再留最近六十
+ * 笔；每笔欠款上回还款日子与次数由留下的记录现算，单
+ * 独塞的假日子不算数。只清洗已有状态，不给旧档添格。 */
 function _wealth372Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _wealth372Day();
@@ -458,9 +486,8 @@ function _wealth372Clean(st) {
   var maxStepC = Math.max.apply(null, P.repaySteps) * 100;
   var hits = _wealth372LedgerVerified();
   var knownIds = _wealth372KnownDebtIds();
-  var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 20000)
+  (Array.isArray(st.entries) ? st.entries : [])
     .forEach(function (o) {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return;
       if (o.kind !== 'repay') return;
@@ -474,9 +501,8 @@ function _wealth372Clean(st) {
       var day = Math.round(_wealth372Num(o.day, 0, 100000, 0));
       if (!(day >= 1) || day > today) return;
       var docNo = String(o.docNo || '');
-      var m = /^GR-(\d{8})-(\d{3,})$/.exec(docNo);
-      if (!m || m[1] !== _wealth372Ymd(day) || seen[docNo]) return;
-      seen[docNo] = true;
+      var m = /^GR-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _wealth372Ymd(day)) return;
       entries.push({
         id: 'wealth372-' + (+m[2]), docNo: docNo, kind: 'repay',
         debtId: debtId,
@@ -487,13 +513,26 @@ function _wealth372Clean(st) {
         seqNo: +m[2], verified: false,
       });
     });
-  /* 个人流水一笔只认一笔记录：按单号先后认领，同单号的
-   * 假记录抢不到真记录那笔流水。 */
-  entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
+  /* 个人流水一笔只认一笔记录：按单号先后认领，还认还的
+   * 是哪笔欠款、还完剩多少；同单号两笔都合样子时，名字
+   * 与名下欠款账对得上的先认领，假记录抢不到真记录那笔
+   * 流水。 */
+  var claimScore = function (e) {
+    if (!knownIds || !knownIds[e.debtId]) return 1;
+    return knownIds[e.debtId] === e.debtName ? 2 : 0;
+  };
+  entries.slice().sort(function (a, b) {
+    if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    return claimScore(b) - claimScore(a);
+  })
     .forEach(function (e) {
       for (var i = 0; i < hits.length; i++) {
         if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-            hits[i].amountC === Math.round(e.amountYuan * 100)) {
+            hits[i].amountC === Math.round(e.amountYuan * 100) &&
+            (!hits[i].debtName || hits[i].debtName === e.debtName) &&
+            (hits[i].balanceAfterYuan == null ||
+              hits[i].balanceAfterYuan ===
+                Math.round(e.balanceAfterYuan))) {
           hits.splice(i, 1);
           e.verified = true;
           break;
@@ -511,6 +550,12 @@ function _wealth372Clean(st) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
     return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
   });
   /* 同一笔欠款真还款隔七天才有下一回，挨得太近的后到
    * 记录不留；流水对得上的先留，假记录挤不掉真记录。 */
@@ -886,7 +931,7 @@ function wealth372Repay(debtId, yuan, confirmed) {
       '你个人账户里的钱眼下不够还这笔，先缓一缓，钱一分没动。',
       { debtId: row.id, amountYuan: realYuan });
   }
-  var seq = (st0 ? st0.seq : 0) + 1;
+  var seq = _wealth372NextSeq(st0);
   var docNo = 'GR-' + _wealth372Ymd(today) + '-' + String(seq).padStart(3, '0');
   var beforeYuan = Math.round(+debt.balanceC || 0) / 100;
   var paid = _wealth372PayPersonal(fl, debt, realC, docNo, today);
@@ -895,7 +940,7 @@ function wealth372Repay(debtId, yuan, confirmed) {
     return _wealth372Reject(paid.reason, paid.msg, { debtId: row.id });
   }
   var afterYuan = Math.round(+debt.balanceC || 0) / 100;
-  st.seq = Math.max(st.seq + 1, seq);
+  st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
   st.entries.unshift({
     id: 'wealth372-' + seq, docNo: docNo, kind: 'repay',
     debtId: row.id, debtName: row.name, amountYuan: realYuan, day: today,

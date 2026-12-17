@@ -932,7 +932,7 @@ function _causal364Build364(base, store, today) {
       ? '扩张计划还剩 ' + _causal364Money(exp.plans.remainYuan) +
         ' 投资没花，往后还要一笔笔占现金。'
       : '') +
-    '这三笔是不同的钱，分开摆、不加成一个数。落到这家店账上：' +
+    '这三笔是不同的钱，分开摆、不硬凑成一个数。落到这家店账上：' +
     base.impact.text;
   chain.push({
     step: '现金占用落到这家店的账',

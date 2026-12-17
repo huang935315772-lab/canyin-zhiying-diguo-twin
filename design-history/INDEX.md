@@ -131,3 +131,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.72（2026-12-17 上线）
 上线内容：居民营销街坊的口味变没变（请街坊试新品）+财富中心第二步个人钱往哪放（占比一屏+提前还个人欠款）+总部分组第三步摊内小目录计数徽标+地图纵深暖光光晕与零重叠加固。快照目录：`v372/`（VIRTUAL-POPULATION-DESIGN.md、MARKETING-ENGINE-DESIGN.md、PERSONAL-FINANCE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
+
+## v3.73（2026-12-17 上线）
+上线内容：全面深查+UI深优重点 v3.70–v3.72，修复 12 组（单号序号封顶/去重验真/先筛后截/负现金天数/厨房估算/还款费用、横向拉长溢出与空页签带零重叠、镜像测试与设计历史对齐）。快照目录：`v373/`（ORG-ARCHITECTURE-DESIGN.md、ECONOMIC-FINANCIAL-ENGINE-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、CITY-RENDERING-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。

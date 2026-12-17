@@ -3114,7 +3114,7 @@ function openDecor3D(store) {
       '<span>总座位数 <b>' + m.seats + '座</b></span>' +
       '<span>临街面 <b>橱窗' + m.windowCount + '处 · 外摆' + m.outdoorSeats + '座</b></span>' +
       '<span>动线通畅度 <b>' + m.flow + '（' + flowWord + '）</b></span>' +
-      '<span>预计翻台率加成 <b>' + turnTxt + '</b></span>' +
+      '<span>预计翻台提升 <b>' + turnTxt + '</b></span>' +
       '<span title="' + _d3Esc(m.kitchenReason) + '">后厨出餐 <b>' +
         (m.kitchenTurnDelta <= -0.008 ? '跟不上座位'
           : m.kitchenTurnDelta >= 0.008 ? '比座位宽裕' : '与座位正相称') +
@@ -7947,7 +7947,7 @@ function openHqDecor3D() {
           ' 万/月</b>（各中心月预算合计）</span>' +
         '<span>覆盖门店 <b>' + ops.stores + ' 家</b>（本市 ' +
           ops.storesGz + ' 家）</span>' +
-        '<span>总部办公加成 <b class="' + bonusCls + '">' +
+        '<span>总部办公提升 <b class="' + bonusCls + '">' +
           (ops.bonusPct > 0 ? '+' : '') + ops.bonusPct.toFixed(1) +
           '%</b>（摆得越舒服，大家办事越顺）</span>';
     }

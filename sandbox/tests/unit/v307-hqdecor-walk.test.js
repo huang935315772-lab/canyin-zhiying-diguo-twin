@@ -311,6 +311,6 @@ test('参考图一档落地：幕墙城市景/木格栅/部门面板/底部数�
   expect(HQ_SRC).toContain('总部运营效率');
   expect(HQ_SRC).toContain('日常运转成本');
   expect(HQ_SRC).toContain('覆盖门店');
-  expect(HQ_SRC).toContain('总部办公加成');
+  expect(HQ_SRC).toContain('总部办公提升');
   expect(HQ_SRC).toContain('hqDecorOpsSummary()');
 });

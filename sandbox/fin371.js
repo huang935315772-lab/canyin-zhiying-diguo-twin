@@ -48,7 +48,7 @@
  * 真还款才落键；旧档没有这一格照常打开，开局零变化。
  * 读档清洗只认白名单字段：记录须种类对、贷款认得出样
  * 子、金额在一回上限之内、费用合规矩（经营贷不收费、
- * 银行贷款费用不超过本金的千分之五）、还后余额正好是
+ * 银行贷款费用照银行规矩的费率封顶）、还后余额正好是
  * 还前减本金、单号样子对且单号里的日子与记录日子对得
  * 上、日子不在往后，重复单号只留一笔；现账摆在桌上却
  * 认不出这笔贷款的记录不留，同一笔贷款挨得比七天还近
@@ -373,14 +373,48 @@ function _fin371HasState() {
 function _fin371Blank(today) {
   return { v: 1, seq: 0, engagedDay: today, loans: {}, entries: [] };
 }
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，冷却记录不会因为序号太长被清洗丢掉。 */
+function _fin371NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
+/* 银行提前还款费用率照银行规矩读；清洗认的费用上限跟
+ * 着这条规矩走（至少千分之五、至多百分之五），银行改
+ * 了费率，真还款记录也不会因为费用超旧上限被清洗丢掉、
+ * 冷却失效。费率离谱（负数或超百分之五）时还款先拒绝，
+ * 不扣款。 */
+function _fin371BankFeeRate() {
+  try {
+    if (typeof BANK_PARAMS !== 'undefined' &&
+        typeof BANK_PARAMS.mortgageEarlyFeeRate === 'number' &&
+        isFinite(BANK_PARAMS.mortgageEarlyFeeRate)) {
+      return BANK_PARAMS.mortgageEarlyFeeRate;
+    }
+  } catch (e) {}
+  return null;
+}
+function _fin371FeeCapRate() {
+  var rate = _fin371BankFeeRate();
+  return rate == null ? 0.005 : Math.max(0.005, Math.min(0.05, rate));
+}
 /* 流水里对得上这笔还款的记录：日子、金额都对得上，摘要
- * 是还款出口写下的那句。清洗留记录时这类先留。 */
+ * 是还款出口写下的那句。清洗留记录时这类先留。流水整
+ * 本扫，不先截断，前面堆多少别的流水也挤不掉这笔凭证。 */
 function _fin371JournalVerified() {
   var hits = [];
   var st = _fin371State();
   var journal = st && st.money ? st.money.journal : null;
   if (!Array.isArray(journal)) return hits;
-  journal.slice(0, 20000).forEach(function (e) {
+  journal.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
     var memo = String(e.memo || '');
     var source = memo.indexOf('偿还银行贷款') >= 0 ? 'bank'
@@ -402,7 +436,7 @@ function _fin371KnownLoanKeys() {
   var bank = null, op = null;
   if (st && st.bank && Array.isArray(st.bank.bankLoans)) {
     bank = Object.create(null);
-    st.bank.bankLoans.slice(0, 20000).forEach(function (ln) {
+    st.bank.bankLoans.forEach(function (ln) {
       if (ln && ln.id) bank['bank:' + String(ln.id)] = true;
     });
   }
@@ -415,19 +449,22 @@ function _fin371KnownLoanKeys() {
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、贷款样子认得
  * 出、金额在一回上限之内、费用合规矩、还后余额正好是
- * 还前减本金、单号样子对且单号里的日子与记录日子对得
- * 上、日子不在往后；重复单号只留一笔。先排好新旧再留
- * 最近六十笔，流水对得上的先留，假记录挤不掉真记录；
- * 每笔贷款上回还款日子与次数由留下的记录现算，单独塞
- * 的假日子不算数。只清洗已有状态，不给旧档添格。 */
+ * 还前减本金、单号样子对（序号至多九位，太长的单号不
+ * 认，免得序号撑爆、冷却失效连点重复扣款）且单号里的
+ * 日子与记录日子对得上、日子不在往后。合格记录先全筛
+ * 出来再排新旧截断，前面堆多少垃圾也挤不掉真记录；重
+ * 复单号在流水验真排序之后才去重，同单号优先留流水对
+ * 得上的那笔，假记录劫持不了真记录。先排好新旧再留最
+ * 近六十笔；每笔贷款上回还款日子与次数由留下的记录现
+ * 算，单独塞的假日子不算数。只清洗已有状态，不给旧档
+ * 添格。 */
 function _fin371Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _fin371Day();
   var hits = _fin371JournalVerified();
   var known = _fin371KnownLoanKeys();
-  var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 20000)
+  (Array.isArray(st.entries) ? st.entries : [])
     .forEach(function (o) {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return;
       if (o.kind !== 'repay') return;
@@ -440,16 +477,15 @@ function _fin371Clean(st) {
       if (!(amount >= 1) || amount > _fin371Params.repayChunkYuan) return;
       var fee = Math.round(_fin371Num(o.feeYuan, 0, 1e12, 0));
       if (loanKey === 'op385' ? fee !== 0
-        : fee > Math.ceil(amount * 0.005)) return;
+        : fee > Math.ceil(amount * _fin371FeeCapRate())) return;
       var before = Math.round(_fin371Num(o.balanceBeforeYuan, 0, 1e12, 0));
       var after = Math.round(_fin371Num(o.balanceAfterYuan, 0, 1e12, 0));
       if (before < amount || after !== before - amount) return;
       var day = Math.round(_fin371Num(o.day, 0, 100000, 0));
       if (!(day >= 1) || day > today) return;
       var docNo = String(o.docNo || '');
-      var m = /^HK-(\d{8})-(\d{3,})$/.exec(docNo);
-      if (!m || m[1] !== _fin371Ymd(day) || seen[docNo]) return;
-      seen[docNo] = true;
+      var m = /^HK-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _fin371Ymd(day)) return;
       entries.push({
         id: 'fin371-' + (+m[2]), docNo: docNo, kind: 'repay',
         loanKey: loanKey, amountYuan: amount, feeYuan: fee, day: day,
@@ -458,8 +494,44 @@ function _fin371Clean(st) {
       });
     });
   /* 流水一笔只认一笔记录：按单号先后认领，同额同日的
-   * 假记录抢不到真记录那笔流水。 */
-  entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
+   * 假记录抢不到真记录那笔流水；同单号两笔都合样子时，
+   * 还后余额与这笔贷款眼下还剩多少对得上的先认领（眼下
+   * 余额只会比还后更少，多出来就是冒充别的贷款），假记
+   * 录劫持不了真记录。 */
+  var balNow = Object.create(null), opBalNow = null;
+  (function () {
+    var stNow = _fin371State();
+    if (stNow && stNow.bank && Array.isArray(stNow.bank.bankLoans)) {
+      stNow.bank.bankLoans.forEach(function (ln) {
+        if (ln && ln.id) {
+          balNow[String(ln.id)] =
+            Math.round(_fin371Num(ln.balance, 0, 1e12, 0));
+        }
+      });
+    }
+    if (stNow && stNow.money && Array.isArray(stNow.money.loans)) {
+      opBalNow = 0;
+      stNow.money.loans.forEach(function (ln) {
+        if (ln && ln.kind === 'op385') {
+          opBalNow += Math.round(_fin371Num(ln.balance, 0, 1e12, 0));
+        }
+      });
+    }
+  })();
+  var claimScore = function (e) {
+    if (e.loanKey === 'op385') {
+      return opBalNow == null ? 1
+        : e.balanceAfterYuan === opBalNow ? 2 : 1;
+    }
+    var cur = balNow[e.loanKey.slice(5)];
+    if (cur == null) return 1;
+    return cur === e.balanceAfterYuan ? 2
+      : cur < e.balanceAfterYuan ? 1 : 0;
+  };
+  entries.slice().sort(function (a, b) {
+    if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    return claimScore(b) - claimScore(a);
+  })
     .forEach(function (e) {
       var source = e.loanKey === 'op385' ? 'op385' : 'bank';
       var total = e.amountYuan + e.feeYuan;
@@ -476,6 +548,12 @@ function _fin371Clean(st) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
     return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
   });
   /* 同一笔贷款真还款隔七天才有下一回，挨得太近的后到
    * 记录不留；流水对得上的先留，假记录挤不掉真记录。 */
@@ -618,6 +696,17 @@ function fin371View() {
   var runway = { days: null, burnPerDayYuan: null, text: '' };
   if (cash == null) {
     runway.text = '公司现金还没对上，能撑多少天先算不了。';
+  } else if (cash <= 0) {
+    /* 现金已为负（或见底）明说撑不到，不给负天数 */
+    runway.days = 0;
+    if (flow && flow.recordedDays && flow.netYuan < 0) {
+      runway.burnPerDayYuan =
+        Math.max(1, Math.round(-flow.netYuan / flow.recordedDays));
+    }
+    runway.text = cash < 0
+      ? '账上现金已经是' + _fin371Money(cash) +
+        '，现金已为负，眼下就撑不到，得先把现金补回来再谈周转。'
+      : '账上现金已经见底，眼下就撑不到，得先把现金补回来再谈周转。';
   } else if (!flow || !flow.recordedDays) {
     runway.text = '近三十天进出暂缺，能撑多少天先算不了；等流水记上几天，这里照实算。';
   } else if (flow.netYuan >= 0) {
@@ -628,7 +717,7 @@ function fin371View() {
   } else {
     var burn = Math.max(1, Math.round(-flow.netYuan / flow.recordedDays));
     runway.burnPerDayYuan = burn;
-    runway.days = Math.floor(cash / burn);
+    runway.days = Math.max(0, Math.floor(cash / burn));
     runway.text = '近三十天有账的' + flow.recordedDays + '天里进了' +
       _fin371Money(flow.inYuan) + '、出了' + _fin371Money(flow.outYuan) +
       '，平均每天净出' + _fin371Money(burn) + '；账上现金' +
@@ -725,20 +814,15 @@ function _fin371ExitReady(row) {
       typeof GAME.mut.money.repay === 'function');
   } catch (e) { return false; }
 }
-/* 抵押与银团一年内提前还收千分之五费用，照银行规矩先
- * 算清，现金不够连费用一起付就不动手。 */
+/* 抵押与银团一年内提前还收费用，照银行规矩的费率先算
+ * 清（银行改了费率这里跟着算，不按旧上限少算），现金不
+ * 够连费用一起付就不动手。 */
 function _fin371FeeEst(row, chunk, today) {
   if (row.source !== 'bank') return 0;
   if (row.kind !== 'mortgage' && row.kind !== 'synd') return 0;
   if (row.takenDay == null || today - row.takenDay >= 365) return 0;
-  var rate = 0.005;
-  try {
-    if (typeof BANK_PARAMS !== 'undefined' &&
-        typeof BANK_PARAMS.mortgageEarlyFeeRate === 'number' &&
-        isFinite(BANK_PARAMS.mortgageEarlyFeeRate)) {
-      rate = Math.min(0.005, Math.max(0, BANK_PARAMS.mortgageEarlyFeeRate));
-    }
-  } catch (e) {}
+  var raw = _fin371BankFeeRate();
+  var rate = raw == null ? 0.005 : Math.max(0, Math.min(0.05, raw));
   return Math.round(chunk * rate);
 }
 
@@ -768,6 +852,15 @@ function fin371Repay(loanKey) {
       { loanKey: row.key, balanceYuan: row.balanceYuan });
   }
   var chunk = Math.min(P.repayChunkYuan, row.balanceYuan);
+  var feeRate = _fin371BankFeeRate();
+  if (row.source === 'bank' &&
+      (row.kind === 'mortgage' || row.kind === 'synd') &&
+      row.takenDay != null && today - row.takenDay < 365 &&
+      feeRate != null && (feeRate < 0 || feeRate > 0.05)) {
+    return _fin371Reject('fee',
+      row.label + '提前还款的费用规矩眼下对不上，先不还，钱一分没动。',
+      { loanKey: row.key, balanceYuan: row.balanceYuan });
+  }
   var feeEst = _fin371FeeEst(row, chunk, today);
   var cash = _fin371Cash();
   if (cash == null || cash < chunk + feeEst) {
@@ -779,7 +872,7 @@ function fin371Repay(loanKey) {
         '，不够付，先缓一缓，钱一分没动。',
       { loanKey: row.key, balanceYuan: row.balanceYuan, cost: chunk + feeEst });
   }
-  var seq = (st0 ? st0.seq : 0) + 1;
+  var seq = _fin371NextSeq(st0);
   var docNo = 'HK-' + _fin371Ymd(today) + '-' + String(seq).padStart(3, '0');
   var paid = 0, fee = 0;
   try {
@@ -793,11 +886,19 @@ function fin371Repay(loanKey) {
       paid = Math.round(+GAME.mut.money.repay(chunk) || 0);
     }
   } catch (e) { paid = 0; fee = 0; }
-  if (!(paid > 0) || paid > chunk || fee < 0 ||
-      fee > Math.ceil(paid * 0.005)) {
+  if (!(paid > 0)) {
     return _fin371Reject('settle',
       row.label + '这回没能还上，钱一分没动，稍后再试。',
       { loanKey: row.key });
+  }
+  /* 钱已经真还出去了：费用哪怕超了旧上限，也照实落记录
+   * 设冷却，绝不报钱没动让人连点重复扣款。 */
+  fee = Math.max(0, fee);
+  if (paid > chunk || paid > row.balanceYuan) {
+    return _fin371Reject('state',
+      row.label + '已经还上' + _fin371Money(paid) +
+        '，记录却没记下，过会儿再来看。',
+      { docNo: docNo, loanKey: row.key });
   }
   var st = _fin371Ensure();
   if (!st) {
@@ -805,7 +906,7 @@ function fin371Repay(loanKey) {
       row.label + '已经还上，记录却没记下，过会儿再来看。',
       { docNo: docNo });
   }
-  st.seq = Math.max(st.seq + 1, seq);
+  st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
   st.entries.unshift({
     id: 'fin371-' + seq, docNo: docNo, kind: 'repay',
     loanKey: row.key, amountYuan: paid, feeYuan: fee, day: today,

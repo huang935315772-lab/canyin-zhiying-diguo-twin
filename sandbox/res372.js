@@ -160,8 +160,25 @@ function _res372Blank(today) {
     lastTaste: {}, entries: [],
     stats: { tastes: 0, costTotal: 0, liked: 0, plain: 0, notfit: 0 } };
 }
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，冷却记录不会因为序号太长被清洗丢掉。 */
+function _res372NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
 /* 流水里对得上这笔试菜的记录：日子、金额都对得上，摘要
- * 里有试新品与这笔的单号。清洗留记录时这类先留。 */
+ * 里有试新品与这笔的单号，还认得出请的是哪位街坊（流水
+ * 挂的人号，没有就认摘要里的名字），清洗留记录时这类先
+ * 留；同单号的假记录冒充不了别的街坊。流水整本扫，不先
+ * 截断，前面堆多少别的流水也挤不掉这笔凭证。 */
 function _res372JournalVerified() {
   var hits = [];
   var journal = null;
@@ -170,33 +187,40 @@ function _res372JournalVerified() {
       ? GAME.state.money.journal : null;
   } catch (e) { journal = null; }
   if (!Array.isArray(journal)) return hits;
-  journal.slice(0, 20000).forEach(function (e) {
+  journal.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
     var memo = String(e.memo || '');
-    var m = /SP-(\d{8})-(\d{3,})/.exec(memo);
-    if (memo.indexOf('试新品') < 0 || !m) return;
+    if (memo.indexOf('试新品') < 0) return;
+    var m = /SP-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
+    if (!m) return;
+    var ref = (e.bizRef && typeof e.bizRef === 'object') ? e.bizRef : null;
+    var nameM = /请街坊(.+?)到.+?试新品/.exec(memo);
     hits.push({
       docNo: 'SP-' + m[1] + '-' + m[2],
       day: Math.floor(_res372Num(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_res372Num(e.amountC, -1e14, 0, 0) / 100),
+      personId: ref && ref.type === 'res372' ? String(ref.id) : '',
+      name: nameM ? nameM[1] : '',
     });
   });
   return hits;
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、人样子认得
- * 出、花费正好一份小份、单号日子与记录日子对得上、日子
- * 不在往后；重复单号只留一笔。一天只请一位、同一位隔十
- * 四天才有下一回，挨得太近的后到记录不留；流水对得上
- * 的先留，假记录挤不掉真记录；上回日子、次数与花费由留
- * 下的记录现算，单独塞的假日子不算数。只清洗已有状态，
- * 不给旧档添格。 */
+ * 出、花费正好一份小份、单号样子对（序号至多九位，太长
+ * 的单号不认，免得序号撑爆、冷却失效连点重复扣款）且单
+ * 号日子与记录日子对得上、日子不在往后。合格记录先全筛
+ * 出来再排新旧截断，前面堆多少垃圾也挤不掉真记录；重复
+ * 单号在流水验真排序之后才去重，同单号优先留流水对得上
+ * 的那笔，假记录劫持不了真记录。一天只请一位、同一位隔
+ * 十四天才有下一回，挨得太近的后到记录不留；上回日子、
+ * 次数与花费由留下的记录现算，单独塞的假日子不算数。只
+ * 清洗已有状态，不给旧档添格。 */
 function _res372Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _res372Day();
   var hits = _res372JournalVerified();
-  var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 20000)
+  (Array.isArray(st.entries) ? st.entries : [])
     .forEach(function (o) {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return;
       if (o.kind !== 'taste') return;
@@ -207,9 +231,8 @@ function _res372Clean(st) {
       var day = Math.round(_res372Num(o.day, 0, 100000, 0));
       if (!(day >= 1) || day > today) return;
       var docNo = String(o.docNo || '');
-      var m = /^SP-(\d{8})-(\d{3,})$/.exec(docNo);
-      if (!m || m[1] !== _res372Ymd(day) || seen[docNo]) return;
-      seen[docNo] = true;
+      var m = /^SP-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _res372Ymd(day)) return;
       entries.push({
         id: 'res372-' + (+m[2]), docNo: docNo, kind: 'taste',
         personId: o.personId,
@@ -224,13 +247,15 @@ function _res372Clean(st) {
         costYuan: cost, day: day, seqNo: +m[2], verified: false,
       });
     });
-  /* 流水一笔只认一笔记录：按单号先后认领，同号假记录抢
-   * 不到真记录那笔流水。 */
+  /* 流水一笔只认一笔记录：按单号先后认领，还认请的是哪
+   * 位街坊，同号假记录抢不到真记录那笔流水。 */
   entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
     .forEach(function (e) {
       for (var i = 0; i < hits.length; i++) {
         if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-            hits[i].amountYuan === e.costYuan) {
+            hits[i].amountYuan === e.costYuan &&
+            (hits[i].personId ? hits[i].personId === e.personId
+              : hits[i].name ? hits[i].name === e.name : true)) {
           hits.splice(i, 1);
           e.verified = true;
           break;
@@ -241,6 +266,12 @@ function _res372Clean(st) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
     return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
   });
   var kept = [];
   entries.forEach(function (e) {
@@ -871,7 +902,7 @@ function res372Taste(personId) {
   }
   var verdict = _res372VerdictOf(person);
   var memText = _res372TasteText(person, all.storeName, verdict);
-  var seq = (st0 ? st0.seq : 0) + 1;
+  var seq = _res372NextSeq(st0);
   var docNo = 'SP-' + _res372Ymd(today) + '-' + String(seq).padStart(3, '0');
   var hadKey = _res372HasState();
   var st = _res372Ensure();

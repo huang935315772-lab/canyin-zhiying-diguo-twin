@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v3.72）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v3.73）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -37055,7 +37055,7 @@ function hqRefStripHTML(sum) {
     cell('总部运营效率', sum.effAvg + '%', sum.effAvg >= 92 ? '高效' : '') +
     cell('日常运转成本', '¥' + sum.budgetMonthlyWan + ' 万/月', '各中心月预算合计') +
     cell('覆盖门店', sum.stores + ' 家', '本市 ' + sum.storesGz + ' 家') +
-    cell('总部办公加成', bonus, '摆得越舒服，大家办事越顺', bonusColor) +
+    cell('总部办公提升', bonus, '摆得越舒服，大家办事越顺', bonusColor) +
     '</div>';
 }
 /* 指挥大屏浮卡：进了总部装修，左上角一张小屏盯着门店、
@@ -37122,7 +37122,7 @@ function hqRefMountOverlay() {
             '</b></span>' +
             '<span>总部在岗<br><b style="color:#fff;font-size:16px">' + s.staff +
             ' 人</b></span>' +
-            '<span>办公加成<br><b style="color:#7BC98F;font-size:16px">' +
+            '<span>办公提升<br><b style="color:#7BC98F;font-size:16px">' +
             (s.bonusPct > 0 ? '+' : '') + s.bonusPct.toFixed(1) + '%</b></span>' +
             '</div>' +
             '<div style="margin-top:9px;border-top:1px solid #234a6b;' +
@@ -37178,7 +37178,7 @@ function secHQ(B, tab) {
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
   const hqSum = hqRefSummary();
   const hqBonus = (hqSum.bonusPct > 0 ? '+' : '') + hqSum.bonusPct.toFixed(1) + '%';
-  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部' + (hqSum.tierName ? ' · ' + _hqRefEsc(hqSum.tierName) : '') + (hqSum.area ? ' · ' + hqSum.area + '㎡' : '') + '</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>总部运营效率 <b style="color:#fff">' + hqSum.effAvg + '%</b></span><span>办公加成 <b style="color:' + (hqSum.bonusPct < 0 ? '#FF9D9D' : '#7BC98F') + '">' + hqBonus + '</b></span><span>总部员工 <b style="color:#fff">' + hqSum.staff + ' / ' + (hqSum.staffCap || totHc) + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + (hqSum.budgetMonthlyWan || totBud) + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">覆盖门店 ' + hqSum.stores + ' 家 · 本市 ' + hqSum.storesGz + ' 家</span><button type="button" class="actBtn" id="hqDecorBtn" style="margin-left:14px">进总部装修</button></div><div class="progWrap"><i style="width:' + Math.max(0, Math.min(100, Math.round(hqSum.fillRate * 100))) + '%"></i></div></div>' +
+  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部' + (hqSum.tierName ? ' · ' + _hqRefEsc(hqSum.tierName) : '') + (hqSum.area ? ' · ' + hqSum.area + '㎡' : '') + '</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>总部运营效率 <b style="color:#fff">' + hqSum.effAvg + '%</b></span><span>办公提升 <b style="color:' + (hqSum.bonusPct < 0 ? '#FF9D9D' : '#7BC98F') + '">' + hqBonus + '</b></span><span>总部员工 <b style="color:#fff">' + hqSum.staff + ' / ' + (hqSum.staffCap || totHc) + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + (hqSum.budgetMonthlyWan || totBud) + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">覆盖门店 ' + hqSum.stores + ' 家 · 本市 ' + hqSum.storesGz + ' 家</span><button type="button" class="actBtn" id="hqDecorBtn" style="margin-left:14px">进总部装修</button></div><div class="progWrap"><i style="width:' + Math.max(0, Math.min(100, Math.round(hqSum.fillRate * 100))) + '%"></i></div></div>' +
     '<div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1 1 520px;min-width:0"><div id="deptTbl"><div class="imm-empty" role="status" aria-live="polite">正在打开部门名单…</div></div></div>' +
     '<div style="flex:0 1 300px;min-width:250px">' + hqRefPanelHTML(hqSum) + '</div></div>' +
     hqRefStripHTML(hqSum);
@@ -104509,7 +104509,7 @@ function _causal364Build364(base, store, today) {
       ? '扩张计划还剩 ' + _causal364Money(exp.plans.remainYuan) +
         ' 投资没花，往后还要一笔笔占现金。'
       : '') +
-    '这三笔是不同的钱，分开摆、不加成一个数。落到这家店账上：' +
+    '这三笔是不同的钱，分开摆、不硬凑成一个数。落到这家店账上：' +
     base.impact.text;
   chain.push({
     step: '现金占用落到这家店的账',
@@ -112979,8 +112979,25 @@ function _org370HasState() {
 function _org370Blank(today) {
   return { v: 1, seq: 0, engagedDay: today, depts: {}, entries: [] };
 }
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，冷却记录不会因为序号太长被清洗丢掉。 */
+function _org370NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
 /* 流水里对得上单号的催办记录：单号写进摘要、金额正是
- * 催办那 ¥200，清洗留记录时这类先留。 */
+ * 催办那 ¥200，还认得出催的是哪个部门（流水挂的部门号，
+ * 没有就认摘要里的部门名），清洗留记录时这类先留；同单
+ * 号的假记录冒充不了别的部门。流水整本扫，不先截断，
+ * 前面堆多少别的流水也挤不掉这笔凭证。 */
 function _org370JournalDocNos() {
   var seen = Object.create(null);
   var journal = null;
@@ -112989,20 +113006,33 @@ function _org370JournalDocNos() {
       ? GAME.state.money.journal : null;
   } catch (e) { journal = null; }
   if (!Array.isArray(journal)) return seen;
-  journal.slice(0, 20000).forEach(function (e) {
+  journal.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
     if (Math.round(+e.amountC || 0) !== -_org370Params.urgeCostYuan * 100) return;
-    var m = /CB-\d{8}-\d{3,}/.exec(String(e.memo || ''));
-    if (m) seen[m[0]] = true;
+    var memo = String(e.memo || '');
+    var m = /CB-\d{8}-\d{3,9}(?!\d)/.exec(memo);
+    if (!m) return;
+    var ref = (e.bizRef && typeof e.bizRef === 'object') ? e.bizRef : null;
+    var nameM = /：(.+?)催办待审批事项/.exec(memo);
+    var hit = {
+      deptId: ref && ref.type === 'dept' ? String(ref.id) : '',
+      deptName: nameM ? nameM[1] : '',
+    };
+    if (!seen[m[0]] || (!seen[m[0]].deptId && !seen[m[0]].deptName)) {
+      seen[m[0]] = hit;
+    }
   });
   return seen;
 }
 /* 坏档清洗：只认白名单字段。记录须部门认得出、金额正
- * 是 ¥200、单号样子对且单号里的日子与记录日子对得上、
- * 日子不在往后；重复单号只留一笔。先排好新旧再留最近
- * 六十笔，流水对得上的先留，假记录挤不掉真记录；部门
- * 上回催办日子与次数由留下的记录现算，单独塞的假日子
- * 不算数。只清洗已有状态，不给旧档添格。 */
+ * 是 ¥200、单号样子对（序号至多九位，太长的单号不认，
+ * 免得序号撑爆、冷却失效连点重复扣款）且单号里的日子
+ * 与记录日子对得上、日子不在往后。合格记录先全筛出来
+ * 再排新旧截断，前面堆多少垃圾也挤不掉真记录；重复单
+ * 号在流水验真排序之后才去重，同单号优先留流水对得上
+ * 的那笔，假记录劫持不了真记录。先排好新旧再留最近六
+ * 十笔；部门上回催办日子与次数由留下的记录现算，单独
+ * 塞的假日子不算数。只清洗已有状态，不给旧档添格。 */
 function _org370Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _org370Day();
@@ -113010,9 +113040,8 @@ function _org370Clean(st) {
   var deptById = Object.create(null);
   depts.forEach(function (d) { deptById[String(d.id)] = d; });
   var verified = _org370JournalDocNos();
-  var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 20000)
+  (Array.isArray(st.entries) ? st.entries : [])
     .forEach(function (o) {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return;
       if (o.kind !== 'urge') return;
@@ -113022,9 +113051,9 @@ function _org370Clean(st) {
       var day = Math.round(_org370Num(o.day, 0, 100000, 0));
       if (!(day >= 1) || day > today) return;
       var docNo = String(o.docNo || '');
-      var m = /^CB-(\d{8})-(\d{3,})$/.exec(docNo);
-      if (!m || m[1] !== _org370Ymd(day) || seen[docNo]) return;
-      seen[docNo] = true;
+      var m = /^CB-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _org370Ymd(day)) return;
+      var hit = verified[docNo];
       entries.push({
         id: 'org370-' + (+m[2]), docNo: docNo, kind: 'urge',
         deptId: String(dept.id), deptName: String(dept.name),
@@ -113032,13 +113061,21 @@ function _org370Clean(st) {
         amountYuan: _org370Params.urgeCostYuan, day: day,
         pendingBefore: Math.round(_org370Num(o.pendingBefore, 0, 10000, 0)),
         seqNo: +m[2],
-        verified: !!verified[docNo],
+        verified: !!hit && (hit.deptId
+          ? hit.deptId === String(dept.id)
+          : hit.deptName ? hit.deptName === String(dept.name) : true),
       });
     });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
     return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
   });
   entries = entries.slice(0, _org370Params.entryCap);
   entries.sort(function (a, b) {
@@ -113269,7 +113306,7 @@ function org370Urge(deptId) {
         '，不够付，先缓一缓，钱一分没动。',
       { deptId: String(dept.id), pending: count, cost: P.urgeCostYuan });
   }
-  var seq = (st0 ? st0.seq : 0) + 1;
+  var seq = _org370NextSeq(st0);
   var docNo = 'CB-' + _org370Ymd(today) + '-' + String(seq).padStart(3, '0');
   var why = '催办单 ' + docNo + '：' + dept.name + '催办待审批事项';
   if (!_org370Spend(dept, P.urgeCostYuan, why)) {
@@ -113282,7 +113319,7 @@ function org370Urge(deptId) {
       '催办的钱已经付出去，记录却没记下，过会儿再来看。',
       { docNo: docNo });
   }
-  st.seq = Math.max(st.seq + 1, seq);
+  st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
   st.entries.unshift({
     id: 'org370-' + seq, docNo: docNo, kind: 'urge',
     deptId: String(dept.id), deptName: String(dept.name),
@@ -113813,7 +113850,7 @@ function hqsplit370Mount(B) {
  * 真还款才落键；旧档没有这一格照常打开，开局零变化。
  * 读档清洗只认白名单字段：记录须种类对、贷款认得出样
  * 子、金额在一回上限之内、费用合规矩（经营贷不收费、
- * 银行贷款费用不超过本金的千分之五）、还后余额正好是
+ * 银行贷款费用照银行规矩的费率封顶）、还后余额正好是
  * 还前减本金、单号样子对且单号里的日子与记录日子对得
  * 上、日子不在往后，重复单号只留一笔；现账摆在桌上却
  * 认不出这笔贷款的记录不留，同一笔贷款挨得比七天还近
@@ -114138,14 +114175,48 @@ function _fin371HasState() {
 function _fin371Blank(today) {
   return { v: 1, seq: 0, engagedDay: today, loans: {}, entries: [] };
 }
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，冷却记录不会因为序号太长被清洗丢掉。 */
+function _fin371NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
+/* 银行提前还款费用率照银行规矩读；清洗认的费用上限跟
+ * 着这条规矩走（至少千分之五、至多百分之五），银行改
+ * 了费率，真还款记录也不会因为费用超旧上限被清洗丢掉、
+ * 冷却失效。费率离谱（负数或超百分之五）时还款先拒绝，
+ * 不扣款。 */
+function _fin371BankFeeRate() {
+  try {
+    if (typeof BANK_PARAMS !== 'undefined' &&
+        typeof BANK_PARAMS.mortgageEarlyFeeRate === 'number' &&
+        isFinite(BANK_PARAMS.mortgageEarlyFeeRate)) {
+      return BANK_PARAMS.mortgageEarlyFeeRate;
+    }
+  } catch (e) {}
+  return null;
+}
+function _fin371FeeCapRate() {
+  var rate = _fin371BankFeeRate();
+  return rate == null ? 0.005 : Math.max(0.005, Math.min(0.05, rate));
+}
 /* 流水里对得上这笔还款的记录：日子、金额都对得上，摘要
- * 是还款出口写下的那句。清洗留记录时这类先留。 */
+ * 是还款出口写下的那句。清洗留记录时这类先留。流水整
+ * 本扫，不先截断，前面堆多少别的流水也挤不掉这笔凭证。 */
 function _fin371JournalVerified() {
   var hits = [];
   var st = _fin371State();
   var journal = st && st.money ? st.money.journal : null;
   if (!Array.isArray(journal)) return hits;
-  journal.slice(0, 20000).forEach(function (e) {
+  journal.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
     var memo = String(e.memo || '');
     var source = memo.indexOf('偿还银行贷款') >= 0 ? 'bank'
@@ -114167,7 +114238,7 @@ function _fin371KnownLoanKeys() {
   var bank = null, op = null;
   if (st && st.bank && Array.isArray(st.bank.bankLoans)) {
     bank = Object.create(null);
-    st.bank.bankLoans.slice(0, 20000).forEach(function (ln) {
+    st.bank.bankLoans.forEach(function (ln) {
       if (ln && ln.id) bank['bank:' + String(ln.id)] = true;
     });
   }
@@ -114180,19 +114251,22 @@ function _fin371KnownLoanKeys() {
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、贷款样子认得
  * 出、金额在一回上限之内、费用合规矩、还后余额正好是
- * 还前减本金、单号样子对且单号里的日子与记录日子对得
- * 上、日子不在往后；重复单号只留一笔。先排好新旧再留
- * 最近六十笔，流水对得上的先留，假记录挤不掉真记录；
- * 每笔贷款上回还款日子与次数由留下的记录现算，单独塞
- * 的假日子不算数。只清洗已有状态，不给旧档添格。 */
+ * 还前减本金、单号样子对（序号至多九位，太长的单号不
+ * 认，免得序号撑爆、冷却失效连点重复扣款）且单号里的
+ * 日子与记录日子对得上、日子不在往后。合格记录先全筛
+ * 出来再排新旧截断，前面堆多少垃圾也挤不掉真记录；重
+ * 复单号在流水验真排序之后才去重，同单号优先留流水对
+ * 得上的那笔，假记录劫持不了真记录。先排好新旧再留最
+ * 近六十笔；每笔贷款上回还款日子与次数由留下的记录现
+ * 算，单独塞的假日子不算数。只清洗已有状态，不给旧档
+ * 添格。 */
 function _fin371Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _fin371Day();
   var hits = _fin371JournalVerified();
   var known = _fin371KnownLoanKeys();
-  var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 20000)
+  (Array.isArray(st.entries) ? st.entries : [])
     .forEach(function (o) {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return;
       if (o.kind !== 'repay') return;
@@ -114205,16 +114279,15 @@ function _fin371Clean(st) {
       if (!(amount >= 1) || amount > _fin371Params.repayChunkYuan) return;
       var fee = Math.round(_fin371Num(o.feeYuan, 0, 1e12, 0));
       if (loanKey === 'op385' ? fee !== 0
-        : fee > Math.ceil(amount * 0.005)) return;
+        : fee > Math.ceil(amount * _fin371FeeCapRate())) return;
       var before = Math.round(_fin371Num(o.balanceBeforeYuan, 0, 1e12, 0));
       var after = Math.round(_fin371Num(o.balanceAfterYuan, 0, 1e12, 0));
       if (before < amount || after !== before - amount) return;
       var day = Math.round(_fin371Num(o.day, 0, 100000, 0));
       if (!(day >= 1) || day > today) return;
       var docNo = String(o.docNo || '');
-      var m = /^HK-(\d{8})-(\d{3,})$/.exec(docNo);
-      if (!m || m[1] !== _fin371Ymd(day) || seen[docNo]) return;
-      seen[docNo] = true;
+      var m = /^HK-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _fin371Ymd(day)) return;
       entries.push({
         id: 'fin371-' + (+m[2]), docNo: docNo, kind: 'repay',
         loanKey: loanKey, amountYuan: amount, feeYuan: fee, day: day,
@@ -114223,8 +114296,44 @@ function _fin371Clean(st) {
       });
     });
   /* 流水一笔只认一笔记录：按单号先后认领，同额同日的
-   * 假记录抢不到真记录那笔流水。 */
-  entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
+   * 假记录抢不到真记录那笔流水；同单号两笔都合样子时，
+   * 还后余额与这笔贷款眼下还剩多少对得上的先认领（眼下
+   * 余额只会比还后更少，多出来就是冒充别的贷款），假记
+   * 录劫持不了真记录。 */
+  var balNow = Object.create(null), opBalNow = null;
+  (function () {
+    var stNow = _fin371State();
+    if (stNow && stNow.bank && Array.isArray(stNow.bank.bankLoans)) {
+      stNow.bank.bankLoans.forEach(function (ln) {
+        if (ln && ln.id) {
+          balNow[String(ln.id)] =
+            Math.round(_fin371Num(ln.balance, 0, 1e12, 0));
+        }
+      });
+    }
+    if (stNow && stNow.money && Array.isArray(stNow.money.loans)) {
+      opBalNow = 0;
+      stNow.money.loans.forEach(function (ln) {
+        if (ln && ln.kind === 'op385') {
+          opBalNow += Math.round(_fin371Num(ln.balance, 0, 1e12, 0));
+        }
+      });
+    }
+  })();
+  var claimScore = function (e) {
+    if (e.loanKey === 'op385') {
+      return opBalNow == null ? 1
+        : e.balanceAfterYuan === opBalNow ? 2 : 1;
+    }
+    var cur = balNow[e.loanKey.slice(5)];
+    if (cur == null) return 1;
+    return cur === e.balanceAfterYuan ? 2
+      : cur < e.balanceAfterYuan ? 1 : 0;
+  };
+  entries.slice().sort(function (a, b) {
+    if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    return claimScore(b) - claimScore(a);
+  })
     .forEach(function (e) {
       var source = e.loanKey === 'op385' ? 'op385' : 'bank';
       var total = e.amountYuan + e.feeYuan;
@@ -114241,6 +114350,12 @@ function _fin371Clean(st) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
     return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
   });
   /* 同一笔贷款真还款隔七天才有下一回，挨得太近的后到
    * 记录不留；流水对得上的先留，假记录挤不掉真记录。 */
@@ -114383,6 +114498,17 @@ function fin371View() {
   var runway = { days: null, burnPerDayYuan: null, text: '' };
   if (cash == null) {
     runway.text = '公司现金还没对上，能撑多少天先算不了。';
+  } else if (cash <= 0) {
+    /* 现金已为负（或见底）明说撑不到，不给负天数 */
+    runway.days = 0;
+    if (flow && flow.recordedDays && flow.netYuan < 0) {
+      runway.burnPerDayYuan =
+        Math.max(1, Math.round(-flow.netYuan / flow.recordedDays));
+    }
+    runway.text = cash < 0
+      ? '账上现金已经是' + _fin371Money(cash) +
+        '，现金已为负，眼下就撑不到，得先把现金补回来再谈周转。'
+      : '账上现金已经见底，眼下就撑不到，得先把现金补回来再谈周转。';
   } else if (!flow || !flow.recordedDays) {
     runway.text = '近三十天进出暂缺，能撑多少天先算不了；等流水记上几天，这里照实算。';
   } else if (flow.netYuan >= 0) {
@@ -114393,7 +114519,7 @@ function fin371View() {
   } else {
     var burn = Math.max(1, Math.round(-flow.netYuan / flow.recordedDays));
     runway.burnPerDayYuan = burn;
-    runway.days = Math.floor(cash / burn);
+    runway.days = Math.max(0, Math.floor(cash / burn));
     runway.text = '近三十天有账的' + flow.recordedDays + '天里进了' +
       _fin371Money(flow.inYuan) + '、出了' + _fin371Money(flow.outYuan) +
       '，平均每天净出' + _fin371Money(burn) + '；账上现金' +
@@ -114490,20 +114616,15 @@ function _fin371ExitReady(row) {
       typeof GAME.mut.money.repay === 'function');
   } catch (e) { return false; }
 }
-/* 抵押与银团一年内提前还收千分之五费用，照银行规矩先
- * 算清，现金不够连费用一起付就不动手。 */
+/* 抵押与银团一年内提前还收费用，照银行规矩的费率先算
+ * 清（银行改了费率这里跟着算，不按旧上限少算），现金不
+ * 够连费用一起付就不动手。 */
 function _fin371FeeEst(row, chunk, today) {
   if (row.source !== 'bank') return 0;
   if (row.kind !== 'mortgage' && row.kind !== 'synd') return 0;
   if (row.takenDay == null || today - row.takenDay >= 365) return 0;
-  var rate = 0.005;
-  try {
-    if (typeof BANK_PARAMS !== 'undefined' &&
-        typeof BANK_PARAMS.mortgageEarlyFeeRate === 'number' &&
-        isFinite(BANK_PARAMS.mortgageEarlyFeeRate)) {
-      rate = Math.min(0.005, Math.max(0, BANK_PARAMS.mortgageEarlyFeeRate));
-    }
-  } catch (e) {}
+  var raw = _fin371BankFeeRate();
+  var rate = raw == null ? 0.005 : Math.max(0, Math.min(0.05, raw));
   return Math.round(chunk * rate);
 }
 
@@ -114533,6 +114654,15 @@ function fin371Repay(loanKey) {
       { loanKey: row.key, balanceYuan: row.balanceYuan });
   }
   var chunk = Math.min(P.repayChunkYuan, row.balanceYuan);
+  var feeRate = _fin371BankFeeRate();
+  if (row.source === 'bank' &&
+      (row.kind === 'mortgage' || row.kind === 'synd') &&
+      row.takenDay != null && today - row.takenDay < 365 &&
+      feeRate != null && (feeRate < 0 || feeRate > 0.05)) {
+    return _fin371Reject('fee',
+      row.label + '提前还款的费用规矩眼下对不上，先不还，钱一分没动。',
+      { loanKey: row.key, balanceYuan: row.balanceYuan });
+  }
   var feeEst = _fin371FeeEst(row, chunk, today);
   var cash = _fin371Cash();
   if (cash == null || cash < chunk + feeEst) {
@@ -114544,7 +114674,7 @@ function fin371Repay(loanKey) {
         '，不够付，先缓一缓，钱一分没动。',
       { loanKey: row.key, balanceYuan: row.balanceYuan, cost: chunk + feeEst });
   }
-  var seq = (st0 ? st0.seq : 0) + 1;
+  var seq = _fin371NextSeq(st0);
   var docNo = 'HK-' + _fin371Ymd(today) + '-' + String(seq).padStart(3, '0');
   var paid = 0, fee = 0;
   try {
@@ -114558,11 +114688,19 @@ function fin371Repay(loanKey) {
       paid = Math.round(+GAME.mut.money.repay(chunk) || 0);
     }
   } catch (e) { paid = 0; fee = 0; }
-  if (!(paid > 0) || paid > chunk || fee < 0 ||
-      fee > Math.ceil(paid * 0.005)) {
+  if (!(paid > 0)) {
     return _fin371Reject('settle',
       row.label + '这回没能还上，钱一分没动，稍后再试。',
       { loanKey: row.key });
+  }
+  /* 钱已经真还出去了：费用哪怕超了旧上限，也照实落记录
+   * 设冷却，绝不报钱没动让人连点重复扣款。 */
+  fee = Math.max(0, fee);
+  if (paid > chunk || paid > row.balanceYuan) {
+    return _fin371Reject('state',
+      row.label + '已经还上' + _fin371Money(paid) +
+        '，记录却没记下，过会儿再来看。',
+      { docNo: docNo, loanKey: row.key });
   }
   var st = _fin371Ensure();
   if (!st) {
@@ -114570,7 +114708,7 @@ function fin371Repay(loanKey) {
       row.label + '已经还上，记录却没记下，过会儿再来看。',
       { docNo: docNo });
   }
-  st.seq = Math.max(st.seq + 1, seq);
+  st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
   st.entries.unshift({
     id: 'fin371-' + seq, docNo: docNo, kind: 'repay',
     loanKey: row.key, amountYuan: paid, feeYuan: fee, day: today,
@@ -114811,10 +114949,12 @@ function fin371Mount(el, rerender) {
  *      掉读这两天记下的 arrived/lost、损耗读上一日结算
  *      wasteCost 或 wastePct。出餐等待、后厨压单在厨房那
  *      张卡已拼入时守卫读 kitchen331View，评价条数与差评
- *      占比守卫读 orderReview336View；这两张卡没拼入、或
- *      这家店营收账暂缺时，出餐与评价明说暂缺，不拿座位
- *      店员的寻常数冒充。单店仓里还剩多少没有单店账（仓
- *      里是全公司共用一仓），明说暂缺。哪项读不到就逐项
+ *      占比守卫读 orderReview336View；今日营收还没记上时
+ *      出餐照昨日营收估并明说估算，厨房这一样不整列暂缺；
+ *      这两张卡没拼入、或今日昨日营收都暂缺时，出餐与评
+ *      价明说暂缺，不拿座位店员的寻常数冒充。单店仓里
+ *      还剩多少没有单店账（仓里是全公司共用一仓），明说
+ *      暂缺。哪项读不到就逐项
  *      明说暂缺，不编数、不拿零冒充。
  *   ② 忙闲排行与卡在哪只按现账比：厨房看每家出餐约等几
  *      分钟、座位看排队峰值占座位多少、人手看每位店员摊
@@ -115021,18 +115161,30 @@ function _store371Arrived(s, today) {
  * null，卡上明说暂缺。 */
 function _store371Row(s, today) {
   var ld = (s.lastDay && typeof s.lastDay === 'object') ? s.lastDay : {};
-  var revenue = _store371Field(s.revenue, 0, 100000000);
-  if (revenue == null) revenue = _store371Field(ld.revenue, 0, 100000000);
+  var todayRevenue = _store371Field(s.revenue, 0, 100000000);
+  var lastRevenue = _store371Field(ld.revenue, 0, 100000000);
+  var revenue = todayRevenue == null ? lastRevenue : todayRevenue;
+  /* 今日营收还没记上（是零或暂缺）时，出餐照昨日营收估，
+   * 明说估算，厨房这一样不整列暂缺、排行照样比得出。 */
+  var kitchenApprox = !(todayRevenue > 0) && lastRevenue > 0;
   var orders = _store371Field(ld.orders, 0, 1000000);
   var ordersApprox = false;
   var waitMin = null, kitchenQueue = null, bottleneckName = '';
   var reviews = null, badPct = null;
-  /* 出餐与评价读那两张卡现成的账；营收账暂缺时它们只能
-   * 按寻常店面估，那就不摆，免得拿估的冒充现账。 */
-  if (_store371Open(s) && revenue != null && revenue > 0) {
+  /* 出餐与评价读那两张卡现成的账；今日营收没记上就照
+   * 昨日营收估（把昨日营收摆给厨房那张卡看，不改原账），
+   * 卡上明说照昨日估。今日昨日营收都暂缺时它们只能按寻
+   * 常店面估，那就不摆，免得拿估的冒充现账。 */
+  if (_store371Open(s) && (todayRevenue > 0 || kitchenApprox)) {
     try {
       if (typeof kitchen331View === 'function') {
-        var kv = kitchen331View(s, today);
+        var kitchenStore = s;
+        if (kitchenApprox) {
+          kitchenStore = {};
+          Object.keys(s).forEach(function (k) { kitchenStore[k] = s[k]; });
+          kitchenStore.revenue = lastRevenue;
+        }
+        var kv = kitchen331View(kitchenStore, today);
         if (kv && typeof kv === 'object') {
           waitMin = _store371Field(kv.waitMin, 0, 1000);
           kitchenQueue = _store371Field(kv.kitchenQueue, 0, 100000);
@@ -115072,6 +115224,7 @@ function _store371Row(s, today) {
     open: _store371Open(s),
     status: String(s.status || '营业中'),
     revenueYuan: revenue == null ? null : Math.round(revenue),
+    kitchenApprox: kitchenApprox,
     orders: orders == null ? null : Math.round(orders),
     ordersApprox: ordersApprox,
     arrived: arr ? arr.arrived : null,
@@ -115108,6 +115261,7 @@ var _store371Dims = [
   { key: 'kitchen', label: '厨房', field: 'waitMin',
     why: function (r) {
       return '出餐约等' + r.waitMin + '分钟' +
+        (r.kitchenApprox ? '（今日营收还没记上，照昨日营收估）' : '') +
         (r.kitchenQueue != null ? '，后厨压着约' + r.kitchenQueue + '单' : '') +
         (r.kitchenBottleneck ? '，' + r.kitchenBottleneck + '那道最堵' : '');
     } },
@@ -115195,8 +115349,25 @@ function _store371HasState() {
 function _store371Blank(today) {
   return { v: 1, seq: 0, engagedDay: today, stores: {}, entries: [] };
 }
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，冷却记录不会因为序号太长被清洗丢掉。 */
+function _store371NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
 /* 流水里对得上单号的记录：单号写进摘要、金额正是加班
- * 那 ¥600、挂的正是这家店号，清洗留记录时这类先留。 */
+ * 那 ¥600、挂的正是这家店号（没有店号就认摘要里的店
+ * 名），清洗留记录时这类先留；同单号的假记录冒充不了
+ * 别的店。流水整本扫，不先截断，前面堆多少别的流水也
+ * 挤不掉这笔凭证。 */
 function _store371JournalDocNos() {
   var seen = Object.create(null);
   var journal = null;
@@ -115205,13 +115376,21 @@ function _store371JournalDocNos() {
       ? GAME.state.money.journal : null;
   } catch (e) { journal = null; }
   if (!Array.isArray(journal)) return seen;
-  journal.slice(0, 20000).forEach(function (e) {
+  journal.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
     if (Math.round(+e.amountC || 0) !== -_store371Params.helpCostYuan * 100) return;
-    var m = /LB-\d{8}-\d{3,}/.exec(String(e.memo || ''));
+    var memo = String(e.memo || '');
+    var m = /LB-\d{8}-\d{3,9}(?!\d)/.exec(memo);
     if (!m) return;
     var ref = (e.bizRef && typeof e.bizRef === 'object') ? e.bizRef : null;
-    seen[m[0]] = ref && ref.type === 'store' ? String(ref.id) : '';
+    var nameM = /：(.+?)加一班临时人手/.exec(memo);
+    var hit = {
+      storeId: ref && ref.type === 'store' ? String(ref.id) : '',
+      storeName: nameM ? nameM[1] : '',
+    };
+    if (!seen[m[0]] || (!seen[m[0]].storeId && !seen[m[0]].storeName)) {
+      seen[m[0]] = hit;
+    }
   });
   return seen;
 }
@@ -115220,20 +115399,22 @@ function _store371SnapField(v, lo, hi) {
   return n == null ? null : Math.round(n * 10) / 10;
 }
 /* 坏档清洗：只认白名单字段。记录须店认得出、金额正是
- * ¥600、单号样子对且单号里的日子与记录日子对得上、日
- * 子不在往后；重复单号只留一笔。先排好新旧再留最近六
- * 十笔，流水对得上的先留，假记录挤不掉真记录；同店上
- * 回加班日子与次数由留下的记录现算，单独塞的假日子不
- * 算数。只清洗已有状态，不给旧档添格。 */
+ * ¥600、单号样子对（序号至多九位，太长的单号不认，免
+ * 得序号撑爆、冷却失效连点重复扣款）且单号里的日子与
+ * 记录日子对得上、日子不在往后。合格记录先全筛出来再
+ * 排新旧截断，前面堆多少垃圾也挤不掉真记录；重复单号
+ * 在流水验真排序之后才去重，同单号优先留流水对得上的
+ * 那笔，假记录劫持不了真记录。先排好新旧再留最近六十
+ * 笔；同店上回加班日子与次数由留下的记录现算，单独塞
+ * 的假日子不算数。只清洗已有状态，不给旧档添格。 */
 function _store371Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _store371Day();
   var storeById = Object.create(null);
   _store371Stores().forEach(function (s) { storeById[String(s.id)] = s; });
   var verified = _store371JournalDocNos();
-  var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 20000)
+  (Array.isArray(st.entries) ? st.entries : [])
     .forEach(function (o) {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return;
       if (o.kind !== 'help') return;
@@ -115243,9 +115424,9 @@ function _store371Clean(st) {
       var day = Math.round(_store371Num(o.day, 0, 100000, 0));
       if (!(day >= 1) || day > today) return;
       var docNo = String(o.docNo || '');
-      var m = /^LB-(\d{8})-(\d{3,})$/.exec(docNo);
-      if (!m || m[1] !== _store371Ymd(day) || seen[docNo]) return;
-      seen[docNo] = true;
+      var m = /^LB-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _store371Ymd(day)) return;
+      var hit = verified[docNo];
       var before = (o.before && typeof o.before === 'object' &&
         !Array.isArray(o.before)) ? o.before : {};
       entries.push({
@@ -115261,13 +115442,21 @@ function _store371Clean(st) {
           rating: _store371SnapField(before.rating, 0, 5),
         },
         seqNo: +m[2],
-        verified: verified[docNo] === String(store.id),
+        verified: !!hit && (hit.storeId
+          ? hit.storeId === String(store.id)
+          : hit.storeName ? hit.storeName === String(store.name) : true),
       });
     });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
     return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
   });
   entries = entries.slice(0, _store371Params.entryCap);
   entries.sort(function (a, b) {
@@ -115508,12 +115697,12 @@ function store371Help(storeId) {
     queuePeak: row.queuePeak, waitMin: row.waitMin, orders: row.orders,
     arrived: row.arrived, lost: row.lost, rating: row.rating,
   };
-  var seq = (st0 ? st0.seq : 0) + 1;
+  var seq = _store371NextSeq(st0);
   var docNo = 'LB-' + _store371Ymd(today) + '-' + String(seq).padStart(3, '0');
   var why = '临时班单 ' + docNo + '：' + store.name + '加一班临时人手';
   if (!_store371Spend(store, P.helpCostYuan, why)) {
     return _store371Reject('settle',
-      '临时人手的工钱没能付出去，这班没加成，钱一分没动，稍后再试。');
+      '临时人手的工钱没能付出去，这班人没请成，钱一分没动，稍后再试。');
   }
   var st = _store371Ensure();
   if (!st) {
@@ -115521,7 +115710,7 @@ function store371Help(storeId) {
       '临时人手的工钱已经付出去，记录却没记下，过会儿再来看。',
       { docNo: docNo });
   }
-  st.seq = Math.max(st.seq + 1, seq);
+  st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
   st.entries.unshift({
     id: 'store371-' + seq, docNo: docNo, kind: 'help',
     storeId: String(store.id), storeName: String(store.name),
@@ -115587,6 +115776,7 @@ function _store371RowLine(r) {
     ' · 排队峰值' + _store371OrMissing(r.queuePeak, '人') +
     ' · 等位走掉' + _store371OrMissing(r.lost, '人') +
     ' · 出餐约等' + _store371OrMissing(r.waitMin, '分钟') +
+    (r.waitMin != null && r.kitchenApprox ? '（照昨日营收估）' : '') +
     ' · 后厨压单' + (r.kitchenQueue == null ? '暂缺' : '约' + r.kitchenQueue + '单') +
     ' · 评分' + _store371OrMissing(r.rating, '分') +
     ' · 评价' + (r.reviews == null ? '暂缺'
@@ -115907,8 +116097,25 @@ function _res372Blank(today) {
     lastTaste: {}, entries: [],
     stats: { tastes: 0, costTotal: 0, liked: 0, plain: 0, notfit: 0 } };
 }
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，冷却记录不会因为序号太长被清洗丢掉。 */
+function _res372NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
 /* 流水里对得上这笔试菜的记录：日子、金额都对得上，摘要
- * 里有试新品与这笔的单号。清洗留记录时这类先留。 */
+ * 里有试新品与这笔的单号，还认得出请的是哪位街坊（流水
+ * 挂的人号，没有就认摘要里的名字），清洗留记录时这类先
+ * 留；同单号的假记录冒充不了别的街坊。流水整本扫，不先
+ * 截断，前面堆多少别的流水也挤不掉这笔凭证。 */
 function _res372JournalVerified() {
   var hits = [];
   var journal = null;
@@ -115917,33 +116124,40 @@ function _res372JournalVerified() {
       ? GAME.state.money.journal : null;
   } catch (e) { journal = null; }
   if (!Array.isArray(journal)) return hits;
-  journal.slice(0, 20000).forEach(function (e) {
+  journal.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
     var memo = String(e.memo || '');
-    var m = /SP-(\d{8})-(\d{3,})/.exec(memo);
-    if (memo.indexOf('试新品') < 0 || !m) return;
+    if (memo.indexOf('试新品') < 0) return;
+    var m = /SP-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
+    if (!m) return;
+    var ref = (e.bizRef && typeof e.bizRef === 'object') ? e.bizRef : null;
+    var nameM = /请街坊(.+?)到.+?试新品/.exec(memo);
     hits.push({
       docNo: 'SP-' + m[1] + '-' + m[2],
       day: Math.floor(_res372Num(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_res372Num(e.amountC, -1e14, 0, 0) / 100),
+      personId: ref && ref.type === 'res372' ? String(ref.id) : '',
+      name: nameM ? nameM[1] : '',
     });
   });
   return hits;
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、人样子认得
- * 出、花费正好一份小份、单号日子与记录日子对得上、日子
- * 不在往后；重复单号只留一笔。一天只请一位、同一位隔十
- * 四天才有下一回，挨得太近的后到记录不留；流水对得上
- * 的先留，假记录挤不掉真记录；上回日子、次数与花费由留
- * 下的记录现算，单独塞的假日子不算数。只清洗已有状态，
- * 不给旧档添格。 */
+ * 出、花费正好一份小份、单号样子对（序号至多九位，太长
+ * 的单号不认，免得序号撑爆、冷却失效连点重复扣款）且单
+ * 号日子与记录日子对得上、日子不在往后。合格记录先全筛
+ * 出来再排新旧截断，前面堆多少垃圾也挤不掉真记录；重复
+ * 单号在流水验真排序之后才去重，同单号优先留流水对得上
+ * 的那笔，假记录劫持不了真记录。一天只请一位、同一位隔
+ * 十四天才有下一回，挨得太近的后到记录不留；上回日子、
+ * 次数与花费由留下的记录现算，单独塞的假日子不算数。只
+ * 清洗已有状态，不给旧档添格。 */
 function _res372Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _res372Day();
   var hits = _res372JournalVerified();
-  var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 20000)
+  (Array.isArray(st.entries) ? st.entries : [])
     .forEach(function (o) {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return;
       if (o.kind !== 'taste') return;
@@ -115954,9 +116168,8 @@ function _res372Clean(st) {
       var day = Math.round(_res372Num(o.day, 0, 100000, 0));
       if (!(day >= 1) || day > today) return;
       var docNo = String(o.docNo || '');
-      var m = /^SP-(\d{8})-(\d{3,})$/.exec(docNo);
-      if (!m || m[1] !== _res372Ymd(day) || seen[docNo]) return;
-      seen[docNo] = true;
+      var m = /^SP-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _res372Ymd(day)) return;
       entries.push({
         id: 'res372-' + (+m[2]), docNo: docNo, kind: 'taste',
         personId: o.personId,
@@ -115971,13 +116184,15 @@ function _res372Clean(st) {
         costYuan: cost, day: day, seqNo: +m[2], verified: false,
       });
     });
-  /* 流水一笔只认一笔记录：按单号先后认领，同号假记录抢
-   * 不到真记录那笔流水。 */
+  /* 流水一笔只认一笔记录：按单号先后认领，还认请的是哪
+   * 位街坊，同号假记录抢不到真记录那笔流水。 */
   entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
     .forEach(function (e) {
       for (var i = 0; i < hits.length; i++) {
         if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-            hits[i].amountYuan === e.costYuan) {
+            hits[i].amountYuan === e.costYuan &&
+            (hits[i].personId ? hits[i].personId === e.personId
+              : hits[i].name ? hits[i].name === e.name : true)) {
           hits.splice(i, 1);
           e.verified = true;
           break;
@@ -115988,6 +116203,12 @@ function _res372Clean(st) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
     return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
   });
   var kept = [];
   entries.forEach(function (e) {
@@ -116618,7 +116839,7 @@ function res372Taste(personId) {
   }
   var verdict = _res372VerdictOf(person);
   var memText = _res372TasteText(person, all.storeName, verdict);
-  var seq = (st0 ? st0.seq : 0) + 1;
+  var seq = _res372NextSeq(st0);
   var docNo = 'SP-' + _res372Ymd(today) + '-' + String(seq).padStart(3, '0');
   var hadKey = _res372HasState();
   var st = _res372Ensure();
@@ -117237,47 +117458,75 @@ function _wealth372HasState() {
 function _wealth372Blank(today) {
   return { v: 1, seq: 0, engagedDay: today, debts: {}, entries: [] };
 }
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，冷却记录不会因为序号太长被清洗丢掉。 */
+function _wealth372NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
 /* 个人流水里对得上凭证的还款：单号、日子、金额都对得上，
- * 摘要是还款出口写下的那句。清洗留记录时这类先留。 */
+ * 摘要是还款出口写下的那句，还认得出还的是哪笔欠款、还
+ * 完剩多少，清洗留记录时这类先留；同单号的假记录冒充不
+ * 了别的欠款。个人流水整本扫，不先截断，前面堆多少别的
+ * 流水也挤不掉这笔凭证。 */
 function _wealth372LedgerVerified() {
   var hits = [];
   var st = _wealth372State();
   var fl = st ? st.founderLife : null;
   var ledger = fl && typeof fl === 'object' && !Array.isArray(fl) ? fl.ledger : null;
   if (!Array.isArray(ledger)) return hits;
-  ledger.slice(0, 20000).forEach(function (e) {
+  ledger.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
     var note = String(e.note || '');
-    var m = /GR-(\d{8})-(\d{3,})/.exec(note);
-    if (!m || note.indexOf('提前还') < 0) return;
+    if (note.indexOf('提前还') < 0) return;
+    var m = /GR-(\d{8})-(\d{3,9})(?!\d)/.exec(note);
+    if (!m) return;
+    var nameM = /提前还了(.+?)¥[\d,]+个人欠款/.exec(note);
+    var leftM = /这笔还剩¥([\d,]+)/.exec(note);
     hits.push({
       docNo: m[0],
       day: Math.floor(_wealth372Num(e.day, 0, 100000, 0)),
       amountC: Math.round(-_wealth372Num(e.amountC, -10000000000000, 0, 0)),
+      debtName: nameM ? nameM[1] : '',
+      balanceAfterYuan: leftM
+        ? Math.round(+leftM[1].replace(/,/g, '')) : null,
     });
   });
   return hits;
 }
-/* 名下欠款账里认得出的欠款 id：账还没摆上桌返回 null，
- * 清洗时不拿它卡记录。 */
+/* 名下欠款账里认得出的欠款 id 与名字：账还没摆上桌返回
+ * null，清洗时不拿它卡记录。 */
 function _wealth372KnownDebtIds() {
   var st = _wealth372State();
   var fl = st ? st.founderLife : null;
   if (!fl || typeof fl !== 'object' || Array.isArray(fl) ||
       !Array.isArray(fl.debts)) return null;
   var ids = Object.create(null);
-  fl.debts.slice(0, 20000).forEach(function (d) {
-    if (d && _wealth372DebtIdOk(String(d.id || ''))) ids[String(d.id)] = true;
+  fl.debts.forEach(function (d) {
+    if (d && _wealth372DebtIdOk(String(d.id || ''))) {
+      ids[String(d.id)] = String(d.name || '一笔欠款').slice(0, 40);
+    }
   });
   return ids;
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、欠款样子认得
  * 出、金额在一档上限之内、还后余额正好是还前减这笔、
- * 单号样子对且单号里的日子与记录日子对得上、日子不在
- * 往后；重复单号只留一笔。先排好新旧再留最近六十笔，
- * 个人流水对得上的先留，假记录挤不掉真记录；每笔欠款
- * 上回还款日子与次数由留下的记录现算，单独塞的假日子
- * 不算数。只清洗已有状态，不给旧档添格。 */
+ * 单号样子对（序号至多九位，太长的单号不认，免得序号
+ * 撑爆、冷却失效连点重复扣款）且单号里的日子与记录日
+ * 子对得上、日子不在往后。合格记录先全筛出来再排新旧
+ * 截断，前面堆多少垃圾也挤不掉真记录；重复单号在个人
+ * 流水验真排序之后才去重，同单号优先留流水对得上的那
+ * 笔，假记录劫持不了真记录。先排好新旧再留最近六十
+ * 笔；每笔欠款上回还款日子与次数由留下的记录现算，单
+ * 独塞的假日子不算数。只清洗已有状态，不给旧档添格。 */
 function _wealth372Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _wealth372Day();
@@ -117285,9 +117534,8 @@ function _wealth372Clean(st) {
   var maxStepC = Math.max.apply(null, P.repaySteps) * 100;
   var hits = _wealth372LedgerVerified();
   var knownIds = _wealth372KnownDebtIds();
-  var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 20000)
+  (Array.isArray(st.entries) ? st.entries : [])
     .forEach(function (o) {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return;
       if (o.kind !== 'repay') return;
@@ -117301,9 +117549,8 @@ function _wealth372Clean(st) {
       var day = Math.round(_wealth372Num(o.day, 0, 100000, 0));
       if (!(day >= 1) || day > today) return;
       var docNo = String(o.docNo || '');
-      var m = /^GR-(\d{8})-(\d{3,})$/.exec(docNo);
-      if (!m || m[1] !== _wealth372Ymd(day) || seen[docNo]) return;
-      seen[docNo] = true;
+      var m = /^GR-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _wealth372Ymd(day)) return;
       entries.push({
         id: 'wealth372-' + (+m[2]), docNo: docNo, kind: 'repay',
         debtId: debtId,
@@ -117314,13 +117561,26 @@ function _wealth372Clean(st) {
         seqNo: +m[2], verified: false,
       });
     });
-  /* 个人流水一笔只认一笔记录：按单号先后认领，同单号的
-   * 假记录抢不到真记录那笔流水。 */
-  entries.slice().sort(function (a, b) { return a.seqNo - b.seqNo; })
+  /* 个人流水一笔只认一笔记录：按单号先后认领，还认还的
+   * 是哪笔欠款、还完剩多少；同单号两笔都合样子时，名字
+   * 与名下欠款账对得上的先认领，假记录抢不到真记录那笔
+   * 流水。 */
+  var claimScore = function (e) {
+    if (!knownIds || !knownIds[e.debtId]) return 1;
+    return knownIds[e.debtId] === e.debtName ? 2 : 0;
+  };
+  entries.slice().sort(function (a, b) {
+    if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    return claimScore(b) - claimScore(a);
+  })
     .forEach(function (e) {
       for (var i = 0; i < hits.length; i++) {
         if (hits[i].docNo === e.docNo && hits[i].day === e.day &&
-            hits[i].amountC === Math.round(e.amountYuan * 100)) {
+            hits[i].amountC === Math.round(e.amountYuan * 100) &&
+            (!hits[i].debtName || hits[i].debtName === e.debtName) &&
+            (hits[i].balanceAfterYuan == null ||
+              hits[i].balanceAfterYuan ===
+                Math.round(e.balanceAfterYuan))) {
           hits.splice(i, 1);
           e.verified = true;
           break;
@@ -117338,6 +117598,12 @@ function _wealth372Clean(st) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
     return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
   });
   /* 同一笔欠款真还款隔七天才有下一回，挨得太近的后到
    * 记录不留；流水对得上的先留，假记录挤不掉真记录。 */
@@ -117713,7 +117979,7 @@ function wealth372Repay(debtId, yuan, confirmed) {
       '你个人账户里的钱眼下不够还这笔，先缓一缓，钱一分没动。',
       { debtId: row.id, amountYuan: realYuan });
   }
-  var seq = (st0 ? st0.seq : 0) + 1;
+  var seq = _wealth372NextSeq(st0);
   var docNo = 'GR-' + _wealth372Ymd(today) + '-' + String(seq).padStart(3, '0');
   var beforeYuan = Math.round(+debt.balanceC || 0) / 100;
   var paid = _wealth372PayPersonal(fl, debt, realC, docNo, today);
@@ -117722,7 +117988,7 @@ function wealth372Repay(debtId, yuan, confirmed) {
     return _wealth372Reject(paid.reason, paid.msg, { debtId: row.id });
   }
   var afterYuan = Math.round(+debt.balanceC || 0) / 100;
-  st.seq = Math.max(st.seq + 1, seq);
+  st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
   st.entries.unshift({
     id: 'wealth372-' + seq, docNo: docNo, kind: 'repay',
     debtId: row.id, debtName: row.name, amountYuan: realYuan, day: today,
@@ -149111,7 +149377,11 @@ function _v372Cards(root) {
   _v372Children(root).forEach(function (card) {
     var tag = String(card.tagName == null ? '' : card.tagName).toLowerCase();
     if (tag === 'script' || tag === 'style') return;
-    if (card.id === 'hqsplit370Bar' || card.id === 'v372HqDir') return;
+    /* 去处条与分组条都不是卡，不计数——与分组条按钮上的
+     * 张数说同一个数（v3.73 深查修正：原先把去处条也算
+     * 进去，「全部 60 张」与「一共 61 张」对不上） */
+    if (card.id === 'hqsplit370Bar' || card.id === 'v372HqDir' ||
+        card.id === 'v365Dir') return;
     if (_v372IsEmpty(card)) return;
     if (card.style && card.style.display === 'none') { tucked += 1; return; }
     shown.push({ card: card, title: _v372TitleOf(card) });
@@ -149307,6 +149577,224 @@ function v372Install() {
 function ui372Mount() { return v372Install(); }
 v372Install();
 /* ================= 地图纵深与总部分组第三步零重叠结束 v3.72 ================= */
+/* ================= 全面深查UI深优零重叠 v3.73（sandbox/ui-deep-v373.js） =================
+ * 集成说明（集成组）：拼版排在 ui-deep-v372 之后；同步 twin
+ * 仓库 sandbox/ 镜像再拼版。本文件自执行挂载（文件末尾
+ * v373Install()，与 v3.72 同法），集成组也可显式调
+ * ui373Mount()，重复调不会摆出第二份。
+ * 一、推送避让：面板开着时，城里来的推送不再盖在面板正中
+ *     的卡上，改停到面板下方的空处，老板照样看得见、点得
+ *     到「查看」；窗口矮到下方没空处时，推送先退到面板后
+ *     面，绝不遮正在看的内容。面板一关，推送回原位。
+ * 二、总部去处条右端黑块清除：那条横滚的去处名牌原先被
+ *     宽度钳住、右端空出一截深色块盖住名牌；现在整条铺满
+ *     面板宽度，名牌横滚到底也完整露字。
+ * 三、空页签带清除：资本、城里的动静、设置这几页没有页签
+ *     时，页眉下不再留一条深色空带，内容直接衔接页眉；
+ *     有页签的页照旧。
+ * 四、全国版图图例完整可见：版图高度收一档，图例（已布局
+ *     /扩张中/候选/未开发）整行摆在面板里，不被底边裁掉。
+ * 五、左导航一屏放下：十五颗按钮压缩间距，900 高的窗口里
+ *     疏密、快捷键也露在眼前，不用滚、不藏折叠区；更矮的
+ *     窗口再紧一档，实在放不下时留一条细滚动条作提示。
+ * 六、卡片标题下虚线残影清除：标题下那截断断续续的金色
+ *     虚线换成一根干净的细线，渐隐收尾。
+ * 七、总部张数对齐：分组条「全部 · N 张」与小目录「一共
+ *     N 张」说同一个数（去处条本身不算一张卡，源头已在
+ *     ui-deep-v372 修正；本层再巡检对齐显示，防旧数残留）。
+ * 八、横向拉长与信息溢出（老板反馈，最高优先）：旧空带清
+ *     掉后界面被横向拉长、功能信息溢出屏幕。实测根容器
+ *     本身没被拉伸（与窗口同宽、无缩放），真正溢出的是
+ *     内容层：底卡排名店名、待办事项、右面板商圈来客行
+ *     被单行省略号裁掉，底卡下沿内容贴底被切，选址卡
+ *     文字在窄宽下挤成碎行。本层把这些改成完整换行露出，
+ *     底卡行高让一点给内容，壳层四边再钳一遍，1280 /
+ *     1440 / 1920 三档信息完整、不裁、不变形。
+ * 纯视觉/查看层：不改经营数值、不落存档键。 */
+var V373_CSS = [
+  /* —— 一、推送避让：面板开着时停到面板下方空处，不盖卡 —— */
+  '@media (min-height:760px){body:has(#sheetWrap.on) #toast{' +
+    'top:auto!important;bottom:12px!important;z-index:700}}',
+  /* 窗口矮、下方没空处：推送退到面板后面（面板层 650），不遮内容 */
+  '@media (max-height:759px){body:has(#sheetWrap.on) #toast{z-index:640}}',
+  /* —— 二、去处条铺满：负边距本为贴齐面板内壁，宽度须补回
+     两侧内边距，否则右端空出深色块盖住名牌 —— */
+  '#v365Dir{width:calc(100% + 36px)!important;max-width:none!important;box-sizing:border-box;' +
+    'overflow-x:auto;overflow-y:hidden;scrollbar-width:none;' +
+    'scroll-padding-right:12px}',
+  '#v365Dir::-webkit-scrollbar{display:none}',
+  '#v365Dir button{flex:0 0 auto;white-space:nowrap}',
+  /* —— 三、空页签行不占高：没页签就不摆那条带 —— */
+  '#sheetTabs:empty{display:none!important;padding:0!important;' +
+    'min-height:0!important;border:0!important}',
+  '#sheetTabs:not(:has(> button)){display:none!important;' +
+    'padding:0!important;min-height:0!important;border:0!important}',
+  /* —— 四、全国版图：图收一档高，图例整行进面板 —— */
+  '#sheetBody #cnMap{display:block;width:100%;height:min(40dvh,360px)!important;' +
+    'max-width:100%;box-sizing:border-box}',
+  '#sheetBody #cnMap + div{flex-wrap:wrap;row-gap:4px;max-width:100%;' +
+    'box-sizing:border-box}',
+  /* —— 五、左导航一屏放下：十五颗全露，疏密/快捷键不藏 —— */
+  '@media (min-width:961px){#rail{gap:1px!important;' +
+    'padding:6px!important;overflow-y:auto;overflow-x:hidden;' +
+    'scrollbar-width:thin;mask-image:none!important;' +
+    '-webkit-mask-image:none!important}' +
+    '#rail button{flex:0 0 auto!important;min-height:36px!important;' +
+    'height:36px!important;padding:2px 1px!important;gap:0!important;' +
+    'font-size:11.5px!important;line-height:1.15!important;' +
+    'white-space:nowrap!important;overflow:visible!important}' +
+    '#rail button .ic{font-size:13px!important;line-height:1.1!important;' +
+    'height:auto!important}#rail button .sub{display:none!important}}',
+  '@media (min-width:961px) and (max-height:860px){' +
+    '#rail{gap:1px!important;padding:6px!important}' +
+    '#rail button{min-height:34px!important;height:34px!important;' +
+    'font-size:11px!important;padding:1px!important}' +
+    '#rail button .ic{font-size:12px!important}}',
+  /* —— 六、标题下虚线残影换干净细线：金线渐隐收尾 —— */
+  '.miniCard h4{background-image:linear-gradient(90deg,' +
+    'rgba(245,200,107,.85),rgba(245,200,107,0))!important;' +
+    'background-repeat:no-repeat;background-size:64px 2px;' +
+    'background-position:0 100%}',
+  '.bcard h3,#cityPanel h3{background-image:linear-gradient(90deg,' +
+    'rgba(245,200,107,.85),rgba(245,200,107,0))!important;' +
+    'background-repeat:no-repeat;background-size:72px 2px;' +
+    'background-position:0 100%}',
+  /* —— 八、横向拉长与信息溢出：壳层钳死视口，内容完整露出 —— */
+  'html,body{max-width:100dvw;overflow-x:hidden}',
+  '#twin{width:100dvw;max-width:100dvw;overflow:hidden;box-sizing:border-box}',
+  '#top,#bottom,#ticker{max-width:100%;box-sizing:border-box;min-width:0}',
+  '#cityPanel{max-width:100%;box-sizing:border-box;min-width:0;overflow-x:hidden}',
+  '#center{max-width:100%;min-width:0;overflow:hidden}',
+  /* 底卡行高让 8px 给内容，下沿不再贴底被切（地图区让出） */
+  '@media (min-width:961px){#twin{grid-template-rows:58px minmax(0,1fr) 184px 38px}}',
+  /* 排名店名完整露出：换行不省略，数值与涨跌不挤走店名 */
+  '#bottom .rankRow{flex-wrap:wrap;row-gap:2px}',
+  '#bottom .rankRow .rn{white-space:normal!important;overflow:visible!important;' +
+    'text-overflow:clip!important;overflow-wrap:anywhere;line-height:1.35;flex:1 1 96px}',
+  /* 待办事项完整露出：整行换行，不再截断成半句 */
+  '#bottom .todoRow{flex-wrap:wrap;row-gap:2px;height:auto!important;' +
+    'overflow:visible!important}',
+  '#bottom .todoRow *{white-space:normal!important;overflow:visible!important;' +
+    'text-overflow:clip!important;overflow-wrap:anywhere}',
+  /* 右面板商圈来客行与表格完整换行，不被单行裁掉 */
+  '#cityPanel table{max-width:100%;box-sizing:border-box}',
+  '#cityPanel td,#cityPanel th{white-space:normal!important;' +
+    'overflow-wrap:anywhere;word-break:break-word}',
+  '#cityPanel td div{white-space:normal!important;overflow:visible!important;' +
+    'text-overflow:clip!important;overflow-wrap:anywhere}',
+  '#cityPanel .cs,#cityPanel .cpRow{flex-wrap:wrap;row-gap:2px}',
+  /* 选址卡窄宽不碎行：标题与说明字号收一档、完整换行 */
+  '#oppCard .ot,#oppCard .od{overflow-wrap:anywhere;max-width:100%}',
+  '@media (max-width:1440px){#oppCard .ot{font-size:15px}' +
+    '#oppCard .od{font-size:12px;line-height:1.45}}',
+  /* 底卡数字小卡不贴底切：内边距收一档，走势线完整 */
+  '#bottom .kpi3{box-sizing:border-box;min-width:0}',
+  '#bottom .bcard{overflow-x:hidden}',
+  /* —— 本版新卡挂载区防溢出：宽表卡内横滚、长词断行 —— */
+  '#sheetBody [id$="373Box"]{max-width:100%;min-width:0;box-sizing:border-box;' +
+    'overflow-x:hidden;overflow-wrap:anywhere}',
+  '#sheetBody [id$="373Box"] table{display:block;max-width:100%;' +
+    'overflow-x:auto;overflow-y:hidden;box-sizing:border-box;' +
+    'scrollbar-gutter:stable;font-variant-numeric:tabular-nums}',
+  '#sheetBody [id$="373Box"] td,#sheetBody [id$="373Box"] th{' +
+    'overflow-wrap:anywhere}',
+  '#sheetBody [id$="373Box"] button{max-width:100%;min-height:44px;' +
+    'box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}',
+  '#sheetBody [id$="373Box"] input,#sheetBody [id$="373Box"] select{' +
+    'max-width:100%;box-sizing:border-box;min-width:0}',
+  '#sheetBody [id$="373Box"] img,#sheetBody [id$="373Box"] svg{' +
+    'max-width:100%;height:auto}',
+  /* —— 抽屉与弹层四边钳制复核 —— */
+  '#sheetWrap{padding:16px;box-sizing:border-box}',
+  '#sheet{max-width:min(1120px,calc(100vw - 32px));' +
+    'max-height:calc(100dvh - 32px);box-sizing:border-box}',
+  '#sheetBody{max-width:100%;min-width:0;box-sizing:border-box;overflow-x:hidden}',
+  '#toast{max-width:calc(100vw - 32px);box-sizing:border-box;overflow-wrap:anywhere}',
+  /* —— 1280 / 1440 / 1920 三档钳制复核 —— */
+  '@media (min-width:961px) and (max-width:1280px){' +
+    '#twin{max-width:100vw;box-sizing:border-box}' +
+    '#cityPanel{max-width:100%;box-sizing:border-box;overflow-x:hidden;min-width:0}' +
+    '#bottom{max-width:100%;box-sizing:border-box;min-width:0;' +
+    'grid-template-columns:minmax(0,1.35fr) minmax(0,1.15fr) minmax(0,1fr) minmax(0,.92fr)}' +
+    '#bottom .bcard,#bottom #oppCard{min-width:0;max-width:100%;box-sizing:border-box}' +
+    '#sheet{max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}' +
+    '#sheetWrap{padding:12px}}',
+  '@media (min-width:1281px) and (max-width:1440px){' +
+    '#twin{max-width:100vw;box-sizing:border-box}' +
+    '#cityPanel{max-width:100%;box-sizing:border-box;overflow-x:hidden;min-width:0}' +
+    '#bottom{max-width:100%;box-sizing:border-box;min-width:0;' +
+    'grid-template-columns:minmax(0,1.35fr) minmax(0,1.15fr) minmax(0,1fr) minmax(0,.92fr)}' +
+    '#bottom .bcard,#bottom #oppCard{min-width:0;max-width:100%;box-sizing:border-box}' +
+    '#sheet{max-width:min(1120px,calc(100vw - 40px));' +
+    'max-height:calc(100dvh - 40px)}}',
+  '@media (min-width:1441px) and (max-width:1920px){' +
+    '#twin{max-width:100vw;box-sizing:border-box}' +
+    '#cityPanel{max-width:100%;box-sizing:border-box;overflow-x:hidden;min-width:0}' +
+    '#bottom{max-width:100%;box-sizing:border-box;min-width:0}' +
+    '#bottom .bcard,#bottom #oppCard{min-width:0;max-width:100%;box-sizing:border-box}' +
+    '#sheet{max-width:min(1120px,calc(100vw - 48px));' +
+    'max-height:calc(100dvh - 48px)}' +
+    '#toast{max-width:min(560px,calc(100vw - 48px))}}',
+  '@media (prefers-reduced-motion: reduce){' +
+    '#toast{transition:none!important}' +
+    '#v365Dir,#rail,#sheetBody{scroll-behavior:auto}}',
+].join('\n');
+/* 总部张数对齐：分组条「全部」按钮上的张数是准数，小目录
+ * 徽标「一共 N 张」与它不一致时改成同一个数；认不出任何
+ * 一边就什么都不做。只改显示的话，不动卡、不动账。 */
+function v373CountSync() {
+  try {
+    if (typeof document === 'undefined' || !document.getElementById ||
+        !document.querySelector) return false;
+    var badge = document.getElementById('v372HqBadge');
+    var bar = document.getElementById('hqsplit370Bar');
+    if (!badge || !bar || !bar.querySelector) return false;
+    var allBtn = bar.querySelector('[data-hqsplit370-group="all"]');
+    if (!allBtn) return false;
+    var mBtn = String(allBtn.textContent || '').match(/(\d+)\s*张/);
+    var txt = String(badge.textContent || '');
+    var mBadge = txt.match(/一共\s*(\d+)\s*张/);
+    if (!mBtn || !mBadge) return false;
+    if (mBtn[1] === mBadge[1]) return true;
+    badge.textContent = txt.replace(/一共\s*\d+\s*张/,
+      '一共 ' + mBtn[1] + ' 张');
+    return true;
+  } catch (e) { return false; }
+}
+function v373Guard() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var el = document.getElementById && document.getElementById('v373-style');
+    var cssOk = el && el.textContent === V373_CSS;
+    v373CountSync();
+    if (cssOk) return false;
+    return v373Install();
+  } catch (e) { return false; }
+}
+var _v373Watching = false;
+function v373Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = document.getElementById && document.getElementById('v373-style');
+    if (old) { old.textContent = V373_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'v373-style';
+      el.textContent = V373_CSS;
+      document.head.appendChild(el);
+    }
+    v373CountSync();
+    if (!_v373Watching && typeof setInterval === 'function') {
+      _v373Watching = true;
+      setInterval(v373Guard, 1500);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+/* 集成组显式挂载口：与自执行同一件事，重复调不重摆 */
+function ui373Mount() { return v373Install(); }
+v373Install();
+/* ================= 全面深查UI深优零重叠结束 v3.73 ================= */
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -160249,7 +160737,7 @@ _startScreenAutoCover();
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.79；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本以 TWIN_GAME_VERSION 常量为准；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -160265,7 +160753,7 @@ _startScreenAutoCover();
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.79',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: TWIN_GAME_VERSION,      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     saveId: <字符串>,           // v2.79 这一局的稳定身份：新开局生成、随档
  *                                //   走，同一局后续保存沿用（savedAt 变了
  *                                //   身份不变），新开局换新；旧档没有此字段
@@ -160349,7 +160837,7 @@ _startScreenAutoCover();
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v3.72';
+var TWIN_GAME_VERSION = 'v3.73';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -269272,7 +269760,7 @@ function openDecor3D(store) {
       '<span>总座位数 <b>' + m.seats + '座</b></span>' +
       '<span>临街面 <b>橱窗' + m.windowCount + '处 · 外摆' + m.outdoorSeats + '座</b></span>' +
       '<span>动线通畅度 <b>' + m.flow + '（' + flowWord + '）</b></span>' +
-      '<span>预计翻台率加成 <b>' + turnTxt + '</b></span>' +
+      '<span>预计翻台提升 <b>' + turnTxt + '</b></span>' +
       '<span title="' + _d3Esc(m.kitchenReason) + '">后厨出餐 <b>' +
         (m.kitchenTurnDelta <= -0.008 ? '跟不上座位'
           : m.kitchenTurnDelta >= 0.008 ? '比座位宽裕' : '与座位正相称') +
@@ -274105,7 +274593,7 @@ function openHqDecor3D() {
           ' 万/月</b>（各中心月预算合计）</span>' +
         '<span>覆盖门店 <b>' + ops.stores + ' 家</b>（本市 ' +
           ops.storesGz + ' 家）</span>' +
-        '<span>总部办公加成 <b class="' + bonusCls + '">' +
+        '<span>总部办公提升 <b class="' + bonusCls + '">' +
           (ops.bonusPct > 0 ? '+' : '') + ops.bonusPct.toFixed(1) +
           '%</b>（摆得越舒服，大家办事越顺）</span>';
     }

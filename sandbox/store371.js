@@ -11,10 +11,12 @@
  *      掉读这两天记下的 arrived/lost、损耗读上一日结算
  *      wasteCost 或 wastePct。出餐等待、后厨压单在厨房那
  *      张卡已拼入时守卫读 kitchen331View，评价条数与差评
- *      占比守卫读 orderReview336View；这两张卡没拼入、或
- *      这家店营收账暂缺时，出餐与评价明说暂缺，不拿座位
- *      店员的寻常数冒充。单店仓里还剩多少没有单店账（仓
- *      里是全公司共用一仓），明说暂缺。哪项读不到就逐项
+ *      占比守卫读 orderReview336View；今日营收还没记上时
+ *      出餐照昨日营收估并明说估算，厨房这一样不整列暂缺；
+ *      这两张卡没拼入、或今日昨日营收都暂缺时，出餐与评
+ *      价明说暂缺，不拿座位店员的寻常数冒充。单店仓里
+ *      还剩多少没有单店账（仓里是全公司共用一仓），明说
+ *      暂缺。哪项读不到就逐项
  *      明说暂缺，不编数、不拿零冒充。
  *   ② 忙闲排行与卡在哪只按现账比：厨房看每家出餐约等几
  *      分钟、座位看排队峰值占座位多少、人手看每位店员摊
@@ -221,18 +223,30 @@ function _store371Arrived(s, today) {
  * null，卡上明说暂缺。 */
 function _store371Row(s, today) {
   var ld = (s.lastDay && typeof s.lastDay === 'object') ? s.lastDay : {};
-  var revenue = _store371Field(s.revenue, 0, 100000000);
-  if (revenue == null) revenue = _store371Field(ld.revenue, 0, 100000000);
+  var todayRevenue = _store371Field(s.revenue, 0, 100000000);
+  var lastRevenue = _store371Field(ld.revenue, 0, 100000000);
+  var revenue = todayRevenue == null ? lastRevenue : todayRevenue;
+  /* 今日营收还没记上（是零或暂缺）时，出餐照昨日营收估，
+   * 明说估算，厨房这一样不整列暂缺、排行照样比得出。 */
+  var kitchenApprox = !(todayRevenue > 0) && lastRevenue > 0;
   var orders = _store371Field(ld.orders, 0, 1000000);
   var ordersApprox = false;
   var waitMin = null, kitchenQueue = null, bottleneckName = '';
   var reviews = null, badPct = null;
-  /* 出餐与评价读那两张卡现成的账；营收账暂缺时它们只能
-   * 按寻常店面估，那就不摆，免得拿估的冒充现账。 */
-  if (_store371Open(s) && revenue != null && revenue > 0) {
+  /* 出餐与评价读那两张卡现成的账；今日营收没记上就照
+   * 昨日营收估（把昨日营收摆给厨房那张卡看，不改原账），
+   * 卡上明说照昨日估。今日昨日营收都暂缺时它们只能按寻
+   * 常店面估，那就不摆，免得拿估的冒充现账。 */
+  if (_store371Open(s) && (todayRevenue > 0 || kitchenApprox)) {
     try {
       if (typeof kitchen331View === 'function') {
-        var kv = kitchen331View(s, today);
+        var kitchenStore = s;
+        if (kitchenApprox) {
+          kitchenStore = {};
+          Object.keys(s).forEach(function (k) { kitchenStore[k] = s[k]; });
+          kitchenStore.revenue = lastRevenue;
+        }
+        var kv = kitchen331View(kitchenStore, today);
         if (kv && typeof kv === 'object') {
           waitMin = _store371Field(kv.waitMin, 0, 1000);
           kitchenQueue = _store371Field(kv.kitchenQueue, 0, 100000);
@@ -272,6 +286,7 @@ function _store371Row(s, today) {
     open: _store371Open(s),
     status: String(s.status || '营业中'),
     revenueYuan: revenue == null ? null : Math.round(revenue),
+    kitchenApprox: kitchenApprox,
     orders: orders == null ? null : Math.round(orders),
     ordersApprox: ordersApprox,
     arrived: arr ? arr.arrived : null,
@@ -308,6 +323,7 @@ var _store371Dims = [
   { key: 'kitchen', label: '厨房', field: 'waitMin',
     why: function (r) {
       return '出餐约等' + r.waitMin + '分钟' +
+        (r.kitchenApprox ? '（今日营收还没记上，照昨日营收估）' : '') +
         (r.kitchenQueue != null ? '，后厨压着约' + r.kitchenQueue + '单' : '') +
         (r.kitchenBottleneck ? '，' + r.kitchenBottleneck + '那道最堵' : '');
     } },
@@ -395,8 +411,25 @@ function _store371HasState() {
 function _store371Blank(today) {
   return { v: 1, seq: 0, engagedDay: today, stores: {}, entries: [] };
 }
+/* 下一张单号的序号：至多九位。旧记录序号顶到九位上限
+ * 时，挑一个眼下记录没占用的小序号，单号样子始终认得
+ * 出，冷却记录不会因为序号太长被清洗丢掉。 */
+function _store371NextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
 /* 流水里对得上单号的记录：单号写进摘要、金额正是加班
- * 那 ¥600、挂的正是这家店号，清洗留记录时这类先留。 */
+ * 那 ¥600、挂的正是这家店号（没有店号就认摘要里的店
+ * 名），清洗留记录时这类先留；同单号的假记录冒充不了
+ * 别的店。流水整本扫，不先截断，前面堆多少别的流水也
+ * 挤不掉这笔凭证。 */
 function _store371JournalDocNos() {
   var seen = Object.create(null);
   var journal = null;
@@ -405,13 +438,21 @@ function _store371JournalDocNos() {
       ? GAME.state.money.journal : null;
   } catch (e) { journal = null; }
   if (!Array.isArray(journal)) return seen;
-  journal.slice(0, 20000).forEach(function (e) {
+  journal.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
     if (Math.round(+e.amountC || 0) !== -_store371Params.helpCostYuan * 100) return;
-    var m = /LB-\d{8}-\d{3,}/.exec(String(e.memo || ''));
+    var memo = String(e.memo || '');
+    var m = /LB-\d{8}-\d{3,9}(?!\d)/.exec(memo);
     if (!m) return;
     var ref = (e.bizRef && typeof e.bizRef === 'object') ? e.bizRef : null;
-    seen[m[0]] = ref && ref.type === 'store' ? String(ref.id) : '';
+    var nameM = /：(.+?)加一班临时人手/.exec(memo);
+    var hit = {
+      storeId: ref && ref.type === 'store' ? String(ref.id) : '',
+      storeName: nameM ? nameM[1] : '',
+    };
+    if (!seen[m[0]] || (!seen[m[0]].storeId && !seen[m[0]].storeName)) {
+      seen[m[0]] = hit;
+    }
   });
   return seen;
 }
@@ -420,20 +461,22 @@ function _store371SnapField(v, lo, hi) {
   return n == null ? null : Math.round(n * 10) / 10;
 }
 /* 坏档清洗：只认白名单字段。记录须店认得出、金额正是
- * ¥600、单号样子对且单号里的日子与记录日子对得上、日
- * 子不在往后；重复单号只留一笔。先排好新旧再留最近六
- * 十笔，流水对得上的先留，假记录挤不掉真记录；同店上
- * 回加班日子与次数由留下的记录现算，单独塞的假日子不
- * 算数。只清洗已有状态，不给旧档添格。 */
+ * ¥600、单号样子对（序号至多九位，太长的单号不认，免
+ * 得序号撑爆、冷却失效连点重复扣款）且单号里的日子与
+ * 记录日子对得上、日子不在往后。合格记录先全筛出来再
+ * 排新旧截断，前面堆多少垃圾也挤不掉真记录；重复单号
+ * 在流水验真排序之后才去重，同单号优先留流水对得上的
+ * 那笔，假记录劫持不了真记录。先排好新旧再留最近六十
+ * 笔；同店上回加班日子与次数由留下的记录现算，单独塞
+ * 的假日子不算数。只清洗已有状态，不给旧档添格。 */
 function _store371Clean(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
   var today = _store371Day();
   var storeById = Object.create(null);
   _store371Stores().forEach(function (s) { storeById[String(s.id)] = s; });
   var verified = _store371JournalDocNos();
-  var seen = Object.create(null);
   var entries = [];
-  (Array.isArray(st.entries) ? st.entries : []).slice(0, 20000)
+  (Array.isArray(st.entries) ? st.entries : [])
     .forEach(function (o) {
       if (!o || typeof o !== 'object' || Array.isArray(o)) return;
       if (o.kind !== 'help') return;
@@ -443,9 +486,9 @@ function _store371Clean(st) {
       var day = Math.round(_store371Num(o.day, 0, 100000, 0));
       if (!(day >= 1) || day > today) return;
       var docNo = String(o.docNo || '');
-      var m = /^LB-(\d{8})-(\d{3,})$/.exec(docNo);
-      if (!m || m[1] !== _store371Ymd(day) || seen[docNo]) return;
-      seen[docNo] = true;
+      var m = /^LB-(\d{8})-(\d{3,9})$/.exec(docNo);
+      if (!m || m[1] !== _store371Ymd(day)) return;
+      var hit = verified[docNo];
       var before = (o.before && typeof o.before === 'object' &&
         !Array.isArray(o.before)) ? o.before : {};
       entries.push({
@@ -461,13 +504,21 @@ function _store371Clean(st) {
           rating: _store371SnapField(before.rating, 0, 5),
         },
         seqNo: +m[2],
-        verified: verified[docNo] === String(store.id),
+        verified: !!hit && (hit.storeId
+          ? hit.storeId === String(store.id)
+          : hit.storeName ? hit.storeName === String(store.name) : true),
       });
     });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (b.day !== a.day) return b.day - a.day;
     return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
   });
   entries = entries.slice(0, _store371Params.entryCap);
   entries.sort(function (a, b) {
@@ -708,12 +759,12 @@ function store371Help(storeId) {
     queuePeak: row.queuePeak, waitMin: row.waitMin, orders: row.orders,
     arrived: row.arrived, lost: row.lost, rating: row.rating,
   };
-  var seq = (st0 ? st0.seq : 0) + 1;
+  var seq = _store371NextSeq(st0);
   var docNo = 'LB-' + _store371Ymd(today) + '-' + String(seq).padStart(3, '0');
   var why = '临时班单 ' + docNo + '：' + store.name + '加一班临时人手';
   if (!_store371Spend(store, P.helpCostYuan, why)) {
     return _store371Reject('settle',
-      '临时人手的工钱没能付出去，这班没加成，钱一分没动，稍后再试。');
+      '临时人手的工钱没能付出去，这班人没请成，钱一分没动，稍后再试。');
   }
   var st = _store371Ensure();
   if (!st) {
@@ -721,7 +772,7 @@ function store371Help(storeId) {
       '临时人手的工钱已经付出去，记录却没记下，过会儿再来看。',
       { docNo: docNo });
   }
-  st.seq = Math.max(st.seq + 1, seq);
+  st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
   st.entries.unshift({
     id: 'store371-' + seq, docNo: docNo, kind: 'help',
     storeId: String(store.id), storeName: String(store.name),
@@ -787,6 +838,7 @@ function _store371RowLine(r) {
     ' · 排队峰值' + _store371OrMissing(r.queuePeak, '人') +
     ' · 等位走掉' + _store371OrMissing(r.lost, '人') +
     ' · 出餐约等' + _store371OrMissing(r.waitMin, '分钟') +
+    (r.waitMin != null && r.kitchenApprox ? '（照昨日营收估）' : '') +
     ' · 后厨压单' + (r.kitchenQueue == null ? '暂缺' : '约' + r.kitchenQueue + '单') +
     ' · 评分' + _store371OrMissing(r.rating, '分') +
     ' · 评价' + (r.reviews == null ? '暂缺'
