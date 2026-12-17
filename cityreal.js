@@ -347,6 +347,24 @@
       3, lerpC(TREE_TONES[3][0], TREE_TONES[3][1], dk),
       lerpC(TREE_TONES[4][0], TREE_TONES[4][1], dk)];
   }
+  // v3.76 街道纵深再进一档（纯视觉）：不新增图层/数据源/瓦片请求，
+  // 只给既有街道/招牌层换 paint、给既有立面图案添笔触。高度仍全走
+  // HEXAG 分段压缩封顶（v3.74 口径不破），坐标与经营数值一概不碰、
+  // 不落任何存档键。
+  // 招牌按用途分色：商业暖橙、零售青、酒店金、高层办公蓝灰，
+  // 无类型高层按 id 五色轮换（与 v3.75 分段招牌同节奏）。
+  function signToneExpr() {
+    return ['match', ['get', 'kind_detail'],
+      ['commercial'], '#F08A3C',
+      ['retail'], '#3EC6D8',
+      'hotel', '#E8B84B',
+      'office', '#7FA8CC',
+      ['match', ['%', ['coalesce', ['id'], 0], 5], 0, '#F5A83D', 1, '#E85D4A', 2, '#3EC6D8', 3, '#E87AB0', '#7BC98F']];
+  }
+  // 人行道铺装分缝：虚线缝露出底下绿带，读作一块块铺装砖；
+  // 主干道双车道线：中线成双、间距随缩放走，街道有车道纵深。
+  const SIDEWALK_DASH = [7, 0.4];
+  const LANE_GAP = ['interpolate', ['linear'], ['zoom'], 13.8, 2.2, 15, 3.4, 16.5, 4.6];
   const PAL_NIGHT = { earth: '#141E2B', landcover: '#1B2B22', park: '#1D3020', water: '#0F2C47', building: '#223144', buildingLine: '#33465F', roadCasing: '#0B1119', roadMajor: '#33465E', roadMinor: '#263448', highway: '#8A6A2F', extOffice: '#2F4E6E', extComm: '#8F6C33', extHotel: '#6E5040', extResi: '#3A4656', extBase: '#2A3646', lbRoad: '#93A9C4', lbPlace: '#C3D3E6', lbPoi: '#A9BCD4', lbWater: '#5E84AC', lbHalo: '#131C29', lbCivic: '#7FA98B', routeEdge: '#2F8F4E', roadLocal: '#1E2C3E', extLandmark: '#27435F', dark: 1 };
   const PAL_DAY = { earth: '#C7C0A6', landcover: '#6FA45A', park: '#579A46', water: '#3D84B2', building: '#B7A67F', buildingLine: '#8A8474', roadCasing: '#666E75', roadMajor: '#98A0A5', roadMinor: '#B4B8B2', highway: '#7C838B', extOffice: '#44739F', extComm: '#A85A24', extHotel: '#8F6847', extResi: '#9E7F52', extBase: '#A68A5C', lbRoad: '#46525C', lbPlace: '#3E4A52', lbPoi: '#55606A', lbWater: '#2F6488', lbHalo: '#F2F4EF', lbCivic: '#356B3A', routeEdge: '#35B44A', roadLocal: '#C4C8BE', extLandmark: '#38679C', dark: 0 };
   const PAL_DAWN = { earth: '#E3D3BE', landcover: '#ACB98C', park: '#A4BC84', water: '#7AA8C4', building: '#D9C6A6', buildingLine: '#B09A78', roadCasing: '#CDBBA0', roadMajor: '#FFF3DC', roadMinor: '#F3E7CE', highway: '#F2B25C', extOffice: '#84A8CC', extComm: '#E5A83F', extHotel: '#D6A687', extResi: '#C2B498', extBase: '#CDBFA6', lbRoad: '#96795A', lbPlace: '#7A6748', lbPoi: '#8A7350', lbWater: '#5E84AC', lbHalo: '#F3E8D2', lbCivic: '#5E7A4E', routeEdge: '#3AA84E', roadLocal: '#E2D6BE', extLandmark: '#527CA8', dark: 0.3 };
@@ -479,7 +497,7 @@
         // v2.33 道路绿化带示意：比人行道宽一圈的绿带压在路面之下，只露两侧；
         // 行道树点阵在 setupGameLayers 的 trees 层。均为绿化示意，图例见 crBlockNote。
         { id: 'green-belt', type: 'line', source: 'basemap', 'source-layer': 'roads', minzoom: 13.4, filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': shadeOf(P.park, 0.82), 'line-opacity': 0.75, 'line-width': ['interpolate', ['linear'], ['zoom'], 13.4, 9.5, 15, 14.5, 16.5, 20] } },
-        { id: 'road-sidewalk', type: 'line', source: 'basemap', 'source-layer': 'roads', minzoom: 13.6, filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#D8CBA8', 'line-opacity': 0.5, 'line-width': ['interpolate', ['linear'], ['zoom'], 13.6, 7.5, 15, 11, 16.5, 15.5] } },
+        { id: 'road-sidewalk', type: 'line', source: 'basemap', 'source-layer': 'roads', minzoom: 13.6, filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#D8CBA8', 'line-opacity': 0.5, 'line-width': ['interpolate', ['linear'], ['zoom'], 13.6, 7.5, 15, 11, 16.5, 15.5], 'line-dasharray': SIDEWALK_DASH } },
         { id: 'casing-highway', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'highway'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': shadeOf(P.roadCasing, 0.82), 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.6, 12, 4.4, 13.5, 7.6, 15, 12.5, 16.5, 18] } },
         { id: 'casing-major', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'major_road'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.roadCasing, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.0, 12, 3.4, 13.5, 6.0, 15, 10, 16.5, 14.5] } },
         { id: 'casing-minor', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'minor_road'], ['!', ['in', ['get', 'kind_detail'], ['literal', ['residential', 'unclassified', 'service', 'living_street', 'road']]]]], minzoom: 12.8, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': shadeOf(P.roadCasing, 1.12), 'line-opacity': 0.75, 'line-width': ['interpolate', ['linear'], ['zoom'], 12.8, 1.5, 14, 3.2, 15, 5.2, 16.5, 8] } },
@@ -490,12 +508,12 @@
         { id: 'roads-local', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'minor_road'], ['in', ['get', 'kind_detail'], ['literal', ['residential', 'unclassified', 'service', 'living_street', 'road']]]], minzoom: 14.2, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#E2DAC6', 'line-width': ['interpolate', ['linear'], ['zoom'], 14.2, 0.6, 15.5, 1.4, 16.5, 2.3] } },
         // v2.32 道路标线：主干道中心车道虚线 + 斑马线近似（沿路周期性横带，只在贴近时出现；
         // 横带位置不与真实路口一一对应，属示意，图例已标注）
-        { id: 'road-lane', type: 'line', source: 'basemap', 'source-layer': 'roads', minzoom: 13.8, filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]], layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#E8E2D2', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 13.8, 0.9, 15, 1.3, 16.5, 1.8], 'line-dasharray': [2.2, 2.4] } },
+        { id: 'road-lane', type: 'line', source: 'basemap', 'source-layer': 'roads', minzoom: 13.8, filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]], layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#E8E2D2', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 13.8, 0.9, 15, 1.3, 16.5, 1.8], 'line-gap-width': LANE_GAP, 'line-dasharray': [2.2, 2.4] } },
         { id: 'road-crossing', type: 'line', source: 'basemap', 'source-layer': 'roads', minzoom: 14.6, filter: ['==', ['get', 'kind'], 'major_road'], layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#F2EEE2', 'line-opacity': 0.38, 'line-width': ['interpolate', ['linear'], ['zoom'], 14.6, 5.2, 15.5, 7.6, 16.5, 9.6], 'line-dasharray': [0.32, 5.5] } },
         { id: 'streetglow', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#F2B25C', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 5, 14, 9, 16, 15], 'line-blur': 6, 'line-opacity': 0 } },
         // v2.32 临街招牌近似：商业/酒店/高层楼体轮廓一圈彩色光条（id 五色轮换），
         // 白天淡、夜间在 applyCycle 里提亮加辉光；位置在楼脚临街面，属示意
-        { id: 'b3-sign', type: 'line', source: 'basemap', 'source-layer': 'buildings', minzoom: 14, filter: ['all', ['!=', ['get', 'kind'], 'address'], ['any', ['in', ['get', 'kind_detail'], ['literal', ['commercial', 'retail', 'hotel']]], ['>=', ['coalesce', ['get', 'height'], 0], 60]]], layout: { visibility: 'none', 'line-join': 'round' }, paint: { 'line-color': ['match', ['%', ['coalesce', ['id'], 0], 5], 0, '#F5A83D', 1, '#E85D4A', 2, '#3EC6D8', 3, '#E87AB0', '#7BC98F'], 'line-opacity': 0.55, 'line-blur': 0, 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.8, 15.5, 3, 16.5, 4], 'line-dasharray': [2.8, 1.1] } },
+        { id: 'b3-sign', type: 'line', source: 'basemap', 'source-layer': 'buildings', minzoom: 14, filter: ['all', ['!=', ['get', 'kind'], 'address'], ['any', ['in', ['get', 'kind_detail'], ['literal', ['commercial', 'retail', 'hotel']]], ['>=', ['coalesce', ['get', 'height'], 0], 60]]], layout: { visibility: 'none', 'line-join': 'round' }, paint: { 'line-color': signToneExpr(), 'line-opacity': 0.55, 'line-blur': 0, 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.8, 15.5, 3, 16.5, 4], 'line-dasharray': [2.8, 1.1] } },
         { id: 'labels-water', type: 'symbol', source: 'basemap', 'source-layer': 'water', minzoom: 11, filter: ['has', 'name'], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10.5, 13, 12, 15, 13], 'text-letter-spacing': 0.08, 'text-padding': 3 }, paint: { 'text-color': '#4E7CA6', 'text-halo-color': '#EAF2F9', 'text-halo-width': 1.2 } },
         { id: 'transit-casing', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'rail'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#F7F3E8', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.4, 15, 4.4], 'line-opacity': 0.9 } },
         { id: 'transit-subway', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'rail'], ['==', ['get', 'kind_detail'], 'subway']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['case', ['in', '18号线', ['coalesce', ['get', 'name'], '']], '#004B8D', ['in', '13号线', ['coalesce', ['get', 'name'], '']], '#808000', ['in', '14号线', ['coalesce', ['get', 'name'], '']], '#B8860B', ['in', '21号线', ['coalesce', ['get', 'name'], '']], '#7D55C7', ['in', '22号线', ['coalesce', ['get', 'name'], '']], '#004B8D', ['in', '11号线', ['coalesce', ['get', 'name'], '']], '#E8B400', ['in', '10号线', ['coalesce', ['get', 'name'], '']], '#C3A6E0', ['in', '12号线', ['coalesce', ['get', 'name'], '']], '#7BA05B', ['in', '1号线', ['coalesce', ['get', 'name'], '']], '#F3D03E', ['in', '2号线', ['coalesce', ['get', 'name'], '']], '#00629B', ['in', '3号线', ['coalesce', ['get', 'name'], '']], '#ED8B16', ['in', '4号线', ['coalesce', ['get', 'name'], '']], '#008C4C', ['in', '5号线', ['coalesce', ['get', 'name'], '']], '#D2232A', ['in', '6号线', ['coalesce', ['get', 'name'], '']], '#80225F', ['in', '7号线', ['coalesce', ['get', 'name'], '']], '#97C941', ['in', '8号线', ['coalesce', ['get', 'name'], '']], '#009E96', ['in', '9号线', ['coalesce', ['get', 'name'], '']], '#7EC8E3', ['in', '广佛', ['coalesce', ['get', 'name'], '']], '#8CC63E', ['in', '旅客自动输送', ['coalesce', ['get', 'name'], '']], '#A8B8C8', '#3E6FA8'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.8, 15, 3.2] } },
@@ -640,7 +658,7 @@
     // v2.32 新图层昼夜：招牌夜间提亮+辉光（与「夜间灯光」开关同开同关辉光增量），
     // 裙楼/屋顶转深蓝灰，标线夜间靠反光提亮，人行道转暗
     set('b3-sign', 'line-opacity', 0.4 + dk * 0.58);
-    set('b3-sign', 'line-color', festName ? '#E8452C' : ['match', ['%', ['coalesce', ['id'], 0], 5], 0, '#F5A83D', 1, '#E85D4A', 2, '#3EC6D8', 3, '#E87AB0', '#7BC98F']);
+    set('b3-sign', 'line-color', festName ? '#E8452C' : signToneExpr());
     set('b3-sign', 'line-blur', dk2 * 1.7 * glowF);
     set('b3-podium', 'line-color', ['match', ['get', 'kind_detail'], ['commercial', 'retail'], lerpC('#9A7E62', '#4A3E30', dk), 'office', lerpC('#5E7E9E', '#2A3E52', dk), 'hotel', lerpC('#8E7260', '#3E322A', dk), lerpC('#7E7A70', '#33302A', dk)]);
     set('b3-roof', 'fill-extrusion-color', roofToneExpr(dk));
@@ -2750,6 +2768,11 @@
                 g.fillStyle = '#4E7A3A'; g.fillRect(x, y + wh - 1.6, ww, 1.8);
                 g.fillStyle = '#6FA04C'; g.fillRect(x + 0.8, y + wh - 2.6, ww - 1.6, 1.2);
               }
+              if (rn() < 0.13) { // 窗外晾衣：横杆 + 两件衣物色块，城中村生活气
+                g.fillStyle = 'rgba(70,64,54,0.8)'; g.fillRect(x, y + wh + 0.4, ww, 0.7);
+                g.fillStyle = rn() < 0.5 ? '#C96F5A' : '#7FA8C4'; g.fillRect(x + 0.6, y + wh + 1.1, ww * 0.34, 2.2);
+                g.fillStyle = rn() < 0.5 ? '#E8DCC2' : '#8FB573'; g.fillRect(x + ww * 0.52, y + wh + 1.1, ww * 0.3, 1.8);
+              }
               if (rn() < acRate) { g.fillStyle = 'rgba(90,80,64,0.45)'; g.fillRect(x + 0.9, y + step - 2.8, 4, 2.4); g.fillStyle = '#F7F3EA'; g.fillRect(x + 0.5, y + step - 3.4, 4, 2.4); g.fillStyle = '#A79B86'; g.fillRect(x + 0.5, y + step - 1.4, 4, 0.8); }
             }
           }
@@ -2781,7 +2804,8 @@
                 g.fillStyle = '#4E7A3A'; g.fillRect(x - 0.5, y + floorH - 11.4, winW + 1, 2);
                 g.fillStyle = '#74A852'; g.fillRect(x + 0.5, y + floorH - 12.4, winW - 1, 1.2);
               }
-              if (rn() < 0.45) { g.fillStyle = 'rgba(90,80,64,0.4)'; g.fillRect(x + winW + 1.4, y + floorH - 7.4, 4, 3.2); g.fillStyle = '#F7F3EA'; g.fillRect(x + winW + 1, y + floorH - 8, 4, 3.2); }
+              if (rn() < 0.45) { g.fillStyle = 'rgba(90,80,64,0.4)'; g.fillRect(x + winW + 1.4, y + floorH - 7.4, 4, 3.2); g.fillStyle = '#F7F3EA'; g.fillRect(x + winW + 1, y + floorH - 8, 4, 3.2);
+                g.fillStyle = 'rgba(110,100,82,0.4)'; g.fillRect(x + winW + 2.2, y + floorH - 4.6, 1.1, 3.4); } // 空调滴水痕：外机下竖向水渍
             }
           }
           grain(g, seed + 100, 240, 0.06);
@@ -2814,6 +2838,8 @@
               g.fillStyle = '#FFE9BC'; g.fillRect(x + 5.4, y + 16.2, 2.2, 1.6);
               g.fillStyle = 'rgba(207,230,245,0.65)'; g.fillRect(x + 1, y + 15.8, 3.2, 13.6); // 橱窗反射
               g.fillStyle = 'rgba(52,60,70,0.85)'; g.fillRect(x + 6.2, y + 15.2, 1, 14.8); // 门扇中梃
+              g.fillStyle = '#B8A888'; g.fillRect(x + 3.4, y + 29.2, 6.4, 1.4); // 门前台阶：店门落地有进深
+              g.fillStyle = 'rgba(80,66,48,0.55)'; g.fillRect(x + 4.4, y + 28.2, 4.4, 1); // 门口地垫暗带
               // 骑楼柱：店间石柱（柱身受光面 + 柱础暗带）
               g.fillStyle = '#D8C9A8'; g.fillRect(x + 13, y + 13.4, 3, 16.6);
               g.fillStyle = '#A89372'; g.fillRect(x + 15, y + 13.4, 1, 16.6);
