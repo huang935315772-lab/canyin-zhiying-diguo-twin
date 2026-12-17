@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>直营餐饮帝国 · 桌面端（框架原型）</title>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
+<link rel="stylesheet" href="vendor/tabulator.min.css">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root { --ink: #0C1728; --ink2: #14273F; --ink3: #1E3A57; --amber: #E8890C; --amber2: #F5A83D; --gold: #F5C86B; --gold2: #F5D9A8; --paper: #F4EFE3; --card: #FFFDF6; --line: #E0D7BE; --txt: #22303F; --mut: #7A8699; --green: #2E7D4F; --red: #C0392B; }
+  html, body { height: 100%; }
+  body { font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; background: var(--ink); color: var(--txt); display: flex; overflow: hidden; }
+  b, .num { font-variant-numeric: tabular-nums; }
+
+  /* ===== sidebar: headquarters menu ===== */
+  #side { width: 232px; flex: 0 0 232px; background: linear-gradient(180deg, #0A1424, #12233A 70%, #0E1C30); color: #C9D4E2; display: flex; flex-direction: column; height: 100vh; border-right: 1px solid #24344C; }
+  #side .brand { padding: 20px 18px 15px; border-bottom: 1px solid rgba(245,200,107,.22); background: radial-gradient(120% 130% at 85% 0%, rgba(232,137,12,.20), transparent 55%); }
+  #side .brand .logo { font-size: 20px; font-weight: 800; color: var(--gold); letter-spacing: 1px; text-shadow: 0 2px 12px rgba(232,137,12,.35); }
+  #side .brand .logo i { color: #FFF3D6; font-style: normal; }
+  #side .brand .sub { font-size: 11px; color: #8496AC; margin-top: 4px; letter-spacing: 2px; }
+  #nav { padding: 12px 10px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; }
+  #nav .grp { font-size: 10.5px; color: #A98B4F; letter-spacing: 4px; padding: 13px 10px 5px; font-weight: 700; }
+  #nav button { display: flex; align-items: center; gap: 11px; width: 100%; background: linear-gradient(90deg, rgba(255,255,255,.02), transparent); border: 1px solid transparent; border-left: 3px solid transparent; color: #C9D4E2; font-size: 14px; font-weight: 600; padding: 10px 12px; border-radius: 10px; cursor: pointer; text-align: left; font-family: inherit; }
+  #nav button:hover { background: rgba(255,255,255,.06); color: #FFF; }
+  #nav button.on { background: linear-gradient(90deg, rgba(232,137,12,.28), rgba(232,137,12,.04)); border-color: rgba(232,137,12,.35); border-left: 3px solid var(--amber); color: var(--gold2); box-shadow: inset 0 0 18px rgba(232,137,12,.08); }
+  #nav button .ic { width: 20px; text-align: center; font-size: 15px; }
+  #nav button .bdg { margin-left: auto; background: linear-gradient(180deg, var(--amber2), var(--amber)); color: #FFF; font-size: 10.5px; font-weight: 800; border-radius: 999px; padding: 1px 7px; box-shadow: 0 2px 6px rgba(232,137,12,.4); }
+  #nav button .key { margin-left: auto; font-size: 10px; color: #63788F; border: 1px solid #33465C; border-radius: 4px; padding: 0 4px; }
+  #nav button .bdg + .key { margin-left: 6px; }
+  #side .foot { margin-top: auto; padding: 14px 18px; border-top: 1px solid rgba(255,255,255,.08); font-size: 12px; color: #8496AC; line-height: 1.7; }
+  #side .foot .ok { color: #7BC98F; }
+
+  /* ===== main column ===== */
+  #col { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100vh; }
+  #top { height: 58px; flex: 0 0 58px; background: linear-gradient(90deg, #0C1728, #16283F 60%, #1A2F4A); border-bottom: 2px solid rgba(245,200,107,.35); display: flex; align-items: center; gap: 18px; padding: 0 22px; box-shadow: 0 4px 18px rgba(5,10,20,.35); z-index: 5; }
+  #top .ttl { font-size: 17px; font-weight: 800; color: #FFF3D6; letter-spacing: 1px; }
+  #top .crumb { font-size: 12px; color: #8496AC; margin-left: 6px; }
+  #top .clock { margin-left: auto; display: flex; align-items: center; gap: 12px; background: rgba(0,0,0,.35); border: 1px solid rgba(245,200,107,.45); color: #F3E9D2; border-radius: 10px; padding: 5px 6px 5px 16px; }
+  #top .clock .cd { font-size: 13.5px; font-weight: 700; }
+  #top .clock .cd i { color: var(--gold); font-style: normal; }
+  #top .speed { display: flex; gap: 2px; }
+  #top .speed button { background: #22344C; color: #B9C7D8; border: 1px solid #33465C; border-radius: 7px; font-size: 12px; font-weight: 700; padding: 4px 10px; cursor: pointer; font-family: inherit; }
+  #top .speed button.on { background: linear-gradient(180deg, var(--amber2), var(--amber)); border-color: var(--amber); color: #FFF; box-shadow: 0 2px 8px rgba(232,137,12,.45); }
+  #top .cash { text-align: right; background: rgba(0,0,0,.35); border: 1px solid rgba(245,200,107,.45); border-radius: 10px; padding: 4px 14px; }
+  #top .cash .lb { font-size: 10px; color: #8496AC; letter-spacing: 2px; }
+  #top .cash .vl { font-size: 17px; font-weight: 800; color: var(--gold); line-height: 1.2; }
+  #top .founder { display: flex; align-items: center; gap: 9px; }
+  #top .founder .av { width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, #3A5A80, #16263C); color: var(--gold2); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; border: 2px solid rgba(245,200,107,.6); }
+  #top .founder .nm { font-size: 13px; font-weight: 700; color: #FFF3D6; line-height: 1.15; }
+  #top .founder .rp { font-size: 11px; color: #8496AC; }
+
+  #main { flex: 1; overflow-y: auto; padding: 22px 24px 30px; background: radial-gradient(1100px 480px at 70% -8%, #FBF7EA, transparent), var(--paper); }
+  .view { display: none; }
+  .view.on { display: block; animation: fade .18s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  /* ===== KPI: headquarters stat blocks ===== */
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
+  .kpi { background: linear-gradient(155deg, #182C47, #0E1E33 75%); border: 1px solid #2A4258; border-radius: 14px; padding: 15px 17px 12px; position: relative; overflow: hidden; box-shadow: 0 6px 16px rgba(12,23,40,.25); }
+  .kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: linear-gradient(180deg, var(--gold), var(--amber)); }
+  .kpi::after { content: ""; position: absolute; right: -30px; top: -30px; width: 90px; height: 90px; border-radius: 50%; background: radial-gradient(circle, rgba(232,137,12,.16), transparent 70%); }
+  .kpi .lb { font-size: 12px; color: #8FA5BC; font-weight: 600; letter-spacing: 2px; }
+  .kpi .vl { font-size: 26px; font-weight: 800; color: #FFF6E0; margin: 4px 0 2px; text-shadow: 0 2px 10px rgba(0,0,0,.35); }
+  .kpi .dl { font-size: 12px; font-weight: 700; color: #A9BCD2; }
+  .kpi .dl.up { color: #7BC98F; } .kpi .dl.dn { color: #FF9A8A; }
+  .kpi canvas { position: absolute; right: 10px; bottom: 8px; opacity: .9; }
+
+  /* ===== panels with navy title bars (the game's own card language) ===== */
+  .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; margin-bottom: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 0 0 14px; overflow: hidden; box-shadow: 0 3px 12px rgba(20,30,45,.07); }
+  .card h3 { background: linear-gradient(90deg, #132539, var(--ink3)); color: var(--gold2); font-size: 14px; font-weight: 800; letter-spacing: 1.5px; padding: 10px 16px; display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .card h3::before { content: ""; width: 8px; height: 8px; background: var(--amber); border-radius: 2px; box-shadow: 0 0 8px rgba(232,137,12,.8); flex: 0 0 auto; }
+  .card h3 .more { margin-left: auto; font-size: 12px; color: var(--amber2); font-weight: 700; cursor: pointer; letter-spacing: 0; }
+  .card > :not(h3) { margin-left: 16px; margin-right: 16px; }
+  .chart { width: calc(100% - 32px) !important; height: 264px; }
+  .chart.sm { height: 208px; }
+  .feed { display: flex; flex-direction: column; }
+  .feed .it { display: flex; gap: 10px; padding: 8.5px 0; border-bottom: 1px dashed #EAE1C8; font-size: 13px; }
+  .feed .it:last-child { border-bottom: none; }
+  .feed .tm { color: var(--mut); font-size: 11.5px; flex: 0 0 40px; padding-top: 1px; }
+  .feed .tag { flex: 0 0 auto; font-size: 10.5px; font-weight: 800; border-radius: 5px; padding: 1px 6px; height: fit-content; }
+  .tag.g { background: #E3F2E7; color: var(--green); } .tag.r { background: #FBE7E3; color: var(--red); } .tag.a { background: #FDEFD8; color: #9A6206; } .tag.b { background: #E4ECF7; color: #2D5A8F; }
+  .citybars .row { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 5.5px 0; }
+  .citybars .nm { flex: 0 0 52px; font-weight: 700; color: var(--ink); }
+  .citybars .bar { flex: 1; height: 9px; background: #EFE7CE; border-radius: 99px; overflow: hidden; }
+  .citybars .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--amber), var(--gold)); border-radius: 99px; }
+  .citybars .vl { flex: 0 0 86px; text-align: right; color: var(--mut); font-size: 12px; }
+
+  /* tables */
+  .tabulator { border: 1px solid var(--line) !important; border-radius: 10px; font-family: inherit; font-size: 13px; background: var(--card); }
+  .tabulator .tabulator-header { background: #22344C; border-bottom: 2px solid var(--amber); }
+  .tabulator .tabulator-col { background: transparent !important; }
+  .tabulator .tabulator-col-title { font-weight: 800; color: #E8EEF5; }
+  .tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-col-sorter { color: #8496AC; }
+  .tabulator-row { cursor: pointer; }
+  .tabulator-row.tabulator-row-even { background: #FBF7EA; }
+  .tabulator-row:hover { background: #FDEFD2 !important; }
+  .pill { display: inline-block; font-size: 11px; font-weight: 800; border-radius: 999px; padding: 2px 9px; }
+  .pill.g { background: #E3F2E7; color: var(--green); } .pill.a { background: #FDEFD8; color: #9A6206; } .pill.r { background: #FBE7E3; color: var(--red); } .pill.b { background: #E4ECF7; color: #2D5A8F; }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+  .toolbar select, .toolbar input { font-family: inherit; font-size: 13px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--txt); }
+  .toolbar .hint { margin-left: auto; font-size: 12px; color: var(--mut); }
+
+  /* map launcher: echoes the game's start-screen hero */
+  .maphero { background: radial-gradient(90% 150% at 88% 0%, rgba(232,137,12,.28), transparent 55%), linear-gradient(120deg, #0C1728, #1D3555 65%, #274264); background-color: #14273F; border: 1px solid #2A4258; border-radius: 16px; color: #EAF0F8; padding: 24px 26px; margin-bottom: 14px; position: relative; overflow: hidden; box-shadow: 0 10px 26px rgba(12,23,40,.28); }
+  .maphero h2 { font-size: 22px; font-weight: 800; color: var(--gold); letter-spacing: 1px; }
+  .maphero p { font-size: 13px; color: #A9BCD2; margin-top: 6px; max-width: 660px; line-height: 1.6; }
+  .maphero .feats { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .maphero .feats span { background: rgba(255,255,255,.07); border: 1px solid rgba(245,200,107,.35); color: #F3E9D2; border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 700; }
+  .maphero .ops { position: absolute; right: 22px; top: 20px; font-size: 11.5px; color: #8496AC; text-align: right; line-height: 1.9; }
+  .citygrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
+  .citycard { background: var(--card); border: 1px solid var(--line); border-left: 3px solid #CFC4A4; border-radius: 12px; padding: 14px 16px; cursor: pointer; transition: .13s; }
+  .citycard:hover { border-color: var(--amber); border-left-color: var(--amber); transform: translateY(-2px); box-shadow: 0 8px 20px rgba(31,42,58,.12); }
+  .citycard .cn { font-size: 16px; font-weight: 800; color: var(--ink); }
+  .citycard .cs { font-size: 12px; color: var(--mut); margin-top: 3px; line-height: 1.5; }
+  .citycard.mine { border-color: #EBCB8F; border-left: 3px solid var(--amber); background: #FFF8E8; }
+  .citycard .go { color: var(--amber); font-weight: 800; font-size: 12px; margin-top: 7px; }
+
+  /* placeholder views */
+  .ph { background: var(--card); border: 1px dashed #CFC8B4; border-radius: 14px; padding: 20px 22px; }
+  .ph h3 { font-size: 15px; font-weight: 800; color: var(--ink); margin-bottom: 6px; }
+  .ph p { font-size: 13px; color: var(--mut); line-height: 1.65; }
+  .ph .chips { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .ph .chips span { background: #F7F1DE; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 700; color: var(--txt); }
+
+  /* drawer */
+  #drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 400px; background: var(--card); border-left: 1px solid var(--line); box-shadow: -14px 0 34px rgba(15,27,45,.16); transform: translateX(105%); transition: transform .22s ease; z-index: 800; display: flex; flex-direction: column; }
+  #drawer.on { transform: none; }
+  #drawer .dh { padding: 16px 20px 13px; background: linear-gradient(90deg, #132539, var(--ink3)); display: flex; align-items: flex-start; gap: 10px; }
+  #drawer .dh .t { font-size: 17px; font-weight: 800; color: var(--gold2); line-height: 1.35; }
+  #drawer .dh .x { margin-left: auto; background: none; border: none; font-size: 19px; color: #C9D4E2; cursor: pointer; }
+  #drawer .db { padding: 16px 20px; overflow-y: auto; font-size: 13.5px; }
+  #drawer .kv { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px dashed #EAE1C8; }
+  #drawer .kv .k { color: var(--mut); } #drawer .kv .v { font-weight: 800; color: var(--ink); }
+  #drawer .act { display: flex; gap: 10px; margin-top: 18px; }
+  .btn { flex: 1; border: none; border-radius: 11px; padding: 11px 0; font-size: 13.5px; font-weight: 800; cursor: pointer; font-family: inherit; }
+  .btn.pri { background: linear-gradient(180deg, var(--amber2), var(--amber)); color: #FFF; box-shadow: 0 4px 12px rgba(232,137,12,.35); } .btn.gho { background: #F7F1DE; color: var(--txt); border: 1px solid var(--line); }
+  #scrim { position: fixed; inset: 0; background: rgba(15,27,45,.32); opacity: 0; pointer-events: none; transition: .2s; z-index: 790; }
+  #scrim.on { opacity: 1; pointer-events: auto; }
+  #crFull { z-index: 900 !important; }
+  #drawer .dh #dwSub { color: #A9BCD2 !important; }
+</style>
+
+<style id="immersionCss">
+  /* ===== immersion layer: living scene + glass ===== */
+  #scene { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: #0A1424; }
+  #sc3d { position: absolute; inset: 0; }
+  #sc3d canvas { width: 100%; height: 100%; display: block; }
+  #scTint { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(6,11,20,.55), rgba(6,11,20,.18) 45%, rgba(6,11,20,.30)), linear-gradient(0deg, rgba(6,11,20,.42), transparent 40%); transition: background 1.6s ease, opacity 1.6s ease; pointer-events: none; }
+  #scWx { position: absolute; inset: 0; pointer-events: none; }
+  #scVig { position: absolute; inset: 0; box-shadow: inset 0 0 190px rgba(0,0,0,.55); pointer-events: none; }
+  #sceneClick { position: fixed; inset: 0; z-index: 3; display: none; cursor: pointer; }
+  body.immersive #sceneClick { display: block; }
+  #side, #col { position: relative; z-index: 2; }
+  #side { background: linear-gradient(180deg, rgba(9,17,29,.80), rgba(13,25,42,.76)); backdrop-filter: blur(15px) saturate(1.15); -webkit-backdrop-filter: blur(15px) saturate(1.15); }
+  #top { background: linear-gradient(90deg, rgba(10,19,33,.78), rgba(19,35,56,.72)); backdrop-filter: blur(15px) saturate(1.15); -webkit-backdrop-filter: blur(15px) saturate(1.15); }
+  #main { background: transparent; }
+  #immBtn { background: rgba(232,137,12,.14); border: 1px solid rgba(245,200,107,.5); color: var(--gold2); border-radius: 9px; padding: 7px 13px; font-size: 12.5px; font-weight: 800; cursor: pointer; font-family: inherit; white-space: nowrap; }
+  #immBtn:hover { background: rgba(232,137,12,.28); }
+  body.immersive #side, body.immersive #main { opacity: 0; pointer-events: none; transition: opacity .5s ease; }
+  #side, #main { transition: opacity .5s ease; }
+  body.immersive #top { background: transparent; border-bottom-color: transparent; box-shadow: none; }
+  body.immersive #top .ttl, body.immersive #top .crumb, body.immersive #top .founder { opacity: 0; transition: opacity .4s; }
+  body.immersive #immBtn { background: rgba(10,18,30,.65); }
+  /* glass panels */
+  .card { background: linear-gradient(165deg, rgba(17,30,48,.84), rgba(10,19,32,.80)); backdrop-filter: blur(9px) saturate(1.12); -webkit-backdrop-filter: blur(9px) saturate(1.12); border-color: rgba(245,200,107,.22); color: #C7D3E0; box-shadow: 0 10px 26px rgba(3,7,14,.35); }
+  .card h3 { background: rgba(0,0,0,.28); border-bottom: 1px solid rgba(245,200,107,.22); }
+  .feed .it { border-bottom-color: rgba(255,255,255,.10); }
+  .feed .tm { color: #8496AC; }
+  .citybars .nm { color: #EAF0F8; } .citybars .bar { background: rgba(255,255,255,.13); } .citybars .vl { color: #93A5BB; }
+  .kpi { background: linear-gradient(155deg, rgba(24,44,71,.85), rgba(13,27,45,.82)); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-color: rgba(245,200,107,.28); }
+  .tabulator { background: rgba(10,18,30,.35) !important; border-color: rgba(245,200,107,.18) !important; color: #D8E2EE; }
+  .tabulator .tabulator-header { background: rgba(10,20,34,.85); }
+  .tabulator .tabulator-tableholder, .tabulator .tabulator-table { background: transparent !important; }
+  .tabulator .tabulator-row { background: rgba(255,255,255,.02) !important; color: #D8E2EE; border-bottom: 1px solid rgba(255,255,255,.05); }
+  .tabulator .tabulator-row.tabulator-row-even { background: rgba(255,255,255,.055) !important; }
+  .tabulator .tabulator-row:hover { background: rgba(232,137,12,.15) !important; }
+  .tabulator-cell { border-right-color: rgba(255,255,255,.05) !important; }
+  .toolbar select, .toolbar input { background: rgba(12,21,35,.82); color: #EAF0F8; border-color: rgba(245,200,107,.28); }
+  .toolbar .hint { color: #93A5BB; }
+  .ph { background: rgba(12,21,35,.78); backdrop-filter: blur(12px); border-color: rgba(245,200,107,.35); }
+  .ph h3 { color: var(--gold2); } .ph p { color: #A9BCD2; }
+  .ph .chips span { background: rgba(255,255,255,.06); border-color: rgba(245,200,107,.25); color: #EAF0F8; }
+  .maphero { background: radial-gradient(90% 150% at 88% 0%, rgba(232,137,12,.30), transparent 55%), linear-gradient(120deg, rgba(10,20,34,.85), rgba(35,58,88,.78)); backdrop-filter: blur(10px); }
+  .citycard { background: rgba(13,23,38,.80); backdrop-filter: blur(10px); border-color: rgba(245,200,107,.16); border-left-color: rgba(245,200,107,.35); }
+  .citycard .cn { color: #FFF3D6; } .citycard .cs { color: #93A5BB; }
+  .citycard.mine { background: rgba(66,44,10,.55); border-color: rgba(245,200,107,.45); }
+  .citycard:hover { box-shadow: 0 10px 24px rgba(0,0,0,.4); }
+  #drawer { background: rgba(11,20,34,.93); backdrop-filter: blur(16px); border-left-color: rgba(245,200,107,.25); color: #C7D3E0; }
+  #drawer .kv { border-bottom-color: rgba(255,255,255,.10); } #drawer .kv .v { color: #FFF3D6; } #drawer .kv .k { color: #93A5BB; }
+  .btn.gho { background: rgba(255,255,255,.07); color: #EAF0F8; border-color: rgba(245,200,107,.3); }
+</style>
+</head>
+<body>
+<div id="scene"><div id="sc3d"></div><div id="scTint"></div><canvas id="scWx"></canvas><div id="scVig"></div></div>
+<div id="sceneClick" title="点击退出沉浸模式"></div>
+
+<aside id="side">
+  <div class="brand"><div class="logo">星火<i>直营餐饮</i></div><div class="sub">纯直营 · 无加盟 · 桌面指挥台</div></div>
+  <nav id="nav">
+    <div class="grp">经营</div>
+    <button data-v="overview" class="on"><span class="ic">▦</span>经营总览<span class="key">1</span></button>
+    <button data-v="stores"><span class="ic">🏪</span>门店网络<span class="bdg" id="navStoreBdg">8</span><span class="key">2</span></button>
+    <button data-v="map"><span class="ic">🗺</span>真实地图<span class="key">3</span></button>
+    <div class="grp">管理</div>
+    <button data-v="finance"><span class="ic">💰</span>财务中心<span class="key">4</span></button>
+    <button data-v="hr"><span class="ic">👥</span>组织人事<span class="key">5</span></button>
+    <button data-v="supply"><span class="ic">🚚</span>供应链<span class="key">6</span></button>
+    <div class="grp">增长</div>
+    <button data-v="expand"><span class="ic">🧭</span>市场扩张<span class="bdg">4</span><span class="key">7</span></button>
+    <button data-v="capital"><span class="ic">📈</span>资本市场<span class="key">8</span></button>
+    <button data-v="founder"><span class="ic">👑</span>创始人<span class="key">9</span></button>
+  </nav>
+  <div class="foot">☁️ 云存档 <span class="ok">已同步</span> · 主存档<br>桌面框架原型 v1 · 数据为演示</div>
+</aside>
+
+<div id="col">
+  <header id="top">
+    <div><span class="ttl" id="pageTitle">经营总览</span> <span class="crumb" id="pageCrumb">总部 / 今日全局</span></div>
+    <div class="clock"><span class="cd">第 <i id="ckDay">214</i> 天 <span id="ckTime">07:00</span> · <span id="ckPhase">早市</span> · <span id="ckWx">☀️ 晴</span></span>
+      <span class="speed"><button data-s="0">⏸</button><button data-s="1" class="on">1×</button><button data-s="2">2×</button><button data-s="4">4×</button></span></div>
+    <button id="immBtn">🎬 沉浸模式</button>
+    <div class="cash"><div class="lb">可用现金</div><div class="vl num" id="cashV">¥265,700</div></div>
+    <div class="founder"><div class="av">陈</div><div><div class="nm">陈默</div><div class="rp">声望 4.6 · 持股 68%</div></div></div>
+  </header>
+
+  <main id="main">
+    <!-- OVERVIEW -->
+    <section class="view on" id="v-overview">
+      <div class="kpis">
+        <div class="kpi"><div class="lb">今日营收</div><div class="vl num" id="kRev">¥0</div><div class="dl up">▲ 8.2% 较昨日</div><canvas class="spark" width="86" height="26"></canvas></div>
+        <div class="kpi"><div class="lb">今日净利润</div><div class="vl num" id="kProfit">¥0</div><div class="dl up">▲ 3.5% 利润率 9.8%</div><canvas class="spark" width="86" height="26"></canvas></div>
+        <div class="kpi"><div class="lb">营业门店</div><div class="vl num" id="kStores">0 / 0</div><div class="dl">1 家装修中 · 0 家停业</div><canvas class="spark" width="86" height="26"></canvas></div>
+        <div class="kpi"><div class="lb">平均评分</div><div class="vl num" id="kRate">0.0</div><div class="dl dn">▼ 0.1 · 2 家低于 4.0</div><canvas class="spark" width="86" height="26"></canvas></div>
+      </div>
+      <div class="grid2">
+        <div class="card"><h3>营收与利润趋势 · 近 30 天<span class="more">查看财务 →</span></h3><div class="chart" id="chTrend"></div></div>
+        <div class="card"><h3>今日动态</h3><div class="feed" id="feed"></div></div>
+      </div>
+      <div class="grid2">
+        <div class="card"><h3>门店排行 · 今日营收<span class="more" data-goto="stores">全部门店 →</span></h3><div id="tblRank"></div></div>
+        <div class="card"><h3>城市分布 · 月营收</h3><div class="citybars" id="cityBars"></div></div>
+      </div>
+    </section>
+
+    <!-- STORES -->
+    <section class="view" id="v-stores">
+      <div class="toolbar">
+        <select id="fCity"><option value="">全部城市</option></select>
+        <select id="fStatus"><option value="">全部状态</option><option>营业中</option><option>装修中</option><option>筹备中</option></select>
+        <input id="fKw" placeholder="搜索门店名称…（ / ）" size="22">
+        <span class="hint">点击任意一行查看门店详情 · 表头可排序</span>
+      </div>
+      <div id="tblStores"></div>
+    </section>
+
+    <!-- MAP -->
+    <section class="view" id="v-map">
+      <div class="maphero"><h2>真实城市地图</h2><p>35 城真实道路、建筑、地铁与公交数据（OpenStreetMap）。门店按真实地标落点，带商圈热力、外卖配送、交通评分与真实日出日落/季节/节假日环境。桌面端支持右键旋转、滚轮缩放，全画布打开。</p>
+        <div class="feats"><span>⚡ 秒级实时</span><span>🏙 35 城真实数据</span><span>🌦 昼夜四季</span><span>🚴 外卖动态</span></div>
+        <div class="ops">左键拖动 · 平移<br>滚轮 · 缩放<br>右键拖动 · 旋转/俯仰<br>Esc · 关闭地图</div></div>
+      <div class="toolbar"><span style="font-weight:800;color:var(--ink)">选择城市</span><span class="hint">琥珀色 = 我的门店所在城市</span></div>
+      <div class="citygrid" id="cityGrid"></div>
+    </section>
+
+    <!-- FINANCE -->
+    <section class="view" id="v-finance">
+      <div class="kpis">
+        <div class="kpi"><div class="lb">本月营收</div><div class="vl num">¥253.7 万</div><div class="dl up">▲ 11.4% 环比</div></div>
+        <div class="kpi"><div class="lb">本月成本</div><div class="vl num">¥228.9 万</div><div class="dl">食材 34% · 人工 27% · 房租 19%</div></div>
+        <div class="kpi"><div class="lb">本月净利润</div><div class="vl num">¥24.8 万</div><div class="dl up">利润率 9.8%</div></div>
+        <div class="kpi"><div class="lb">贷款余额</div><div class="vl num">¥60.0 万</div><div class="dl dn">月供 ¥1.9 万 · 剩 34 期</div></div>
+      </div>
+      <div class="grid2">
+        <div class="card"><h3>营收 / 成本 / 利润 · 近 12 周</h3><div class="chart" id="chFin"></div></div>
+        <div class="card"><h3>成本构成</h3><div class="chart" id="chCost"></div></div>
+      </div>
+      <div class="card"><h3>银行融资</h3><div class="feed">
+        <div class="it"><span class="tag b">银行</span><div>经营贷 · 额度 ¥150 万，年化 4.6%，随借随还<span style="color:var(--mut)"> — 适合新店筹备期垫资</span></div><span class="tm" style="flex-basis:auto">可申请</span></div>
+        <div class="it"><span class="tag a">提醒</span><div>现有贷款剩 34 期，提前还款无违约金</div><span class="tm" style="flex-basis:auto">月供 ¥1.9 万</span></div>
+      </div></div>
+    </section>
+
+    <!-- PLACEHOLDERS -->
+    <section class="view" id="v-hr"><div class="ph"><h3>组织人事 · 框架占位</h3><p>规划组件：组织架构树（总部部门 + 门店编制）、员工表（岗位/技能/体力/状态）、招聘漏斗、培训与排班。数据接口与门店网络共用员工模型。</p><div class="chips"><span>员工总数 128</span><span>在招岗位 9</span><span>人效比 1 : 6.4</span><span>本月离职 2</span></div></div></section>
+    <section class="view" id="v-supply"><div class="ph"><h3>供应链 · 框架占位</h3><p>规划组件：库存水位表（品类/门店双维度）、采购行情走势、供应商评分卡、冷链在途单。缺货预警走顶栏角标。</p><div class="chips"><span>库存健康度 86%</span><span>预警品类 3</span><span>在途订单 5</span><span>本月采购 ¥41.2 万</span></div></div></section>
+    <section class="view" id="v-expand"><div class="ph"><h3>市场扩张 · 框架占位</h3><p>规划组件：全国省界地图（覆盖/拓展中/未开发三态）、省份详情卡（人口/消费力/竞品/扩张评分）、首店测算器、新店筹备流水线。城市下钻直接打开真实地图。</p><div class="chips"><span>覆盖 5 省</span><span>门店 8 家</span><span>拓展中 4 省</span><span>月营收 ¥253.7 万</span></div></div></section>
+    <section class="view" id="v-capital"><div class="ph"><h3>资本市场 · 框架占位</h3><p>规划组件：餐饮 ETF 行情 K 线、自有品牌估值曲线、融资轮次时间线、投资人关系卡。行情图复用财务图组件。</p><div class="chips"><span>估值 ¥1.9 亿</span><span>餐饮ETF 516650</span><span>下一轮：A+ 轮</span></div></div></section>
+    <section class="view" id="v-founder"><div class="ph"><h3>创始人 · 框架占位</h3><p>规划组件：创始人档案（声望/持股/精力）、里程碑与成就、关键抉择事件簿、继承人计划。深色英雄区沿用手机版视觉。</p><div class="chips"><span>陈默 · 创始人</span><span>声望 4.6</span><span>持股 68%</span><span>创业第 214 天</span></div></div></section>
+  </main>
+</div>
+
+<div id="scrim"></div>
+<aside id="drawer"><div class="dh"><div><div class="t" id="dwTitle">门店详情</div><div style="font-size:12px;color:var(--mut)" id="dwSub"></div></div><button class="x" id="dwX">✕</button></div><div class="db" id="dwBody"></div></aside>
+
+<script src="vendor/echarts.min.js"></script>
+<script src="vendor/tabulator.min.js"></script>
+<script src="data.js"></script>
+
+<script>
+const M = window.MOCK;
+const $ = s => document.querySelector(s);
+const fmt = n => '¥' + Math.round(n).toLocaleString('zh-CN');
+const TITLES = { overview: ['经营总览', '总部 / 今日全局'], stores: ['门店网络', '经营 / 全部门店'], map: ['真实地图', '经营 / 城市启动台'], finance: ['财务中心', '管理 / 收支与融资'], hr: ['组织人事', '管理 / 人'], supply: ['供应链', '管理 / 货'], expand: ['市场扩张', '增长 / 全国布局'], capital: ['资本市场', '增长 / 钱'], founder: ['创始人', '增长 / 人设与里程碑'] };
+let curView = 'overview';
+function show(v) {
+  curView = v;
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  $('#pageTitle').textContent = TITLES[v][0]; $('#pageCrumb').textContent = TITLES[v][1];
+  $('#main').scrollTop = 0;
+  if (v === 'finance') initFin();
+  requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+}
+document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => show(b.dataset.v)));
+document.querySelectorAll('[data-goto]').forEach(el => el.addEventListener('click', () => show(el.dataset.goto)));
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const idx = ['overview','stores','map','finance','hr','supply','expand','capital','founder'][+e.key - 1];
+  if (idx) show(idx);
+  if (e.key === 'Escape') closeDrawer();
+  if (e.key === '/') { show('stores'); setTimeout(() => $('#fKw').focus(), 60); e.preventDefault(); }
+});
+
+/* clock (demo: 1 real second = 1 game minute at 1x, like the game) */
+let gDay = 214, gMin = 420, speed = 1, lastReal = Date.now();
+setInterval(() => {
+  const now = Date.now(); const dt = (now - lastReal) / 1000; lastReal = now;
+  gMin += dt * speed; if (gMin >= 1440) { gMin -= 1440; gDay++; }
+  const hh = String(Math.floor(gMin / 60)).padStart(2, '0'), mm = String(Math.floor(gMin % 60)).padStart(2, '0');
+  $('#ckDay').textContent = gDay; $('#ckTime').textContent = hh + ':' + mm;
+  $('#ckPhase').textContent = gMin < 360 ? '打烊' : gMin < 600 ? '早市' : gMin < 840 ? '午市' : gMin < 1020 ? '下午茶' : gMin < 1260 ? '晚市' : '夜宵';
+}, 500);
+document.querySelectorAll('#top .speed button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#top .speed button').forEach(x => x.classList.toggle('on', x === b));
+  speed = +b.dataset.s;
+}));
+
+/* KPIs + sparklines */
+const stores = M.stores;
+const openStores = stores.filter(s => s.status === '营业中');
+$('#kRev').textContent = fmt(stores.reduce((a, s) => a + s.revenue, 0));
+$('#kProfit').textContent = fmt(stores.reduce((a, s) => a + s.profit, 0));
+$('#kStores').textContent = openStores.length + ' / ' + stores.length;
+$('#kRate').textContent = (stores.reduce((a, s) => a + s.rating, 0) / stores.length).toFixed(1);
+$('#navStoreBdg').textContent = stores.length;
+document.querySelectorAll('.spark').forEach((c, ci) => {
+  const x = c.getContext('2d'); const pts = Array.from({ length: 12 }, (_, i) => 8 + Math.sin(i * .9 + ci * 2) * 5 + i * .9 + (ci % 2) * 3);
+  x.strokeStyle = '#E8890C'; x.lineWidth = 1.6; x.beginPath();
+  pts.forEach((y, i) => i ? x.lineTo(4 + i * 7.2, 24 - y) : x.moveTo(4, 24 - y)); x.stroke();
+});
+
+/* feed */
+const FEED = [
+  ['09:12', 'g', '营收', '广州天河店午市预订已满，翻台率预计 +12%'],
+  ['09:40', 'a', '预警', '巷子口快餐·2号店评分跌至 3.6，差评关键词：出餐慢'],
+  ['10:05', 'b', '人事', '新厨师长王建国已到岗（上海旗舰店）'],
+  ['10:31', 'r', '成本', '猪肉批发价本周 +6.1%，供应链已锁定替代供应商'],
+  ['11:02', 'g', '扩张', '杭州湖滨店装修进度 82%，预计 6 天后试营业'],
+  ['11:20', 'b', '资本', '餐饮 ETF 516650 早盘 +1.8%'],
+];
+$('#feed').innerHTML = FEED.map(f => `<div class="it"><span class="tm num">${f[0]}</span><span class="tag ${f[1]}">${f[2]}</span><div>${f[3]}</div></div>`).join('');
+
+/* city bars */
+const cityAgg = {};
+stores.forEach(s => { cityAgg[s.city] = cityAgg[s.city] || { rev: 0, n: 0 }; cityAgg[s.city].rev += s.revenue; cityAgg[s.city].n++; });
+const cityArr = Object.entries(cityAgg).sort((a, b) => b[1].rev - a[1].rev);
+const maxRev = cityArr[0][1].rev;
+$('#cityBars').innerHTML = cityArr.map(([c, v]) => `<div class="row"><span class="nm">${c}</span><span class="bar"><i style="width:${Math.round(v.rev / maxRev * 100)}%"></i></span><span class="vl num">${v.n} 家 · ${fmt(v.rev)}/日</span></div>`).join('');
+
+/* charts */
+const AX = { axisLine: { lineStyle: { color: 'rgba(255,255,255,.22)' } }, axisLabel: { color: '#93A5BB' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.07)' } } };
+function series30(base, amp, seed) { return Array.from({ length: 30 }, (_, i) => Math.round(base + Math.sin(i * .55 + seed) * amp + i * base * .006 + (i % 7 === 5 ? amp * .8 : 0))); }
+echarts.init($('#chTrend')).setOption({
+  grid: { left: 46, right: 14, top: 26, bottom: 24 }, legend: { top: 0, right: 0, textStyle: { color: '#A9BCD2' } },
+  xAxis: { type: 'category', data: Array.from({ length: 30 }, (_, i) => (i + 1) + '日'), ...AX }, yAxis: { type: 'value', ...AX },
+  series: [
+    { name: '营收', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.4, color: '#E8890C' }, areaStyle: { color: 'rgba(232,137,12,.10)' }, data: series30(92000, 9000, 1) },
+    { name: '净利润', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2, color: '#2D5A8F' }, data: series30(9000, 2600, 3) },
+  ]
+});
+let finDone = false;
+function initFin() {
+  if (finDone) return; finDone = true;
+  echarts.init($('#chFin')).setOption({
+    grid: { left: 46, right: 14, top: 26, bottom: 24 }, legend: { top: 0, right: 0, textStyle: { color: '#A9BCD2' } },
+    xAxis: { type: 'category', data: Array.from({ length: 12 }, (_, i) => '第' + (i + 1) + '周'), ...AX }, yAxis: { type: 'value', ...AX },
+    series: [
+      { name: '营收', type: 'bar', barWidth: 9, itemStyle: { color: '#E8890C', borderRadius: [3, 3, 0, 0] }, data: series30(52000, 5000, 2).slice(0, 12) },
+      { name: '成本', type: 'bar', barWidth: 9, itemStyle: { color: '#B9C7D8', borderRadius: [3, 3, 0, 0] }, data: series30(47000, 4200, 5).slice(0, 12) },
+      { name: '净利润', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.2, color: '#2E7D4F' }, data: series30(5000, 1500, 4).slice(0, 12) },
+    ]
+  });
+  echarts.init($('#chCost')).setOption({
+    legend: { bottom: 0, textStyle: { color: '#A9BCD2' } },
+    series: [{ type: 'pie', radius: ['52%', '74%'], center: ['50%', '44%'], label: { formatter: '{b} {d}%', color: '#C7D3E0' }, itemStyle: { borderColor: '#FFFDF8', borderWidth: 2 },
+      data: [ { name: '食材', value: 34, itemStyle: { color: '#E8890C' } }, { name: '人工', value: 27, itemStyle: { color: '#2D5A8F' } }, { name: '房租', value: 19, itemStyle: { color: '#7A9A5B' } }, { name: '能耗杂费', value: 12, itemStyle: { color: '#B9C7D8' } }, { name: '营销', value: 8, itemStyle: { color: '#C9A86A' } } ] }]
+  });
+}
+
+/* tables */
+const pill = st => st === '营业中' ? '<span class="pill g">营业中</span>' : st === '装修中' ? '<span class="pill a">装修中</span>' : '<span class="pill b">' + st + '</span>';
+const cols = [
+  { title: '门店', field: 'name', widthGrow: 2.2 },
+  { title: '城市', field: 'city', width: 76 },
+  { title: '商圈', field: 'zone', width: 104 },
+  { title: '今日营收', field: 'revenue', hozAlign: 'right', sorter: 'number', formatter: c => '<b class="num">' + fmt(c.getValue()) + '</b>' },
+  { title: '净利润', field: 'profit', hozAlign: 'right', sorter: 'number', formatter: c => '<span class="num" style="color:' + (c.getValue() < 0 ? '#C0392B' : '#2E7D4F') + ';font-weight:700">' + fmt(c.getValue()) + '</span>' },
+  { title: '评分', field: 'rating', hozAlign: 'center', sorter: 'number', formatter: c => '<span class="num">' + c.getValue().toFixed(1) + '</span>' },
+  { title: '员工', field: 'staff', hozAlign: 'center', width: 70 },
+  { title: '状态', field: 'status', width: 96, formatter: c => pill(c.getValue()) },
+];
+new Tabulator('#tblRank', { data: [...stores].sort((a, b) => b.revenue - a.revenue).slice(0, 5), columns: cols, layout: 'fitColumns', height: 232 });
+const tbl = new Tabulator('#tblStores', { data: stores, columns: cols, layout: 'fitColumns', height: 430, placeholder: '没有符合条件的门店' });
+tbl.on('rowClick', (e, row) => openDrawer(row.getData()));
+[...new Set(stores.map(s => s.city))].forEach(c => { const o = document.createElement('option'); o.textContent = c; $('#fCity').appendChild(o); });
+function applyFilters() {
+  const f = [];
+  if ($('#fCity').value) f.push({ field: 'city', type: '=', value: $('#fCity').value });
+  if ($('#fStatus').value) f.push({ field: 'status', type: '=', value: $('#fStatus').value });
+  if ($('#fKw').value) f.push({ field: 'name', type: 'like', value: $('#fKw').value });
+  tbl.setFilter(f);
+}
+['fCity', 'fStatus'].forEach(id => $('#' + id).addEventListener('change', applyFilters));
+$('#fKw').addEventListener('input', applyFilters);
+
+/* drawer */
+function openDrawer(s) {
+  $('#dwTitle').textContent = s.name;
+  $('#dwSub').textContent = s.city + ' · ' + s.zone + ' · ' + s.status;
+  $('#dwBody').innerHTML =
+    `<div class="kv"><span class="k">今日营收</span><span class="v num">${fmt(s.revenue)}</span></div>
+     <div class="kv"><span class="k">今日净利润</span><span class="v num" style="color:${s.profit < 0 ? '#C0392B' : '#2E7D4F'}">${fmt(s.profit)}</span></div>
+     <div class="kv"><span class="k">顾客评分</span><span class="v num">${s.rating.toFixed(1)} / 5.0</span></div>
+     <div class="kv"><span class="k">员工编制</span><span class="v num">${s.staff} 人</span></div>
+     <div class="kv"><span class="k">所在城市</span><span class="v">${s.city}</span></div>
+     <div class="kv"><span class="k">商圈类型</span><span class="v">${s.zone}</span></div>
+     <p style="color:var(--mut);line-height:1.65;margin-top:12px">桌面端详情抽屉：经营数据、员工与库存摘要在此汇聚，操作不离开当前视图。点下方按钮可直接在真实地图上定位这家店。</p>
+     <div class="act"><button class="btn pri" id="dwMap">🗺 在地图上查看</button><button class="btn gho" id="dwClose">关闭</button></div>`;
+  $('#drawer').classList.add('on'); $('#scrim').classList.add('on');
+  $('#dwClose').onclick = closeDrawer;
+  $('#dwMap').onclick = () => { closeDrawer(); openCityMap(s.city, [s.name]); };
+}
+function closeDrawer() { $('#drawer').classList.remove('on'); $('#scrim').classList.remove('on'); }
+$('#dwX').addEventListener('click', closeDrawer);
+$('#scrim').addEventListener('click', closeDrawer);
+
+/* map launcher */
+const CITYLIST = [['广州市','广东省'],['上海市','上海市'],['北京市','北京市'],['天津市','天津市'],['重庆市','重庆市'],['深圳市','广东省'],['石家庄市','河北省'],['太原市','山西省'],['沈阳市','辽宁省'],['长春市','吉林省'],['哈尔滨市','黑龙江省'],['南京市','江苏省'],['杭州市','浙江省'],['合肥市','安徽省'],['福州市','福建省'],['南昌市','江西省'],['济南市','山东省'],['郑州市','河南省'],['武汉市','湖北省'],['长沙市','湖南省'],['海口市','海南省'],['成都市','四川省'],['贵阳市','贵州省'],['昆明市','云南省'],['西安市','陕西省'],['兰州市','甘肃省'],['西宁市','青海省'],['台北市','台湾省'],['呼和浩特市','内蒙古自治区'],['南宁市','广西壮族自治区'],['拉萨市','西藏自治区'],['银川市','宁夏回族自治区'],['乌鲁木齐市','新疆维吾尔自治区'],['香港','香港特别行政区'],['澳门','澳门特别行政区']];
+const myByCity = {};
+stores.forEach(s => { const real = s.city + '市'; (myByCity[real] = myByCity[real] || []).push(s.name); });
+$('#cityGrid').innerHTML = CITYLIST.map(([c, prov]) => {
+  const mine = myByCity[c];
+  return `<div class="citycard ${mine ? 'mine' : ''}" data-city="${c}" data-prov="${prov}"><div class="cn">${c}</div><div class="cs">${mine ? '我的门店 ' + mine.length + ' 家<br>' + mine[0] : prov + ' · 暂无门店'}</div><div class="go">打开真实地图 →</div></div>`;
+}).join('');
+document.querySelectorAll('.citycard').forEach(el => el.addEventListener('click', () => openCityMap(el.dataset.city, myByCity[el.dataset.city] || [], el.dataset.prov)));
+let mapReady = null;
+function ensureMap() {
+  if (mapReady) return mapReady;
+  mapReady = new Promise((res, rej) => {
+    const load = src => new Promise((r, j) => { const s = document.createElement('script'); s.src = src; s.onload = r; s.onerror = j; document.head.appendChild(s); });
+    (async () => {
+      await load('vendor/pmtiles.js'); await load('vendor/maplibre-gl.js'); await load('cityreal.js');
+      try { await import('./landmarks.js'); } catch (e) {}
+      res();
+    })().catch(rej);
+  });
+  return mapReady;
+}
+function openCityMap(city, storeNames, prov) {
+  ensureMap().then(() => {
+    CITYREAL.open({ province: prov || '', city, status: 'in', stores: storeNames || [], rev: (storeNames || []).length * 25, score: 85 });
+    CITYREAL.syncClock(gDay, gMin / 60);
+  });
+}
+</script>
+<script>
+/* keep the map clock glued to the desktop top-bar clock while the map is open */
+setInterval(() => {
+  const full = document.getElementById('crFull');
+  if (full && getComputedStyle(full).display !== 'none' && window.CITYREAL && CITYREAL.syncClock) CITYREAL.syncClock(gDay, gMin / 60);
+}, 900);
+</script>
+
+<script>
+/* ===== immersion engine: living scene, grading, weather, scene mode ===== */
+import('./deskscene.js').then(() => DESKSCENE.init(document.getElementById('sc3d'))).catch(() => {});
+function setScene(v) { if (window.DESKSCENE) DESKSCENE.setView(v); }
+const _show2 = show;
+show = function (v) { _show2(v); setScene(v); };
+
+/* day/night grading from the shell clock (drives the 3D world's lights) */
+function grade() {
+  const h = gMin / 60;
+  const bucket = (h < 5 || h >= 21) ? 'night' : h < 8 ? 'dawn' : h < 17 ? 'day' : 'dusk';
+  if (window.DESKSCENE) DESKSCENE.setGrade(bucket);
+}
+setInterval(grade, 900); grade();
+
+/* weather: mostly clear, sometimes rain/snow/fog; drives particles + chip */
+const WXLIST = [ ['sun', '☀️ 晴', 46], ['cloud', '☁️ 多云', 24], ['rain', '🌧 雨', 16], ['snow', '❄️ 雪', 6], ['fog', '🌫 雾', 8] ];
+let curWx = 'sun';
+function pickShellWx() { let r = Math.random() * 100; for (const [k, label, w] of WXLIST) { if ((r -= w) <= 0) { setShellWx(k, label); return; } } setShellWx('sun', '☀️ 晴'); }
+function setShellWx(k, label) { curWx = k; const el = document.getElementById('ckWx'); if (el) el.textContent = label; seedWx(); }
+setInterval(() => { if (Math.random() < .4) pickShellWx(); }, 45000);
+const scWx = document.getElementById('scWx'), wctx = scWx.getContext('2d');
+let drops = [];
+function sizeWx() { scWx.width = innerWidth; scWx.height = innerHeight; }
+addEventListener('resize', sizeWx); sizeWx();
+function seedWx() {
+  drops = [];
+  const n = curWx === 'rain' ? 130 : curWx === 'snow' ? 90 : 0;
+  for (let i = 0; i < n; i++) drops.push({ x: Math.random() * scWx.width, y: Math.random() * scWx.height, s: .5 + Math.random() * .9, o: Math.random() * 6.28 });
+  scTint.style.opacity = curWx === 'fog' ? .55 : 1;
+}
+seedWx();
+(function wxLoop() {
+  requestAnimationFrame(wxLoop);
+  wctx.clearRect(0, 0, scWx.width, scWx.height);
+  if (curWx === 'rain') {
+    wctx.strokeStyle = 'rgba(174,194,214,.5)'; wctx.lineWidth = 1.1; wctx.beginPath();
+    for (const p of drops) { p.y += 15 + p.s * 9; p.x -= 3.4; if (p.y > scWx.height) { p.y = -14; p.x = Math.random() * (scWx.width + 60); } wctx.moveTo(p.x, p.y); wctx.lineTo(p.x - 3, p.y + 11); }
+    wctx.stroke();
+  } else if (curWx === 'snow') {
+    wctx.fillStyle = 'rgba(255,255,255,.85)';
+    for (const p of drops) { p.y += .7 + p.s * 1.1; p.x += Math.sin(p.o += .01) * .5; if (p.y > scWx.height) { p.y = -4; p.x = Math.random() * scWx.width; } wctx.beginPath(); wctx.arc(p.x, p.y, 1 + p.s * 1.3, 0, 6.29); wctx.fill(); }
+  }
+})();
+
+/* immersive mode */
+const immBtn = document.getElementById('immBtn');
+function setImmersive(on) { document.body.classList.toggle('immersive', on); immBtn.textContent = on ? '退出沉浸' : '🎬 沉浸模式'; }
+immBtn.addEventListener('click', () => setImmersive(!document.body.classList.contains('immersive')));
+document.getElementById('sceneClick').addEventListener('click', () => setImmersive(false));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('immersive')) setImmersive(false); });
+</script>
+</body>
+</html>
