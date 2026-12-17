@@ -787,6 +787,12 @@ function secHQ(B, tab) {
       try { if (typeof rent379Mount === 'function') rent379Mount(_rent379Box); } catch (e) {}
       var _cannibal379Box = document.createElement('div'); _cannibal379Box.id = 'cannibal379Box'; B.appendChild(_cannibal379Box);
       try { if (typeof cannibal379Mount === 'function') cannibal379Mount(_cannibal379Box); } catch (e) {}
+      var _price380Box = document.createElement('div'); _price380Box.id = 'price380Box'; B.appendChild(_price380Box);
+      try { if (typeof price380Mount === 'function') price380Mount(_price380Box); } catch (e) {}
+      var _delivery380Box = document.createElement('div'); _delivery380Box.id = 'delivery380Box'; B.appendChild(_delivery380Box);
+      try { if (typeof delivery380Mount === 'function') delivery380Mount(_delivery380Box); } catch (e) {}
+      var _ingredient380Box = document.createElement('div'); _ingredient380Box.id = 'ingredient380Box'; B.appendChild(_ingredient380Box);
+      try { if (typeof ingredient380Mount === 'function') ingredient380Mount(_ingredient380Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);

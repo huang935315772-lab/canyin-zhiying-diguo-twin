@@ -408,7 +408,7 @@ function secSettings(B) {
   setTabs([], '');
   $('#sheetSub').textContent = '偏好与系统';
   B.innerHTML = '<div class="miniCard glass" style="max-width:640px"><h4>系统设置</h4>' +
-    [['☁️', '云存档自动同步', '主存档 · Supabase', true], ['🏙', '3D 立体建筑', '地图性能影响：中', true], ['🌦', '天气与昼夜效果', '跟随游戏时间', true], ['🎵', '背景音乐', '', false], ['🔔', '城市事件推送', '异常与机会实时提醒', true]].map(r => '<div class="setRow"><span>' + r[0] + ' ' + r[1] + '</span><span class="sd">' + r[2] + '</span><span class="tgl' + (r[3] ? ' on' : '') + '"></span></div>').join('') +
+    [['☁️', '云存档自动同步', '主存档 · Supabase', true], ['🏙', '3D 立体建筑', '默认关 · 地图上点「立体建筑」打开', false], ['🌦', '天气与昼夜效果', '跟随游戏时间', true], ['🎵', '背景音乐', '', false], ['🔔', '城市事件推送', '异常与机会实时提醒', true]].map(r => '<div class="setRow"><span>' + r[0] + ' ' + r[1] + '</span><span class="sd">' + r[2] + '</span><span class="tgl' + (r[3] ? ' on' : '') + '"></span></div>').join('') +
     '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>V23 · 真实地图版</b></div><div class="kvR"><span>界面框架</span><b>数字孪生指挥中心（专业版原型）</b></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl').forEach(t => t.addEventListener('click', () => t.classList.toggle('on')));

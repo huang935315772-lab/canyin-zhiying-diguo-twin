@@ -152,3 +152,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.79（2026-12-17 上线）
 上线内容：五链做深两条跨系统完整链（房租到期怎么传到账上+新店开业怎么分走老店的客）+总部分组第七步本摊先看这三张+零重叠加固。快照目录：`v379/`（STORE-OPERATIONS-ENGINE-DESIGN.md、ECONOMIC-FINANCIAL-ENGINE-DESIGN.md、ORG-ARCHITECTURE-DESIGN.md、ACCEPTANCE-STANDARDS.md，与源文件 md5 一致）。设计文档历史永久保留不删除。
+
+## v3.80（2026-12-17 上线）
+上线内容：五链做深两条跨系统完整链（菜品涨价怎么传到账上+外卖抽佣怎么传到账上）+食材数字化商品档案第一步（八类档案/批次先到期先出/配方联动，集团统一商品库单店80–120种、品种SKU批次三层、通用库加十二赛道专属库初期主库1500–3000种统一ID去重、五层级基础规格SKU批次加工配方）+总部分组第八步本摊急事汇总+地图渲染去掉（建筑挤出默认关回干净平面图，立体开关默认关）。快照目录：`v380/`（INGREDIENT-ARCHIVE-DESIGN.md、STORE-OPERATIONS-ENGINE-DESIGN.md、ACCEPTANCE-STANDARDS.md）。设计文档历史永久保留不删除。

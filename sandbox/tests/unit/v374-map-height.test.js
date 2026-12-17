@@ -160,6 +160,10 @@ test('数值版 heightVisualNum 与表达式同口径（地标模型共用压缩
   expect(CITYREAL_SRC).toContain('heightVisual(h, zoom)');
 });
 
-test('开局 b3 挤出层兜底打开：setup 收尾补 apply3D', () => {
-  expect(CITYREAL_SRC).toContain('if (setupDone && layers.d3) apply3D();');
+test('开局按立体开关落层（v3.80 反转 v3.74 自动打开）：setup 收尾 apply3D(true)', () => {
+  // v3.80 用户定地图渲染默认去掉：立体建筑默认关，setup 收尾按开关
+  // 当前状态落层（默认关压住挤出层），不再开局自动打开
+  expect(CITYREAL_SRC).toContain('if (setupDone) apply3D(true);');
+  expect(CITYREAL_SRC).not.toContain('if (setupDone && layers.d3) apply3D();');
+  expect(CITYREAL_SRC).toContain('d3: false');
 });
