@@ -698,7 +698,9 @@ test('引用对不上挡核对齐、编号缺号只摆出来不挡', () => {
   const ag = gap.asset411ReuseAudit();
   expect(ag.seqGapTotal).toBe(1);
   expect(ag.seqGaps[0].missing).toEqual(['002']);
-  expect(ag.clean).toBe(true);
+  // v4.13深查：缺格未齐不再报册子都对齐（编号缺号本身仍只摆出来）
+  expect(ag.clean).toBe(false);
+  expect(ag.batchTrackMissingCount).toBeGreaterThan(0);
   expect(ag.checkText).toContain('编号缺号1个摆出来核对');
   expect(ag.checkText).toContain('不擅自补号');
 });

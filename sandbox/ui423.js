@@ -373,14 +373,15 @@ function _ui423Paint() {
         !_ui423HasClass(chip, 'ui418Hidden') &&
         !_ui423HasClass(chip, 'ui419Hidden') &&
         !_ui423HasClass(chip, 'ui420Hidden') &&
-        !_ui423HasClass(chip, 'ui422Hidden');
+        !_ui423HasClass(chip, 'ui422Hidden') &&
+        !_ui423HasClass(chip, 'ui424Hidden');
     }).length;
     var showEmpty = _ui423Only && m > 0 && showing === 0;
     /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
      * 只由排最前那档说一句话，写明哪几档叠着、怎么
      * 摆回来，其余档的空态收起，不再同亮几句近义话
      * 把行撑高。亮起那一拍重写文案，读屏才播报。 */
-    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期']];
+    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期']];
     var _activeNames = [], _firstActive = 0;
     _emptyOrder.forEach(function (pair) {
       var b = _ui423ById('ui' + pair[0] + 'OnlyBtn');
@@ -420,7 +421,8 @@ function _ui423Paint() {
       !_ui423HasClass(chip, 'ui418Hidden') &&
       !_ui423HasClass(chip, 'ui419Hidden') &&
         !_ui423HasClass(chip, 'ui420Hidden') &&
-        !_ui423HasClass(chip, 'ui422Hidden');
+        !_ui423HasClass(chip, 'ui422Hidden') &&
+        !_ui423HasClass(chip, 'ui424Hidden');
   });
   var visNextQuarter = visChips.filter(_ui423ChipNextQuarter).length;
   var showingNow = visNextQuarter; /* 未挑也报交集眼前数，点下去对得上 */
@@ -486,7 +488,8 @@ function ui423ToggleOnly() {
         !_ui423HasClass(chip, 'ui418Hidden') &&
         !_ui423HasClass(chip, 'ui419Hidden') &&
         !_ui423HasClass(chip, 'ui420Hidden') &&
-        !_ui423HasClass(chip, 'ui422Hidden');
+        !_ui423HasClass(chip, 'ui422Hidden') &&
+        !_ui423HasClass(chip, 'ui424Hidden');
     });
     var _visMine = _visNow.filter(_ui423ChipNextQuarter).length;
     if (_visNow.length === 0 || _visMine === 0 ||
@@ -505,6 +508,7 @@ function ui423ToggleOnly() {
       var target = null;
       chips.forEach(function (chip) {
         if (!target && !_ui423HasClass(chip, 'ui423Hidden') &&
+        !_ui423HasClass(chip, 'ui424Hidden') &&
             !_ui423HasClass(chip, 'ui412Hidden') &&
             !_ui423HasClass(chip, 'ui414Hidden') &&
             !_ui423HasClass(chip, 'ui415Hidden') &&
@@ -560,7 +564,7 @@ function _ui423EnsureBtn() {
       'ui410UrgentBtn', 'ui411SortBtn',
       'ui412OnlyBtn', 'ui414OnlyBtn', 'ui415OnlyBtn', 'ui416OnlyBtn',
       'ui418OnlyBtn', 'ui419OnlyBtn', 'ui420OnlyBtn',
-      'ui422OnlyBtn'].forEach(function (id) {
+      'ui422OnlyBtn', 'ui424OnlyBtn'].forEach(function (id) {
       var el = _ui423ById(id);
       if (el && el.addEventListener &&
           !(el.dataset && el.dataset.ui423Note)) {

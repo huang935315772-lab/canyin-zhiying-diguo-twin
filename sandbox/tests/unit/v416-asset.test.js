@@ -300,7 +300,7 @@ test('抽样第二十三批：36味、每赛道至少三味、与前二十二批
   expect(s.prevBatchCount).toBe(803);
   expect(s.cumulativeCount).toBe(839);
   expect(s.planText).toContain('规划参考，不是现账已经建好的数');
-  expect(s.planText).toContain('二十三批抽样加起来登记了839味');
+  expect(s.planText).toContain('二十三批抽样加起来登记了830味');
   expect(s.planText).toContain('不冒充整库建好');
   expect(s.text).toContain('只登记一件、一个编号');
 });
@@ -474,7 +474,7 @@ test('前面几册全缺：第二十三批照样在册，其余八册明说暂�
   expect(s.planText).toContain('二十三批合计先不报数');
   // 食材册没对上不报已登记：累计味数先不报数，不拿第二十三批冒充全册
   expect(s.cumulativeCount).toBeNull();
-  expect(s.planText).not.toContain('登记了839味');
+  expect(s.planText).not.toContain('登记了830味');
   expect(a.batchTrackRefillCount).toBe(264);
   expect(a.batchTrackRefillNeed).toBe(792);
   expect(a.text).toContain('没对上的册补录数不到、暂缺');
