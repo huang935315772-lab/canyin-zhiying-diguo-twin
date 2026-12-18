@@ -82,8 +82,9 @@ test('储值充值日：充500送60、约0.2%会员来充，现金真进账、�
   expect(ev(g, 'GAME.sel.cash()')).toBe(cash0 + 124000);
 });
 
-test('储值充值日：种子态现金盖不住储值（覆盖 < 0.8）被既有红线拦下，账不动', () => {
-  const g = newGame(); // 不注资：现金 ¥265,700 对储值 ¥386 万
+test('储值充值日：现金盖不住储值（覆盖 < 0.8）被既有红线拦下，账不动', () => {
+  const g = newGame(); // v4.15 开局现金千万级已盖得住，显式压回低现金锁红线
+  ev(g, 'GAME.state.money.cash = 265700;');
   ev(g, 'memberState()');
   const bal0 = ev(g, 'GAME.sel.storedLiability()');
   const cash0 = ev(g, 'GAME.sel.cash()');

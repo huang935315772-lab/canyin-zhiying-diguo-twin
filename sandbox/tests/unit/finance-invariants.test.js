@@ -337,7 +337,7 @@ describe('月度快照采集（§2.2）', () => {
     expect(gr.laborHqC).toBe(5000000); // payroll 桩 ¥50,000 → 分
     expect(gr.utilC).toBe(Math.round(100000 * 6 / 100));
     expect(s.perStore.reduce((n, p) => n + p.revC, 0)).toBe(gr.revC);
-    expect(s.bs.cashC).toBe(26570000); // 定格时点 money.cash ¥265,700
+    expect(s.bs.cashC).toBe(1266570000); // 定格时点 money.cash ¥12,665,700
     expect(s.delivState).toBe('缺失'); // 无 delivery 域如实标缺失
   });
   test('配送净成本从 delivery 台账逐笔求和入账', () => {
@@ -580,7 +580,7 @@ describe('C12 只读铁律', () => {
     const bad = ev(g, `(function(){ var st = vstate(); var bad = []; (st.finHistory || []).forEach(function (s) { if (s.group && typeof s.group.cashC === 'number') bad.push('group.cashC'); }); return bad; })()`);
     expect(bad).toEqual([]);
     // money 仍是唯一资金事实：估值跑完现金与开局一致
-    expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+    expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
   });
 });
 

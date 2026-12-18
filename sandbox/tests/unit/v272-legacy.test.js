@@ -91,7 +91,7 @@ test('设置页默认明示未记住与预设数，摆卡零落键零变化', ()
   settingsCard(g);
   expect(snapshot(g)).toBe(before);
   expect(ev(g, 'GAME.state.scfinance')).toBeUndefined();
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
 });
 
 test('填了数没勾记住：设置页摆眼下两数仍明示未记住，不误改草稿', () => {

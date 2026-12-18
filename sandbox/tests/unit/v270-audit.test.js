@@ -516,7 +516,7 @@ test('旧档无新域键：删全部非核心域键仍可读，核心不丢，�
   ev(b, `globalThis.__r = twinSaveBoot(__st);`);
   expect(ev(b, '__r.ok')).toBe(true);
   expect(ev(b, '__r.restored')).toBe(true);
-  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 50000);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(12665700 + 50000);
   expect(ev(b, 'GAME.state.time.day')).toBe(219);
   expect(ev(b, 'GAME.state.stores.total')).toBe(68);
   expect(ev(b, 'EMP.length')).toBe(203);
@@ -528,7 +528,7 @@ test('旧档无新域键：删全部非核心域键仍可读，核心不丢，�
   const c = freshGameWithRaw(raw2);
   ev(c, `globalThis.__r = twinSaveBoot(__st);`);
   expect(ev(c, '__r.ok')).toBe(true);
-  expect(ev(c, 'GAME.state.money.cash')).toBe(265700 + 50000);
+  expect(ev(c, 'GAME.state.money.cash')).toBe(12665700 + 50000);
   expect(ev(c, 'GAME.state.time.day')).toBe(219);
   expect(ev(c, 'EMP.length')).toBe(203);
 });
@@ -546,7 +546,7 @@ test('极旧档：只剩 time/money/stores，无 format/twin/sim 也可读并标
   expect(ev(b, '__r.ok')).toBe(true);
   expect(ev(b, '__r.restored')).toBe(true);
   expect(ev(b, '__r.partial')).toBe(true);
-  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 50000);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(12665700 + 50000);
   expect(ev(b, 'GAME.state.time.day')).toBe(219);
   expect(ev(b, 'GAME.state.stores.total')).toBe(68);
   expect(ev(b, 'EMP.length')).toBe(203);
@@ -562,7 +562,7 @@ test('未来 format 与损坏档：format 99 尽力恢复标 partial；损坏 JS
   expect(ev(b, '__r.ok')).toBe(true);
   expect(ev(b, '__r.restored')).toBe(true);
   expect(ev(b, '__r.partial')).toBe(true);
-  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 50000);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(12665700 + 50000);
   expect(ev(b, 'GAME.state.time.day')).toBe(219);
   const c = freshGameWithRaw('{not json');
   ev(c, `globalThis.__r = twinSaveBoot(__st);`);
@@ -571,7 +571,7 @@ test('未来 format 与损坏档：format 99 尽力恢复标 partial；损坏 JS
   expect(ev(c, '__r.seeded')).toBe(true);
   expect(ev(c, '__r.reason')).toBe('bad json');
   expect(ev(c, 'GAME.state.time.day')).toBe(214);
-  expect(ev(c, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(c, 'GAME.state.money.cash')).toBe(12665700);
 });
 
 /* ---------------- ⑤ 性能复测（预算不放宽） ---------------- */
@@ -722,7 +722,7 @@ test('存档损坏变体：截断/null/数组/空 game/标量/空串均不抛错
     ev(g, `globalThis.__r = twinSaveBoot(__st);`); /* 抛错即本用例失败 */
     expect(ev(g, '__r.ok')).toBe(true);
     expect(ev(g, 'GAME.state.time.day')).toBe(214);
-    expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+    expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
     expect(ev(g, 'EMP.length')).toBe(203);
   }
 });

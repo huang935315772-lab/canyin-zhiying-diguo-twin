@@ -322,7 +322,7 @@ test('别本账不在场时暂缺明说不编数：只剩现金与早年借款�
   load(g, 'fin-ledger-ops.js');
   put(g, 'confirm', () => true);
   const v = view(g);
-  expect(rowOf(v.assetRows, 'cash').amount).toBe(265700);
+  expect(rowOf(v.assetRows, 'cash').amount).toBe(12665700);
   for (const key of ['deposits', 'corpSecCash', 'sector', 'takeover', 'marginStock', 'fund']) {
     expect(rowOf(v.assetRows, key).amount).toBeNull();
   }
@@ -335,7 +335,7 @@ test('别本账不在场时暂缺明说不编数：只剩现金与早年借款�
   expect(r.ok).toBe(true);
   expect(r.conclusion).toBe('watch');
   expect(r.msg).toContain('处要留意');
-  expect(cash(g)).toBe(265700 - 12000);
+  expect(cash(g)).toBe(12665700 - 12000);
 });
 
 function fakeEl(attrs) {

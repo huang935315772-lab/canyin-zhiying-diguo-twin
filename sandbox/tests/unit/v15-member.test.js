@@ -39,8 +39,9 @@ test('储值三本账恒等（属性）：任意合法充值/消费序列后 bal
   }));
 });
 
-test('存管备付新口径①：种子态冻结 ¥1,158,000 > 现金 ¥265,700 时普通经营 spend(1000) 成功且现金正确减少（v1.5.1 修复）', () => {
-  const g = newGame(true); // 不注资：种子态现金远低于冻结额，旧口径下全游戏支出被锁死
+test('存管备付新口径①：冻结 ¥1,158,000 > 现金时普通经营 spend(1000) 成功且现金正确减少（v1.5.1 修复）', () => {
+  const g = newGame(true); // v4.15 开局现金已千万级，显式压回低现金保留冻结>现金回归场景
+  ev(g, 'GAME.state.money.cash = 265700;');
   ev(g, 'memberState()');
   const frozen = ev(g, 'GAME.sel.storedEscrowFrozen()');
   expect(frozen).toBe(Math.round(3860000 * 0.3 * 100) / 100); // 冻结定义未变：余额 × 30%
@@ -84,11 +85,11 @@ test('老存档回归：带会员种子的存档（format 1）JSON 往返载入�
   const raw = ev(a, 'JSON.stringify({ format: 1, cash: GAME.state.money.cash, member: GAME.state.member })');
   const b = newGame(true);
   put(b, '__raw', raw);
-  ev(b, 'var __p = JSON.parse(__raw); GAME.state.member = __p.member; GAME.state.money.cash = __p.cash;');
+  ev(b, 'var __p = JSON.parse(__raw); GAME.state.member = __p.member; GAME.state.money.cash = 265700;'); // 低现金老档量级
   expect(ev(b, 'JSON.parse(__raw).format')).toBe(1); // 存档 format 不变
   expect(ev(b, 'GAME.sel.storedEscrowFrozen()')).toBe(1158000); // 会员种子随档载入
   const cash0 = ev(b, 'GAME.sel.cash()');
-  expect(cash0).toBeLessThan(1158000); // 仍是冻结 > 现金的种子量级
+  expect(cash0).toBeLessThan(1158000); // 冻结 > 现金的老档量级
   expect(ev(b, 'GAME.mut.money.spend(1000, "读档后经营支出")')).toBe(true);
   expect(ev(b, 'GAME.sel.cash()')).toBe(cash0 - 1000);
 });

@@ -51,10 +51,18 @@ const GAME = (function () {
 
   var state = {
     time: { day: 214, min: 630, speed: 1 },
-    money: { cash: 265700, loan: 1800000, loans: [], journal: [], journalDaily: {}, openingC: 26570000, journalDroppedC: 0 }, // loans：经营贷 op385 台账，元素 {id, kind:'op385', principal, balance, rate, takenDay, lastInterestDay}；loan 仍为债务总额（含开局 ¥180 万旧贷，旧贷不在台账里、不按 3.85% 计息）
+    money: { cash: 12665700, loan: 1800000, loans: [], journal: [], journalDaily: {}, openingC: 1266570000, journalDroppedC: 0, cash415: 1 }, // loans：经营贷 op385 台账，元素 {id, kind:'op385', principal, balance, rate, takenDay, lastInterestDay}；loan 仍为债务总额（含开局 ¥180 万旧贷，旧贷不在台账里、不按 3.85% 计息）
     /* SIM V2 阶段 0（sandbox/ledger.js）：journal 资金总账（整数分，滚动 4000 条，
      * 淘汰累计 journalDroppedC / journalDroppedDay）、journalDaily 日汇总、openingC 期初（分，
-     * 种子值 = 种子现金 265700 元 ×100；老存档接管由 ledger.js sim2Ensure 懒初始化）。 */
+     * 种子值 = 种子现金 12665700 元 ×100；老存档接管由 ledger.js sim2Ensure 懒初始化）。
+     * v4.15 现金量级：68 店/累计营收约 1.76 亿/日营收约 60 万，旧种子
+     * 26.57 万不到半天营收。1266.57 万 ≈ 21 天营收，来源倒算：
+     * 股东投入 1000 万（capital regCapitalC）+ 历史留存 875.37 万
+     * （累计营收约 5.0% 净留存）+ 旧贷 180 万 − 68 店装修设备原值
+     * 788.8 万（68×11.6 万）= 1266.57 万；押金/存货/应收与应付等
+     * 营运占用互抵余差藏在留存倒算里（fin3 资产负债表同口径）。
+     * cash415=1 为迁移标记：旧档无标记读档时 save.js 一次补足
+     * 期初差额 1240 万（cash 与 openingC 同步），存回后不再重复。 */
     /* 事件日志 Tier A：关键事件结构化记录，随主存档保存，保留 30 天滚动（ledger.js EVLOG）；
      * Tier B 逐客/批次全事件只进运行时缓冲 SIM2.tierB，不进 state（SIMV2-DESIGN §4.2）。 */
     evlog: [],

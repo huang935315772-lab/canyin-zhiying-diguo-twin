@@ -3,7 +3,7 @@
  * fetch 桩代替真实网络（真实项目验证见 tests/e2e/cloud-sync-verify.mjs）。
  * 覆盖：摘要、比较规则（冲突/上传/下载/相同）、上传行结构（slot twin-main，
  * 与手机游戏的 'main' 槽隔离）、冲突确认（接受/拒绝/自动同步不弹窗）、
- * TwinCloud 全局接口。开局固定值：68 家店、现金 ¥265,700、第 214 天。 */
+ * TwinCloud 全局接口。开局固定值：68 家店、现金 ¥12,665,700、第 214 天。 */
 import { test, expect } from 'vitest';
 import fc from 'fast-check';
 import { createGame, ev, put } from './harness.js';
@@ -253,8 +253,8 @@ test('下载：本地无档、云端有行 -> 写入本地并就地恢复（form
   expect(r.restored).toBe('in-page');
   const back = JSON.parse(ev(g, `globalThis.__mem['twin_save_v1']`));
   expect(back.format).toBe(1);
-  expect(back.game.money.cash).toBe(265700);
-  expect(ev(g, 'GAME_CASH')).toBe(265700);
+  expect(back.game.money.cash).toBe(12665700);
+  expect(ev(g, 'GAME_CASH')).toBe(12665700);
 });
 
 test('冲突：云端新时主动同步弹确认，文案写明两边时间；接受 -> 保留云端，本地先备份', async () => {
@@ -467,7 +467,7 @@ test('v1.5 包装层 rev/device/stats：新上传带三键；旧行缺 rev 按 0
   expect(pay.rev).toBe(1);
   expect(typeof pay.device).toBe('string');
   expect(pay.device.length).toBeGreaterThan(0);
-  expect(pay.stats).toEqual({ cash: 265700, stores: 68, day: 214 });
+  expect(pay.stats).toEqual({ cash: 12665700, stores: 68, day: 214 });
   await ev(g, 'twinSaveNow(globalThis.__st)');
   ev(g, `_cloudLastPushedDigest = '';`);
   await ev(g, 'twinCloudPush({})');
@@ -494,7 +494,7 @@ test('v1.5 历史：上传覆盖前先归档旧行（insert 历史早于 upsert�
   expect(r2.ok).toBe(true);
   expect(stub.history.length).toBe(1);
   expect(stub.history[0].slot_key).toBe('twin-main');
-  expect(JSON.parse(stub.history[0].payload.packed).game.money.cash).toBe(265700);
+  expect(JSON.parse(stub.history[0].payload.packed).game.money.cash).toBe(12665700);
   const histPostIdx = stub.calls.findIndex((c) => c.url.includes('game_save_history') && (c.method || '') === 'POST');
   const upsertIdxs = stub.calls.map((c, i) => ((c.method || '') === 'POST' && c.url.includes('game_saves') ? i : -1)).filter((i) => i >= 0);
   expect(histPostIdx).toBeGreaterThan(upsertIdxs[0]);
@@ -522,7 +522,7 @@ test('v1.5 回滚：回到历史版本后本地恢复旧现金，且回滚本身
   const histBefore = stub.history.length;
   const rb = await ev(g, `twinCloudRollback(${list.list[0].id}, {})`);
   expect(rb.ok).toBe(true);
-  expect(JSON.parse(ev(g, `globalThis.__mem['twin_save_v1']`)).game.money.cash).toBe(265700);
+  expect(JSON.parse(ev(g, `globalThis.__mem['twin_save_v1']`)).game.money.cash).toBe(12665700);
   expect(stub.history.length).toBe(histBefore + 1);
 });
 

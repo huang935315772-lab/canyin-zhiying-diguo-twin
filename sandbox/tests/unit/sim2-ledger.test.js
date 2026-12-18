@@ -19,7 +19,7 @@ describe('阶段0 总账恒等式（随机业务序列）', () => {
     const g = createGame();
     load(g, 'ledger.js');
     ev(g, 'LEDGER.ensure()');
-    expect(ev(g, 'GAME.state.money.openingC')).toBe(26570000);
+    expect(ev(g, 'GAME.state.money.openingC')).toBe(1266570000);
     expect(ev(g, `GAME.state.money.journal.length === 1 && GAME.state.money.journal[0].acct === 'opening' && GAME.state.money.journal[0].amountC === 0`)).toBe(true);
   });
 

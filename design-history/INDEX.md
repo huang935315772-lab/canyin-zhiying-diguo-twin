@@ -257,3 +257,5 @@
 源在 `~/workspace/game-dev/sandbox/`，共 23 份，文件日期 2026-12-02 至 2026-12-11（诞生版本待核，以文件时间为准）：
 ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRISIS / CUSTOMER / DELIVERY / DISH / FRANCHISE / IMMERSION / KITCHEN / MEMBER / PLATFORM / SIM / SIMV2 / VALUATION（均为 *-DESIGN.md），及 SIMV2-STAGE2/3/5-SPEC.md。
 后续某版改动其中某份时，按规则快照进当版目录。
+
+- v415/V415.md 现金量级+点餐屏烤箱双链

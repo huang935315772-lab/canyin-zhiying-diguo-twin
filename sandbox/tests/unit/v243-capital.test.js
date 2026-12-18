@@ -17,7 +17,7 @@ function firstCoreEmp(g) {
 
 test('开局零变化：关注度/期权池/基金全零，现金与持股与 v2.42 一致，入口齐全', () => {
   const g = createGameWithNewMods();
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   const ov = J(g, 'GAME.sel.capListingPrepOverview()');
   expect(ov.ir.attention).toBe(0);
   expect(ov.ir.spentC).toBe(0);
@@ -25,7 +25,7 @@ test('开局零变化：关注度/期权池/基金全零，现金与持股与 v2
   expect(ov.esop.grants.length).toBe(0);
   expect(ov.esop.breakdown).toMatchObject({ founderPct: 78, familyPct: 0, platformPct: 12, investorPct: 10, optionPoolPct: 0, employeePct: 0, totalPct: 100 });
   expect(ov.mafund.fund).toBe(null);
-  expect(cash(g)).toBe(265700); // 看一遍总览不花钱
+  expect(cash(g)).toBe(12665700); // 看一遍总览不花钱
   for (const fn of ['irStart', 'esopSetupPool', 'esopGrant', 'esopExercise', 'esopReclaimLeavers',
     'mafundSetup', 'mafundScreen', 'mafundInvest', 'mafundExit', 'mafundDistribute', 'mafundLiquidate']) {
     expect(ev(g, `typeof GAME.mut.capital.${fn}`)).toBe('function');
@@ -265,7 +265,7 @@ test('旧档补齐与防串档：缺域补全零、残缺字段修正、存档�
   expect(ov.ir.attention).toBe(0);
   expect(ov.esop.poolPct).toBe(0);
   expect(ov.mafund.fund).toBe(null);
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   ev(g, `capState().listingPrep = { ir: { attention: 250, activities: 'x' },
     esop: { grants: null }, mafund: { active: { cashC: 'x' }, history: 'y' } };`);
   const ov2 = J(g, 'GAME.sel.capListingPrepOverview()');

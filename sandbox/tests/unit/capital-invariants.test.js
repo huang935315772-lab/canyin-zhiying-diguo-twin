@@ -76,11 +76,11 @@ test('SPLICE §5 冒烟全程：分红/薪酬/注资/调拨数字逐项对上', 
   expect(ev(g, 'GAME.state.money.cash')).toBe(cash0 - 78000 - 60000 + 50000);
   expect(ev(g, 'capState().equityStruct.founderPct')).toBeGreaterThan(78);
   expect(ev(g, `capState().equityStruct.history.some(function(h){return h.kind==='注资';})`)).toBe(true);
-  // 此时公司现金 ¥187,700：划 ¥6 万后仓位 32.0% 超三成 → 按定案「或」口径未批必拒（冒烟预期已同步新口径，旧 AND 口径下此步可直过）
-  expect(ev(g, `capTransfer('internal', 6000000, { dir: 'in' })`).ok).toBe(false);
-  const internal = ev(g, `capTransfer('internal', 6000000, { dir: 'in', approved: true })`);
+  // v4.15 现金量级后此时公司现金约 ¥12,577,700：划 ¥400 万仓位约 31.8% 超三成 → 未批必拒
+  expect(ev(g, `capTransfer('internal', 400000000, { dir: 'in' })`).ok).toBe(false);
+  const internal = ev(g, `capTransfer('internal', 400000000, { dir: 'in', approved: true })`);
   expect(internal.ok).toBe(true);
-  expect(ev(g, 'capState().accounts.corp.sec.availC')).toBe(6000000);
+  expect(ev(g, 'capState().accounts.corp.sec.availC')).toBe(400000000);
 });
 
 /* ================= A1 买入必扣资金 ================= */
@@ -393,14 +393,14 @@ test('内部调拨：整元划转零头留存、划回只认 availC、审批门�
 });
 
 test('集团证券红线：仓位 >50% 总资金直接禁止（已批也不行）', () => {
-  // 默认公司现金 ¥265,700：划入 ¥100,000（仓位 37.6% >三成）——按定案「或」口径需审批，
-  // 本条带 approved:true 可过；未批必拒已由上一条单 prong 用例锁定。此处只锁 >50% 硬线
-  expect(ev(g, `capTransfer('internal', 10000000, { dir: 'in', approved: true })`).ok).toBe(true);
-  // 再划 ¥100,000 → 仓位 200,000/265,700 ≈ 75% >50%，已批也禁
-  const r2 = ev(g, `capTransfer('internal', 10000000, { dir: 'in', approved: true })`);
+  // v4.15 开局现金 ¥12,665,700：划入 ¥500 万（仓位约 39.5% >三成）带 approved:true 可过；
+  // 未批必拒已由上一条单 prong 用例锁定。此处只锁 >50% 硬线
+  expect(ev(g, `capTransfer('internal', 500000000, { dir: 'in', approved: true })`).ok).toBe(true);
+  // 再划 ¥500 万 → 仓位 1000万/1266.57万 ≈ 79% >50%，已批也禁
+  const r2 = ev(g, `capTransfer('internal', 500000000, { dir: 'in', approved: true })`);
   expect(r2.ok).toBe(false);
-  expect(ev(g, 'capState().accounts.corp.sec.availC')).toBe(10000000);
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700 - 100000);
+  expect(ev(g, 'capState().accounts.corp.sec.availC')).toBe(500000000);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700 - 5000000);
 });
 
 test('三方存管：个人银行↔证券精确到分、转出超 availC 拒、集团与个人互不串户', () => {

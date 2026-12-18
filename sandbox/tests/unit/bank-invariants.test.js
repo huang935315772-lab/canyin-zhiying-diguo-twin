@@ -489,7 +489,7 @@ const q = ev(g, "bankQuoteOf('gzrcb')");
 expect(typeof q.loanOp).toBe('number');
 expect(Object.values(q.dir).every(v => Number.isInteger(v))).toBe(true);
 expect(ev(g, "bankPlaceDeposit('term', 'gzrcb', 50000, 365).ok")).toBe(true);
-expect(ev(g, 'GAME.state.money.cash')).toBe(265700 - 50000);
+expect(ev(g, 'GAME.state.money.cash')).toBe(12665700 - 50000);
 expect(ev(g, 'bankTotalDeposits()')).toBe(50000);
 const a = ev(g, "bankApplyLoan('gzcb', 'op', 200000, 'fixed', 365, {})");
 expect(a.ok).toBe(true); expect(a.approveDays).toBeGreaterThanOrEqual(1);

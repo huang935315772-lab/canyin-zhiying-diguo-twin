@@ -31,7 +31,7 @@ test('开局只看不落键：三表/菜单/健康/预览/卡片都不落键、�
   expect(bs.check.balanced).toBe(true);
   expect(bs.check.diff).toBe(0);
   expect(bs.assets).toBe(bs.liabilities + bs.equity);
-  expect(bs.assetRows.find(r => r.key === 'cash').amount).toBe(265700);
+  expect(bs.assetRows.find(r => r.key === 'cash').amount).toBe(12665700);
   expect(bs.liabRows.find(r => r.key === 'debt').amount).toBe(1800000);
   /* 还没建账的行明说暂缺，不编数 */
   expect(bs.assetRows.find(r => r.key === 'deposits').amount).toBeNull();
@@ -273,7 +273,7 @@ test('发债拒绝零副作用：逾期/负债率过高/大事门拦下都不动
   expect(snap(g)).toEqual(before);
 
   const g2 = fresh();
-  ev(g2, 'GAME.state.money.loan = 3000000;'); /* 负债率越过七成五 */
+  ev(g2, 'GAME.state.money.loan = 60000000;'); /* v4.15 现金量级后资产约1600万，负债率越过七成五须6000万债 */
   before = snap(g2);
   const levered = J(g2, 'fin3IssueBond({ amount: 2000000, years: 3 })');
   expect(levered.ok).toBe(false);
@@ -298,16 +298,16 @@ test('发债拒绝零副作用：逾期/负债率过高/大事门拦下都不动
 
 test('健康度预览与新授信打折：借钱负债率上升、引股东钱下降，越线打折封顶九折', () => {
   const g = fresh();
-  const debt = J(g, 'fin3PreviewBorrow(2000000, { rate: 0.041 })');
+  const debt = J(g, 'fin3PreviewBorrow(20000000, { rate: 0.041 })'); /* v4.15 资产量级下借2000万才越五成五 */
   expect(debt.ok).toBe(true);
   expect(debt.ratioBefore).toBeLessThanOrEqual(0.55);
   expect(debt.ratioAfter).toBeGreaterThan(debt.ratioBefore);
   expect(debt.factorBefore).toBe(1);
   expect(debt.factorAfter).toBeLessThan(1);
   expect(debt.factorAfter).toBeGreaterThanOrEqual(0.9);
-  expect(debt.annualInterestAdd).toBe(82000);
+  expect(debt.annualInterestAdd).toBe(820000);
   expect(debt.msg).toContain('越过五成五');
-  const equity = J(g, "fin3PreviewBorrow(2000000, { kind: 'equity' })");
+  const equity = J(g, "fin3PreviewBorrow(20000000, { kind: 'equity' })");
   expect(equity.ratioAfter).toBeLessThan(equity.ratioBefore);
   expect(equity.liabilitiesAfter).toBe(equity.liabilitiesBefore);
   expect(J(g, 'fin3PreviewBorrow(0)').ok).toBe(false);
@@ -315,10 +315,10 @@ test('健康度预览与新授信打折：借钱负债率上升、引股东钱�
   /* 先日界落锚（开局恒1），再把负债率推到八成五以上：打满九折 */
   ev(g, 'fin3Tick()');
   expect(ev(g, 'fin3CreditFactor()')).toBe(1);
-  ev(g, 'GAME.state.money.loan = 9000000;');
+  ev(g, 'GAME.state.money.loan = 100000000;');
   expect(J(g, 'fin3Health()').debtRatio).toBeGreaterThan(0.85);
   expect(ev(g, 'fin3CreditFactor()')).toBe(0.9);
-  ev(g, 'GAME.state.money.loan = 100000000;');
+  ev(g, 'GAME.state.money.loan = 200000000;');
   expect(ev(g, 'fin3CreditFactor()')).toBe(0.9);
   /* 还回五成五以内：立刻不打折 */
   ev(g, 'GAME.state.money.loan = 1000000;');

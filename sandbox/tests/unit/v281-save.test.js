@@ -170,7 +170,7 @@ test('B4 现金字符串转数、null 按总账复算、极端值封顶，贷款
   p2.game.money.cash = null;
   p2.game.money.loan = null;
   expect(restore(g2, p2).ok).toBe(true);
-  expect(ev(g2, 'GAME.state.money.cash')).toBe(268800); /* 265700+100+5000-2000 */
+  expect(ev(g2, 'GAME.state.money.cash')).toBe(268800); /* 12665700+100+5000-2000 */
   expect(Number.isFinite(ev(g2, 'GAME.state.money.loan'))).toBe(true);
   expect(ev(g2, 'GAME.state.money.loan')).toBeGreaterThanOrEqual(0);
 
@@ -214,7 +214,7 @@ test('B5 核心域缺失/损坏回种子：上一局现金/门店/库存不串�
   const r = restore(g, p);
   expect(r.ok).toBe(true);
   expect(r.partial).toBe(true);
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
   expect(ev(g, 'GAME.state.money.loan')).toBe(1800000);
   expect(ev(g, 'GAME.state.stores.total')).toBe(68);
   expect(ev(g, 'GAME.state.stores.list.length')).toBe(0);
@@ -233,7 +233,7 @@ test('B5 核心域整域损坏与 twin-only 档同样回种子并标 partial', (
   const r = restore(g, p);
   expect(r.ok).toBe(true);
   expect(r.partial).toBe(true);
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
   expect(ev(g, 'GAME.state.stores.total')).toBe(68);
   expect(J(g, 'GAME.state.inventory')).toEqual({ items: [], orders: [], candidates: {} });
 
@@ -244,7 +244,7 @@ test('B5 核心域整域损坏与 twin-only 档同样回种子并标 partial', (
   const r2 = restore(g2, twinOnly);
   expect(r2.ok).toBe(true);
   expect(r2.partial).toBe(true);
-  expect(ev(g2, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g2, 'GAME.state.money.cash')).toBe(12665700);
   expect(ev(g2, 'GAME.state.stores.total')).toBe(68);
   expect(ev(g2, 'GAME.state.time.day')).toBe(260);
 });
@@ -425,7 +425,7 @@ test('干净面：默认开局数值不变，正常档往返不标 partial、不
   const p = bootPayload(g);
   expect(p.format).toBe(1);
   expect(p.game.time).toEqual({ day: 214, min: 630, speed: 1 });
-  expect(p.game.money.cash).toBe(265700);
+  expect(p.game.money.cash).toBe(12665700);
   expect(p.game.money.loan).toBe(1800000);
   expect(p.game.stores.total).toBe(68);
   expect(p.game.stores.gz).toBe(8);
@@ -433,7 +433,7 @@ test('干净面：默认开局数值不变，正常档往返不标 partial、不
   const r = restore(g2, p);
   expect(r.ok).toBe(true);
   expect(r.partial).toBeFalsy();
-  expect(ev(g2, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g2, 'GAME.state.money.cash')).toBe(12665700);
   expect(ev(g2, 'GAME.state.time.day')).toBe(214);
   expect(ev(g2, 'GAME.state.stores.total')).toBe(68);
 });

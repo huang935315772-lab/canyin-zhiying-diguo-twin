@@ -45,7 +45,7 @@ test('histRecord 落键、去重、kind 兜底与 500 条上限', () => {
   expect(rec.day).toBe(214);
   expect(rec.kind).toBe('扩张');
   expect(rec.amountYuan).toBe(3200000);
-  expect(rec.cashThenYuan).toBe(265700); // 记录时快照当时家底
+  expect(rec.cashThenYuan).toBe(12665700); // 记录时快照当时家底
   expect(rec.storesThen).toBe(68);
   expect(ev(g, 'GAME.state.history.decisions.length')).toBe(1);
 
@@ -83,7 +83,7 @@ test('histTick 月快照：首次留家底、每月 1 日留一份、同日不�
   ev(g, 'seedTalent();');
   const first = J(g, 'histTick()');
   expect(first.monthly.day).toBe(214);
-  expect(first.monthly.cashYuan).toBe(265700);
+  expect(first.monthly.cashYuan).toBe(12665700);
   expect(first.monthly.stores).toBe(68);
   expect(first.monthly.staff).toBe(203);
   expect(first.monthly.valuationYuan).toBeNull(); // 估值读不到记 null，不编数

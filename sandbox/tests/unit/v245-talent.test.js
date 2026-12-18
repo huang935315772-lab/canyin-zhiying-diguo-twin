@@ -27,7 +27,7 @@ function advance(g, days) { ev(g, `GAME.state.time.day += ${days}; talentDeepTic
 
 test('默认开局零变化：总览全零、读不建键、不花钱，入口齐全', () => {
   const g = fresh();
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   const o = ov(g);
   expect(o.hasState).toBe(false);
   expect(o.trainees.length).toBe(0);
@@ -38,11 +38,11 @@ test('默认开局零变化：总览全零、读不建键、不花钱，入口�
   expect(o.esop.grants.length).toBe(0);
   expect(o.esop.employeePct).toBe(0);
   expect(ev(g, 'GAME.state.employees.talentDeep')).toBeUndefined();
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   const tick = J(g, 'talentDeepTick()');
   expect(tick.noop).toBe(true);
   expect(ev(g, 'GAME.state.employees.talentDeep')).toBeUndefined();
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   for (const fn of ['recruitTrainees', 'postVacancy', 'applyVacancy', 'closeVacancy',
     'comfortLosers', 'externalHire', 'esopExercise', 'esopDividend', 'esopBuyback', 'tick']) {
     expect(ev(g, `typeof GAME.mut.talentDeep.${fn}`)).toBe('function');

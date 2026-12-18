@@ -30,12 +30,12 @@ test('收单零变化：没签约日界不记营收、不扣费，开局现金�
   const g = bankGame();
   setRevenue(g, 100000);
   ev(g, 'GAME.state.time.day = 217; bankDailyTick()');
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   expect(J(g, 'bankAcquireView()').signed).toBe(false);
   expect(J(g, 'bankAcquireView()').revHistory).toEqual([]);
   expect(J(g, 'bankRecordStoreRevenue(217)').skipped).toBe(true);
   expect(J(g, 'bankAcquireSettle(217)').skipped).toBe(true);
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
 });
 
 test('逐日营收历史：日界逐日记录各店营收，同日不重复记、不改已记的', () => {
@@ -54,7 +54,7 @@ test('逐日营收历史：日界逐日记录各店营收，同日不重复记�
   expect(J(g, 'bankRecordStoreRevenue(216)').already).toBe(true);
   expect(J(g, 'bankAcquireView()').revHistory[1].revenue).toBe(50000);
   // 手续费按各自那天的营收：10 万→305，5 万→153（扫码3万×0.3%+刷卡1.25万×0.5%=90+63）
-  expect(cash(g)).toBe(265700 - 305 - 153);
+  expect(cash(g)).toBe(12665700 - 305 - 153);
 });
 
 test('逐日结算不重复：同日再结、倒退日子都不再扣', () => {
@@ -62,11 +62,11 @@ test('逐日结算不重复：同日再结、倒退日子都不再扣', () => {
   J(g, "bankSignAcquire('icbc')");
   setRevenue(g, 100000);
   ev(g, 'GAME.state.time.day = 215; bankDailyTick()');
-  expect(cash(g)).toBe(265700 - 305);
+  expect(cash(g)).toBe(12665700 - 305);
   expect(J(g, 'bankAcquireSettle(215)').skipped).toBe(true);
   expect(J(g, 'bankAcquireSettle(214)').skipped).toBe(true);
   ev(g, 'bankDailyTick()');
-  expect(cash(g)).toBe(265700 - 305);
+  expect(cash(g)).toBe(12665700 - 305);
   expect(J(g, 'bankAcquireView()').totalFee).toBe(305);
 });
 
@@ -77,15 +77,15 @@ test('漏结补结：记了营收没结算的日子逐日补结，各按那天�
   ev(g, 'bankRecordStoreRevenue(215)');
   setRevenue(g, 200000);
   ev(g, 'bankRecordStoreRevenue(216)');
-  expect(cash(g)).toBe(265700); // 只记没结，还没扣
+  expect(cash(g)).toBe(12665700); // 只记没结，还没扣
   const r = J(g, 'bankAcquireSettle(216)');
   // 215: 305；216: 扫码12万×0.3%+刷卡5万×0.5%=360+250=610
   expect(r.settledDays).toBe(2);
   expect(r.fee).toBe(305 + 610);
   expect(r.missingDays).toEqual([]);
-  expect(cash(g)).toBe(265700 - 915);
+  expect(cash(g)).toBe(12665700 - 915);
   expect(J(g, 'bankAcquireSettle(216)').skipped).toBe(true);
-  expect(cash(g)).toBe(265700 - 915);
+  expect(cash(g)).toBe(12665700 - 915);
 });
 
 test('旧日子无营收记录：标暂无、不收手续费、不拿今天的数顶替', () => {
@@ -97,7 +97,7 @@ test('旧日子无营收记录：标暂无、不收手续费、不拿今天的�
   const r = J(g, 'bankAcquireSettle(217)');
   expect(r.missingDays).toEqual([215, 216]);
   expect(r.fee).toBe(305);
-  expect(cash(g)).toBe(265700 - 305);
+  expect(cash(g)).toBe(12665700 - 305);
   const hist = J(g, 'bankStateData().acquire.history');
   expect(hist[0].revenue).toBeNull();
   expect(hist[0].missing).toBe(true);
@@ -132,7 +132,7 @@ test('逐日营收历史封顶 90 天，旧档残缺条目自愈防串档', () =
   const g2 = bankGame();
   ev(g2, "bankStateData().acquire = null; bankStateData().acquireBankId = 'icbc'");
   expect(J(g2, 'bankAcquireView()').revHistory).toEqual([]);
-  expect(cash(g2)).toBe(265700);
+  expect(cash(g2)).toBe(12665700);
 });
 
 test('换行改签：旧约漏结日子先按旧行结清，营收历史随新约带走', () => {
@@ -143,12 +143,12 @@ test('换行改签：旧约漏结日子先按旧行结清，营收历史随新�
   J(g, "bankOpenAccount('gzrcb', 'general')");
   ev(g, 'GAME.state.time.day = 215');
   J(g, "bankSignAcquire('gzrcb')");
-  expect(cash(g)).toBe(265700 - 305); // 215 按工行费率结清
+  expect(cash(g)).toBe(12665700 - 305); // 215 按工行费率结清
   const view = J(g, 'bankAcquireView()');
   expect(view.bankId).toBe('gzrcb');
   expect(view.revHistory.map(r => r.day)).toEqual([215]);
   ev(g, 'GAME.state.time.day = 216; bankDailyTick()');
-  expect(cash(g)).toBe(265700 - 305 - 246); // 216 按农商行费率
+  expect(cash(g)).toBe(12665700 - 305 - 246); // 216 按农商行费率
 });
 
 /* ---------------- 托管日志筛选 ---------------- */

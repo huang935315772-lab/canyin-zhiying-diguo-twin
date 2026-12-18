@@ -171,7 +171,7 @@ test('扩张开店：新店坐标按所在城市落点（CITY_CENTER + 确定性
 
 test('经营贷 borrowOp385：借 50000 到手 50000，不扣手续费、不取整（与旧 borrow 对照）', () => {
   expect(ev(g, `GAME.mut.money.borrowOp385(50000)`)).toBe(50000);
-  expect(ev(g, 'GAME_CASH')).toBe(315700);
+  expect(ev(g, 'GAME_CASH')).toBe(12715700);
   expect(ev(g, 'GAME_LOAN')).toBe(1850000);
   const ln = ev(g, `GAME.state.money.loans[0]`);
   expect(ln.kind).toBe('op385');
@@ -195,12 +195,12 @@ test('经营贷日息：单日利息 = 余额 × 3.85% / 365，利息从现金�
   ev(g, `GAME.mut.money.borrowOp385(50000)`);
   ev(g, `GAME.mut.time.advanceDays(1)`); // 第 214 天 → 第 215 天
   expect(ev(g, `GAME.mut.money.accrueOp385Interest()`)).toBe(5); // round(50000 × 0.0385 / 365) = 5
-  expect(ev(g, 'GAME_CASH')).toBe(265700 + 50000 - 5);
+  expect(ev(g, 'GAME_CASH')).toBe(12665700 + 50000 - 5);
   expect(ev(g, `GAME.state.money.loans[0].balance`)).toBe(50000); // 余额不变
   expect(ev(g, 'GAME_LOAN')).toBe(1850000);
   expect(ev(g, `GAME.state.money.loans[0].lastInterestDay`)).toBe(215);
   expect(ev(g, `GAME.mut.money.accrueOp385Interest()`)).toBe(0); // 同一天再调不重复计
-  expect(ev(g, 'GAME_CASH')).toBe(265700 + 50000 - 5);
+  expect(ev(g, 'GAME_CASH')).toBe(12665700 + 50000 - 5);
 });
 
 test('经营贷日息：跨多天一次计息 = round(余额 × 3.85% × 天数 / 365)（fast-check）', () => {
@@ -223,7 +223,7 @@ test('经营贷日息：计划快进 ffDays(30) 一次计 30 天利息，再调 
   ev(g, `GAME.mut.money.borrowOp385(50000)`);
   ev(g, `ffDays(30)`); // 第 214 天 → 第 244 天，不走 SIM 日边界
   expect(ev(g, `GAME.state.money.loans[0].lastInterestDay`)).toBe(244);
-  expect(ev(g, 'GAME_CASH')).toBe(265700 + 50000 - 158); // round(50000 × 0.0385 × 30 / 365) = 158
+  expect(ev(g, 'GAME_CASH')).toBe(12665700 + 50000 - 158); // round(50000 × 0.0385 × 30 / 365) = 158
   expect(ev(g, `GAME.mut.money.accrueOp385Interest()`)).toBe(0);
 });
 
@@ -242,7 +242,7 @@ test('经营贷还款：先还台账，还清后利息停计；台账与贷款�
   expect(ev(g, `GAME.mut.money.repay(20000)`)).toBe(20000);
   expect(ev(g, `GAME.state.money.loans[0].balance`)).toBe(30000); // 先抵台账
   expect(ev(g, 'GAME_LOAN')).toBe(1830000); // 1800000 + 30000
-  expect(ev(g, 'GAME_CASH')).toBe(295700);
+  expect(ev(g, 'GAME_CASH')).toBe(12695700);
   // 还款超过台账余额：台账清零，多余部分抵开局旧贷
   const g2 = createGame(); ev(g2, 'seedTalent()');
   ev(g2, `GAME.mut.money.borrowOp385(50000)`);
@@ -250,9 +250,9 @@ test('经营贷还款：先还台账，还清后利息停计；台账与贷款�
   expect(ev(g2, `GAME.sel.op385Balance()`)).toBe(0);
   expect(ev(g2, 'GAME_LOAN')).toBe(1750000); // 1800000 + 50000 − 100000
   // 全部还清后不再计息
-  expect(ev(g, `GAME.mut.money.repay(99999999)`)).toBe(295700); // 现金只剩 295700
+  expect(ev(g, `GAME.mut.money.repay(99999999)`)).toBe(1830000); // v4.15 现金>贷款，还款封顶为贷款总额
   expect(ev(g, `GAME.sel.op385Balance()`)).toBe(0);
-  expect(ev(g, 'GAME_CASH')).toBe(0);
+  expect(ev(g, 'GAME_CASH')).toBe(12695700 - 1830000);
   ev(g, `GAME.mut.time.advanceDays(1)`);
   expect(ev(g, `GAME.mut.money.accrueOp385Interest()`)).toBe(0); // 余额为 0 停计
 });
@@ -263,7 +263,7 @@ test('经营贷还款动作 repayOp385Loan：一次还清台账余额，还清�
   ev(g, `GAME.mut.money.accrueOp385Interest()`); // 利息 5，现金 315695
   expect(ev(g, `repayOp385Loan()`)).toBe(50000);
   expect(ev(g, `GAME.sel.op385Balance()`)).toBe(0);
-  expect(ev(g, 'GAME_CASH')).toBe(265695);
+  expect(ev(g, 'GAME_CASH')).toBe(12665695);
   expect(ev(g, 'GAME_LOAN')).toBe(1800000); // 回到开局旧贷
   expect(ev(g, `repayOp385Loan()`)).toBe(0); // 无贷可还
 });

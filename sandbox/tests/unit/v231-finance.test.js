@@ -122,7 +122,7 @@ test('资金池归集：各户留足安全垫，闲置全进基本户，总额�
   ev(g, `GAME.mut.finBudget.allocate('store', 50000)`);
   ev(g, `GAME.mut.finBudget.setSafety('store', 60000)`);
   const r2 = ev(g, 'GAME.mut.finBudget.collect()');
-  expect(r2.moved).toBe(20000); // 3万安全垫 + 下拨5万 = 8万，留6万，归集2万
+  expect(r2.moved).toBe(590000); // v4.15 安全垫60万 + 下拨5万 = 65万，留6万，归集59万
   expect(ev(g, `GAME.mut.finBudget.allocate('store', 99999999).ok`)).toBe(false);
 });
 
@@ -173,7 +173,7 @@ test('现金不足与安全垫：理财拒绝且不扣钱', () => {
   expect(ev(g, 'GAME.mut.finBudget.buyWealth(99999999, 90).ok')).toBe(false);
   expect(ev(g, 'GAME.mut.finBudget.buyWealth(5000, 90).ok')).toBe(false); // 低于起购
   // 现金够但基本户留不住安全垫（未归集时基本户只有一半现金）
-  const r = ev(g, 'GAME.mut.finBudget.buyWealth(200000, 90)');
+  const r = ev(g, 'GAME.mut.finBudget.buyWealth(6300000, 90)'); // v4.15 现金量级：基本户约633万，买630万留不住160万安全垫
   expect(r.ok).toBe(false);
   expect(r.reason).toContain('安全垫');
   expect(cash(g)).toBe(before);

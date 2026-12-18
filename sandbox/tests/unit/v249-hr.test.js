@@ -28,7 +28,7 @@ function advance(g, days) { ev(g, `GAME.state.time.day += ${days}; hrV249Tick();
 
 test('默认开局零变化：读总览不建键不花钱不改薪，入口齐全', () => {
   const g = fresh();
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   let o = ov(g);
   expect(o.hasState).toBe(false);
   expect(o.bands.adopted).toBe(false);
@@ -36,7 +36,7 @@ test('默认开局零变化：读总览不建键不花钱不改薪，入口齐�
   const tick = J(g, 'hrV249Tick()');
   expect(tick.noop).toBe(true);
   expect(ev(g, 'GAME.state.employees.hrV249')).toBeUndefined();
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   for (const fn of ['adoptBands', 'setBand', 'applyBandAdjust', 'holdCalibration',
     'createRetention', 'respondPoach', 'tick']) {
     expect(ev(g, `typeof GAME.mut.hrV249.${fn}`)).toBe('function');
@@ -56,12 +56,12 @@ test('默认开局零变化：读总览不建键不花钱不改薪，入口齐�
   expect(o.keyTalent.length).toBeGreaterThan(0);
   expect(o.hasState).toBe(false);
   expect(ev(g, 'GAME.state.employees.hrV249')).toBeUndefined();
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   expect(salarySum(g)).toBe(sum0);
   // 没采用带宽就调薪：拦下，不动钱
   const r = J(g, 'GAME.mut.hrV249.applyBandAdjust({ scope: "suggested" })');
   expect(r.ok).toBe(false);
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   expect(salarySum(g)).toBe(sum0);
 });
 

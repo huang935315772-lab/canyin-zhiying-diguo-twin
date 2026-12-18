@@ -77,7 +77,7 @@ test('未勾选刷新保留：存档有票据账没记草稿，刷新后还是�
   expect(draft(g1)).toEqual({ noteAmount: '345678', guaranteeAmount: '765432' });
   /* 没勾选不落键、不动现金，草稿只留进这一页 */
   expect(ev(g1, 'GAME.state.scfinance')).toBeUndefined();
-  expect(ev(g1, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g1, 'GAME.state.money.cash')).toBe(12665700);
   expect(session.map.size).toBe(1);
 
   /* 刷新：新页面读同一份档（有票据账、没记下草稿） */
@@ -134,7 +134,7 @@ test('非法草稿原样保留：填错刷新后还是原样，预览继续明�
   expect(ov.noteAmountPreview.text).toBe(p1.text);
   expect(ov.guaranteeAmountPreview.ok).toBe(false);
   expect(ov.guaranteeAmountPreview.text).toBe(p2.text);
-  expect(ev(g2, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g2, 'GAME.state.money.cash')).toBe(12665700);
 
   /* 空着与填零也原样留，不悄悄改成预设数 */
   ev(g2, `scfNoteAmountUI(''); scfGuaranteeAmountUI('0');`);
@@ -271,7 +271,7 @@ test('这一页留不住数：填数照常，状态话明说刷新回预设数',
   expect(ov.amountDraftStatusText).toContain('刷新、关掉再打开');
   expect(ov.amountDraftStatusText).toContain('回到 ¥100,000 和 ¥200,000');
   expect(ev(g, 'GAME.state.scfinance')).toBeUndefined();
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
 });
 
 /* ---- 海外归档核对 ---- */

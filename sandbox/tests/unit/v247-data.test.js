@@ -40,7 +40,7 @@ test('开局零变化：没挑过布局时读数/渲染都不落键、不动现�
   const board = J(g, 'GAME.sel.dbBoard()');
   expect(board.custom).toBe(false);
   expect(board.cards.map(c => c.id)).toEqual(['cash', 'revToday', 'storeCount', 'avgHealth', 'pendingAppr', 'cashDays']);
-  expect(board.cards[0].text).toBe('¥265,700');
+  expect(board.cards[0].text).toBe('¥12,665,700');
   expect(board.cards[1].value).toBe(40000); // 9000+7000+3000+6000+15000
   expect(board.cards[1].note).toContain('5 家有档案的门店');
   expect(board.cards[3].value).toBe(78); // (88+72+55+86+90)/5=78.2
@@ -181,12 +181,12 @@ test('异动说明：账目平稳不嚷嚷，记录不够直说暂无', () => {
   expect(anom.account.map(a => a.acct)).toEqual(['capex']);
   expect(anom.account[0].isNew).toBe(true);
   expect(anom.account[0].verdict).toContain('新冒出来 ¥8,000');
-  // 现金在烧时算得出天数：日均净出 ¥4,000，现金 ¥265,700 → 66 天
+  // 现金在烧时算得出天数：日均净出 ¥4,000，现金 ¥12,665,700 → 3166 天
   const g2 = newGame();
   journal(g2, 200, 3, 5000, 9000);
   const cd = J(g2, `dbMetricRead('cashDays')`);
-  expect(cd.value).toBe(66);
-  expect(cd.text).toBe('66 天');
+  expect(cd.value).toBe(3166);
+  expect(cd.text).toBe('3166 天');
 });
 
 test('门店比一比：同城/同业态/规模相近名次与差距手算一致', () => {

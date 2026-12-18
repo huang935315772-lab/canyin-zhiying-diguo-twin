@@ -488,13 +488,43 @@ function cityStoreCount(day, city) {
   if (_cityKey(city) && _cityKey(city) !== '广州') return null;
   return Math.max(0, cityStoreBase(cityGameYear(day)) + Math.max(0, _cityGzStores() - 8) + cityCompetitorNet(day));
 }
-/* 我们今日营收（SIM 实时累计，8 家详细店）与占全市份额（按同一时段累计口径）；
- * 无全市餐饮市场基数的城市返回 null（不编份额） */
-function cityOurRevenue() { return _cityToday().rev || 0; }
+/* 我们在本市今日营收与占全市份额（按同一时段累计口径）；
+ * 分子只算本市的店（v4.15 修合理性遗留：旧口径读
+ * SIM.today.rev 是有档案店全国合计，混入外地店、又漏
+ * 本市聚合店）：本市有档案店今日营收逐店现读，本市聚
+ * 合店（本市门店数减本市有档案店数，如广州 8-2=6 家）
+ * 今日还没有逐店账，按有档案店今日店均营收折算；逐店
+ * 账全为零而全国今日营收已有数时，店均改按全国今日营
+ * 收除有档案店数、本市有档案部分按店数占比分摊，不整
+ * 笔算进本市。无全市餐饮市场基数的城市份额返回 null
+ * （不编份额）。city 省略取当前城市。 */
+function cityOurRevenue(city) {
+  var k = _cityKey(city) || _cityCurrent();
+  var list = _cityStores();
+  var cityDetailed = 0, cityRev = 0, allRev = 0;
+  for (var i = 0; i < list.length; i++) {
+    var st = list[i];
+    if (!st) continue;
+    var rev = _cityStoreToday(st).rev || 0;
+    allRev += rev;
+    if (st.city === k || st.city === k + '市') {
+      cityDetailed += 1; cityRev += rev;
+    }
+  }
+  if (!(allRev > 0)) {
+    var todayRev = _cityToday().rev || 0;
+    if (!(todayRev > 0) || !list.length) return 0;
+    allRev = todayRev;
+    cityRev = todayRev * cityDetailed / list.length;
+  }
+  var aggCity = Math.max(0, _cityOurStores(k) - cityDetailed);
+  var avg = list.length ? allRev / list.length : 0;
+  return cityRev + aggCity * avg;
+}
 function cityOurShare(day, min, city) {
   var soFar = cityMarketDaySoFar(day, min, city);
   if (!(soFar > 0)) return null;
-  return cityOurRevenue() / soFar;
+  return cityOurRevenue(city) / soFar;
 }
 
 /* ---- 9 项动态信息 ---- */
@@ -777,7 +807,39 @@ function cityHistRecord(city) {
   }
   var mkt = cityMarketDay(day, k);
   if (!(mkt > 0)) return hist;
-  hist.push({ day: day, cityName: k, ourRev: Math.round(last.rev || 0), city: Math.round(mkt) });
+  /* 昨日营收只记本市那几家（v4.15：旧口径记全国 68 店
+   * 合计，份额走势分子与本市对不上）：逐店结算按门店
+   * 所在城市现认（有档案店读门店表、聚合店读 SIM 聚合
+   * 名单），认不着城市的店不进本市分子；无逐店结算时
+   * 按本市门店数占全国门店数分摊昨日合计，不整笔记。 */
+  var histRev = null;
+  if (Array.isArray(last.perStore) && last.perStore.length) {
+    var cityOf = {};
+    _cityStores().forEach(function (st) {
+      if (st && st.id != null) cityOf[st.id] = st.city;
+    });
+    try {
+      if (typeof SIM !== 'undefined' && SIM && SIM._aggById) {
+        Object.keys(SIM._aggById).forEach(function (id) {
+          cityOf[id] = SIM._aggById[id].city;
+        });
+      }
+    } catch (e) {}
+    histRev = 0;
+    last.perStore.forEach(function (r) {
+      if (r && (cityOf[r.storeId] === k ||
+          cityOf[r.storeId] === k + '市')) {
+        histRev += r.rev || 0;
+      }
+    });
+  }
+  if (histRev == null) {
+    var tot = _cityTotalStores();
+    histRev = (tot > 0)
+      ? (last.rev || 0) * _cityOurStores(k) / tot
+      : (last.rev || 0);
+  }
+  hist.push({ day: day, cityName: k, ourRev: Math.round(histRev), city: Math.round(mkt) });
   if (hist.length > 30) hist.splice(0, hist.length - 30); /* v2.81 超长一次截断 */
   cityHistSave(hist);
   return hist;
@@ -819,7 +881,7 @@ function cityPanelValues(day, min, city) {
   return {
     day: day, min: min, year: cityGameYear(day),
     city: k, cityName: R.name, tag: meta.tag, source: R.source, sourceShort: meta.sourceShort,
-    pop: R.population, popDelta: R.populationDelta,
+    pop: R.population, popDelta: R.populationDelta, baseYear: R.year,
     gdp: R.gdp, gdpPc: R.gdpPerCapita, gdpPerCapita: R.gdpPerCapita, retail: R.retailSales,
     mktDay: mktDay, mktDaySoFar: mktDaySoFar, mktDayDelta: f.all - 1,
     mktAnnual: mktAnnual,
@@ -827,7 +889,7 @@ function cityPanelValues(day, min, city) {
     entities: R.cateringEntities == null ? null : R.cateringEntities,
     storeSource: R.storeSource || null, entitiesSource: R.entitiesSource || null,
     perCapita: R.cateringPerCapita == null ? null : R.cateringPerCapita,
-    gzStores: _cityGzStores(), totalStores: _cityTotalStores(), cityStores: _cityOurStores(k), ourStores: _cityOurStores(k), ourRev: cityOurRevenue(),
+    gzStores: _cityGzStores(), totalStores: _cityTotalStores(), cityStores: _cityOurStores(k), ourStores: _cityOurStores(k), ourRev: cityOurRevenue(k),
     share: share, ourShare: share, factors: f,
     curve: curve, districts: districts, rivals: rv, weather: wx,
     competition: cityCompetitionLandscape(day),

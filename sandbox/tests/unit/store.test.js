@@ -5,11 +5,11 @@ import { createGame, ev } from './harness.js';
 let g;
 beforeEach(() => { g = createGame(); });
 
-test('GAME 先定义：初始值与旧全局量一致（第 214 天 10:30 · 现金 ¥265,700 · 贷款 ¥180 万 · 门店 68/广州 8）', () => {
+test('GAME 先定义：初始值与旧全局量一致（第 214 天 10:30 · 现金 ¥12,665,700 · 贷款 ¥180 万 · 门店 68/广州 8）', () => {
   expect(ev(g, 'typeof GAME')).toBe('object');
   expect(ev(g, 'GAME.state.time.day')).toBe(214);
   expect(ev(g, 'GAME.state.time.min')).toBe(630);
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
   expect(ev(g, 'GAME.state.money.loan')).toBe(1800000);
   expect(ev(g, 'GAME.state.stores.total')).toBe(68);
   expect(ev(g, 'GAME.state.stores.gz')).toBe(8);
@@ -20,7 +20,7 @@ test('GAME 先定义：初始值与旧全局量一致（第 214 天 10:30 · 现
 test('旧全局量是 GAME 的代理：双向读写一致', () => {
   expect(ev(g, 'gDay')).toBe(214);
   expect(ev(g, 'gMin')).toBe(630);
-  expect(ev(g, 'GAME_CASH')).toBe(265700);
+  expect(ev(g, 'GAME_CASH')).toBe(12665700);
   expect(ev(g, 'GAME_LOAN')).toBe(1800000);
   expect(ev(g, 'GAME_STORES')).toBe(68);
   expect(ev(g, 'GAME_GZ_STORES')).toBe(8);
@@ -49,7 +49,7 @@ test('现金 spend 永不为负（属性测试：任意现金与金额组合）'
 test('现金 spend：零/负数金额拒绝，现金不动', () => {
   expect(ev(g, `GAME.mut.money.spend(0, 'test')`)).toBe(false);
   expect(ev(g, `GAME.mut.money.spend(-100, 'test')`)).toBe(false);
-  expect(ev(g, 'GAME_CASH')).toBe(265700);
+  expect(ev(g, 'GAME_CASH')).toBe(12665700);
 });
 
 test('门店：MOCK.stores 与 BIZ.storesX 是同一张表；新增门店时总数与档案数同步增长', () => {
@@ -150,15 +150,15 @@ test('时间推进后各模块读到同一天', () => {
 test('事件订阅能收到资金变动通知（直接写代理也会触发）', () => {
   ev(g, `globalThis.__evts = []; GAME.on('money', p => globalThis.__evts.push(p.cash));`);
   ev(g, `GAME.mut.money.spend(700, 'test')`);
-  expect(ev(g, '__evts')).toEqual([265000]);
+  expect(ev(g, '__evts')).toEqual([12665000]);
   ev(g, `GAME_CASH = 100000`); // 直接写代理
-  expect(ev(g, '__evts')).toEqual([265000, 100000]);
+  expect(ev(g, '__evts')).toEqual([12665000, 100000]);
   ev(g, `GAME.mut.money.borrow(50000)`);
-  expect(ev(g, '__evts')).toEqual([265000, 100000, 150000]);
+  expect(ev(g, '__evts')).toEqual([12665000, 100000, 150000]);
   expect(ev(g, 'GAME_LOAN')).toBe(1850000);
   // 取消订阅后不再收到
   ev(g, `globalThis.__h = p => globalThis.__evts.push('x'); GAME.on('money', globalThis.__h); GAME.mut.money.spend(100, 'test'); GAME.off('money', globalThis.__h); GAME.mut.money.spend(100, 'test');`);
-  expect(ev(g, '__evts')).toEqual([265000, 100000, 150000, 149900, 'x', 149800]);
+  expect(ev(g, '__evts')).toEqual([12665000, 100000, 150000, 149900, 'x', 149800]);
 });
 
 test('事件订阅能收到门店变动通知', () => {
@@ -170,16 +170,16 @@ test('事件订阅能收到门店变动通知', () => {
 
 test('贷款 borrow：现金与贷款同增（按万取整）；还款 repay：同减且不超 min（现金，贷款）', () => {
   expect(ev(g, `GAME.mut.money.borrow(50000)`)).toBe(50000);
-  expect(ev(g, 'GAME_CASH')).toBe(315700);
+  expect(ev(g, 'GAME_CASH')).toBe(12715700);
   expect(ev(g, 'GAME_LOAN')).toBe(1850000);
   expect(ev(g, `GAME.mut.money.borrow(12345)`)).toBe(20000); // 向上取整到万
-  expect(ev(g, 'GAME_CASH')).toBe(335700);
+  expect(ev(g, 'GAME_CASH')).toBe(12735700);
   expect(ev(g, `GAME.mut.money.repay(100000)`)).toBe(100000);
-  expect(ev(g, 'GAME_CASH')).toBe(235700);
+  expect(ev(g, 'GAME_CASH')).toBe(12635700);
   expect(ev(g, 'GAME_LOAN')).toBe(1770000);
-  expect(ev(g, `GAME.mut.money.repay(99999999)`)).toBe(235700); // 现金只剩 235700
-  expect(ev(g, 'GAME_CASH')).toBe(0);
-  expect(ev(g, 'GAME_LOAN')).toBe(1770000 - 235700);
+  expect(ev(g, `GAME.mut.money.repay(99999999)`)).toBe(1770000); // v4.15 现金>贷款，还款封顶为贷款总额
+  expect(ev(g, 'GAME_CASH')).toBe(12635700 - 1770000);
+  expect(ev(g, 'GAME_LOAN')).toBe(0);
 });
 
 test('员工 hire/leave 走 GAME.mut，总数与部门在岗同步', () => {

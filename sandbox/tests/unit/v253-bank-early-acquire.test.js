@@ -25,13 +25,13 @@ const loan = g => ev(g, 'GAME.state.money.loan');
 
 test('零变化：没谈早付、没签收单，开局数字与推进都不动钱', () => {
   const g = fresh();
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   expect(J(g, 'bankAcquireView()').signed).toBe(false);
   expect(ev(g, 'kitchenState().suppliers.every(s => !s.earlyPay)')).toBe(true);
   expect(J(g, 'kitchenPayablesView()').length).toBe(0);
   ev(g, 'GAME.state.stores.list.forEach(s => s.revenue = 20000)');
   ev(g, 'GAME.state.time.day = 217; bankDailyTick()');
-  expect(cash(g)).toBe(265700); // 没签收单不扣手续费
+  expect(cash(g)).toBe(12665700); // 没签收单不扣手续费
   expect(loan(g)).toBe(1800000);
 });
 
@@ -108,7 +108,7 @@ test('过了 10 天窗口提前付付全额；到期/逾期不走提前付', () 
   expect(J(g2, `kitchenPayPayableEarly('${pid2}')`).ok).toBe(false);
   ev(g2, "kitchenState().supply.payables[0].state = '逾期'");
   expect(J(g2, `kitchenPayPayableEarly('${pid2}')`).ok).toBe(false);
-  expect(cash(g2)).toBe(265700);
+  expect(cash(g2)).toBe(12665700);
 });
 
 test('现金不够提前付：整笔拒绝零副作用', () => {
@@ -132,13 +132,13 @@ test('经银行早付：须先有户，用自己的现金不欠银行，与付�
   const payId = ev(g, 'kitchenState().supply.payables[0].id');
   // 没户的行付不了，钱不动
   expect(J(g, `bankPaySupplierEarly({payableId:'${payId}', bankId:'cmb'})`).ok).toBe(false);
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   const loan0 = loan(g);
   const res = J(g, `bankPaySupplierEarly({payableId:'${payId}'})`); // 缺省基本户工行
   expect(res.ok).toBe(true);
   expect(res.bankId).toBe('icbc');
   expect(res.discount).toBe(357);
-  expect(cash(g)).toBe(265700 - 17493);
+  expect(cash(g)).toBe(12665700 - 17493);
   expect(loan(g)).toBe(loan0); // 不是借款，债务一分不涨
   expect(ev(g, 'bankStateData().bankLoans.length')).toBe(0);
   expect(ev(g, 'kitchenState().supply.payables[0].state')).toBe('已付');
@@ -158,7 +158,7 @@ test('收单签约：须先有户，手续费按营收拆分按日真扣，同�
   ev(g, 'GAME.state.stores.list.forEach((s, i) => s.revenue = i === 0 ? 100000 : 0)');
   ev(g, 'GAME.state.time.day = 215; bankDailyTick()');
   // 营收 10 万：扫码 6 万×0.30% + 刷卡 2.5 万×0.50% = 180+125=305
-  expect(cash(g)).toBe(265700 - 305);
+  expect(cash(g)).toBe(12665700 - 305);
   const view = J(g, 'bankAcquireView()');
   expect(view.signed).toBe(true);
   expect(view.totalFee).toBe(305);
@@ -167,7 +167,7 @@ test('收单签约：须先有户，手续费按营收拆分按日真扣，同�
   expect(view.last.cashAmt).toBe(15000);
   // 同一天再结算不重复扣
   expect(J(g, 'bankAcquireSettle(215)').skipped).toBe(true);
-  expect(cash(g)).toBe(265700 - 305);
+  expect(cash(g)).toBe(12665700 - 305);
 });
 
 test('收单换行改签：旧约作废按新行费率扣；现金不够手续费记欠往后一起扣', () => {
@@ -175,14 +175,14 @@ test('收单换行改签：旧约作废按新行费率扣；现金不够手续�
   J(g, "bankSignAcquire('icbc')");
   ev(g, 'GAME.state.stores.list.forEach((s, i) => s.revenue = i === 0 ? 100000 : 0)');
   ev(g, 'GAME.state.time.day = 215; bankDailyTick()');
-  expect(cash(g)).toBe(265700 - 305);
+  expect(cash(g)).toBe(12665700 - 305);
   J(g, "bankOpenAccount('gzrcb', 'general')");
   const sign2 = J(g, "bankSignAcquire('gzrcb')");
   expect(sign2.ok).toBe(true);
   expect(sign2.rate).toEqual({ scan: 0.0023, card: 0.0043 });
   ev(g, 'GAME.state.time.day = 216; bankDailyTick()');
   // 广州农商行：6 万×0.23% + 2.5 万×0.43% = 138+107.5 → 246
-  expect(cash(g)).toBe(265700 - 305 - 246);
+  expect(cash(g)).toBe(12665700 - 305 - 246);
   expect(J(g, 'bankAcquireView()').bankId).toBe('gzrcb');
   // 现金不够：手续费记欠，不丢账
   ev(g, 'GAME.state.money.cash = 0');
@@ -206,13 +206,13 @@ test('收单费率表：15 家行齐全，本地行最便宜；旧档懒补齐�
   ev(g, "bankStateData().acquire = null; bankStateData().acquireBankId = 'icbc'");
   ev(g, 'GAME.state.stores.list.forEach((s, i) => s.revenue = i === 0 ? 100000 : 0)');
   expect(J(g, 'bankAcquireView()').signed).toBe(true);
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   ev(g, 'GAME.state.time.day = 215; bankDailyTick()');
-  expect(cash(g)).toBe(265700 - 305); // 只扣签约基线之后的一天
+  expect(cash(g)).toBe(12665700 - 305); // 只扣签约基线之后的一天
   // 损坏的收单状态自愈为未签，不动钱
   ev(g, "GAME.state.bank.acquire = { bankId: 'nosuchbank' }; GAME.state.bank.acquireBankId = 'nosuchbank'");
   expect(J(g, 'bankAcquireView()').signed).toBe(false);
-  expect(cash(g)).toBe(265700 - 305);
+  expect(cash(g)).toBe(12665700 - 305);
 });
 
 test('界面与入口：银行页有收单与早付，供应链页有谈折扣与提前付，文案干净', () => {

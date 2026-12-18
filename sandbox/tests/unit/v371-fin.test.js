@@ -69,7 +69,7 @@ test('开局零变化、只看不落键：账没摆上桌明说暂缺，不拿�
   const before = snap(g);
   const v = view(g);
   expect(v.dateTxt).toBe('2026年12月3日');
-  expect(v.cashYuan).toBe(265700); // 开局现金照现账
+  expect(v.cashYuan).toBe(12665700); // 开局现金照现账
   expect(v.loanTotalYuan).toBe(1800000);
   expect(v.flow.recordedDays).toBe(0);
   expect(v.runway.days).toBeNull(); // 进出暂缺不编天数

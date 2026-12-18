@@ -123,7 +123,7 @@ test('旧档无新域键：删全部后加域键与 sim 税务/五险字段仍�
   ev(b, `globalThis.__r = twinSaveBoot(__st);`);
   expect(ev(b, '__r.ok')).toBe(true);
   expect(ev(b, '__r.restored')).toBe(true);
-  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 50000);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(12665700 + 50000);
   expect(ev(b, 'GAME.state.time.day')).toBe(219);
   expect(ev(b, 'GAME.state.stores.total')).toBe(68);
   expect(ev(b, 'EMP.length')).toBe(203);
@@ -136,7 +136,7 @@ test('旧档无新域键：删全部后加域键与 sim 税务/五险字段仍�
   const c = freshGameWithRaw(raw2);
   ev(c, `globalThis.__r = twinSaveBoot(__st);`);
   expect(ev(c, '__r.ok')).toBe(true);
-  expect(ev(c, 'GAME.state.money.cash')).toBe(265700 + 50000);
+  expect(ev(c, 'GAME.state.money.cash')).toBe(12665700 + 50000);
   expect(ev(c, 'GAME.state.time.day')).toBe(219);
   expect(ev(c, 'EMP.length')).toBe(203);
 });
@@ -152,7 +152,7 @@ test('极旧档：无 format、无 twin、无 sim，只剩 game 核心域也可�
   ev(b, `globalThis.__r = twinSaveBoot(__st);`);
   expect(ev(b, '__r.ok')).toBe(true);
   expect(ev(b, '__r.restored')).toBe(true);
-  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 50000);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(12665700 + 50000);
   expect(ev(b, 'GAME.state.time.day')).toBe(219);
   expect(ev(b, 'EMP.length')).toBe(203);
   expect(ev(b, 'APPR.length')).toBe(40);

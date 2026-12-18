@@ -193,7 +193,7 @@ test('快进多天有逐日真数：各按那天真实营收记与结，不拿�
     [[215, 100000], [216, 50000], [217, 200000]]); // 旧日子用真数，不是 20 万填三天
   expect(hist[1].stores).toEqual([{ id: null, name: '行无疆·广州1店', revenue: 50000 }]);
   // 手续费各按那天营收：10 万→305，5 万→153，20 万→610
-  expect(cash(g)).toBe(265700 - 305 - 153 - 610);
+  expect(cash(g)).toBe(12665700 - 305 - 153 - 610);
   expect(J(g, 'bankAcquireView()').totalFee).toBe(1068);
 });
 
@@ -205,7 +205,7 @@ test('快进多天读不到逐日真数：标暂无不收费，只结今天这�
   ev(g, 'GAME.state.time.day = 217; bankDailyTick()');
   const view = J(g, 'bankAcquireView()');
   expect(view.revHistory.map(r => [r.day, r.revenue])).toEqual([[217, 100000]]);
-  expect(cash(g)).toBe(265700 - 305); // 只收今天的，215/216 不拿 10 万顶替收费
+  expect(cash(g)).toBe(12665700 - 305); // 只收今天的，215/216 不拿 10 万顶替收费
   const hist = J(g, 'bankStateData().acquire.history');
   expect(hist.map(h => [h.day, h.revenue, h.fee])).toEqual(
     [[215, null, 0], [216, null, 0], [217, 100000, 305]]);
@@ -219,7 +219,7 @@ test('快进多天读不到逐日真数：标暂无不收费，只结今天这�
   ev(g2, 'GAME.state.time.day = 217; bankDailyTick()');
   expect(J(g2, 'bankAcquireView()').revHistory.map(r => [r.day, r.revenue]))
     .toEqual([[216, 50000], [217, 100000]]);
-  expect(cash(g2)).toBe(265700 - 153 - 305);
+  expect(cash(g2)).toBe(12665700 - 153 - 305);
 });
 
 test('直接结算补跑旧日子同样读真数；补记旧日子读不到不落记录', () => {
@@ -232,7 +232,7 @@ test('直接结算补跑旧日子同样读真数；补记旧日子读不到不�
   const r = J(g, 'bankAcquireSettle(217)');
   expect(r.missingDays).toEqual([]);
   expect(r.fee).toBe(305 + 153 + 610);
-  expect(cash(g)).toBe(265700 - 1068);
+  expect(cash(g)).toBe(12665700 - 1068);
   // 单独补记旧日子：有真数按真数记，没有真数不记
   const g2 = bankGame();
   J(g2, "bankSignAcquire('icbc')");
@@ -259,12 +259,12 @@ test('正常逐日游玩不变：每天记当天读数，结算记录不干扰',
   ev(g, 'GAME.state.time.day = 216; bankDailyTick()');
   expect(J(g, 'bankAcquireView()').revHistory.map(r => [r.day, r.revenue]))
     .toEqual([[215, 100000], [216, 50000]]);
-  expect(cash(g)).toBe(265700 - 305 - 153);
+  expect(cash(g)).toBe(12665700 - 305 - 153);
   // 没签收单快进多天：不记不扣、零变化
   const g2 = bankGame();
   setRevenue(g2, 100000);
   ev(g2, 'SIM = { cashHistory: [{ day: 215, rev: 100000 }], lastSettle: null };');
   ev(g2, 'GAME.state.time.day = 220; bankDailyTick()');
-  expect(cash(g2)).toBe(265700);
+  expect(cash(g2)).toBe(12665700);
   expect(J(g2, 'bankAcquireView()').revHistory).toEqual([]);
 });

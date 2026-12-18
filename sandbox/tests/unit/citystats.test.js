@@ -201,7 +201,9 @@ test('份额走势：结算历史滚动记录，30 天封顶，按天去重', ()
   let t = ev(g, `cityShareTrend(7)`);
   expect(t.recorded).toBe(1);
   expect(t.rows[0].day).toBe(213);
-  expect(t.rows[0].share).toBeCloseTo(80000 / ev(g, `cityMarketDay(213)`), 10);
+  // v4.15：昨日营收分子只记本市——无逐店结算时按广州 8 家/全国 68 家分摊，不整笔 80000 算广州
+  expect(t.rows[0].ourRev).toBe(Math.round(80000 * 8 / 68));
+  expect(t.rows[0].share).toBeCloseTo(Math.round(80000 * 8 / 68) / ev(g, `cityMarketDay(213)`), 10);
   ev(g, `SIM.lastSettle = { day: 213, rev: 81000, profit: 5100, orders: 2400, perStore: [] }; cityHistRecord();`);
   expect(ev(g, `cityShareTrend(7).recorded`)).toBe(1); // 同一天不重复记
   for (let d = 214; d <= 250; d++) ev(g, `SIM.lastSettle = { day: ${d}, rev: 80000, profit: 5000, orders: 2400, perStore: [] }; cityHistRecord();`);

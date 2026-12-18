@@ -478,7 +478,7 @@ test('金额状态默认明示未记住：状态话在卡上、勾选没勾、�
   expect(J(g, 'scfinanceOverview()').amountDraftRemember).toBe(false);
   /* 只看状态不落键、不动现金，默认开局样子照旧 */
   expect(ev(g, 'GAME.state.scfinance')).toBeUndefined();
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
 });
 
 test('金额状态随勾选切换当场变：勾上已记住、取消未记住，行为不变', () => {
@@ -506,7 +506,7 @@ test('金额状态随勾选切换当场变：勾上已记住、取消未记住�
   /* 取消仍清已存草稿、这一局框里的数先留着 */
   expect(ev(g, 'GAME.state.scfinance')).toBeUndefined();
   expect(J(g, 'scfAmountDraftUI()')).toEqual({ noteAmount: '345678', guaranteeAmount: '765432' });
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
 });
 
 test('金额状态读档/新开局跟随：记下的读档明示已记住，没记下与重置明示未记住', () => {

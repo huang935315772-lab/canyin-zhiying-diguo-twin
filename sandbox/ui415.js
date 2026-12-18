@@ -1,0 +1,630 @@
+/* ================= 总部界面改进（sandbox/ui415.js）v4.15 =================
+ * 集成说明（集成组）：拼版排在 ui414.js 之后（新块
+ * start 标记即本文件首行，须同步把 ui414.js 块的
+ * end 标记改成本行，再加本块、end 指向企业项目管
+ * 理系统那行）；同步 twin 仓库 sandbox/ 镜像再拼
+ * 版。本文件自执行（文件末尾 ui415Install()），也
+ * 可显式调 ui415Init() / ui415Mount()（同一入口），
+ * 重复调不会摆出第二份。hq.js 无需改动。只动摆法
+ * 与标签，不改一笔经营数值、不落存档键：
+ * 一、本版可见改进：只看已逾期的——接着 v4.06 有
+ *     事名单、v4.07 只看没看过的、v4.10 只看最急
+ *     的五张、v4.11 按急事排一排、v4.12 只看还没
+ *     排上的、v4.14 只看排上了的。最急五张是挑头
+ *     五张，逾期了的到底有几张、都是哪几张还得一
+ *     张张翻：名单头那一行再多一枚切换钮，点下去
+ *     只摆卡面上说已经逾期的那几张——逾期、已过
+ *     期、过期未处理、到期未缴这类话的，其余先收
+ *     走（卡本身一张不动），钮面写清已逾期的几
+ *     张、全部共几张；再点一回全摆回来。将到期、
+ *     临近到期是还没逾期，不算；尚未逾期、暂无逾
+ *     期、逾期为零、逾期已处理完的也不算。与只看
+ *     没看过、只看最急五张、按急事排、还没排上、
+ *     排上了叠着用不打架：那几档收走的照样收着、
+ *     排好的先后照样排着，这边只再收走没逾期的，
+ *     眼前摆的就是几档交下来的那几张，几边计数各
+ *     说各的、都对得上眼前摆着的张数（ui410 /
+ *     ui411 / ui412 / ui414 各加一处认这档收走的
+ *     记号，交集计数才同步）；叠得一张不剩直说已
+ *     逾期的都收在别的档里了，不留空名单让人猜。
+ *     眼下没哪张逾期、或有事的都逾期时，这枚钮按
+ *     不动，钮面直说不用挑。挑没挑这一档只记在这
+ *     一回里，不往存档里写、不碰卡本身一张。切到
+ *     这一档时正落在要收走的卡名钮上的落点顺到还
+ *     摆着的第一张，没有就落回这枚钮。名单没点
+ *     开、或本摊没哪张有事时，这枚钮跟着名单头那
+ *     一行一起收着。弹层开着时不添钮不切换。钮就
+ *     地占名单头那一行、折行摆，不浮起来压邻卡，
+ *     至少 44px 高；不算一张卡、分组张数不变。
+ * 二、本版新卡归摊登记需求（集成组照此核对）：本
+ *     文件按 chain415aBox / chain415bBox /
+ *     asset415Box 三张登记归经营门店那摊：先认集成
+ *     组已经登记好的那一摊，没登记的按经营门店那
+ *     摊摆，再往下认 ui414 / ui412 / ui411 /
+ *     ui410 / ui408 / ui407 / ui406 / ui404 /
+ *     ui403 / ui402 / ui401 / ui400 的旧登记；同
+ *     口径加固并置顶，卡自己已经排了先后的不抢。
+ *     若本版新卡实际编号不是这三张、或讲的不是经
+ *     营门店那摊，集成组须在拼版前先把实际编号登
+ *     记进分组那本册子定好归摊，并知会界面组同步
+ *     改本文件的登记表与认卡的写法。
+ * 界面话只说游戏世界的事。 */
+var UI415_CARDS = {
+  chain415abox: 'ops', chain415bbox: 'ops', asset415box: 'ops'
+};
+var UI415_CSS = [
+  /* —— 一、名单头那一行里的已逾期切换钮：跟着
+   * v4.07 那行的钮一起折行摆，点线边认得出是挑排
+   * 逾期的，44px 高；没哪张逾期、或都逾期时
+   * 淡一档、按不动 —— */
+  '#ui407SeenRow button#ui415OnlyBtn{min-width:44px;' +
+    'min-height:44px;border-style:dotted}',
+  '#ui407SeenRow button#ui415OnlyBtn:disabled{opacity:.55;' +
+    'cursor:default}',
+  '#ui407SeenRow button#ui415OnlyBtn:disabled:hover{' +
+    'border-color:rgba(216,178,106,.6)}',
+  /* —— 这边收走的卡名钮只添一层收着的摆法，不动它
+   * 们原先的藏显：只看没看过、只看最急五张那几档
+   * 重摆时也不会把这边收走的摆回来 —— */
+  '#ui406BusyList button.ui415Hidden{display:none!important}',
+  /* —— 几档叠得眼前一张不剩时那句话：占名单头那一
+   * 行里自己的地方，折行摆，不压邻卡 —— */
+  '#ui415Empty{flex:0 1 auto;max-width:100%;' +
+    'box-sizing:border-box;padding:8px 4px;font-weight:700;' +
+    'font-size:12.5px;line-height:1.3;' +
+    'white-space:normal;overflow-wrap:anywhere;color:#F7E8C8}',
+  '#ui415Empty[hidden]{display:none!important}',
+  /* —— 二、本版新卡同口径加固（带 a/b 的编号逐个认，
+   * 不靠 412Box 尾巴，免得像前几版那样漏掉） —— */
+  '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]),' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]){max-width:100%;' +
+    'min-width:0;box-sizing:border-box;overflow-x:hidden;' +
+    'overflow-wrap:anywhere;' +
+    'outline:1px solid rgba(245,200,107,.55);outline-offset:-1px}',
+  '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]):empty,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]):empty{' +
+    'display:none!important;padding:0!important;' +
+    'border:0!important;margin:0!important}',
+  '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) *,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) *{min-width:0;' +
+    'box-sizing:border-box}',
+  '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) table,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) table{display:block;' +
+    'max-width:100%;overflow-x:auto;overflow-y:hidden;' +
+    'scrollbar-gutter:stable;scroll-padding-bottom:56px;' +
+    'padding-bottom:8px;font-variant-numeric:tabular-nums}',
+  '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) td,' +
+    '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) th,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) td,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) th{' +
+    'overflow-wrap:anywhere;line-height:1.45}',
+  '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) tr,' +
+    '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) li,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) tr,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) li{height:auto!important;' +
+    'min-height:40px;line-height:1.45}',
+  '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) button,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) button{min-height:44px;' +
+    'max-width:100%;white-space:normal;overflow-wrap:anywhere;' +
+    'line-height:1.3}',
+  '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) input,' +
+    '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) select,' +
+    '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) textarea,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) input,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) select,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) textarea{' +
+    'max-width:100%;min-width:0}',
+  '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) img,' +
+    '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) svg,' +
+    '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) canvas,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) img,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) svg,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) canvas{' +
+    'max-width:100%;height:auto}',
+  '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) pre,' +
+    '#sheetBody [id^="chain415"][id$="Box"]:not([id$="CardBox"]) code,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) pre,' +
+    '#sheetBody [id^="asset415"][id$="Box"]:not([id$="CardBox"]) code{max-width:100%;' +
+    'white-space:pre-wrap;overflow-wrap:anywhere}',
+  '@media (prefers-reduced-motion: reduce){' +
+    '#sheetBody{scroll-behavior:auto}}',
+].join('\n');
+
+/* 新卡归哪一摊：集成组已经登记好的先认（它知道这
+ * 张卡讲的是哪摊的事），没登记的认本文件的登记，
+ * 再往下认 ui414 / ui412 / ui411 / ui410 / ui408 / ui407
+ * / ui406 / ui404 / ui403 / ui402 / ui401 / ui400 的旧
+ * 登记。 */
+function ui415Classify(id, title) {
+  var nid = String(id == null ? '' : id).trim().toLowerCase();
+  if (/cardbox$/.test(nid)) return ''; /* 卡里的内层盒子不是一张卡 */
+  var bare = nid.replace(/box$/, '');
+  try {
+    if (typeof _hqsplit370Known !== 'undefined' &&
+        _hqsplit370Known && _hqsplit370Known[bare]) {
+      return _hqsplit370Known[bare];
+    }
+  } catch (e) {}
+  if (UI415_CARDS[nid]) return UI415_CARDS[nid];
+  var olds = ['ui414Classify', 'ui412Classify', 'ui411Classify', 'ui410Classify', 'ui408Classify',
+    'ui407Classify', 'ui406Classify', 'ui404Classify',
+    'ui403Classify', 'ui402Classify', 'ui401Classify',
+    'ui400Classify'];
+  for (var i = 0; i < olds.length; i++) {
+    try {
+      var fn = null;
+      if (olds[i] === 'ui414Classify' &&
+          typeof ui414Classify === 'function') fn = ui414Classify;
+      if (olds[i] === 'ui412Classify' &&
+          typeof ui412Classify === 'function') fn = ui412Classify;
+      if (olds[i] === 'ui411Classify' &&
+          typeof ui411Classify === 'function') fn = ui411Classify;
+      if (olds[i] === 'ui410Classify' &&
+          typeof ui410Classify === 'function') fn = ui410Classify;
+      if (olds[i] === 'ui408Classify' &&
+          typeof ui408Classify === 'function') fn = ui408Classify;
+      if (olds[i] === 'ui407Classify' &&
+          typeof ui407Classify === 'function') fn = ui407Classify;
+      if (olds[i] === 'ui406Classify' &&
+          typeof ui406Classify === 'function') fn = ui406Classify;
+      if (olds[i] === 'ui404Classify' &&
+          typeof ui404Classify === 'function') fn = ui404Classify;
+      if (olds[i] === 'ui403Classify' &&
+          typeof ui403Classify === 'function') fn = ui403Classify;
+      if (olds[i] === 'ui402Classify' &&
+          typeof ui402Classify === 'function') fn = ui402Classify;
+      if (olds[i] === 'ui401Classify' &&
+          typeof ui401Classify === 'function') fn = ui401Classify;
+      if (olds[i] === 'ui400Classify' &&
+          typeof ui400Classify === 'function') fn = ui400Classify;
+      if (fn) {
+        var g = fn(id, title);
+        if (g) return g;
+      }
+    } catch (e) {}
+  }
+  return '';
+}
+function _ui415ById(id) {
+  try {
+    return (typeof document !== 'undefined' && document.getElementById)
+      ? document.getElementById(id) : null;
+  } catch (e) { return null; }
+}
+function _ui415All(sel) {
+  try {
+    if (typeof document === 'undefined' || !document.querySelectorAll) {
+      return [];
+    }
+    return Array.prototype.slice.call(document.querySelectorAll(sel));
+  } catch (e) { return []; }
+}
+function _ui415HasClass(el, name) {
+  try {
+    if (el.classList && el.classList.contains) {
+      return el.classList.contains(name);
+    }
+  } catch (e) {}
+  return (' ' + String(el.className || '') + ' ')
+    .indexOf(' ' + name + ' ') >= 0;
+}
+function _ui415SetClass(el, name, on) {
+  try {
+    if (el.classList && el.classList.toggle) {
+      el.classList.toggle(name, !!on);
+      return;
+    }
+  } catch (e) {}
+  var parts = String(el.className || '').split(/\s+/)
+    .filter(function (p) { return p && p !== name; });
+  if (on) parts.push(name);
+  el.className = parts.join(' ');
+}
+/* 弹层开着没：开着就先让开，不添钮不切换，免得
+ * 底下的页在弹层背后动来动去。空盒子、藏起来的、
+ * 没占地方的都不算开着。 */
+function _ui415DialogOpen() {
+  var found = false;
+  _ui415All('.modal,.drawer,.popover,.imm-dialog,#crSheet,' +
+    '[role="dialog"]').forEach(function (el) {
+    if (found || !el) return;
+    try {
+      if (el.hidden) return;
+      if (el.getAttribute &&
+          el.getAttribute('aria-hidden') === 'true') return;
+      var st = el.style || {};
+      if (st.display === 'none' || st.visibility === 'hidden') return;
+      if (_ui415HasClass(el, 'hidden')) return;
+      var hasKids = el.children && el.children.length > 0;
+      if (!hasKids &&
+          !String(el.textContent || '').trim()) return;
+      var h = +el.offsetHeight || 0;
+      var w = +el.offsetWidth || 0;
+      if (!h && !w) return;
+      found = true;
+    } catch (e) {}
+  });
+  return found;
+}
+/* 只看已逾期的：挑没挑这一档只记在这一回里，不往
+ * 存档里写。逾没逾期照卡面上写的话现认：逾期、已
+ * 过期、过期未处理、到期未缴这类算已逾期；将到
+ * 期、临近到期、尚未逾期、暂无逾期、逾期为零、逾
+ * 期已处理完的不算，没提逾期的也不算。 */
+var _ui415Only = false;
+function ui415Only() { return _ui415Only; }
+function _ui415OverdueText(text) {
+  var t = String(text == null ? '' : text);
+  /* 先抹掉还没逾期那类话，免得「将到期」「尚未逾期」
+   * 里的到期、逾期被误认成已经逾期；逾期为零、逾期
+   * 已处理完的也不算 */
+  t = t.replace(/(暂无|没有|没发现|未见|不曾|无)[^，。；、\n]{0,6}?(逾期|过期|到期)/g, '');
+  t = t.replace(/(尚未|还没|未|没)(逾期|过期|到期)/g, '');
+  t = t.replace(/(将|快|临近|即将)到期/g, '');
+  t = t.replace(/(逾期|过期)\s*[：:]?\s*0(?!\d)/g, '');
+  t = t.replace(/0\s*(件|项|条|个|家)?\s*(逾期|过期)/g, '');
+  t = t.replace(/(逾期|过期)(已)?(处理完|办结|解决|清零|消除|归零|缴清|补齐)/g, '');
+  return /(逾期|已过期|过期未|过期了|到期未|已到期)/.test(t);
+}
+function _ui415Chips() {
+  var list = _ui415ById('ui406BusyList');
+  if (!list || !list.children) return [];
+  return Array.prototype.slice.call(list.children);
+}
+function _ui415ChipOverdue(chip) {
+  var d = (chip && chip.dataset) || {};
+  var card = d.ui406CardId ? _ui415ById(String(d.ui406CardId)) : null;
+  var text = card ? String(card.textContent || '')
+    : String((chip && chip.textContent) || '');
+  return _ui415OverdueText(text);
+}
+function ui415OverdueCount() {
+  return _ui415Chips().filter(_ui415ChipOverdue).length;
+}
+/* 切换钮上的话写清已逾期的几张、全部共几张；没
+ * 哪张逾期、或都逾期时钮按不动、钮面直说不用
+ * 挑。挑着那档就把没逾期的卡名钮收走：只添
+ * 一层收着的摆法，不动它们原先的藏显与先后，只看
+ * 没看过、只看最急五张收走的不会被这边摆回来，按
+ * 急事排好的先后也不动；切回来只清这边添的那层。
+ * 几档叠得眼前一张不剩时直说已逾期的都收在别的
+ * 档里了。名单重摆出的新卡名钮也留个信：点直达、
+ * 切档之后这边随即对齐重挑。 */
+function _ui415Paint() {
+  var list = _ui415ById('ui406BusyList');
+  if (list && list.children) {
+    Array.prototype.slice.call(list.children).forEach(function (chip) {
+      if (chip.addEventListener &&
+          !(chip.dataset && chip.dataset.ui415Note)) {
+        if (chip.dataset) chip.dataset.ui415Note = '1';
+        chip.addEventListener('click', function () {
+          if (typeof setTimeout === 'function') {
+            setTimeout(function () { _ui415Paint(); }, 0);
+          } else _ui415Paint();
+        });
+      }
+    });
+  }
+  var chips = _ui415Chips();
+  var total = chips.length;
+  var over = chips.filter(_ui415ChipOverdue);
+  var m = over.length;
+  if (_ui415Only && (m === 0 || m === total)) _ui415Only = false;
+  chips.forEach(function (chip) {
+    var hide = _ui415Only && over.indexOf(chip) < 0;
+    _ui415SetClass(chip, 'ui415Hidden', hide);
+    if (chip.setAttribute && hide) {
+      chip.setAttribute('data-ui415-hidden', '1');
+    } else if (chip.removeAttribute) {
+      chip.removeAttribute('data-ui415-hidden');
+    }
+  });
+  var empty = _ui415ById('ui415Empty');
+  if (empty) {
+    var showing = over.filter(function (chip) {
+      return (!chip.style || chip.style.display !== 'none') &&
+        !_ui415HasClass(chip, 'ui410Hidden') &&
+        !_ui415HasClass(chip, 'ui412Hidden') &&
+        !_ui415HasClass(chip, 'ui414Hidden');
+    }).length;
+    var showEmpty = _ui415Only && m > 0 && showing === 0;
+    empty.hidden = !showEmpty;
+    if (showEmpty) {
+      empty.textContent = '已逾期的这会儿都没摆在名单里';
+    }
+  }
+  var btn = _ui415ById('ui415OnlyBtn');
+  if (!btn) return;
+  var visChips = chips.filter(function (chip) {
+    return (!chip.style || chip.style.display !== 'none') &&
+      !_ui415HasClass(chip, 'ui410Hidden') &&
+      !_ui415HasClass(chip, 'ui412Hidden') &&
+      !_ui415HasClass(chip, 'ui414Hidden');
+  });
+  var visOver = visChips.filter(_ui415ChipOverdue).length;
+  var showingNow = _ui415Only ? visOver : m;
+  var few = !_ui415Only && (visChips.length === 0 ||
+    visOver === 0 || visOver === visChips.length);
+  btn.textContent = total === 0
+    ? '眼前没哪张有事，不用挑'
+    : m === 0
+      ? '没哪张说已逾期 · 共 ' + total + ' 张'
+      : m === total
+        ? '有事的都已逾期 · 共 ' + total + ' 张'
+        : _ui415Only
+          ? '已逾期的 ' + showingNow + ' 张摆着 · 看全部 ' + total + ' 张'
+          : '只看已逾期的 ' + m + ' 张 · 共 ' + total + ' 张';
+  btn.disabled = few;
+  if (btn.setAttribute) {
+    btn.setAttribute('aria-pressed',
+      _ui415Only ? 'true' : 'false');
+    btn.setAttribute('aria-disabled', few ? 'true' : 'false');
+    if (few) btn.setAttribute('disabled', '');
+    else if (btn.removeAttribute) btn.removeAttribute('disabled');
+    btn.setAttribute('aria-label', total === 0
+      ? '眼前没哪张有事，名单不用再挑已逾期的'
+      : m === 0
+        ? '眼前有事的 ' + total + ' 张没哪张说已逾期，不用再挑'
+        : m === total
+          ? '眼前有事的 ' + total + ' 张都已逾期，都摆在名单里，不用再挑'
+          : _ui415Only
+            ? '名单里只摆已逾期的 ' + showingNow +
+              ' 张，点开把全部 ' + total + ' 张都摆回来'
+            : '名单里只看已逾期的 ' + m +
+              ' 张，没逾期的先收走，全部共 ' + total + ' 张');
+    btn.setAttribute('title', few
+      ? '没什么要挑的'
+      : _ui415Only
+        ? '把全部有事的卡名都摆回来'
+        : '先看已逾期的，没逾期的先收走');
+  }
+}
+/* 切只看已逾期那档：弹层开着时不切换；没哪张逾
+ * 期、或都逾期时不切。切过去时正落在要收
+ * 走的卡名钮上的落点顺到还摆着的第一张，没有就落
+ * 回这枚钮，不丢落点、不把页再滚一截。 */
+function ui415ToggleOnly() {
+  if (_ui415DialogOpen()) return _ui415Only;
+  var chips = _ui415Chips();
+  var m = chips.filter(_ui415ChipOverdue).length;
+  if (m === 0 || m === chips.length) {
+    _ui415Only = false;
+    _ui415Paint();
+    return _ui415Only;
+  }
+  _ui415Only = !_ui415Only;
+  _ui415Paint();
+  if (_ui415Only) {
+    var ae = null;
+    try { ae = document.activeElement; } catch (e) {}
+    if (ae && chips.indexOf(ae) >= 0 &&
+        _ui415HasClass(ae, 'ui415Hidden')) {
+      var target = null;
+      chips.forEach(function (chip) {
+        if (!target && !_ui415HasClass(chip, 'ui415Hidden') &&
+            !_ui415HasClass(chip, 'ui412Hidden') &&
+            !_ui415HasClass(chip, 'ui414Hidden') &&
+            !_ui415HasClass(chip, 'ui410Hidden') &&
+            (!chip.style || chip.style.display !== 'none')) {
+          target = chip;
+        }
+      });
+      target = target || _ui415ById('ui415OnlyBtn');
+      if (target && target.focus) {
+        try { target.focus({ preventScroll: true }); }
+        catch (e) {
+          try { target.focus(); } catch (e2) {}
+        }
+      }
+    }
+  }
+  return _ui415Only;
+}
+/* 只看已逾期切换钮添进 v4.07 名单头那一行里、排
+ * 在切换钮、清标记钮、最急钮、按急事排钮、还没排
+ * 上钮与「都看完了」那句后面：只摆一份，不另算一张卡；那一行
+ * 重摆时这枚钮仍排最后，不挤到别人前面。名单头那
+ * 一行还没摆好时下一拍再添。徽标钮、名单、分组条
+ * 与长页上谁点了都等一拍把这枚钮与名单对齐（名单
+ * 开没开、有事张数变没变都跟得上，分组条重摆换了
+ * 新的一行也补上）。 */
+function _ui415EnsureBtn() {
+  try {
+    ['sheetBody', 'hqsplit370Bar', 'ui406BusyBadgeBtn',
+      'ui406BusyList', 'ui407SeenRow'].forEach(function (id) {
+      var el = _ui415ById(id);
+      if (el && el.addEventListener &&
+          !(el.dataset && el.dataset.ui415Listen)) {
+        if (el.dataset) el.dataset.ui415Listen = '1';
+        el.addEventListener('click', function () {
+          if (typeof setTimeout === 'function') {
+            setTimeout(function () { _ui415Sync(); }, 0);
+          }
+        });
+      }
+    });
+    /* 名单头那一行里别的钮点了也等一拍对齐：只看没
+     * 看过、最急五张、按急事排、还没排上、排上了那几档切了，这边计数
+     * 与「都收在别的档里了」那句话随即跟上，不靠点
+     * 击往上冒。 */
+    ['ui407AllBtn', 'ui407UnseenBtn', 'ui408ClearBtn',
+      'ui410UrgentBtn', 'ui411SortBtn',
+      'ui412OnlyBtn', 'ui414OnlyBtn'].forEach(function (id) {
+      var el = _ui415ById(id);
+      if (el && el.addEventListener &&
+          !(el.dataset && el.dataset.ui415Note)) {
+        if (el.dataset) el.dataset.ui415Note = '1';
+        el.addEventListener('click', function () {
+          if (typeof setTimeout === 'function') {
+            setTimeout(function () { _ui415Paint(); }, 0);
+          } else _ui415Paint();
+        });
+      }
+    });
+    var row = _ui415ById('ui407SeenRow');
+    if (!row || !row.appendChild) return false;
+    var btn = _ui415ById('ui415OnlyBtn');
+    if (!btn) {
+      if (typeof document === 'undefined' ||
+          !document.createElement) return false;
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'ui415OnlyBtn';
+      if (btn.addEventListener) {
+        btn.addEventListener('click', function () {
+          ui415ToggleOnly();
+        });
+      }
+    }
+    var empty = _ui415ById('ui415Empty');
+    if (!empty && typeof document !== 'undefined' &&
+        document.createElement) {
+      empty = document.createElement('span');
+      empty.id = 'ui415Empty';
+      empty.setAttribute('role', 'status');
+      empty.setAttribute('aria-live', 'polite');
+      empty.hidden = true;
+    }
+    if (btn.parentNode !== row) {
+      if (btn.parentNode && btn.parentNode.removeChild) {
+        btn.parentNode.removeChild(btn);
+      }
+      row.appendChild(btn);
+    } else if (row.children) {
+      /* 名单头那一行重摆后清标记钮、最急钮、按急事
+       * 排钮、还没排上钮、排上了钮可能排到这枚后面，顺手把这
+       * 枚挪回最后。 */
+      var kids = Array.prototype.slice.call(row.children);
+      var mine = kids.indexOf(btn);
+      var behind = ['ui408ClearBtn', 'ui410UrgentBtn',
+        'ui411SortBtn', 'ui412OnlyBtn', 'ui412Empty',
+        'ui414OnlyBtn', 'ui414Empty'].some(function (id) {
+          var other = _ui415ById(id);
+          return other && other.parentNode === row &&
+            kids.indexOf(other) > mine;
+        });
+      if (behind && row.removeChild) {
+        row.removeChild(btn);
+        row.appendChild(btn);
+      }
+    }
+    if (empty) {
+      var kids2 = row.children
+        ? Array.prototype.slice.call(row.children) : [];
+      if (empty.parentNode !== row ||
+          kids2.indexOf(empty) < kids2.indexOf(btn)) {
+        if (empty.parentNode && empty.parentNode.removeChild) {
+          empty.parentNode.removeChild(empty);
+        }
+        row.appendChild(empty);
+      }
+    }
+    _ui415Paint();
+    return true;
+  } catch (e) { return false; }
+}
+/* 本版新卡归摊登记 + 置顶，只摆一次：登记先行——卡
+ * 还没摆上页也先把本摊三张记进分组那本册子（已经
+ * 登记过的不改口），分组条首访数张数时就认得，不等
+ * 巡检补登记；登记是这一拍补上的，就把分组条按钮上
+ * 的张数原地对齐。置顶真挪位到分组条后（长页不是
+ * 一排摆的，光写先后序挪不动卡），卡自己已经排了
+ * 先后的不抢；没分组条或卡不在长页直属时不记号，
+ * 下一拍再挪。卡里的内层盒子（编号以 CardBox 结
+ * 尾）不是一张卡，不登记、不挪位、不描金边。 */
+function _ui415NewCards() {
+  var moved = 0, registered = 0;
+  try {
+    if (typeof _hqsplit370Known !== 'undefined' &&
+        _hqsplit370Known) {
+      Object.keys(UI415_CARDS).forEach(function (nid) {
+        var bare = nid.replace(/box$/, '');
+        if (!_hqsplit370Known[bare]) {
+          _hqsplit370Known[bare] = UI415_CARDS[nid];
+          registered += 1;
+        }
+      });
+    }
+  } catch (e) {}
+  var body = _ui415ById('sheetBody');
+  var bar = _ui415ById('hqsplit370Bar');
+  var anchor = bar;
+  _ui415All('#sheetBody [id^="chain415"][id$="Box"]' +
+    ':not([id$="CardBox"]),' +
+    '#sheetBody [id^="asset415"][id$="Box"]' +
+    ':not([id$="CardBox"])').forEach(function (card) {
+    try {
+      if (/CardBox$/.test(String(card.id || ''))) return;
+      var group = ui415Classify(card.id, '');
+      var nid = String(card.id || '').trim().toLowerCase()
+        .replace(/box$/, '');
+      if (group && typeof _hqsplit370Known !== 'undefined' &&
+          _hqsplit370Known && !_hqsplit370Known[nid]) {
+        _hqsplit370Known[nid] = group;
+        registered += 1;
+      }
+      if (card.dataset && !card.dataset.ui415Top) {
+        if (card.style && card.style.order) {
+          card.dataset.ui415Top = '1'; /* 卡自己排了先后，不抢 */
+        } else if (body && bar && body.insertBefore &&
+            card.parentNode === body) {
+          card.dataset.ui415Top = '1';
+          if (card.style) card.style.order = '-44';
+          body.insertBefore(card, anchor.nextSibling || null);
+          anchor = card;
+          moved += 1;
+        }
+      }
+    } catch (e) {}
+  });
+  if (registered > 0 && body) {
+    try {
+      if (typeof hqsplit370RefreshCounts === 'function') {
+        hqsplit370RefreshCounts(body);
+      }
+    } catch (e) {}
+  }
+  return moved;
+}
+function _ui415Sync() {
+  if (_ui415DialogOpen()) return 0;
+  _ui415NewCards();
+  _ui415EnsureBtn();
+  _ui415Paint();
+  return 1;
+}
+function ui415Guard() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var el = _ui415ById('ui415-style');
+    var cssOk = el && el.textContent === UI415_CSS;
+    _ui415Sync();
+    if (cssOk) return false;
+    return ui415Install();
+  } catch (e) { return false; }
+}
+var _ui415Watching = false;
+function ui415Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = _ui415ById('ui415-style');
+    if (old) { old.textContent = UI415_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'ui415-style';
+      el.textContent = UI415_CSS;
+      document.head.appendChild(el);
+    }
+    _ui415Sync();
+    if (!_ui415Watching && typeof setInterval === 'function') {
+      _ui415Watching = true;
+      setInterval(ui415Guard, 1500);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+/* 集成组显式挂载口：与自执行同一件事，重复调不重摆 */
+function ui415Mount() { return ui415Install(); }
+function ui415Init() { return ui415Install(); }
+ui415Install();
+/* ================= 总部界面改进结束 v4.15 ================= */

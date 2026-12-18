@@ -28,7 +28,7 @@ function advance(g, days) { ev(g, `gDay += ${days}; GAME.state.time.day = gDay;`
 
 test('默认开局零变化：查看不建键不花钱，健康度无数据如实暂无，入口齐全', () => {
   const g = createGame();
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   const ov = J(g, 'org248Overview()');
   expect(ov.hasState).toBe(false);
   expect(ov.ssc.active).toBe(false);
@@ -41,7 +41,7 @@ test('默认开局零变化：查看不建键不花钱，健康度无数据如�
   const tick = J(g, 'org248Tick()');
   expect(tick.noop).toBe(true);
   expect(hasKey(g)).toBe(false);
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   for (const fn of ['sscSetup', 'sscAddDept', 'sscRemoveDept', 'sscSetTier', 'sscRevoke',
     'divStartPilot', 'divAppointLeader', 'divSetSettleRate', 'divEvaluate', 'divPromote',
     'divStop', 'healthDiagnose', 'healthFix', 'tick', 'restore']) {
@@ -55,7 +55,7 @@ test('默认开局零变化：查看不建键不花钱，健康度无数据如�
   expect(html).toContain('事业部制试点');
   expect(html).toContain('组织健康度诊断');
   expect(hasKey(g)).toBe(false);
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
 });
 
 test('现金不够一律拒绝且零副作用：设立/立项/诊断都不建键不扣钱', () => {

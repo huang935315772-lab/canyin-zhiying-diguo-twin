@@ -32,14 +32,14 @@ test('零变化：不开启新业务，开局报价/额度/现金与旧版逐位
   expect(line.line).toBe(13440000);
   expect(line.lineAdj).toBe(0);
   expect(line.esgLineTilt).toBe(1);
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   expect(loan(g)).toBe(1800000);
   // 评级能算出来但没参加，不影响任何数字
   const esg = J(g, 'bankEsgRating()');
   expect(esg.enrolled).toBe(false);
   expect(esg.score).toBe(83);
   tickTo(g, 244);
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   expect(loan(g)).toBe(1800000);
   expect(J(g, "bankQuoteOf('icbc')").esgBp).toBe(0);
   // tick 幂等：同一天重复调不重复处理
@@ -285,7 +285,7 @@ test('旧档懒补齐与防串档：无 v249 域、损坏记录都能自愈且�
   expect(v.factors).toEqual([]);
   expect(v.greenProjects).toEqual([]);
   expect(v.esg.enrolled).toBe(false);
-  expect(cash(g)).toBe(265700);
+  expect(cash(g)).toBe(12665700);
   expect(ev(g, "bankCreditLine('icbc').line")).toBe(13440000);
   // 存档往返：状态挂在 state.bank 下，整仓序列化带得走
   J(g, 'bankEsgEnroll()');

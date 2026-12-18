@@ -582,10 +582,13 @@ var FINB_PARAMS = {
   ticketFallbackC: 3300,      // 客单价兜底 ¥33（sim.js AVG_TICKET 同值，SIM 在场时读它）
   foodRateBp: 3800, utilRateBp: 600, // 门店兜底基线的食材/水电率（sim.js 结算同值）
   poolSeed: [ // 资金池账户种子：占现金比例与安全垫（元）
-    { id: 'main', name: '基本户', shareBp: 5000, safety: 80000 },
-    { id: 'store', name: '门店收款户', shareBp: 2500, safety: 30000 },
-    { id: 'payroll', name: '工资社保户', shareBp: 1500, safety: 50000 },
-    { id: 'tax', name: '税费户', shareBp: 1000, safety: 20000 },
+    // v4.15 现金量级：安全垫按 68 店集团月支出量级放大（原合计
+    // 18 万对千万级现金形同虚设）；合计 360 万 ≈ 开局现金 28%，
+    // 工资户 100 万约覆盖小半月薪酬社保（月薪合计约 252 万）。
+    { id: 'main', name: '基本户', shareBp: 5000, safety: 1600000 },
+    { id: 'store', name: '门店收款户', shareBp: 2500, safety: 600000 },
+    { id: 'payroll', name: '工资社保户', shareBp: 1500, safety: 1000000 },
+    { id: 'tax', name: '税费户', shareBp: 1000, safety: 400000 },
   ],
   wealthTerms: [30, 90, 180, 365],
   wealthTenorAdjBp: { 30: -30, 90: -15, 180: 0, 365: 20 }, // 相对银行理财报价的期限加减

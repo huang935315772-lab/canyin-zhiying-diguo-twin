@@ -81,7 +81,7 @@ test('设置页卡可改：默认预设数未勾选，摆卡零落键零变化�
   settingsCard(g);
   expect(snapshot(g)).toBe(before);
   expect(ev(g, 'GAME.state.scfinance')).toBeUndefined();
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
 });
 
 test('双向一致：设置页改数票据担保页跟上，那一页改数设置页跟上', () => {
@@ -120,7 +120,7 @@ test('双向一致：设置页改数票据担保页跟上，那一页改数设�
   expect(settingsCard(g)).toContain('value="111111"');
   /* 改数不开票、不担保、不动现金、没勾不落键 */
   expect(ev(g, 'GAME.state.scfinance')).toBeUndefined();
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
 });
 
 test('设置页勾选记住：两页勾选与状态话同进退，取消后数留着、已存清掉', () => {
@@ -148,7 +148,7 @@ test('设置页勾选记住：两页勾选与状态话同进退，取消后数�
     guarantees: GAME.state.scfinance.guarantees,
     log: GAME.state.scfinance.log, seq: GAME.state.scfinance.seq })`))
     .toEqual({ notes: [], guarantees: [], log: [], seq: 0 });
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
 
   /* 勾着时在设置页改数，已存的那份同步更新 */
   els.suiteScfNoteAmount.value = '400000';

@@ -2,7 +2,7 @@
  * 用 harness 的 vm 沙箱加载 sandbox 模块源码，plain var、不用 window.* 全局；
  * localStorage 用内存 storage 注入（Node 侧对象经 put 进沙箱，或跨上下文
  * 用 JSON 字符串 + 沙箱内桩 storage 传递，避免跨 realm 对象问题）。
- * 开局固定值：68 家店、203 员工、14 部门、现金 ¥265,700、第 214 天。 */
+ * 开局固定值：68 家店、203 员工、14 部门、现金 ¥12,665,700、第 214 天。 */
 import { test, expect } from 'vitest';
 import fc from 'fast-check';
 import { createGame, ev, put } from './harness.js';
@@ -124,7 +124,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(ev(g, '__r.format')).toBe(1);
   expect(ev(g, '__r.gameVersion')).toBe(ev(g, 'TWIN_GAME_VERSION'));
   expect(ev(g, '__r.savedDay')).toBe(214);
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
   expect(ev(g, 'GAME.state.time.day')).toBe(214);
   expect(ev(g, 'GAME.state.stores.total')).toBe(68);
   expect(ev(g, 'GAME.state.stores.gz')).toBe(8);
@@ -141,7 +141,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(p.savedDay).toBe(214);
   expect(typeof p.savedAt).toBe('string');
   expect(p.savedAt.length).toBeGreaterThan(0);
-  expect(p.game.money.cash).toBe(265700);
+  expect(p.game.money.cash).toBe(12665700);
   expect(p.game.time.day).toBe(214);
   expect(p.game.stores.total).toBe(68);
   expect(p.twin.employees.list.length).toBe(203);
@@ -219,7 +219,7 @@ test('缺字段旧档：删 twin/sim/cross/eco/employees 后读入，缺失域�
   expect(ev(b, '__r.ok')).toBe(true);
   expect(ev(b, '__r.restored')).toBe(true);
   expect(ev(b, '__r.partial')).toBe(true);
-  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 12345);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(12665700 + 12345);
   expect(ev(b, 'GAME.state.time.day')).toBe(216);
   expect(ev(b, 'GAME.state.stores.total')).toBe(68);
   expect(ev(b, 'EMP.length')).toBe(203); // 种子补齐
@@ -267,7 +267,7 @@ test('版本号不符：format=99 仍尽力恢复已知域并标 partial', () =>
   expect(ev(b, '__r.ok')).toBe(true);
   expect(ev(b, '__r.restored')).toBe(true);
   expect(ev(b, '__r.partial')).toBe(true);
-  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 7777);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(12665700 + 7777);
   expect(ev(b, 'EMP.length')).toBe(203);
 });
 
@@ -278,7 +278,7 @@ test('损坏存档：非法 JSON 与空档都种子开新局，不抛错', () =>
   expect(ev(g1, '__r.restored')).toBe(false);
   expect(ev(g1, '__r.seeded')).toBe(true);
   expect(ev(g1, 'EMP.length')).toBe(203);
-  expect(ev(g1, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g1, 'GAME.state.money.cash')).toBe(12665700);
   const g2 = freshGame();
   const st = memStorage();
   put(g2, '__st', st);
@@ -303,7 +303,7 @@ test('money.loans（并行工作流新增字段）自动进存档并恢复', () 
   expect(ev(b, 'GAME.state.money.loans[0].amount')).toBe(500000);
   expect(ev(b, 'GAME.state.money.loans[0].rate')).toBe(0.0385);
   expect(ev(b, 'GAME.state.money.loans[0].borrowedDay')).toBe(214);
-  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 500000);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(12665700 + 500000);
 });
 
 test('经营贷 op385 台账：保存→恢复后台账、余额、lastInterestDay 一致，次日利息正常计、还款优先抵台账', () => {
@@ -384,7 +384,7 @@ test('旧档无台账：game.money 与 twin 都没有 loans 时台账为空，�
   expect(ev(b, 'GAME.state.money.loans.length')).toBe(0);
   expect(ev(b, 'GAME.sel.op385Balance()')).toBe(0);
   expect(ev(b, 'GAME.mut.money.accrueOp385Interest()')).toBe(0);
-  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 50000); // 借到的现金仍在（game.money 整体恢复）
+  expect(ev(b, 'GAME.state.money.cash')).toBe(12665700 + 50000); // 借到的现金仍在（game.money 整体恢复）
 });
 
 test('SIM 状态：待执行事件/日志/今日累计保存→恢复一致，恢复后事件仍能触发', () => {
@@ -468,7 +468,7 @@ test('配额：始终写满则返回 ok:false quota:true，不抛错，内存状
   expect(ev(g, '__w.ok')).toBe(false);
   expect(ev(g, '__w.quota')).toBe(true);
   expect(ev(g, 'EMP.length')).toBe(203);
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
 });
 
 test('压缩后恢复仍可用：业务状态不少，可再生字段按级裁剪', () => {

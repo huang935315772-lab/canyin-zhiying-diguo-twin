@@ -2,7 +2,7 @@
  * 与培训/考核记录（确定性生成、旧档自愈）；晋升走考核（绩效/能力/任职
  * 时长门槛，培训加分），通过真升职级、真涨薪、原岗位真空出；期望月薪
  * 差距拉开后满意度与离职意愿真动（挖角与「核心店长想走」都读意愿）。
- * 开局数字与 v2.37 一致：203 人、月薪合计 ¥2,518,400、现金 ¥265,700、
+ * 开局数字与 v2.37 一致：203 人、月薪合计 ¥2,518,400、现金 ¥12,665,700、
  * 平均满意度 72.10、离职意愿最高 66、部门效率不变。 */
 import { test, expect } from 'vitest';
 import { runInContext } from 'node:vm';
@@ -25,7 +25,7 @@ test('开局数字与 v2.37 一致：新字段不改变既有经营数字', () =
   ev(g, 'seedTalent(); enrichEMP();');
   expect(ev(g, 'EMP.length')).toBe(203);
   expect(ev(g, 'EMP.reduce((n,e)=>n+e.salary,0)')).toBe(2518400);
-  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(12665700);
   expect(ev(g, '+(EMP.reduce((n,e)=>n+e.satisfaction,0)/EMP.length).toFixed(2)')).toBe(72.10);
   expect(ev(g, 'Math.max(...EMP.map(e=>computeIntent(e)))')).toBe(66);
   expect(ev(g, 'DEPTS.map(d=>deptEffLive(d)).join(",")')).toBe('82,81,85,83,81,84,79,85,83,83,84,81,83,82');
