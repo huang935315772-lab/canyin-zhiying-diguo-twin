@@ -690,8 +690,9 @@ function riskmgmtMap() {
     items.push({ key: 'cashflow', name: '现金流', level: '暂无', basis: '账上现金眼下读不到，这项先标暂无。' });
   } else {
     var perStore = stores ? cash / stores : null;
-    var lv = (cash < 100000 || (perStore != null && perStore < 3000)) ? 2
-      : ((cash < 500000 || (perStore != null && perStore < 10000)) ? 1 : 0);
+    /* v4.17:现金千万级后改每店口径,旧绝对线恒低 */
+    var lv = (perStore != null && perStore < 20000) ? 2
+      : ((perStore != null && perStore < 60000) ? 1 : 0);
     items.push({ key: 'cashflow', name: '现金流', level: _riskLevel(lv),
       basis: '账上现金 ' + _riskMoney(cash) + (stores ? '，' + stores + ' 家店摊下来每店约 ' + _riskMoney(perStore) : '，门店数暂无') +
         '。现金越薄，一次大额支出或一轮停业就越容易把账掏空。' });

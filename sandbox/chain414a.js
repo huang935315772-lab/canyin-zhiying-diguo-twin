@@ -588,15 +588,15 @@ function _ch414aJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isPos) {
       var _ownAt413 = memo.search(/(收银机|收银台)/);
-      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了收银机/收银台就不因顺带写了别条链的词整笔丢掉
      * （收银机加氟费、收银台检修也不进空调制冷账）；别条链的强词
      * 写在收银机/收银台前面的，那笔归先写到的那条，这边让行；
      * 没写本链、只写别条链（含净水/滤芯/直饮水、灭蝇/捕蝇/粘蝇、
      * 制冰/冰机、热水器/热泵、蒸箱/蒸柜）的才去重。 */
-    if (!isPos && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|排号屏|洗碗机|洗碗设备/.test(memo)) return;
+    if (!isPos && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉/.test(memo)) return;
     /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
      * 挂营收科目进账也不当堂食营收。 */
     var isRefundWord = /(退款|退回|退货|赔付|退费|冲回)/.test(memo);
@@ -625,7 +625,7 @@ function _ch414aJournalBook(today) {
       rec.revCount++;
     }
     /* v4.13深查：营收退款出账冲减本月营收，不再只进不出。 */
-    if (amtC < 0 && e.acct === 'rev_store' && isRefundWord && !isPos) {
+    if (amtC < 0 && e.acct === 'rev_store' && isRefundWord) {
       rec.monthRevYuan -= Math.round(-amtC / 100);
     }
     if (isRefund) {
@@ -680,7 +680,7 @@ function _ch414aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch414aPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch414aReadNum(s.rating, 0, 5);
   var health0 = _ch414aReadNum(s.health, 0, 100);
@@ -840,7 +840,7 @@ function _ch414aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月收银机维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';

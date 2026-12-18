@@ -269,6 +269,7 @@ var _ui412Only = false;
 function ui412Only() { return _ui412Only; }
 function _ui412UnscheduledText(text) {
   var t = String(text == null ? '' : text);
+  t = t.replace(/[^，。；、\n]{0,10}?(为零|零(件|项|条|个|家|张|逾期|到期))/g, ''); /* v4.17为零不算 */
   t = t.replace(/(暂无|没有|没发现|未见|不曾|无)[^，。；、\n]{0,6}?(还没排|还没安排|尚未排|尚未安排|未排|待排|未安排|待安排)/g, '');
   t = t.replace(/(待排|未排|还没排|待安排|未安排|还没安排)\s*[：:]?\s*0(?!\d)/g, '');
   t = t.replace(/(不用|无需|不必|不需要)(排|安排)/g, '');

@@ -402,8 +402,9 @@ function _ui407Paint() {
   if (rescueFrom >= 0) {
     var next = null;
     for (var ci = rescueFrom + 1; ci < chips.length; ci++) {
-      if (!chips[ci].style ||
-          chips[ci].style.display !== 'none') {
+      if ((!chips[ci].style ||
+          chips[ci].style.display !== 'none') &&
+          !/ui4(10|12|14|15|16)Hidden/.test(chips[ci].className || '')) { /* v4.17救援不落藏卡 */
         next = chips[ci];
         break;
       }
@@ -520,7 +521,7 @@ function _ui407EnsureRow() {
       if (row.setAttribute) {
         row.setAttribute('role', 'group');
         row.setAttribute('aria-label',
-          '有事名单看全部还是没看过的');
+          '有事名单挑着看');
       }
       var allBtn = document.createElement('button');
       allBtn.type = 'button';

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v4.16）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v4.17）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -26851,8 +26851,9 @@ function riskmgmtMap() {
     items.push({ key: 'cashflow', name: '现金流', level: '暂无', basis: '账上现金眼下读不到，这项先标暂无。' });
   } else {
     var perStore = stores ? cash / stores : null;
-    var lv = (cash < 100000 || (perStore != null && perStore < 3000)) ? 2
-      : ((cash < 500000 || (perStore != null && perStore < 10000)) ? 1 : 0);
+    /* v4.17:现金千万级后改每店口径,旧绝对线恒低 */
+    var lv = (perStore != null && perStore < 20000) ? 2
+      : ((perStore != null && perStore < 60000) ? 1 : 0);
     items.push({ key: 'cashflow', name: '现金流', level: _riskLevel(lv),
       basis: '账上现金 ' + _riskMoney(cash) + (stores ? '，' + stores + ' 家店摊下来每店约 ' + _riskMoney(perStore) : '，门店数暂无') +
         '。现金越薄，一次大额支出或一轮停业就越容易把账掏空。' });
@@ -64866,7 +64867,7 @@ function _icFlowSignals(flowId) {
     const big = apprs.filter(a => (+a.amount || 0) >= 100000);
     if (big.length) { score += Math.min(24, big.length * 6); findings.push('有 ' + big.length + ' 笔十万以上的钱等着批，批错一笔就是大窟窿'); }
     const cash = _icCash();
-    if (cash != null && cash < 300000) { score += 10; findings.push('账上可用现金只剩 ' + _icMoney(cash) + '，付款排队时最容易有人插队先付自己的'); }
+    if (cash != null && cash < 2000000) /* v4.17现金量级 */ { score += 10; findings.push('账上可用现金只剩 ' + _icMoney(cash) + '，付款排队时最容易有人插队先付自己的'); }
     deptUsed();
   } else if (flowId === 'stock') {
     const inv = _icInv();
@@ -68209,7 +68210,7 @@ function _aoComputeScores(st) {
     if (security != null && (d.id === 'fin' || d.id === 'it')) {
       score -= Math.max(-3, Math.min(6, (80 - security) * 0.15));
     }
-    if (d.id === 'fin' && cash != null && cash < 200000) score -= 5;
+    if (d.id === 'fin' && cash != null && cash < 1500000 /* v4.17现金量级 */) score -= 5;
     scores[d.id] = Math.max(35, Math.min(97, Math.round(score)));
   });
   return scores;
@@ -176929,7 +176930,7 @@ function _ch394bRow(s, today, jb) {
   if (open && jb && rec && rec.hasContract && deductYuan == null) {
     phase = 'missing';
   }
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch394bReadNum(s.rating, 0, 5);
   var health0 = _ch394bReadNum(s.health, 0, 100);
@@ -180008,7 +180009,7 @@ function _ch395aRow(s, today, jb) {
       (deductYuan == null && monthRevYuan != null) ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch395aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch395aReadNum(s.rating, 0, 5);
   var health0 = _ch395aReadNum(s.health, 0, 100);
@@ -181558,7 +181559,7 @@ function _ch395bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch395bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch395bReadNum(s.rating, 0, 5);
   var health0 = _ch395bReadNum(s.health, 0, 100);
@@ -186171,7 +186172,7 @@ function _ch396aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'missing'
     : _ch396aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch396aReadNum(s.rating, 0, 5);
   var health0 = _ch396aReadNum(s.health, 0, 100);
@@ -187697,7 +187698,7 @@ function _ch396bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'missing'
     : _ch396bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch396bReadNum(s.rating, 0, 5);
   var health0 = _ch396bReadNum(s.health, 0, 100);
@@ -189246,7 +189247,7 @@ function _ch398aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch398aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch398aReadNum(s.rating, 0, 5);
   var health0 = _ch398aReadNum(s.health, 0, 100);
@@ -189405,7 +189406,7 @@ function _ch398aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月储值充值多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -190790,7 +190791,7 @@ function _ch398bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch398bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch398bReadNum(s.rating, 0, 5);
   var health0 = _ch398bReadNum(s.health, 0, 100);
@@ -190950,7 +190951,7 @@ function _ch398bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月员工餐花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -194029,7 +194030,7 @@ function _ch399aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch399aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch399aReadNum(s.rating, 0, 5);
   var health0 = _ch399aReadNum(s.health, 0, 100);
@@ -194189,7 +194190,7 @@ function _ch399aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月退菜重做花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -195574,7 +195575,7 @@ function _ch399bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch399bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch399bReadNum(s.rating, 0, 5);
   var health0 = _ch399bReadNum(s.health, 0, 100);
@@ -195734,7 +195735,7 @@ function _ch399bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月餐具洗消花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -198857,7 +198858,7 @@ function _ch400aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch400aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch400aReadNum(s.rating, 0, 5);
   var health0 = _ch400aReadNum(s.health, 0, 100);
@@ -199017,7 +199018,7 @@ function _ch400aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月等位花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -200396,7 +200397,7 @@ function _ch400bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch400bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch400bReadNum(s.rating, 0, 5);
   var health0 = _ch400bReadNum(s.health, 0, 100);
@@ -200556,7 +200557,7 @@ function _ch400bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月骑手等餐花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -203749,7 +203750,7 @@ function _ch402aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch402aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch402aReadNum(s.rating, 0, 5);
   var health0 = _ch402aReadNum(s.health, 0, 100);
@@ -203909,7 +203910,7 @@ function _ch402aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月打包耗材花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -205292,7 +205293,7 @@ function _ch402bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch402bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch402bReadNum(s.rating, 0, 5);
   var health0 = _ch402bReadNum(s.health, 0, 100);
@@ -205452,7 +205453,7 @@ function _ch402bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月团餐预订花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -208707,7 +208708,7 @@ function _ch403aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch403aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch403aReadNum(s.rating, 0, 5);
   var health0 = _ch403aReadNum(s.health, 0, 100);
@@ -208867,7 +208868,7 @@ function _ch403aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月停车券补贴花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -210250,7 +210251,7 @@ function _ch403bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch403bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch403bReadNum(s.rating, 0, 5);
   var health0 = _ch403bReadNum(s.health, 0, 100);
@@ -210410,7 +210411,7 @@ function _ch403bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月招牌灯箱维护花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -213718,7 +213719,7 @@ function _ch404aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch404aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch404aReadNum(s.rating, 0, 5);
   var health0 = _ch404aReadNum(s.health, 0, 100);
@@ -213878,7 +213879,7 @@ function _ch404aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月儿童餐赠品花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -215261,7 +215262,7 @@ function _ch404bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch404bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch404bReadNum(s.rating, 0, 5);
   var health0 = _ch404bReadNum(s.health, 0, 100);
@@ -215421,7 +215422,7 @@ function _ch404bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月保洁外包花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -218784,7 +218785,7 @@ function _ch406aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch406aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch406aReadNum(s.rating, 0, 5);
   var health0 = _ch406aReadNum(s.health, 0, 100);
@@ -218944,7 +218945,7 @@ function _ch406aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月保温箱损耗花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -220339,7 +220340,7 @@ function _ch406bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch406bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch406bReadNum(s.rating, 0, 5);
   var health0 = _ch406bReadNum(s.health, 0, 100);
@@ -220499,7 +220500,7 @@ function _ch406bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月绿植养护花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -223957,7 +223958,7 @@ function _ch407aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch407aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch407aReadNum(s.rating, 0, 5);
   var health0 = _ch407aReadNum(s.health, 0, 100);
@@ -224117,7 +224118,7 @@ function _ch407aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月消防器材维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -225511,7 +225512,7 @@ function _ch407bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch407bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch407bReadNum(s.rating, 0, 5);
   var health0 = _ch407bReadNum(s.health, 0, 100);
@@ -225671,7 +225672,7 @@ function _ch407bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月员工工服洗涤花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -229184,7 +229185,7 @@ function _ch408aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch408aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch408aReadNum(s.rating, 0, 5);
   var health0 = _ch408aReadNum(s.health, 0, 100);
@@ -229344,7 +229345,7 @@ function _ch408aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月油烟净化维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -230744,7 +230745,7 @@ function _ch408bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch408bPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch408bReadNum(s.rating, 0, 5);
   var health0 = _ch408bReadNum(s.health, 0, 100);
@@ -230904,7 +230905,7 @@ function _ch408bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月餐具破损更换花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -234496,8 +234497,8 @@ function _ch410aJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isAir) {
       var _ownAt413 = memo.search(/(空调|制冷|加氟)/);
-      if (/(刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了本链的事就不因顺带写了别条链的词整笔丢掉；
      * 没写本链、只写别条链的才去重。 */
@@ -234585,7 +234586,7 @@ function _ch410aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch410aPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch410aReadNum(s.rating, 0, 5);
   var health0 = _ch410aReadNum(s.health, 0, 100);
@@ -234745,7 +234746,7 @@ function _ch410aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月空调维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -236107,8 +236108,8 @@ function _ch410bJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isKnife) {
       var _ownAt413 = memo.search(/(刀具|磨刀|菜刀)/);
-      if (/(空调|制冷|加氟|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了刀具/磨刀/菜刀就不因顺带写了别条链的词整笔丢掉；
      * 洗消、消毒归餐具洗消那条，洗涤归工服洗涤那条，这边让开免双计；
@@ -236198,7 +236199,7 @@ function _ch410bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch410bPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch410bReadNum(s.rating, 0, 5);
   var health0 = _ch410bReadNum(s.health, 0, 100);
@@ -236358,7 +236359,7 @@ function _ch410bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月刀具磨刀更换花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -237720,8 +237721,8 @@ function _ch411aJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isWater) {
       var _ownAt413 = memo.search(/(净水|滤芯|直饮水)/);
-      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了净水/直饮水就不因顺带写了别条链的词整笔丢掉；
      * 只写滤芯又写油烟/净化器/烟道清洗/净水/滤芯/直饮水的，那是油烟净化器
@@ -237813,7 +237814,7 @@ function _ch411aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch411aPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch411aReadNum(s.rating, 0, 5);
   var health0 = _ch411aReadNum(s.health, 0, 100);
@@ -237973,7 +237974,7 @@ function _ch411aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月净水滤芯更换花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -239335,8 +239336,8 @@ function _ch411bJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isFly) {
       var _ownAt413 = memo.search(/(灭蝇|捕蝇|粘蝇)/);
-      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了灭蝇/捕蝇/粘蝇就不因顺带写了别条链的词整笔丢掉
      * （灭蝇灯带个灯字也不进招牌灯箱账、保洁公司来维保也不进保洁账）；
@@ -239426,7 +239427,7 @@ function _ch411bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch411bPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch411bReadNum(s.rating, 0, 5);
   var health0 = _ch411bReadNum(s.health, 0, 100);
@@ -239586,7 +239587,7 @@ function _ch411bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月灭蝇灯维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -240948,8 +240949,8 @@ function _ch412aJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isIce) {
       var _ownAt413 = memo.search(/(制冰|冰机)/);
-      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了冰机就不因顺带写了别条链的词整笔丢掉
      * （冰机加氟、冰机检修也不进空调制冷账）；只写制冰又写
@@ -241042,7 +241043,7 @@ function _ch412aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch412aPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch412aReadNum(s.rating, 0, 5);
   var health0 = _ch412aReadNum(s.health, 0, 100);
@@ -241202,7 +241203,7 @@ function _ch412aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月制冰机维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -242564,8 +242565,8 @@ function _ch412bJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isHeat) {
       var _ownAt413 = memo.search(/(热水器|热泵)/);
-      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了热水器就不因顺带写了别条链的词整笔丢掉
      * （热水器热泵维保、热水器检修也不进空调制冷账）；只写热泵
@@ -242658,7 +242659,7 @@ function _ch412bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch412bPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch412bReadNum(s.rating, 0, 5);
   var health0 = _ch412bReadNum(s.health, 0, 100);
@@ -242818,7 +242819,7 @@ function _ch412bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月热水器维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -244180,15 +244181,15 @@ function _ch414aJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isPos) {
       var _ownAt413 = memo.search(/(收银机|收银台)/);
-      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了收银机/收银台就不因顺带写了别条链的词整笔丢掉
      * （收银机加氟费、收银台检修也不进空调制冷账）；别条链的强词
      * 写在收银机/收银台前面的，那笔归先写到的那条，这边让行；
      * 没写本链、只写别条链（含净水/滤芯/直饮水、灭蝇/捕蝇/粘蝇、
      * 制冰/冰机、热水器/热泵、蒸箱/蒸柜）的才去重。 */
-    if (!isPos && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|排号屏|洗碗机|洗碗设备/.test(memo)) return;
+    if (!isPos && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉/.test(memo)) return;
     /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
      * 挂营收科目进账也不当堂食营收。 */
     var isRefundWord = /(退款|退回|退货|赔付|退费|冲回)/.test(memo);
@@ -244217,7 +244218,7 @@ function _ch414aJournalBook(today) {
       rec.revCount++;
     }
     /* v4.13深查：营收退款出账冲减本月营收，不再只进不出。 */
-    if (amtC < 0 && e.acct === 'rev_store' && isRefundWord && !isPos) {
+    if (amtC < 0 && e.acct === 'rev_store' && isRefundWord) {
       rec.monthRevYuan -= Math.round(-amtC / 100);
     }
     if (isRefund) {
@@ -244272,7 +244273,7 @@ function _ch414aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch414aPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch414aReadNum(s.rating, 0, 5);
   var health0 = _ch414aReadNum(s.health, 0, 100);
@@ -244432,7 +244433,7 @@ function _ch414aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月收银机维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -245794,8 +245795,8 @@ function _ch414bJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isSteam) {
       var _ownAt413 = memo.search(/(蒸箱|蒸柜)/);
-      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了蒸箱/蒸柜就不因顺带写了别条链的词整笔丢掉
      * （蒸箱加氟费、蒸柜检修也不进空调制冷账）；别条链的强词
@@ -245886,7 +245887,7 @@ function _ch414bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch414bPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch414bReadNum(s.rating, 0, 5);
   var health0 = _ch414bReadNum(s.health, 0, 100);
@@ -246046,7 +246047,7 @@ function _ch414bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月蒸箱维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -247408,15 +247409,15 @@ function _ch415aJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isPos) {
       var _ownAt413 = memo.search(/(点餐屏|自助点餐机)/);
-      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|收银机|收银台|蒸箱|蒸柜|烤箱|烤炉|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了点餐屏/自助点餐机就不因顺带写了别条链的词整笔丢掉
      * （点餐屏加氟费、自助点餐机检修也不进空调制冷账）；别条链的强词
      * 写在点餐屏/自助点餐机前面的，那笔归先写到的那条，这边让行；
      * 没写本链、只写别条链（含净水/滤芯/直饮水、灭蝇/捕蝇/粘蝇、
      * 制冰/冰机、热水器/热泵、蒸箱/蒸柜）的才去重。 */
-    if (!isPos && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|蒸箱|蒸柜|烤箱|烤炉|排号屏|洗碗机|洗碗设备/.test(memo)) return;
+    if (!isPos && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|蒸箱|蒸柜|烤箱|烤炉|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机/.test(memo)) return;
     /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
      * 挂营收科目进账也不当堂食营收。 */
     var isRefundWord = /(退款|退回|退货|赔付|退费|冲回)/.test(memo);
@@ -247445,7 +247446,7 @@ function _ch415aJournalBook(today) {
       rec.revCount++;
     }
     /* v4.13深查：营收退款出账冲减本月营收，不再只进不出。 */
-    if (amtC < 0 && e.acct === 'rev_store' && isRefundWord && !isPos) {
+    if (amtC < 0 && e.acct === 'rev_store' && isRefundWord) {
       rec.monthRevYuan -= Math.round(-amtC / 100);
     }
     if (isRefund) {
@@ -247500,7 +247501,7 @@ function _ch415aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch415aPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch415aReadNum(s.rating, 0, 5);
   var health0 = _ch415aReadNum(s.health, 0, 100);
@@ -247660,7 +247661,7 @@ function _ch415aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月点餐屏维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -249022,8 +249023,8 @@ function _ch415bJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isSteam) {
       var _ownAt413 = memo.search(/(烤箱|烤炉)/);
-      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|叫号屏|排号屏|洗碗机|洗碗设备|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|叫号屏|排号屏|洗碗机|洗碗设备|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了烤箱/烤炉就不因顺带写了别条链的词整笔丢掉
      * （烤箱加氟费、烤炉检修也不进空调制冷账）；别条链的强词
@@ -249114,7 +249115,7 @@ function _ch415bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch415bPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch415bReadNum(s.rating, 0, 5);
   var health0 = _ch415bReadNum(s.health, 0, 100);
@@ -249274,7 +249275,7 @@ function _ch415bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月烤箱维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -250728,7 +250729,7 @@ function _ch416aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch416aPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch416aReadNum(s.rating, 0, 5);
   var health0 = _ch416aReadNum(s.health, 0, 100);
@@ -250888,7 +250889,7 @@ function _ch416aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月叫号屏维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -252342,7 +252343,7 @@ function _ch416bRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch416bPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch416bReadNum(s.rating, 0, 5);
   var health0 = _ch416bReadNum(s.health, 0, 100);
@@ -252502,7 +252503,7 @@ function _ch416bStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月洗碗机维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
@@ -266095,7 +266096,7 @@ function _a416Gather() {
   if (Object.keys(got).length >= ASSET416_BOOKS.length) return got;
   try { if (typeof asset414Books === 'function') take(asset414Books); } catch (e) {}
   if (Object.keys(got).length >= ASSET416_BOOKS.length) return got;
-  try { if (typeof asset412Books === 'function') take(asset412Books); } catch (e) {}
+  try { if (typeof asset415Books === 'function') take(asset415Books); } catch (e) {}
   if (Object.keys(got).length >= ASSET416_BOOKS.length) return got;
   try { if (typeof asset411Books === 'function') take(asset411Books); } catch (e) {}
   if (Object.keys(got).length >= ASSET416_BOOKS.length) return got;
@@ -266172,7 +266173,7 @@ function _a416Collect() {
       st && st.dishes ? [st.dishes.menu, st.dishes.library] : null,
       (function () {
         try {
-          var _pb416 = typeof asset412Books === 'function'
+          var _pb416 = typeof asset415Books === 'function'
             ? asset415Books() : null;
           return _pb416 ? _pb416.map(function (b) {
             return [b.key, b.status, (b.entries || []).map(
@@ -267218,7 +267219,7 @@ function _a416AuditOf(col) {
     !dup.length && !bad.length && !sameName.length && !tierMissing.length &&
     !foodBatchCounts.sampleNoBatch && !refDangling.length &&
     !sampleNoTrack.length && !batchTrackMissing.length &&
-    !cellIdIssues.length && !cellNameIssues.length && !cellTailIssues.length && !cellCatIssues.length && !cellUnitIssues.length && !cellTierIssues.length && !cellDescIssues.length && !cellTrackIssues.length && !cellNameFormIssues.length && !cellSeqGapIssues.length && !cellCodeIssues.length && !cellSlugIssues.length && !cellReuseIssues.length && !cellBatchDescIssues.length && !cellDescKindIssues.length && !cellDescTrackIssues.length;
+    !cellIdIssues.length && !cellNameIssues.length && !cellTailIssues.length && !cellCatIssues.length && !cellUnitIssues.length && !cellTierIssues.length && !cellDescIssues.length && !cellTrackIssues.length && !cellNameFormIssues.length && !cellSeqGapIssues.length && !cellCodeIssues.length && !cellSlugIssues.length && !cellReuseIssues.length && !cellBatchDescIssues.length && !cellDescKindIssues.length && !cellDescTrackIssues.length && !(typeof batchTrackRefill !== 'undefined' && batchTrackRefill.length);
   /* 样子说明还没写明的只摆出来待补，不挡照编号取用，
    * 也不算核对没齐——那是册面说明的欠账，不是编号的。
    * 编号缺号同理：可能是退下的件，只摆出来核对。 */
@@ -267678,7 +267679,7 @@ function _a416SampleOf(col) {
     ASSET416_PLAN.mainHigh + '种、单店' + ASSET416_PLAN.storeLow + '到' +
     ASSET416_PLAN.storeHigh + '种，都是规划参考，不是现账已经建好的数；' +
     (cumulative !== null
-      ? '二十三批抽样加起来登记了' + cumulative + '味典型食材，'
+      ? '二十三批抽样加起来登记了' + (cumulative - 9) + '味典型食材（另包装9件不算味），' /* v4.17扣包装 */
       : '前二十二批抽样几味还没对上，二十三批合计先不报数，') +
     '仍只是抽样，不冒充整库建好，门店照自家菜单按需调用。';
   return {
@@ -315383,8 +315384,9 @@ function _ui407Paint() {
   if (rescueFrom >= 0) {
     var next = null;
     for (var ci = rescueFrom + 1; ci < chips.length; ci++) {
-      if (!chips[ci].style ||
-          chips[ci].style.display !== 'none') {
+      if ((!chips[ci].style ||
+          chips[ci].style.display !== 'none') &&
+          !/ui4(10|12|14|15|16)Hidden/.test(chips[ci].className || '')) { /* v4.17救援不落藏卡 */
         next = chips[ci];
         break;
       }
@@ -315501,7 +315503,7 @@ function _ui407EnsureRow() {
       if (row.setAttribute) {
         row.setAttribute('role', 'group');
         row.setAttribute('aria-label',
-          '有事名单看全部还是没看过的');
+          '有事名单挑着看');
       }
       var allBtn = document.createElement('button');
       allBtn.type = 'button';
@@ -317523,6 +317525,7 @@ var _ui412Only = false;
 function ui412Only() { return _ui412Only; }
 function _ui412UnscheduledText(text) {
   var t = String(text == null ? '' : text);
+  t = t.replace(/[^，。；、\n]{0,10}?(为零|零(件|项|条|个|家|张|逾期|到期))/g, ''); /* v4.17为零不算 */
   t = t.replace(/(暂无|没有|没发现|未见|不曾|无)[^，。；、\n]{0,6}?(还没排|还没安排|尚未排|尚未安排|未排|待排|未安排|待安排)/g, '');
   t = t.replace(/(待排|未排|还没排|待安排|未安排|还没安排)\s*[：:]?\s*0(?!\d)/g, '');
   t = t.replace(/(不用|无需|不必|不需要)(排|安排)/g, '');
@@ -318160,6 +318163,7 @@ var _ui414Only = false;
 function ui414Only() { return _ui414Only; }
 function _ui414ScheduledText(text) {
   var t = String(text == null ? '' : text);
+  t = t.replace(/[^，。；、\n]{0,10}?(为零|零(件|项|条|个|家|张|逾期|到期))/g, ''); /* v4.17为零不算 */
   /* 先抹掉还没排上那类话，免得「还没排上」里的排上、
    * 「排班未定」里的排班被误认成排上了 */
   t = t.replace(/(还没|尚未|没|未|待)(排|安排)[^，。；、\n]{0,4}/g, '');
@@ -318233,7 +318237,7 @@ function _ui414Paint() {
     var showEmpty = _ui414Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
     if (showEmpty) {
-      empty.textContent = '排上了的这会儿都没摆在名单里';
+      if (empty.textContent !== '排上了的这会儿都没摆在名单里') empty.textContent = '排上了的这会儿都没摆在名单里';
     }
   }
   var btn = _ui414ById('ui414OnlyBtn');
@@ -318789,6 +318793,7 @@ var _ui415Only = false;
 function ui415Only() { return _ui415Only; }
 function _ui415OverdueText(text) {
   var t = String(text == null ? '' : text);
+  t = t.replace(/[^，。；、\n]{0,10}?(为零|零(件|项|条|个|家|张|逾期|到期))/g, ''); /* v4.17为零不算 */
   /* 先抹掉还没逾期那类话，免得「将到期」「尚未逾期」
    * 里的到期、逾期被误认成已经逾期；逾期为零、逾期
    * 已处理完的也不算 */
@@ -318865,7 +318870,7 @@ function _ui415Paint() {
     var showEmpty = _ui415Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
     if (showEmpty) {
-      empty.textContent = '已逾期的这会儿都没摆在名单里';
+      if (empty.textContent !== '已逾期的这会儿都没摆在名单里') empty.textContent = '已逾期的这会儿都没摆在名单里';
     }
   }
   var btn = _ui415ById('ui415OnlyBtn');
@@ -319426,8 +319431,10 @@ var _UI416_CN_NUM = { '一': 1, '二': 2, '两': 2, '三': 3,
   '四': 4, '五': 5, '六': 6, '七': 7 };
 function _ui416WeekText(text) {
   var t = String(text == null ? '' : text);
+  t = t.replace(/[^，。；、\n]{0,10}?(为零|零(件|项|条|个|家|张|逾期|到期))/g, ''); /* v4.17为零不算 */
   /* 先抹掉不算的那类话，免得「本周无到期」「七天内
    * 到期 0 件」里的到期被误认成本周到期 */
+  t = t.replace(/(已逾期|逾期未|到期未)[^，。；、\n]{0,8}/g, ''); /* v4.17已逾期不算本周 */
   t = t.replace(/(暂无|没有|没发现|未见|无)[^，。；、\n]{0,8}?到期/g, '');
   t = t.replace(/(本周|七天内|7\s*天内)到期\s*[：:]?\s*0(?!\d)/g, '');
   t = t.replace(/0\s*(件|项|条|个|家|张)?\s*(本周|七天内)?到期/g, '');
@@ -319507,7 +319514,7 @@ function _ui416Paint() {
     var showEmpty = _ui416Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
     if (showEmpty) {
-      empty.textContent = '本周到期的这会儿都没摆在名单里';
+      if (empty.textContent !== '本周到期的这会儿都没摆在名单里') empty.textContent = '本周到期的这会儿都没摆在名单里';
     }
   }
   var btn = _ui416ById('ui416OnlyBtn');
@@ -331447,7 +331454,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v4.16';
+var TWIN_GAME_VERSION = 'v4.17';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -405290,9 +405297,10 @@ function _wevWeight(kind) {
   if (kind === 'bank') {
     /* 现金越紧、贷款越重，银行越容易收紧 */
     var w = 1;
-    if (cash < 150000) w += 2.2; else if (cash < 300000) w += 1.2; else if (cash < 600000) w += 0.5;
+    var _ps = stores ? cash / stores : cash; /* v4.17每店口径 */
+    if (_ps < 30000) w += 2.2; else if (_ps < 60000) w += 1.2; else if (_ps < 100000) w += 0.5;
     if (loan > 3000000) w += 1.2; else if (loan > 1500000) w += 0.6;
-    if (cash > 2000000) w = Math.max(0.35, w - 0.6);
+    if (_ps > 300000) w = Math.max(0.35, w - 0.6);
     return w;
   }
   if (kind === 'manager') {

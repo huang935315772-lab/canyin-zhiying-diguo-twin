@@ -272,6 +272,7 @@ var _ui414Only = false;
 function ui414Only() { return _ui414Only; }
 function _ui414ScheduledText(text) {
   var t = String(text == null ? '' : text);
+  t = t.replace(/[^，。；、\n]{0,10}?(为零|零(件|项|条|个|家|张|逾期|到期))/g, ''); /* v4.17为零不算 */
   /* 先抹掉还没排上那类话，免得「还没排上」里的排上、
    * 「排班未定」里的排班被误认成排上了 */
   t = t.replace(/(还没|尚未|没|未|待)(排|安排)[^，。；、\n]{0,4}/g, '');
@@ -345,7 +346,7 @@ function _ui414Paint() {
     var showEmpty = _ui414Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
     if (showEmpty) {
-      empty.textContent = '排上了的这会儿都没摆在名单里';
+      if (empty.textContent !== '排上了的这会儿都没摆在名单里') empty.textContent = '排上了的这会儿都没摆在名单里';
     }
   }
   var btn = _ui414ById('ui414OnlyBtn');

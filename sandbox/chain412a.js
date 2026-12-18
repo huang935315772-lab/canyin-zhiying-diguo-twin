@@ -588,8 +588,8 @@ function _ch412aJournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isIce) {
       var _ownAt413 = memo.search(/(制冰|冰机)/);
-      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/.test(memo) &&
-          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备)/) < _ownAt413) return;
+      if (/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/.test(memo) &&
+          memo.search(/(空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|热水器|热泵|收银机|收银台|蒸箱|蒸柜|叫号屏|排号屏|洗碗机|洗碗设备|点餐屏|自助点餐机|烤箱|烤炉)/) < _ownAt413) return;
     }
     /* 本链词优先：摘要写了冰机就不因顺带写了别条链的词整笔丢掉
      * （冰机加氟、冰机检修也不进空调制冷账）；只写制冰又写
@@ -682,7 +682,7 @@ function _ch412aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : ratePct > 0 ? _ch412aPhaseOf(ratePct) : 'paying';
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch412aReadNum(s.rating, 0, 5);
   var health0 = _ch412aReadNum(s.health, 0, 100);
@@ -842,7 +842,7 @@ function _ch412aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月制冰机维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';

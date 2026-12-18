@@ -470,7 +470,7 @@ function _a416Gather() {
   if (Object.keys(got).length >= ASSET416_BOOKS.length) return got;
   try { if (typeof asset414Books === 'function') take(asset414Books); } catch (e) {}
   if (Object.keys(got).length >= ASSET416_BOOKS.length) return got;
-  try { if (typeof asset412Books === 'function') take(asset412Books); } catch (e) {}
+  try { if (typeof asset415Books === 'function') take(asset415Books); } catch (e) {}
   if (Object.keys(got).length >= ASSET416_BOOKS.length) return got;
   try { if (typeof asset411Books === 'function') take(asset411Books); } catch (e) {}
   if (Object.keys(got).length >= ASSET416_BOOKS.length) return got;
@@ -547,7 +547,7 @@ function _a416Collect() {
       st && st.dishes ? [st.dishes.menu, st.dishes.library] : null,
       (function () {
         try {
-          var _pb416 = typeof asset412Books === 'function'
+          var _pb416 = typeof asset415Books === 'function'
             ? asset415Books() : null;
           return _pb416 ? _pb416.map(function (b) {
             return [b.key, b.status, (b.entries || []).map(
@@ -1593,7 +1593,7 @@ function _a416AuditOf(col) {
     !dup.length && !bad.length && !sameName.length && !tierMissing.length &&
     !foodBatchCounts.sampleNoBatch && !refDangling.length &&
     !sampleNoTrack.length && !batchTrackMissing.length &&
-    !cellIdIssues.length && !cellNameIssues.length && !cellTailIssues.length && !cellCatIssues.length && !cellUnitIssues.length && !cellTierIssues.length && !cellDescIssues.length && !cellTrackIssues.length && !cellNameFormIssues.length && !cellSeqGapIssues.length && !cellCodeIssues.length && !cellSlugIssues.length && !cellReuseIssues.length && !cellBatchDescIssues.length && !cellDescKindIssues.length && !cellDescTrackIssues.length;
+    !cellIdIssues.length && !cellNameIssues.length && !cellTailIssues.length && !cellCatIssues.length && !cellUnitIssues.length && !cellTierIssues.length && !cellDescIssues.length && !cellTrackIssues.length && !cellNameFormIssues.length && !cellSeqGapIssues.length && !cellCodeIssues.length && !cellSlugIssues.length && !cellReuseIssues.length && !cellBatchDescIssues.length && !cellDescKindIssues.length && !cellDescTrackIssues.length && !(typeof batchTrackRefill !== 'undefined' && batchTrackRefill.length);
   /* 样子说明还没写明的只摆出来待补，不挡照编号取用，
    * 也不算核对没齐——那是册面说明的欠账，不是编号的。
    * 编号缺号同理：可能是退下的件，只摆出来核对。 */
@@ -2053,7 +2053,7 @@ function _a416SampleOf(col) {
     ASSET416_PLAN.mainHigh + '种、单店' + ASSET416_PLAN.storeLow + '到' +
     ASSET416_PLAN.storeHigh + '种，都是规划参考，不是现账已经建好的数；' +
     (cumulative !== null
-      ? '二十三批抽样加起来登记了' + cumulative + '味典型食材，'
+      ? '二十三批抽样加起来登记了' + (cumulative - 9) + '味典型食材（另包装9件不算味），' /* v4.17扣包装 */
       : '前二十二批抽样几味还没对上，二十三批合计先不报数，') +
     '仍只是抽样，不冒充整库建好，门店照自家菜单按需调用。';
   return {
