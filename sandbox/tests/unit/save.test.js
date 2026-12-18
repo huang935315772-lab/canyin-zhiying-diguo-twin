@@ -686,7 +686,7 @@ test('三方一致：chain 模块 ↔ 恢复清单 ↔ 深裁豁免白名单', (
     /_saveForceSubkey\(GAME\.state\.cross, g && g\.cross, '([A-Za-z0-9_]+)'\)/g)]
     .map(m => m[1]);
   const chainModules = fs.readdirSync(SB)
-    .filter(f => /^chain\d+[ab]\.js$/.test(f))
+    .filter(f => /^chain\d+[ab]?\.js$/.test(f))
     .map(f => f.slice(0, -3))
     .sort();
   expect(chainModules.length).toBeGreaterThan(0);

@@ -331,7 +331,9 @@ function deptCaliberLive(d) {
     if (label === '华东大区（上海/杭州）') return (city('上海') != null && city('杭州') != null) ? '上海 ' + city('上海') + ' 家 · 杭州 ' + city('杭州') + ' 家' : '暂缺';
     if (label === '华北大区（北京）') return city('北京') != null ? '北京 ' + city('北京') + ' 家' : '暂缺';
     if (label === '其他城市') return (byCity && total != null) ? Math.max(0, total - known) + ' 家' : '暂缺';
-    if (label === '冷藏温度监控') return total == null ? '暂缺' : String(value).replace(/全国\s*\d+\s*店/, '全国 ' + total + ' 店');
+    /* v4.26：原行尾「异常 1 次已处理」也是写死的，一并去掉，
+     * 只留现算的全国店数，异常次数没账不编。 */
+    if (label === '冷藏温度监控') return total == null ? '暂缺' : '全国 ' + total + ' 店在线';
     if (label === '全公司员工') {
       var hqN = 0, storeN = 0;
       try { hqN = (typeof GAME !== 'undefined' && GAME.sel && GAME.sel.totalStaff) ? GAME.sel.totalStaff() : 0; } catch (e) {}
@@ -391,6 +393,108 @@ function deptCaliberLive(d) {
     if (label === '扩张预测') return total == null ? '暂缺' : '眼下 ' + total + ' 家 · 新店进度看拓展那摊';
     if (label === '全国餐饮市场') return '行情看城市那张卡';
     if (label === '竞品份额变化') return '看同业盘口';
+    /* v4.26 合理性清假数三组（供应链/品牌营销/质量安全）：
+     * 原 KPI 与行是写死静态数（供应商 26 家、成本指数 101.2、
+     * 冷链准时率 98.2%、营销 ROI 3.8×、舆情正面 87%、活动
+     * 6 个、流失预警 2,140 人、留样 99.2%、抽检 98.6% 等），
+     * 跟真账对不上、跑多久都不动。有账的现算（供应商名册与
+     * 价格指数/到货准时、进行中活动、流失工单、质检问题与
+     * 巡检记录），没账的明说暂缺或去哪看，不留旧数。 */
+    if (label === '合作供应商') {
+      try {
+        if (typeof _scmOpsSuppliers === 'function') {
+          var sups = _scmOpsSuppliers();
+          if (Array.isArray(sups) && sups.length) return sups.length + ' 家';
+        }
+      } catch (e) {}
+      return '暂缺';
+    }
+    if (label === '采购成本指数' || label === '冷链准时率') {
+      var field = label === '采购成本指数' ? 'priceIdx' : 'onTime';
+      try {
+        var kit = (typeof _scmOpsKitchen === 'function') ? _scmOpsKitchen() : null;
+        var vals = (kit && Array.isArray(kit.suppliers) ? kit.suppliers : [])
+          .map(function (s) { return s ? s[field] : null; })
+          .filter(function (v) { return typeof v === 'number' && isFinite(v) && v > 0; });
+        if (vals.length) {
+          var avgV = vals.reduce(function (n, v) { return n + v; }, 0) / vals.length;
+          return field === 'priceIdx'
+            ? (avgV * 100).toFixed(1) + '（' + vals.length + ' 家均值）'
+            : avgV.toFixed(1) + '%（供应商到货）';
+        }
+      } catch (e) {}
+      return '暂缺';
+    }
+    if (label === '库存周转') return '暂缺';
+    if (label === '中央仓库存健康') return '看仓储与冷链那张卡';
+    if (label === '冷链在途') {
+      try {
+        var kit2 = (typeof _scmOpsKitchen === 'function') ? _scmOpsKitchen() : null;
+        var dels = kit2 && kit2.supply && Array.isArray(kit2.supply.deliveries)
+          ? kit2.supply.deliveries : null;
+        if (dels) return dels.filter(function (x) { return x && x.state === '在途'; }).length + ' 单在途';
+      } catch (e) {}
+      return '暂缺';
+    }
+    if (label === '配送路线优化') return '暂缺';
+    if (label === '活动进行中') {
+      try {
+        if (typeof abMktCampaigns === 'function') {
+          var camps = abMktCampaigns() || [];
+          var act = camps.filter(function (x) {
+            return x && x.status === '进行中' &&
+              _dayNow >= x.startDay && _dayNow <= x.endDay;
+          }).length;
+          return act + ' 个';
+        }
+      } catch (e) {}
+      return '暂缺';
+    }
+    if (label === '本月营销 ROI') return '看营销实验那张卡';
+    if (label === '品牌舆情') return '暂缺';
+    if (label === '品牌视觉规范 V4') return '暂缺';
+    if (label === '社交媒体粉丝') return '暂缺';
+    if (label === '舆情预警') return '暂缺';
+    if (label === '竞品情报') return '看同业盘口';
+    if (label === '流失预警会员') {
+      try {
+        if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+            typeof GAME.sel.churnCount === 'function') {
+          var churn = GAME.sel.churnCount();
+          if (typeof churn === 'number' && isFinite(churn)) {
+            return Math.round(churn).toLocaleString('zh-CN') + ' 人';
+          }
+        }
+      } catch (e) {}
+      return '暂缺';
+    }
+    if (label === '食品安全事件' || label === '整改关闭率' ||
+        label === '产品质量抽检') {
+      var qa = null;
+      try { if (typeof qaState === 'function') qa = qaState(false); } catch (e) {}
+      if (!qa) return '暂缺';
+      var issues = Array.isArray(qa.issues) ? qa.issues : [];
+      if (label === '食品安全事件') {
+        var recent = issues.filter(function (x) {
+          return x && typeof x.openDay === 'number' &&
+            x.openDay > _dayNow - 30 && x.openDay <= _dayNow;
+        }).length;
+        return recent + ' 起（近30天）';
+      }
+      if (label === '整改关闭率') {
+        if (!issues.length) return '暂无整改单';
+        var closed = issues.filter(function (x) { return x && x.status === '已关闭'; }).length;
+        return Math.round(closed / issues.length * 100) + '%（' + closed + '/' + issues.length + ' 单）';
+      }
+      var insp = Array.isArray(qa.inspections) ? qa.inspections : [];
+      if (!insp.length) return '暂缺';
+      var pass = insp.filter(function (x) { return x && x.level === '合格'; }).length;
+      return '合格 ' + pass + '/' + insp.length + ' 次';
+    }
+    if (label === '食品留样合规率') return '暂缺';
+    if (label === '批次追溯覆盖') return '暂缺';
+    if (label === '员工健康证') return '暂缺';
+    if (label === '食品投诉（本月）') return '暂缺';
     return value;
   };
   (d.kpis || []).forEach(function (k) { if (k) k[1] = fix(k[0], k[1]); });
@@ -1200,6 +1304,12 @@ function secHQ(B, tab) {
       try { if (typeof chain424bMount === 'function') chain424bMount(_chain424bBox); } catch (e) {}
       var _asset424Box = document.createElement('div'); _asset424Box.id = 'asset424Box'; B.appendChild(_asset424Box);
       try { if (typeof asset424Mount === 'function') asset424Mount(_asset424Box); } catch (e) {}
+      var _supply426Box = document.createElement('div'); _supply426Box.id = 'supply426Box'; B.appendChild(_supply426Box);
+      try { if (typeof supply426Mount === 'function') supply426Mount(_supply426Box); } catch (e) {}
+      var _chain426Box = document.createElement('div'); _chain426Box.id = 'chain426Box'; B.appendChild(_chain426Box);
+      try { if (typeof chain426Mount === 'function') chain426Mount(_chain426Box); } catch (e) {}
+      var _asset426Box = document.createElement('div'); _asset426Box.id = 'asset426Box'; B.appendChild(_asset426Box);
+      try { if (typeof asset426Mount === 'function') asset426Mount(_asset426Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);

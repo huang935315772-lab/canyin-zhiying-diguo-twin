@@ -167,6 +167,6 @@ test('焦点救援认全各档藏卡', () => {
   doc.activeElement = chips[1];
   ev('_ui425Sync()');
   expect(doc.activeElement).toBe(chips[3]);
-  // ui407 救援正则补全 18/19/20/22/23/24
-  expect(SRC407).toMatch(/ui4\(10\|12\|14\|15\|16\|18\|19\|20\|22\|23\|24\)Hidden/);
+  // ui407 救援正则补全 18/19/20/22/23/24/26（v4.26 加后年档）
+  expect(SRC407).toMatch(/ui4\(10\|12\|14\|15\|16\|18\|19\|20\|22\|23\|24\|26\)Hidden/);
 });
