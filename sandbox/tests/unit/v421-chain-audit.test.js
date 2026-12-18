@@ -206,11 +206,11 @@ test('P2 营收净负/超一亿不误报：missing 与 why 指明营收', () => 
   expect(v2.steps.prep.why).not.toContain('音响维保花费多得');
 });
 
-test('P3 小额取整对称：1分花费/食材/退款都记¥1', () => {
+test('P3 小额取整对称：1分食材/退款记¥1，花费被退款冲平净额null', () => {
   const g = fresh([rev, je('音响维保', -1),
     je('食材进货', -1, 'food'), je('音响退款', 1)]);
   const sel = J(g, 'chain418aView(1)').sel;
-  expect(sel.deductYuan).toBe(1);
+  expect(sel.deductYuan).toBeNull(); // v4.25净额:1分花费被1分退款冲平
   expect(sel.foodYuan).toBe(1);
   expect(sel.refundYuan).toBe(1);
   expect(sel.refundCount).toBe(1);

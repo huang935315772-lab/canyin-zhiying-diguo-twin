@@ -167,7 +167,7 @@ function _ch400bPhaseOf(ratePct) {
 function _ch400bSnapTxt(row) {
   if (row && row.deductYuan != null && row.ratePct != null) {
     return '本月骑手等餐花费 ' + _ch400bMoney(row.deductYuan) +
-      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+      '、约占本月全店营收流水的 ' + row.rateTxt;
   }
   return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
     _ch400bMoney(row ? row.monthRevYuan : null);
@@ -183,7 +183,7 @@ function _ch400bHasState() {
 function _ch400bBlank(today) {
   var stores = {};
   try { Object.setPrototypeOf(stores, null); } catch (e) {}
-  return { v: 1, seq: 0, engagedDay: today, stores: stores, entries: [] };
+  return { v: 1, seq: 0, engagedDay: today, stores: stores, entries: [], agg: [] };
 }
 function _ch400bNextSeq(st0) {
   var seq = (st0 ? st0.seq : 0) + 1;
@@ -410,6 +410,7 @@ function _ch400bClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
+  var _aggSrc425 = entries.slice(); /* v4.25 聚合源：截断前合格记录 */
   /* 截断优先保流水验真过的：验真过的先留（每家店最
    * 近一笔先保、其余照上限补），没验真的后留且不许
    * 挤掉验真过的、也不许占验真记录的冷却日子。 */
@@ -475,11 +476,66 @@ function _ch400bClean(st) {
     rec.count++;
     if (e.day > rec.lastDay) rec.lastDay = e.day;
   });
+  /* v4.25 P2-4：review 聚合计数防 entryCap 丢——被截断但不与
+   * 留存记录冷却相撞的合格记录，聚合留单号/日子/金额（只留
+   * 近两个回看窗），回看计数不因记录截断缩水；上回落档的
+   * 聚合须流水验真或流水已滚动淘汰才留，假聚合不留，已退
+   * 款的不复活。 */
+  var _agg425 = [];
+  var _aggSeen425 = Object.create(null);
+  var _keptDoc425 = Object.create(null);
+  entries.forEach(function (e) { _keptDoc425[e.docNo] = true; });
+  var _aggPush425 = function (docNo, day, totalYuan) {
+    if (_aggSeen425[docNo] || _keptDoc425[docNo]) return;
+    if (!(day > today - P.windowDays * 2) || day > today) return;
+    if (!(totalYuan > 0) || totalYuan > 100000000) return;
+    _aggSeen425[docNo] = true;
+    _agg425.push({ docNo: docNo, day: day, totalYuan: totalYuan });
+    var _s425 = +(String(docNo).match(/-(\d{3,9})$/) || [])[1];
+    if (_s425 >= 1) seq = Math.max(seq, _s425);
+  };
+  var _clash425 = entries.slice();
+  (_aggSrc425 || []).slice().sort(function (a, b) {
+    return b.day - a.day || b.seqNo - a.seqNo;
+  }).forEach(function (e) {
+    if (_keptDoc425[e.docNo]) return;
+    var _id425 = e.storeId != null ? e.storeId : e.dishId;
+    var _bad425 = _clash425.some(function (k) {
+      var _kid425 = k.storeId != null ? k.storeId : k.dishId;
+      return _kid425 === _id425 && Math.abs(k.day - e.day) < P.coolDays;
+    });
+    if (_bad425) return;
+    _clash425.push(e);
+    _aggPush425(e.docNo, e.day, e.totalYuan);
+  });
+  var _st425 = _ch400bState();
+  var _mo425 = _st425 && _ch400bIsObj(_st425.money) ? _st425.money : null;
+  (Array.isArray(st.agg) ? st.agg : []).forEach(function (a) {
+    if (!a || typeof a !== 'object' || Array.isArray(a)) return;
+    var docNo = String(a.docNo || '');
+    if (!/^[A-Z]{2}-\d{8}-\d{3,9}$/.test(docNo)) return;
+    var day = Math.round(+a.day);
+    var totalYuan = Math.round(+a.totalYuan);
+    if (!isFinite(day) || !isFinite(totalYuan)) return;
+    if (hits.some(function (h) {
+      return h.docNo === docNo && h.refunded;
+    })) return;
+    var _hit425 = hits.some(function (h) {
+      return h.docNo === docNo && h.day === day &&
+        h.amountYuan === totalYuan && !h.refunded;
+    });
+    var _drop425 = _mo425 ? +_mo425.journalDroppedDay : NaN;
+    if (!_hit425 && _mo425 && Array.isArray(_mo425.journal) &&
+        !(isFinite(_drop425) && _drop425 >= day)) return;
+    _aggPush425(docNo, day, totalYuan);
+  });
+  _agg425.sort(function (a, b) { return b.day - a.day; });
+  if (_agg425.length > 10000) _agg425 = _agg425.slice(0, 10000);
   return {
     v: 1, seq: seq,
     engagedDay: Math.min(today,
       Math.round(_ch400bNum(st.engagedDay, 0, 100000, 0))),
-    stores: storeRecs, entries: entries,
+    stores: storeRecs, entries: entries, agg: _agg425,
   };
 }
 /* 只看不写回：清洗只在手里算一份，状态原格一字不动，
@@ -549,13 +605,21 @@ function _ch400bJournalBook(today) {
   if (!Array.isArray(journal)) return null;
   var ym = _ch400bYm(today);
   var byStore = Object.create(null);
+  var _trunc425 = journal.length > 20000;
+  var _over425 = false;
   journal.slice(0, 20000).forEach(function (e) {
     if (!_ch400bIsObj(e) || !_ch400bIsObj(e.bizRef) ||
         e.bizRef.type !== 'store' || e.bizRef.id == null) return;
     if (typeof e.day !== 'number' || !isFinite(e.day) || e.day < 1 ||
         e.day > today) return;
-    var amtC = _ch400bReadNum(e.amountC, -1000000000, 1000000000);
-    if (amtC == null || amtC === 0) return;
+    var amtC = _ch400bReadNum(e.amountC, -20000000000, 20000000000);
+    if (amtC == null) {
+      if (typeof e.amountC === 'number' && isFinite(e.amountC) &&
+          Math.abs(e.amountC) > 20000000000 &&
+          _ch400bYm(e.day) === ym) _over425 = true;
+      return;
+    }
+    if (amtC === 0) return;
     var memo = String(e.memo || '');
     /* v4.21审计：营收科目流水不被链词排除挡掉，分母六链同口径。 */
     var _rev421 = e.acct === 'rev_store' && e.bizRef.type === 'store';
@@ -575,26 +639,36 @@ function _ch400bJournalBook(today) {
       rec.lastRefundDay = Math.floor(e.day);
     }
     if (_ch400bYm(e.day) !== ym) return;
-    if (amtC < 0 && isMeal && !isRefund && !_rev421) {
-      rec.deductYuan += Math.max(1, Math.round(-amtC / 100));
-      rec.deductCount++;
+    /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
+     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
+     * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
+    var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
+      e.acct === 'refund';
+    var _foodId425 = e.acct === 'food' || /(食材|配送|冷链|运费)/.test(memo);
+    var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
+    if (!_rev421 && isMeal) {
+      if (amtC < 0) {
+        rec.deductYuan += _amt425;
+        rec.deductCount++;
+      } else if (_rw425) rec.deductYuan -= _amt425;
+    } else if (!_rev421 && _foodId425) {
+      if (amtC < 0) {
+        rec.foodYuan += _amt425;
+        rec.foodCount++;
+      } else if (_rw425) rec.foodYuan -= _amt425;
     }
-    if (isFoodCost) {
-      rec.foodYuan += Math.max(1, Math.round(-amtC / 100));
-      rec.foodCount++;
-    }
-    /* v4.21审计：营收退款出账冲减分母，带链词也冲。 */
-    if (amtC < 0 && e.acct === 'rev_store' &&
-        /(退款|退回|退货|赔付|退费|冲回)/.test(memo)) {
+    if (amtC < 0 && _rw425 &&
+        (e.acct === 'rev_store' ||
+          (e.acct === 'refund' && !isMeal && !_foodId425))) {
       rec.monthRevYuan -= Math.round(-amtC / 100);
     }
-    if (amtC > 0 && e.acct === 'rev_store' &&
-        !/(退款|退回|退货|赔付|退费|冲回)/.test(memo)) {
+    if (amtC > 0 && e.acct === 'rev_store' && !_rw425) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund) {
-      rec.refundYuan += Math.max(1, Math.round(-amtC / 100));
+    if (isRefund || (!_rev421 && isMeal && _rw425)) {
+      rec.refundYuan += _amt425;
       rec.refundCount++;
     }
   });
@@ -610,7 +684,9 @@ function _ch400bJournalBook(today) {
   return { ym: ym, byStore: byStore,
     droppedDay: isFinite(droppedDay) ? droppedDay : null,
     monthStartDay: monthStartDay,
-    incomplete: isFinite(droppedDay) && droppedDay >= monthStartDay };
+    truncated: _trunc425, overLimit: _over425,
+    incomplete: (isFinite(droppedDay) && droppedDay >= monthStartDay) ||
+      _trunc425 || _over425 };
 }
 
 function _ch400bRow(s, today, jb) {
@@ -628,10 +704,13 @@ function _ch400bRow(s, today, jb) {
   var netProfit = netRaw == null ? null : Math.round(netRaw);
   var open = !s.status || s.status === '营业中';
   var rec = jb ? jb.byStore[String(s.id)] || null : null;
-  var deductYuan = jb && rec && rec.deductCount > 0 ? rec.deductYuan : null;
-  var deductCount = jb && rec && rec.deductCount > 0 ? rec.deductCount : null;
+  var deductYuan = jb && rec && rec.deductCount > 0 &&
+    rec.deductYuan > 0 ? rec.deductYuan : null;
+  var deductCount = jb && rec && rec.deductCount > 0 &&
+    rec.deductYuan > 0 ? rec.deductCount : null;
   var monthRevYuan = jb && rec && rec.revCount > 0 ? rec.monthRevYuan : null;
-  var foodYuan = jb && rec && rec.foodCount > 0 ? rec.foodYuan : null;
+  var foodYuan = jb && rec && rec.foodCount > 0 &&
+    rec.foodYuan > 0 ? rec.foodYuan : null;
   var refundYuan = jb && rec && rec.refundCount > 0 ? rec.refundYuan : null;
   var refundCount = jb && rec && rec.refundCount > 0 ? rec.refundCount : null;
   var lastRefundDay = jb && rec && rec.lastRefundDay > 0
@@ -644,7 +723,7 @@ function _ch400bRow(s, today, jb) {
     : !(monthRevYuan > 0) ? 'missing'
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
-    : _ch400bPhaseOf(ratePct);
+    : ratePct > 0 ? _ch400bPhaseOf(ratePct) : 'paying';
   /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch400bReadNum(s.rating, 0, 5);
@@ -678,13 +757,14 @@ function _ch400bRow(s, today, jb) {
     open: open,
     phase: phase, phaseName: _ch400bPhaseNames[phase],
     eligible: phase === 'heavy' || phase === 'paying',
-    canHelp: !(jb && jb.incomplete) &&
-      (phase === 'heavy' || phase === 'paying' || phase === 'calm'),
+    canHelp: phase === 'calm' ||
+      (!(jb && jb.incomplete) && (phase === 'heavy' || phase === 'paying')),
     seats: seats0 > 0 ? Math.floor(seats0) : null,
     staff: (function () { var n = _ch400bReadNum(s.staff, 0, 100000); return n > 0 ? Math.round(n) : null; })(),
     deductYuan: open ? deductYuan : null,
     deductCount: open ? deductCount : null,
     ratePct: open ? ratePct : null,
+    rateTxt: !open || ratePct == null ? '' : ratePct > 0 ? ratePct + '%' : '<0.1%',
     monthRevYuan: open ? monthRevYuan : null,
     foodYuan: open ? foodYuan : null,
     deductFoodPct: deductYuan != null && foodYuan > 0
@@ -716,7 +796,9 @@ function _ch400bRow(s, today, jb) {
     missing: [],
   };
   if (open && jb && jb.incomplete) {
-    row.missing.push('本月月初流水（账本只剩后半截，合计不完整）');
+    row.missing.push(jb.truncated ? '本月流水太多没读完（账本截断，合计不完整）'
+      : jb.overLimit ? '本月有单笔金额超限没读完（合计不完整）'
+      : '本月月初流水（账本只剩后半截，合计不完整）');
   } else if (open && !jb) row.missing.push('总账流水');
   else if (open && !(monthRevYuan > 0)) {
     row.missing.push('本月全店营收流水' +
@@ -741,6 +823,7 @@ function _ch400bBook(today, st) {
   }
   var jb = _ch400bJournalBook(today);
   book.jb = jb;
+  book.listTruncated = list.length > 1000;
   var seen = Object.create(null);
   var deductSum = 0, monthRevSum = 0, anyDeduct = false;
   list.slice(0, 1000).forEach(function (s) {
@@ -795,7 +878,7 @@ function _ch400bStep(row, kind, today, cash) {
     why = '这家店的编号或名字暂缺，先把门店账记细了再办';
   } else if (row.phase === 'closed') {
     why = row.name + '眼下' + row.status + '，没开门迎客，没有流水可扣，不凭空花钱';
-  } else if (row.incomplete) {
+  } else if (row.incomplete && row.phase !== 'calm') {
     why = row.name + '本月月初流水已被账本滚动淘汰、合计只剩后半截，照半截账不办干预，先把总账流水核细了再办，免得闭着眼睛花钱';
   } else if (row.phase === 'missing') {
     why = row.name + '的' + row.missing.join('、') +
@@ -854,9 +937,9 @@ function _ch400bChain(row, group) {
   } else {
     t1 = row.name + (place ? '在' + place : '') + '，本月骑手等餐花费 ' +
       _ch400bMoney(row.deductYuan) + '（' + row.deductCount + ' 笔流水），本月全店营收流水 ' +
-      _ch400bMoney(row.monthRevYuan) + '，骑手等餐约占全店营收的 ' + row.ratePct +
-      '%。这个占比是拿本月真记的骑手等餐花费除全店营收流水现算的，骑手等了多少分钟、多少位骑手在等，现账没单列，明说暂缺，不估等餐分钟。骑手等餐的钱一单单从这家店账上出去，骑手等餐占比就是这串的头一环。';
-    v1 = '骑手等餐约 ' + row.ratePct + '%';
+      _ch400bMoney(row.monthRevYuan) + '，骑手等餐约占全店营收的 ' + row.rateTxt +
+      '。这个占比是拿本月真记的骑手等餐花费除全店营收流水现算的，骑手等了多少分钟、多少位骑手在等，现账没单列，明说暂缺，不估等餐分钟。骑手等餐的钱一单单从这家店账上出去，骑手等餐占比就是这串的头一环。';
+    v1 = '骑手等餐约 ' + row.rateTxt;
   }
   steps.push({ key: 'rate', label: '一、骑手等餐占营收多少', known: row.eligible, value: v1, text: t1 });
   var t2;
@@ -864,12 +947,12 @@ function _ch400bChain(row, group) {
     t2 = row.phase === 'closed' ? row.name + '没开门，每单到手这截眼下用不上。'
       : row.name + '没记等餐花费或占比暂缺，每单里骑手等餐占多少暂缺，不估。';
   } else if (row.ticketYuan == null) {
-    t2 = '骑手等餐约占营收 ' + row.ratePct + '%，但日营收或单量暂缺，每单到手多少先算不了，不编客单。';
+    t2 = '骑手等餐约占营收 ' + row.rateTxt + '，但日营收或单量暂缺，每单到手多少先算不了，不编客单。';
   } else {
     t2 = row.name + '日营收约 ' + _ch400bMoney(row.dailyRevYuan) + '（' + row.dailyRevSrc +
       '）、一天约 ' + row.orders + ' 单，客单约 ' + _ch400bMoney(row.ticketYuan) +
-      '。等餐分钟现账没单列，这里照全店单量摊算估算明说：照本月骑手等餐占比约 ' + row.ratePct +
-      '% 算，每单里骑手等餐约占 ' + _ch400bMoney(row.perOrderDeductYuan) + '，其余约 ' +
+      '。等餐分钟现账没单列，这里照全店单量摊算估算明说：照本月骑手等餐占比约 ' + row.rateTxt +
+      ' 算，每单里骑手等餐约占 ' + _ch400bMoney(row.perOrderDeductYuan) + '，其余约 ' +
       _ch400bMoney(row.perOrderNetYuan) + ' 是食材人工那些的。骑手等餐钱是按单按月出去的、跟单量没直接关系，客单未必跟骑手等餐花费同涨同落，这截只摆在一起看，不把客单变化都算到骑手等餐头上。';
   }
   steps.push({ key: 'ticket', label: '二、每单到手多少',
@@ -900,7 +983,7 @@ function _ch400bChain(row, group) {
       '骑手等得久不久对回头客的影响差多少，现账没单列，明说暂缺，不编骑手等餐分摊的毛利率。这截营收与花费已在总账那条路算过，这里只摆出来看，不重复算。';
   }
   steps.push({ key: 'margin', label: '四、门店毛利还剩多少', known: row.eligible,
-    value: row.eligible && row.ratePct != null ? '骑手等餐约 ' + row.ratePct + '%' : '暂缺', text: t4 });
+    value: row.eligible && row.ratePct != null ? '骑手等餐约 ' + row.rateTxt : '暂缺', text: t4 });
   var t5;
   if (row.phase === 'missing' || row.phase === 'closed') {
     t5 = row.name + '骑手等餐这串眼下摆不全，传到账上多少先算不了；公司现金眼下 ' +
@@ -910,14 +993,14 @@ function _ch400bChain(row, group) {
       (group.cashYuan == null ? '暂缺' : _ch400bMoney(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch400bMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') + '。';
   } else {
-    t5 = row.name + '本月骑手等餐花费 ' + _ch400bMoney(row.deductYuan) + '、约占本月全店营收流水的 ' + row.ratePct + '%' +
+    t5 = row.name + '本月骑手等餐花费 ' + _ch400bMoney(row.deductYuan) + '、约占本月全店营收流水的 ' + row.rateTxt +
       (group.heavyCount || group.payingCount ? '；眼下等餐花费偏厚的店 ' + group.heavyCount + ' 家、等餐花费在记的 ' + group.payingCount + ' 家，这几家本月骑手等餐花费一共 ' + _ch400bMoney(group.deductTotal || 0) + '、本月全店营收流水一共 ' + _ch400bMoney(group.monthRevTotal || 0) : '') +
       '。公司现金眼下 ' + (group.cashYuan == null ? '暂缺' : _ch400bMoney(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch400bMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') +
       '。骑手等餐先动的是骑手还愿不愿意接这家店的单、客人还回不回来，跟着动的是催单、等餐退款与口碑，最后才动集团现金；没记等餐花费的店不跟着一起变。';
   }
   steps.push({ key: 'money', label: '五、传到集团现金', known: row.eligible || row.phase === 'calm',
-    value: row.ratePct != null && row.eligible ? '骑手等餐约 ' + row.ratePct + '%' : '暂缺', text: t5 });
+    value: row.ratePct != null && row.eligible ? '骑手等餐约 ' + row.rateTxt : '暂缺', text: t5 });
   var c1 = row.dailyRevYuan > 0 ? _ch400bCost('prep', row.dailyRevYuan).totalYuan : null;
   var c2 = row.dailyRevYuan > 0 ? _ch400bCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
@@ -929,12 +1012,12 @@ function _ch400bChain(row, group) {
   } else {
     t6 = '出餐口加派眼下要花 ' + _ch400bMoney(c1) + '，现金先出去这一截，换的是出餐口多一双手，餐品跟得上骑手到店的节奏；骑手休息补给花 ' +
       _ch400bMoney(c2) + '，便宜些，让等餐的骑手有地方歇、有口水喝，愿意多等一会儿。什么都不办，骑手等餐照原样走，约 ' +
-      row.ratePct + '% 的势头靠门店自己接；出餐口加派跟一天营收比约是 ' +
+      row.rateTxt + ' 的势头靠门店自己接；出餐口加派跟一天营收比约是 ' +
       _ch400bRound1(c1 / Math.max(1, row.dailyRevYuan) * 100) +
       '%。哪头划算，看是出餐口人手接不住、餐出不来，还是骑手等得太久、休息补给更实在，现金眼下紧不紧。真出餐、真记食材配送仍走门店那条路，这一笔不重复算。';
   }
   steps.push({ key: 'opportunity', label: '六、加派还是补给', known: c1 != null && row.canHelp,
-    value: row.ratePct != null && row.eligible ? '骑手等餐约 ' + row.ratePct + '%' : '暂缺', text: t6 });
+    value: row.ratePct != null && row.eligible ? '骑手等餐约 ' + row.rateTxt : '暂缺', text: t6 });
   steps.push({ key: 'people', label: '七、谁和谁连着', known: true, value: row.name,
     text: '等餐的骑手先看餐出得快不快、等得久不久，等餐催单与超时赔付厚不厚，先决定这家店骑手等餐花费厚不厚；骑手等得太久还愿不愿意接这家店的单，先决定这串接不接得住；' + mgrTxt +
       '盯着出餐口与催单、安排人手，先决定骑手等餐是留住骑手还是白花钱；后厨出餐与配送把餐出齐、把单交到骑手手里，出餐顺不顺、配送衔接紧不紧，先决定一单要等多久；总部运营算清骑手等餐占比与食材配送对照、哪家店适合出餐口加派哪家适合骑手休息补给，别让每家店都硬扛。骑手等餐先动的是骑手接单意愿与客人回不回来，跟着动的是催单、口碑与回头客，再往后才是集团现金；拖着不理，骑手越等越不愿来，客人越走越多。' });
@@ -954,9 +1037,9 @@ function _ch400bEntryView(e, rowById, today) {
   var parts = [
     cmp('等餐花费样子', _ch400bPhaseNames[e.phaseBefore],
       row ? row.phaseName : null),
-    cmp('骑手等餐占比', e.ratePctBefore == null ? null : e.ratePctBefore + '%',
+    cmp('骑手等餐占比', e.ratePctBefore == null ? null : (e.ratePctBefore == null ? '暂缺' : e.ratePctBefore > 0 ? e.ratePctBefore + '%' : '<0.1%'),
       row && row.ratePct != null && row.eligible
-        ? row.ratePct + '%' : null),
+        ? row.rateTxt : null),
     cmp('本月骑手等餐花费', e.deductYuanBefore == null ? null : _ch400bMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch400bMoney(row.deductYuan) : null),
     cmp('本月全店营收流水', _ch400bMoney(e.monthRevYuanBefore),
@@ -1000,6 +1083,13 @@ function _ch400bReview(st, rowById, today) {
     var rows = history.filter(function (e) {
       return e.day > fromDay && e.day <= toDay;
     });
+    var _seen425 = Object.create(null);
+    rows.forEach(function (e) { _seen425[e.docNo] = true; });
+    ((st && Array.isArray(st.agg)) ? st.agg : []).forEach(function (e) {
+      if (e && !_seen425[e.docNo] && e.day > fromDay && e.day <= toDay) {
+        rows.push(e);
+      }
+    });
     return {
       count: rows.length,
       totalYuan: rows.reduce(function (n, e) { return n + e.totalYuan; }, 0),
@@ -1037,6 +1127,8 @@ function chain400bView(selId) {
     heavyCount: book.heavyCount, payingCount: book.payingCount,
     deductTotal: book.deductTotal, monthRevTotal: book.monthRevTotal,
     journalKnown: !!book.jb,
+    incomplete: !!(book.jb && book.jb.incomplete),
+    listTruncated: !!book.listTruncated,
     companyProfit: _ch400bCompanyProfit(),
   };
   var want = selId != null && selId !== '' ? String(selId) : _ch400bSelId;
@@ -1047,7 +1139,12 @@ function chain400bView(selId) {
   if (!sel) sel = book.rows[0] || null;
   var missing = [];
   if (book.jb && book.jb.incomplete) {
-    missing.push('本月月初的流水已被账本滚动淘汰，本月合计不完整，只摆剩下的后半截，不冒充全月，照半截账不办干预。');
+    missing.push(book.jb.truncated ? '本月流水太多、账本截断没读完，合计不完整，不冒充全月；记着花费的店照半截账不办干预，没记花费的店照常能办。'
+      : book.jb.overLimit ? '本月有单笔金额超限没读完，合计不完整，不冒充全月；记着花费的店照半截账不办干预，没记花费的店照常能办。'
+      : '本月月初的流水已被账本滚动淘汰，本月合计不完整，只摆剩下的后半截，不冒充全月；记着花费的店照半截账不办干预，没记花费的店照常能办。');
+  }
+  if (book.listTruncated) {
+    missing.push('门店名单太多、只摆前一千家，后面的店这次没读完。');
   }
   if (!book.storeCount) {
     missing.push('门店名单暂缺，哪家店等餐花费偏厚先看不了，不编骑手等餐花费。');
@@ -1074,7 +1171,7 @@ function chain400bView(selId) {
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
       (sel.eligible && sel.ratePct != null
         ? '，本月骑手等餐花费 ' + _ch400bMoney(sel.deductYuan) +
-          '、约占本月全店营收流水的 ' + sel.ratePct + '%'
+          '、约占本月全店营收流水的 ' + sel.rateTxt
         : '') +
       '。' + (cash == null ? '' : '公司现金眼下 ' + _ch400bMoney(cash) + '。');
   }
@@ -1437,7 +1534,7 @@ function chain400bCardHTML() {
     html += _ch400bRowHtml(
       (r.canHelp ? '▲ ' : '● ') + r.name,
       r.phaseName + (r.eligible && r.ratePct != null
-        ? ' · 骑手等餐约 ' + r.ratePct + '%' : ''),
+        ? ' · 骑手等餐约 ' + r.rateTxt : ''),
       [[[r.city, r.zone].filter(Boolean).join(' · '),
         r.mgr ? '店长' + r.mgr : '',
         r.orders ? '一天约 ' + r.orders + ' 单' : '',

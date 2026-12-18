@@ -112,18 +112,18 @@ test('链条读现账：占比食材花费对照每单毛利现金关系，暂�
   expect(v.group.storeCount).toBe(6);
   expect(v.group.heavyCount).toBe(2); // 天河店、无账店
   expect(v.group.payingCount).toBe(1); // 北京1店
-  expect(v.group.deductTotal).toBe(24000); // 16000+4000+4000
+  expect(v.group.deductTotal).toBe(21000); // v4.25净额口径
   expect(v.group.monthRevTotal).toBe(350000);
-  expect(v.rows[0].name).toBe('行无疆·天河店');
+  expect(v.rows[0].name).toBe('行无疆·无账店'); // v4.25净额口径排序
   const v1 = J(g, 'chain406aView(1)');
   expect(v1.sel).toMatchObject({ id: '1', phase: 'heavy',
-    phaseName: '保温箱损耗花费偏厚', deductYuan: 16000, deductCount: 4,
-    monthRevYuan: 200000, ratePct: 8, foodYuan: 80000,
-    deductFoodPct: 20, refundYuan: 3000, refundCount: 1,
+    phaseName: '保温箱损耗花费偏厚', deductYuan: 13000, deductCount: 4,
+    monthRevYuan: 200000, ratePct: 6.5, foodYuan: 80000,
+    deductFoodPct: 16.3, refundYuan: 3000, refundCount: 1,
     lastRefundTxt: '2026年12月2日', refundGapDays: 1,
     dailyRevYuan: 8600, orders: 240, ticketYuan: 36,
-    perOrderDeductYuan: 3, perOrderNetYuan: 33,
-    netProfitYuan: 1200, marginPct: 14, mgr: '陈店长', staff: 20 });
+    perOrderDeductYuan: 2, perOrderNetYuan: 34,
+    netProfitYuan: 1200, marginPct: 14, mgr: '陈店长', staff: 20 }); // v4.25净额口径
   expect(v1.chain.map(s => s.key)).toEqual(
     ['rate', 'ticket', 'food', 'margin', 'money', 'opportunity', 'people']);
   const chainText = v1.chain.map(s => s.text).join('');
@@ -189,8 +189,8 @@ test('亲手二选一：先问一句、确认真扣公司现金一处留单号�
   expect(r.ok).toBe(true);
   expect(r.docNo).toBe('BW-20261203-001');
   expect(r.totalYuan).toBe(1600);
-  expect(r.ratePctBefore).toBe(8);
-  expect(r.deductYuanBefore).toBe(16000);
+  expect(r.ratePctBefore).toBe(6.5); // v4.25净额口径
+  expect(r.deductYuanBefore).toBe(13000); // v4.25净额口径
   expect(r.dateTxt).toBe('2026年12月3日');
   expect(ev(g, 'GAME.state.money.cash')).toBe(500000 - 1600);
   const journal = J(g, 'GAME.state.money.journal');
@@ -201,7 +201,7 @@ test('亲手二选一：先问一句、确认真扣公司现金一处留单号�
   expect(hit.memo).toContain('保温箱集中换新');
   expect(J(g, 'GAME.state.stores.list')).toEqual(before.stores);
   /* 亲手办的钱不进本月保温箱损耗花费重复算 */
-  expect(J(g, 'chain406aView(1)').sel.deductYuan).toBe(16000);
+  expect(J(g, 'chain406aView(1)').sel.deductYuan).toBe(13000); // v4.25净额口径
   J(g, `chain406aHelp(1, 'care')`); /* 先问一句再确认 */
   const again = J(g, `chain406aHelp(1, 'care', true)`);
   expect(again.ok).toBe(false);
@@ -288,9 +288,9 @@ test('一个月回看：办时对眼下对照，近一月与再往前一月分�
   expect(v.history[0].due).toBe(true);
   expect(v.history[0].phaseBefore).toBe('heavy');
   expect(v.history[0].phaseNow).toBe('paying');
-  expect(v.history[0].ratePctBefore).toBe(8);
+  expect(v.history[0].ratePctBefore).toBe(6.5); // v4.25净额口径
   expect(v.history[0].ratePctNow).toBe(5);
-  expect(v.history[0].deductYuanBefore).toBe(16000);
+  expect(v.history[0].deductYuanBefore).toBe(13000); // v4.25净额口径
   expect(v.history[0].deductYuanNow).toBe(10000);
   expect(v.history[0].dailyRevNow).toBe(9800);
   expect(v.history[0].text).toContain('已经满一个月');
@@ -508,7 +508,7 @@ test('跨链去重：八条链同账各认各的，一笔流水只进一条账�
   }
   const own = { chain402a: 1100, chain402b: 1200, chain403a: 1300,
     chain403b: 1400, chain404a: 1500, chain404b: 1600,
-    chain406a: 1700, chain406b: 1800 };
+    chain406a: null, chain406b: 1800 }; /* v4.25净额:本链退款3000冲减 */
   const memos = ['打包耗材', '团餐预订', '停车券', '招牌灯箱维护',
     '儿童餐赠品', '保洁外包', '保温箱损耗', '绿植养护'];
   const journal = memos.map((memo, i) => ({ day: 212, acct: 'misc',
@@ -522,7 +522,7 @@ test('跨链去重：八条链同账各认各的，一笔流水只进一条账�
   for (const [cid, yuan] of Object.entries(own)) {
     const v = J(g, cid + 'View(1)');
     expect(v.sel.deductYuan, cid).toBe(yuan);
-    expect(v.sel.deductCount, cid).toBe(1);
+    expect(v.sel.deductCount, cid).toBe(yuan == null ? null : 1); // v4.25净额归零count亦null
     expect(v.sel.monthRevYuan, cid).toBe(200000);
   }
   const v = J(g, 'chain406aView(1)');

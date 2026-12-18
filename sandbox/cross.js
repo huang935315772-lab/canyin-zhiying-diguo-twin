@@ -5,8 +5,8 @@ const CROSS = [
   { id: 'appr', name: '企业审批中心', ic: 'scale', desc: '花钱和用人的事，都先过这一关', stat: () => '待审批 ' + apprCount() + ' 件' },
   { id: 'proj', name: '企业项目管理中心', ic: 'briefcase', desc: '公司的大事小情，都在这儿排着队推进', stat: () => '进行中 ' + projAll().filter(p => p.status === '进行中').length + ' 个' },
   { id: 'meet', name: '企业会议管理中心', ic: 'users', desc: '开会定下的事，散会后有人盯着落地', stat: () => '待召开 ' + XMEET.filter(m => m.st === '待召开').length + ' 场' },
-  { id: 'reg', name: '企业制度管理中心', ic: 'doc', desc: '规矩定下来，还要确保人人都知道、照着做', stat: () => '制度 42 项 · 签收率 91%' },
-  { id: 'arch', name: '企业档案中心', ic: 'folder', desc: '公司的家底文件，都收在这儿，要用时找得到', stat: () => '已归档 1,786 份' },
+  { id: 'reg', name: '企业制度管理中心', ic: 'doc', desc: '规矩定下来，还要确保人人都知道、照着做', stat: () => (typeof XREG !== 'undefined' && Array.isArray(XREG) && XREG.length) ? '制度 ' + XREG.length + ' 项 · 签收率 ' + Math.round(XREG.reduce((n, r) => n + (r.sign || 0), 0) / XREG.length) + '%' : '制度暂缺' },
+  { id: 'arch', name: '企业档案中心', ic: 'folder', desc: '公司的家底文件，都收在这儿，要用时找得到', stat: () => (typeof XARCH !== 'undefined' && Array.isArray(XARCH)) ? '已归档 ' + XARCH.length + ' 份' : '档案暂缺' },
   { id: 'task', name: '企业任务督办中心', ic: 'flag', desc: '派下去的活谁接、几号交、拖没拖，一眼看清', stat: () => '逾期 ' + XTASK.filter(t => t.due < gDay && t.pr < 100).length + ' 件' },
   { id: 'perf', name: '企业绩效管理中心', ic: 'target', desc: '每个部门、每个人干得怎么样，奖金怎么发，都看这里', stat: () => '本月考核进行中' },
   { id: 'risk', name: '企业风险预警中心', ic: 'alert', desc: '哪家店不对劲、哪件事快出问题，提前给老板提个醒', stat: () => XRISK().filter(r => r.lv >= 3).length + ' 项高风险' },
@@ -135,13 +135,19 @@ function crossMeet(B) {
   B.querySelectorAll('[data-mn]').forEach(b => b.addEventListener('click', () => { const m = XMEET[+b.dataset.mn]; m.st = '已归档'; m.res = 2; XTASK.unshift({ name: '执行「' + m.name + '」决议', dept: m.depts.split(' + ')[0] + '中心', owner: m.host, due: gDay + 3, pr: 0 }); toastMsg('✔ 「' + m.name + '」纪要已归档 · 2 项决议任务已下发至任务督办中心。'); crossMeet(B); }));
 }
 function crossReg(B) {
-  B.innerHTML = crossBack(B) + kvCard('制度总览', [['现行制度', '42 项'], ['平均签收率', '91%'], ['本月修订', '3 项'], ['最近执行检查', '本月 12 日 · 合格率 94% · 整改 2 项']]) +
+  /* v4.25：制度数/签收率按清单现算；修订与执行检查
+   * 没台账，明说暂缺，不编项数与合格率。 */
+  const regN = Array.isArray(XREG) ? XREG.length : 0;
+  const signAvg = regN ? Math.round(XREG.reduce((n, r) => n + (r.sign || 0), 0) / regN) + '%' : '暂缺';
+  B.innerHTML = crossBack(B) + kvCard('制度总览', [['现行制度', regN ? regN + ' 项' : '暂缺'], ['平均签收率', signAvg], ['本月修订', '暂缺'], ['最近执行检查', '暂缺']]) +
     plCard('制度清单', [{ t: '制度' }, { t: '版本' }, { t: '发布部门' }, { t: '生效日期' }, { t: '签收率', r: 1 }, { t: '' }], XREG.map((r, i) => [r.name, 'V' + r.ver, r.dept, r.eff, '<span style="display:inline-block;width:70px"><span class="bar2"><i style="width:' + r.sign + '%"></i></span></span> ' + r.sign + '%', '<button class="actBtn" data-rv="' + i + '">修订</button>']));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   B.querySelectorAll('[data-rv]').forEach(b => b.addEventListener('click', () => { const r = XREG[+b.dataset.rv]; r.ver = (+r.ver + 0.1).toFixed(1); r.sign = 62; toastMsg('✔ 「' + r.name + '」已发布 V' + r.ver + '，待全员重新签收。'); crossReg(B); }));
 }
 function crossArch(B) {
-  B.innerHTML = crossBack(B) + '<div class="kpiRow">' + [['合同', '486 份'], ['证照', '128 份'], ['财务凭证', '342 份'], ['员工档案', '515 份'], ['项目文件', '315 份']].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
+  /* v4.25：各类别份数按档案目录现数，不再写死。 */
+  const archCats = ['合同', '证照', '财务凭证', '员工档案', '项目文件'];
+  B.innerHTML = crossBack(B) + '<div class="kpiRow">' + archCats.map(cat => [cat, (Array.isArray(XARCH) ? XARCH.filter(a => a[1] === cat).length : 0) + ' 份']).map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     '<div class="toolRow" style="margin-bottom:10px"><input id="arQ" placeholder="搜索档案名称 / 类别 / 部门…" style="flex:1"></div>' +
     '<div id="arTbl">' + plCard('档案目录', [{ t: '档案名称' }, { t: '类别' }, { t: '归档部门' }, { t: '归档日期' }, { t: '密级' }, { t: '' }], XARCH.map((a, i) => [a[0], a[1], a[2], a[3], a[4], '<button class="actBtn" data-bw="' + i + '">借阅</button>'])) + '</div>';
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
@@ -284,8 +290,10 @@ function crossTask(B) {
 }
 function crossPerf(B) {
   const rank = [...DEPTS].sort((a, b) => ((typeof deptEffLive === 'function') ? deptEffLive(b) : b.eff) - ((typeof deptEffLive === 'function') ? deptEffLive(a) : a.eff));
-  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', fmtDate(gDay + 5)], ['已提交部门', '9 / 14'], ['绩效奖金池', '¥38.6 万']]) +
-    plCard('部门绩效排名', [{ t: '排名' }, { t: '部门' }, { t: 'KPI 评分', r: 1 }, { t: '目标完成率', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '' }], rank.map((d, i) => { const ef = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff; const comp = Math.min(99, 82 + (ef - 85)); const lv = ef >= 93 ? '<span class="pill">S</span>' : ef >= 90 ? '<span class="pill">A</span>' : '<span class="pill mid">B</span>'; const cf = ef >= 93 ? '×1.5' : ef >= 90 ? '×1.2' : '×1.0'; return [i + 1, d.name, ef + ' 分', comp + '%', lv, cf, '<button class="actBtn" data-mt="' + i + '">绩效面谈</button>']; }));
+  /* v4.25：提交进度/奖金池/目标完成率没台账，明说
+   * 暂缺；评分读部门效率现数，等级系数照档位。 */
+  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', '暂缺'], ['已提交部门', '暂缺'], ['绩效奖金池', '暂缺']]) +
+    plCard('部门绩效排名', [{ t: '排名' }, { t: '部门' }, { t: 'KPI 评分', r: 1 }, { t: '目标完成率', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '' }], rank.map((d, i) => { const ef = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff; const lv = ef >= 93 ? '<span class="pill">S</span>' : ef >= 90 ? '<span class="pill">A</span>' : '<span class="pill mid">B</span>'; const cf = ef >= 93 ? '×1.5' : ef >= 90 ? '×1.2' : '×1.0'; return [i + 1, d.name, ef + ' 分', '暂缺', lv, cf, '<button class="actBtn" data-mt="' + i + '">绩效面谈</button>']; }));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   B.querySelectorAll('[data-mt]').forEach(b => b.addEventListener('click', () => { toastMsg('✔ 已安排与 ' + rank[+b.dataset.mt].name + '总监的绩效面谈，本周四 15:00。'); }));
 }

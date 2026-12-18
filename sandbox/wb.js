@@ -289,8 +289,13 @@ function wbApprovals(el, B, d) {
 }
 
 function wbTrain(el, d) {
-  el.innerHTML = plCard('培训管理', [{ t: '课程' }, { t: '对象' }, { t: '完成率', r: 1 }, { t: '下期', r: 1 }], [['新员工入职培训', '全体新员工', '96%', '每月 1 日'], ['岗位技能认证', '一线岗位', '88%', '本月 20 日'], ['管理能力提升', '主管及以上', '72%', '下月 8 日'], [d.name + '专业技能课', '部门全员', '81%', '本周五']]) +
-    kvCard('培训概况', [['年度培训预算', '¥' + (d.budget * .12).toFixed(1) + ' 万'], ['人均培训时长', '18 小时/年'], ['认证通过率', '91%']]);
+  /* v4.25：完成率/预算/时长/通过率没培训台账，明说
+   * 暂缺；在培训人数读名册现数。 */
+  const inTrain = (typeof EMP !== 'undefined' && Array.isArray(EMP))
+    ? EMP.filter(e => e && e.dept === d.id && (e.state === '培训中' || (typeof e.trainDue === 'number' && e.trainDue >= wbRaiseDay()))).length
+    : null;
+  el.innerHTML = plCard('培训管理', [{ t: '课程' }, { t: '对象' }, { t: '完成率', r: 1 }, { t: '下期', r: 1 }], [['新员工入职培训', '全体新员工', '暂缺', '每月 1 日'], ['岗位技能认证', '一线岗位', '暂缺', '本月 20 日'], ['管理能力提升', '主管及以上', '暂缺', '下月 8 日'], [d.name + '专业技能课', '部门全员', '暂缺', '本周五']]) +
+    kvCard('培训概况', [['本部门在培训', inTrain == null ? '暂缺' : inTrain + ' 人'], ['年度培训预算', '暂缺'], ['人均培训时长', '暂缺'], ['认证通过率', '暂缺']]);
 }
 function wbProfile(el, d, x) {
   el.innerHTML = kvCard('部门档案', [['成立时间', x.founded + ' 年'], ['部门使命', x.mission], ['现任负责人', d.lead], [vpTitle(d), x.vp], ['编制 / 在岗', d.hc + ' 人 / ' + x.staffed + ' 人']]) +
@@ -307,10 +312,30 @@ function wbPositions(el, d, x) {
   el.innerHTML = plCard('岗位管理', [{ t: '岗位' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '职级' }, { t: '薪资带宽', r: 1 }], x.pos.map((p, i) => [p[0], p[1] + ' 人', ((typeof posStaffed === 'function') ? posStaffed(d.id, p[0]) : p[2]) + ' 人', 'P' + (6 - Math.min(5, i)) + ' · ' + (i === 0 ? '管理层' : '执行层'), p[3]]));
 }
 function wbSalary(el, d, x) {
-  const m = x.monthlySal;
-  el.innerHTML = kvCard('工资预算', [['月度薪资总额', '¥' + m + ' 万'], ['人均月薪', '¥' + x.avg.toLocaleString()], ['年度薪资预算', '¥' + (m * 12).toFixed(1) + ' 万'], ['社保公积金（月）', '¥' + (m * .32).toFixed(1) + ' 万'], ['薪资占部门预算', Math.round(m / d.budget * 100) + '%']]) +
-    plCard('薪资构成（月）', [{ t: '构成' }, { t: '金额', r: 1 }, { t: '占比', r: 1 }], [['基本工资', '¥' + (m * .62).toFixed(1) + ' 万', '62%'], ['绩效奖金', '¥' + (m * .22).toFixed(1) + ' 万', '22%'], ['补贴及其他', '¥' + (m * .16).toFixed(1) + ' 万', '16%']]) +
-    '<div style="font-size:11.5px;color:var(--mut);font-weight:700">社保公积金（公司缴纳）另计，约为薪资总额的 32%。</div>';
+  /* v4.25：总额/人均读本部门名册月薪现算；基本/奖金/
+   * 补贴没分项账、社保没逐人账时明说暂缺，不按固定
+   * 比例切分。社保能逐人算时按公司缴纳部分合计。 */
+  const emps = (typeof EMP !== 'undefined' && Array.isArray(EMP))
+    ? EMP.filter(e => e && e.dept === d.id && typeof e.salary === 'number' && isFinite(e.salary)) : [];
+  const totalYuan = emps.reduce((n, e) => n + e.salary, 0);
+  const m = emps.length ? +(totalYuan / 10000).toFixed(1) : null;
+  let socialYuan = null;
+  try {
+    if (emps.length && typeof SIM !== 'undefined' && SIM && typeof SIM.calcEmpBenefits === 'function') {
+      socialYuan = emps.reduce((n, e) => {
+        const b = SIM.calcEmpBenefits(e);
+        return n + (b.insCorp || 0) + (b.fundCorp || 0) + (b.annCorp || 0);
+      }, 0);
+    }
+  } catch (e) { socialYuan = null; }
+  el.innerHTML = kvCard('工资预算', [
+    ['月度薪资总额', m == null ? '暂缺' : '¥' + m + ' 万（' + emps.length + ' 人）'],
+    ['人均月薪', emps.length ? '¥' + Math.round(totalYuan / emps.length).toLocaleString('zh-CN') : '暂缺'],
+    ['年度薪资预算', m == null ? '暂缺' : '¥' + (m * 12).toFixed(1) + ' 万'],
+    ['社保公积金（月）', socialYuan == null ? '暂缺' : '¥' + (socialYuan / 10000).toFixed(1) + ' 万'],
+    ['薪资占部门预算', (m == null || !d.budget) ? '暂缺' : Math.round(m / d.budget * 100) + '%']]) +
+    plCard('薪资构成（月）', [{ t: '构成' }, { t: '金额', r: 1 }, { t: '占比', r: 1 }], [['基本工资', '暂缺', '暂缺'], ['绩效奖金', '暂缺', '暂缺'], ['补贴及其他', '暂缺', '暂缺']]) +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700">薪资分项还没单独记账，先只看总额；社保公积金（公司缴纳）另计。</div>';
 }
 /* 涨薪规矩（v2.81）：涨过的人身上留办理日（跟着员工档案走，
  * 切页重渲染也认），90 天内不再涨；月薪不超所在岗位薪资带
@@ -394,13 +419,13 @@ function wbRaiseBtn(e) {
   return '<button class="actBtn" data-wb280-raise="' + e.id + '">涨薪 ¥500</button>';
 }
 function wbPerf(el, d, x) {
-  let rows;
-  if (typeof EMP !== 'undefined' && EMP) {
-    rows = EMP.filter(e => e.dept === d.id).sort((a, b) => b.perf - a.perf).slice(0, 5).map(e => ['<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>', e.pos, e.perf, e.perf >= 92 ? '<span class="pill">S · 优秀</span>' : e.perf >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (e.perf >= 92 ? '1.5' : e.perf >= 88 ? '1.2' : '1.0'), '<span data-wb280-sal="' + e.id + '">¥' + Number(e.salary || 0).toLocaleString('zh-CN') + '</span>', wbRaiseBtn(e)]);
-  } else {
-    const names = ['陈晓', '李明', '王芳', '张伟', '刘洋', '赵静', '孙强', '周洁'];
-    rows = x.pos.slice(0, 5).map((p, i) => { const sc = 96 - i * 3 - (d.id.charCodeAt(1) % 3); const who = i === 0 ? leadName(d) : i === 1 ? x.vp : names[(d.id.charCodeAt(0) + i) % names.length]; return [who, p[0], sc, sc >= 92 ? '<span class="pill">S · 优秀</span>' : sc >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (sc >= 92 ? '1.5' : sc >= 88 ? '1.2' : '1.0'), '—', '']; });
-  }
+  /* v4.25：名册里没这个部门的人就不造姓名与分数，
+   * 明说暂缺。 */
+  const roster = (typeof EMP !== 'undefined' && Array.isArray(EMP))
+    ? EMP.filter(e => e && e.dept === d.id && typeof e.perf === 'number' && isFinite(e.perf)) : [];
+  const rows = roster.length
+    ? roster.slice().sort((a, b) => b.perf - a.perf).slice(0, 5).map(e => ['<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>', e.pos, e.perf, e.perf >= 92 ? '<span class="pill">S · 优秀</span>' : e.perf >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (e.perf >= 92 ? '1.5' : e.perf >= 88 ? '1.2' : '1.0'), '<span data-wb280-sal="' + e.id + '">¥' + Number(e.salary || 0).toLocaleString('zh-CN') + '</span>', wbRaiseBtn(e)])
+    : [['暂缺', '名册里还没这个部门的人', '暂缺', '暂缺', '暂缺', '暂缺', '']];
   const rank = DEPTS.map(dd => [dd.name, (typeof deptEffLive === 'function') ? deptEffLive(dd) : dd.eff]).sort((a, b) => b[1] - a[1]);
   const myRank = rank.findIndex(r => r[0] === d.name) + 1;
   const myEff = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff;
@@ -418,10 +443,10 @@ function wbPerf(el, d, x) {
   const coefTxt = deptEmps.length
     ? (deptEmps.reduce((s, e) => s + (e.perf >= 92 ? 1.5 : e.perf >= 88 ? 1.2 : 1.0), 0) / deptEmps.length).toFixed(2) + '×'
     : '暂无记录';
-  el.innerHTML = kvCard('部门绩效', [['本部门绩效评分', myEff + ' 分'], ['部门绩效排名', '第 ' + myRank + ' / 14 名'], ['优秀员工占比', excTxt], ['绩效奖金系数', coefTxt]]) +
+  el.innerHTML = kvCard('部门绩效', [['本部门绩效评分', myEff + ' 分'], ['部门绩效排名', '第 ' + myRank + ' / ' + DEPTS.length + ' 名'], ['优秀员工占比', excTxt], ['绩效奖金系数', coefTxt]]) +
     plCard('员工绩效（节选）', [{ t: '员工' }, { t: '岗位' }, { t: '绩效分', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '月薪', r: 1 }, { t: '' }], rows) +
     '<div id="wb280RaiseMsg" style="font-size:12.5px;font-weight:800;margin-bottom:12px"></div>' +
-    '<div class="miniCard glass"><h4>14 部门绩效排名</h4>' + rank.slice(0, 6).map((r, i) => '<div class="staffBar"><span class="sn" style="width:130px">' + (i + 1) + '. ' + r[0] + '</span><span class="bar2"><i style="width:' + r[1] + '%"></i></span><b style="width:34px;text-align:right">' + r[1] + '</b></div>').join('') + '</div>';
+    '<div class="miniCard glass"><h4>' + DEPTS.length + ' 部门绩效排名</h4>' + rank.slice(0, 6).map((r, i) => '<div class="staffBar"><span class="sn" style="width:130px">' + (i + 1) + '. ' + r[0] + '</span><span class="bar2"><i style="width:' + r[1] + '%"></i></span><b style="width:34px;text-align:right">' + r[1] + '</b></div>').join('') + '</div>';
   el.querySelectorAll('[data-prof]').forEach(sp => sp.addEventListener('click', () => { if (typeof openProfile === 'function') openProfile(+sp.dataset.prof); }));
   /* v2.80：绩效够格的人当场涨薪，钱从工资里真出；不够格明说，不假装办了。 */
   el.querySelectorAll('[data-wb280-raise]').forEach(b => b.addEventListener('click', () => {

@@ -28,7 +28,7 @@ test('部门页眉/战略/区域行读同一本账：全国总数与各城店数
          DEPTS.forEach(deptCaliberLive);`);
   const ops = J(g, `deptById('ops').kpis`);
   expect(ops[0]).toEqual(['全国直营门店', '70 家']);
-  expect(ops[2]).toEqual(['本月巡店完成（全国）', '61 / 70 家']);
+  expect(ops[2]).toEqual(['本月巡店完成（全国）', '0 / 70 家']); // v4.25 读巡店台账，没记录就是 0，不留旧 61
   const rows = J(g, `deptById('ops').mods.find(m => m.t === '区域运营').rows`);
   expect(rows[0][1]).toBe('广州 9 家 · 深圳 1 家');
   expect(rows[1][1]).toBe('上海 2 家 · 杭州 1 家');
@@ -39,7 +39,7 @@ test('部门页眉/战略/区域行读同一本账：全国总数与各城店数
   expect(ceo[1][0]).toBe('本年营收目标 ¥3 亿');
   expect(ceo[1][1]).toBe('本年账目暂无'); // 没账不拿旧数顶替
   const qa = J(g, `deptById('qa').kpis`);
-  expect(qa[1]).toEqual(['本月巡检（全国）', '64 / 70 家']);
+  expect(qa[1]).toEqual(['本月巡检（全国）', '0 / 70 家']); // v4.25 读巡检台账，不留旧 64
 });
 
 test('本年营收读财务月账合计，与财务总表同一来源', () => {

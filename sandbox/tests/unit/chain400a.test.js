@@ -112,18 +112,18 @@ test('链条读现账：占比前厅人工对照每单毛利现金关系，暂�
   expect(v.group.storeCount).toBe(6);
   expect(v.group.heavyCount).toBe(2); // 天河店、无账店
   expect(v.group.payingCount).toBe(1); // 北京1店
-  expect(v.group.deductTotal).toBe(72000); // 50000+12000+10000
+  expect(v.group.deductTotal).toBe(75000); // v4.25净额口径
   expect(v.group.monthRevTotal).toBe(350000);
   expect(v.rows[0].name).toBe('行无疆·天河店');
   const v1 = J(g, 'chain400aView(1)');
   expect(v1.sel).toMatchObject({ id: '1', phase: 'heavy',
-    phaseName: '等位花费偏厚', deductYuan: 50000, deductCount: 4,
-    monthRevYuan: 200000, ratePct: 25, foodYuan: 80000,
-    deductFoodPct: 62.5, refundYuan: 3000, refundCount: 1,
+    phaseName: '等位花费偏厚', deductYuan: 53000, deductCount: 5,
+    monthRevYuan: 200000, ratePct: 26.5, foodYuan: 80000,
+    deductFoodPct: 66.3, refundYuan: 3000, refundCount: 1,
     lastRefundTxt: '2026年12月2日', refundGapDays: 1,
     dailyRevYuan: 8600, orders: 240, ticketYuan: 36,
-    perOrderDeductYuan: 9, perOrderNetYuan: 27,
-    netProfitYuan: 1200, marginPct: 14, mgr: '陈店长', staff: 20 });
+    perOrderDeductYuan: 10, perOrderNetYuan: 26,
+    netProfitYuan: 1200, marginPct: 14, mgr: '陈店长', staff: 20 }); // v4.25净额口径
   expect(v1.chain.map(s => s.key)).toEqual(
     ['rate', 'ticket', 'food', 'margin', 'money', 'opportunity', 'people']);
   const chainText = v1.chain.map(s => s.text).join('');
@@ -187,8 +187,8 @@ test('亲手二选一：先问一句、确认真扣公司现金一处留单号�
   expect(r.ok).toBe(true);
   expect(r.docNo).toBe('DW-20261203-001');
   expect(r.totalYuan).toBe(1600);
-  expect(r.ratePctBefore).toBe(25);
-  expect(r.deductYuanBefore).toBe(50000);
+  expect(r.ratePctBefore).toBe(26.5); // v4.25净额口径
+  expect(r.deductYuanBefore).toBe(53000); // v4.25净额口径
   expect(r.dateTxt).toBe('2026年12月3日');
   expect(ev(g, 'GAME.state.money.cash')).toBe(500000 - 1600);
   const journal = J(g, 'GAME.state.money.journal');
@@ -199,7 +199,7 @@ test('亲手二选一：先问一句、确认真扣公司现金一处留单号�
   expect(hit.memo).toContain('等位区加派');
   expect(J(g, 'GAME.state.stores.list')).toEqual(before.stores);
   /* 亲手办的钱不进本月等位花费重复算 */
-  expect(J(g, 'chain400aView(1)').sel.deductYuan).toBe(50000);
+  expect(J(g, 'chain400aView(1)').sel.deductYuan).toBe(53000); // v4.25净额口径
   const again = J(g, `chain400aHelp(1, 'care', true)`);
   expect(again.ok).toBe(false);
   expect(again.msg).toContain('2027年1月2日');
@@ -280,9 +280,9 @@ test('一个月回看：办时对眼下对照，近一月与再往前一月分�
   expect(v.history[0].due).toBe(true);
   expect(v.history[0].phaseBefore).toBe('heavy');
   expect(v.history[0].phaseNow).toBe('paying');
-  expect(v.history[0].ratePctBefore).toBe(25);
+  expect(v.history[0].ratePctBefore).toBe(26.5); // v4.25净额口径
   expect(v.history[0].ratePctNow).toBe(13);
-  expect(v.history[0].deductYuanBefore).toBe(50000);
+  expect(v.history[0].deductYuanBefore).toBe(53000); // v4.25净额口径
   expect(v.history[0].deductYuanNow).toBe(26000);
   expect(v.history[0].dailyRevNow).toBe(9800);
   expect(v.history[0].text).toContain('已经满一个月');
