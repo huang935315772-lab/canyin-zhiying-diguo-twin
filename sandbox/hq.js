@@ -1051,6 +1051,12 @@ function secHQ(B, tab) {
       try { if (typeof chain418bMount === 'function') chain418bMount(_chain418bBox); } catch (e) {}
       var _asset418Box = document.createElement('div'); _asset418Box.id = 'asset418Box'; B.appendChild(_asset418Box);
       try { if (typeof asset418Mount === 'function') asset418Mount(_asset418Box); } catch (e) {}
+      var _chain419aBox = document.createElement('div'); _chain419aBox.id = 'chain419aBox'; B.appendChild(_chain419aBox);
+      try { if (typeof chain419aMount === 'function') chain419aMount(_chain419aBox); } catch (e) {}
+      var _chain419bBox = document.createElement('div'); _chain419bBox.id = 'chain419bBox'; B.appendChild(_chain419bBox);
+      try { if (typeof chain419bMount === 'function') chain419bMount(_chain419bBox); } catch (e) {}
+      var _asset419Box = document.createElement('div'); _asset419Box.id = 'asset419Box'; B.appendChild(_asset419Box);
+      try { if (typeof asset419Mount === 'function') asset419Mount(_asset419Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -3626,7 +3632,7 @@ function renderMod(el, d, mod) {
 
     el.innerHTML =
       '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px">' +
-        [['可用现金 / 安全天数', _fmtC(_cashNow()), safeTxt], ['银行贷款（3.85%）', _fmtC(_loanNow()), '日息约 ' + _fmtC(dailyInt)], ['全国今日实时 / 昨日营收', _fmtC(liveToday), lastSet ? ('昨日全国 ' + _fmtC(lastSet.rev) + ' · 净利 ' + _fmtC(lastSet.profit)) : ('有档案门店今日合计 ' + _fmtC(dayRevSum))], ['全国门店网络', totalStores + ' 家', '有档案 ' + stores.length + ' 家 · 营业 ' + openCnt + ' / 停业 ' + stoppedCnt]].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:15.5px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('') +
+        [['可用现金 / 安全天数', _fmtC(_cashNow()), safeTxt], ['银行贷款（3.85%）', _fmtC(_loanNow()), '日息约 ' + _fmtC(dailyInt)], ['有档案门店今日实时 / 昨日全国营收', _fmtC(liveToday), lastSet ? ('昨日全国' + totalStores + '店 ' + _fmtC(lastSet.rev) + ' · 净利 ' + _fmtC(lastSet.profit)) : ('有档案门店今日合计 ' + _fmtC(dayRevSum))], ['全国门店网络', totalStores + ' 家', '有档案 ' + stores.length + ' 家 · 营业 ' + openCnt + ' / 停业 ' + stoppedCnt]].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:15.5px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('') +
       '</div>' +
       '<div class="grid2" style="grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">' +
         '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">年度战略目标与扩张管线</b>' +
@@ -3990,7 +3996,7 @@ function renderMod(el, d, mod) {
       // 1) Live KPIs（营收累计读总账营收科目，逐分对齐）
       const cumRevC = (typeof finTotalRevC === 'function') ? finTotalRevC() : 0;
       $('#frLiveKpis').innerHTML = [
-        ['门店今日实时营收', _fmt(liveTodayRev), lastSet ? ('昨日全店实收 ' + _fmt(lastSet.rev)) : '今日尚未结算'],
+        ['有档案门店今日实时营收（' + _stores.length + '家）', _fmt(liveTodayRev), lastSet ? ('昨日全国' + (typeof GAME_STORES !== 'undefined' ? GAME_STORES : 68) + '店实收 ' + _fmt(lastSet.rev)) : '今日尚未结算'],
         ['本月净利（按账目）', curM && curM.netC != null ? fmtWC(curM.netC) : '—', curM && curM.netC != null ? ('净利率 ' + curM.rate + '%' + (curM.source === 'estimate' ? ' · 估算' : ' · 已记 ' + curM.days + ' 天')) : '本月账目还没产生'],
         ['可用现金余额', _fmt(_cash), '贷款余额 ' + _fmt(_loan)],
         ['累计营收（全店开业至今）', (typeof v377CumYuan === 'function' && v377CumYuan(cumRevC, (typeof SIM !== 'undefined' && SIM.today) ? SIM.today.rev : 0, (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) ? BIZ.storesX.reduce(function(n,x){return n+(x&&x.revTotal>0?x.revTotal:0)},0) : 0, (typeof v377OpeningHistYuan === 'function') ? v377OpeningHistYuan() : 0) > 0) ? fmtWC(v377CumYuan(cumRevC, (typeof SIM !== 'undefined' && SIM.today) ? SIM.today.rev : 0, (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) ? BIZ.storesX.reduce(function(n,x){return n+(x&&x.revTotal>0?x.revTotal:0)},0) : 0, (typeof v377OpeningHistYuan === 'function') ? v377OpeningHistYuan() : 0) * 100) : (cumRevC > 0 ? fmtWC(cumRevC) : '—'), '年度已入账净利 ' + (dataMonths.length ? fmtWC(tot.netC) : '—') + (hasEst ? '（含估算月份）' : '')],

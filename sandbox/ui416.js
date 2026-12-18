@@ -338,7 +338,8 @@ function _ui416Paint() {
         !_ui416HasClass(chip, 'ui412Hidden') &&
         !_ui416HasClass(chip, 'ui414Hidden') &&
         !_ui416HasClass(chip, 'ui415Hidden') &&
-        !_ui416HasClass(chip, 'ui418Hidden');
+        !_ui416HasClass(chip, 'ui418Hidden') &&
+        !_ui416HasClass(chip, 'ui419Hidden');
     }).length;
     var showEmpty = _ui416Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
@@ -354,7 +355,8 @@ function _ui416Paint() {
       !_ui416HasClass(chip, 'ui412Hidden') &&
       !_ui416HasClass(chip, 'ui414Hidden') &&
       !_ui416HasClass(chip, 'ui415Hidden') &&
-        !_ui416HasClass(chip, 'ui418Hidden');
+        !_ui416HasClass(chip, 'ui418Hidden') &&
+        !_ui416HasClass(chip, 'ui419Hidden');
   });
   var visWeek = visChips.filter(_ui416ChipWeek).length;
   var showingNow = _ui416Only ? visWeek : m;
@@ -421,6 +423,7 @@ function ui416ToggleOnly() {
             !_ui416HasClass(chip, 'ui414Hidden') &&
             !_ui416HasClass(chip, 'ui415Hidden') &&
             !_ui416HasClass(chip, 'ui418Hidden') &&
+            !_ui416HasClass(chip, 'ui419Hidden') &&
             !_ui416HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
           target = chip;

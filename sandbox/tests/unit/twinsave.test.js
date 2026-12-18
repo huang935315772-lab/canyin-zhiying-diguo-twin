@@ -40,7 +40,7 @@ test('seed：203 名员工 / 40 件审批 / 6 个项目 / 14 部门增量 / 序�
   expect(ev(g, '__G.twin.cross.reg.length')).toBe(6);
   expect(ev(g, '__G.twin.cross.arch.length')).toBe(8);
   expect(ev(g, '__G.twin.cross.task.length')).toBe(7);
-  expect(ev(g, '__G.twin.cross.warn.length')).toBe(5);
+  expect(ev(g, '__G.twin.cross.warn.length')).toBe(4); // v4.19:现金千万级开局健康,低现金预警不误报,种子4条
   expect(ev(g, '__G.twin.depts.length')).toBe(14);
   expect(ev(g, '__G.twin.depts[0].id')).toBe('ceo');
   expect(ev(g, '__G.twin.depts.every(d => Number.isFinite(d.hc) && Number.isFinite(d.cap) && typeof d.lead === "string")')).toBe(true);

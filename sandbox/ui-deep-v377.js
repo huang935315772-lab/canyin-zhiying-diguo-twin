@@ -248,7 +248,7 @@ function v377FixSignText(s) {
     .replace(/¥\s*-\s*([0-9])/g, '-¥$1')
     .replace(/净利率\s*0%/g, '净利率 —')
     .replace(/占全市份额\s*0%/g, '占全市份额 —')
-    .replace(/今日净变化\s*\+0\s*家/g, '今日净变化 0 家（没增没减）');
+    .replace(/接管以来净变化\s*\+0\s*家/g, '接管以来净变化 0 家（没增没减）');
   return out;
 }
 /* 累计营收显示源：接管前 68 店已经在营业的历史营收 +
@@ -278,31 +278,35 @@ function v377CumLabel(total) {
   return '累计营收（全国' + n + '店，含接管前历史与今日）';
 }
 function v377OpeningHistYuan() {
-  /* v4.18：不再冻结首采样——首采样可能在门店没摆齐/店均
-   * 还没起来时取到，冻住后门店与店均涨了历史段也不动。
-   * 每次按现店均×现门店数×接管前213天现算滚动，只取
-   * 历史最大值防累计回落；没数据回已记最大值不编。 */
+  /* v4.19 合理性 P0-1：接管前历史段冻结定死——开局
+   * 68 店 × 接管前 213 天 × 首次采样店均，落存档标记
+   * openHist419，之后扩店、店均涨跌都不再回溯改历史，
+   * 累计只随接管后真账涨。旧档无标记时首次采样冻结
+   * （按 68 店封顶，扩店虚增部分一次校正）；没数据
+   * 回 0 不编、也不冻结。 */
   try {
+    var cross = (typeof GAME !== 'undefined' && GAME.state &&
+      GAME.state.cross && typeof GAME.state.cross === 'object')
+      ? GAME.state.cross : null;
+    if (cross && typeof cross.openHist419 === 'number' &&
+        cross.openHist419 > 0) {
+      _v377OpeningHist = Math.round(cross.openHist419);
+      return _v377OpeningHist;
+    }
+    if (_v377OpeningHist > 0) return _v377OpeningHist;
     var list = (typeof BIZ !== 'undefined' && BIZ &&
       Array.isArray(BIZ.storesX)) ? BIZ.storesX : [];
     var revs = list.map(function (x) {
       return x && x.revenue > 0 ? x.revenue : 0;
     }).filter(function (v) { return v > 0; });
-    if (!revs.length) return _v377OpeningHist;
-    var avg = revs.reduce(function (n, v) { return n + v; }, 0) /
-      revs.length;
-    var total = 68;
-    try {
-      if (typeof GAME !== 'undefined' && GAME.state &&
-          GAME.state.stores && GAME.state.stores.total > 0) {
-        total = GAME.state.stores.total;
-      }
-    } catch (e) {}
+    if (!revs.length) return 0;
     var day = (typeof SIM !== 'undefined' && SIM && SIM.day > 0)
       ? SIM.day : 214;
-    var daysBefore = Math.max(0, Math.min(day - 1, 213));
-    _v377OpeningHist = Math.max(_v377OpeningHist,
-      Math.round(avg * total * daysBefore));
+    if (day < 214) return 0;
+    var avg = revs.reduce(function (n, v) { return n + v; }, 0) /
+      revs.length;
+    _v377OpeningHist = Math.round(avg * 68 * 213);
+    if (cross) cross.openHist419 = _v377OpeningHist;
     return _v377OpeningHist;
   } catch (e) { return _v377OpeningHist; }
 }
