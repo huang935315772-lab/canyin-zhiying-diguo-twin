@@ -3,7 +3,7 @@
  * 自执行 ui436Install()，也可显式调 ui436Init() /
  * ui436Mount()，重复调不会摆出第二份）。只动摆法
  * 与标签，不改一笔经营数值、不落存档键：
- * 本版可见改进：只看十年后到期的——接着 v4.26 只
+ * 本版可见改进：只看九到十年内到期的——接着 v4.26 只
  * 看后年到期的、v4.27 只看大后年到期的、v4.28 只
  * 看四年后到期的、v4.30 只看五年后到期的、
  * v4.31 只看六年后到期的、v4.32 只看七年后到期的、
@@ -110,7 +110,7 @@ function _ui436DialogOpen() {
   });
   return found;
 }
-/* 只看十年后到期的：挑没挑这一档只记在这一回里，
+/* 只看九到十年内到期的：挑没挑这一档只记在这一回里，
  * 不往存档里写。十年后到期照卡面上写的话现认：明说
  * 十年后到期、一百二十个月后到期、还有/还剩三千二
  * 百八十六到三千六百五十天到期（数字与中文数都认）
@@ -308,7 +308,7 @@ function _ui436Paint() {
         ? '有事的都十年后到期 · 共 ' + total + ' 张'
         : _ui436Only
           ? '十年后到期的 ' + showingNow + ' 张摆着 · 看全部 ' + total + ' 张'
-          : '只看十年后到期的 ' + showingNow + ' 张 · 共 ' + total + ' 张';
+          : '只看九到十年内到期的 ' + showingNow + ' 张 · 共 ' + total + ' 张';
   btn.disabled = false; /* 禁用改可聚焦 aria-disabled，读屏读得到原因 */
   if (btn.setAttribute) {
     btn.setAttribute('aria-pressed',
@@ -324,7 +324,7 @@ function _ui436Paint() {
           : _ui436Only
             ? '名单里只摆十年后到期的 ' + showingNow +
               ' 张，点开把全部 ' + total + ' 张都摆回来'
-            : '名单里只看十年后到期的 ' + showingNow +
+            : '名单里只看九到十年内到期的 ' + showingNow +
               ' 张，不是十年后到期的先收走，全部共 ' + total + ' 张');
     btn.setAttribute('title', few
       ? '没什么要挑的'

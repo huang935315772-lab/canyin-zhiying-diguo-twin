@@ -524,10 +524,20 @@ function _b436SupplyBatches(today) {
     out.push({
       id: 'sup|' + docNo, src: 'supply', inv: inv, docNo: docNo,
       supName: String(o.supName || o.supplier || '').slice(0, 40),
+      storeTxt: o.storeId != null && storeName[String(o.storeId)]
+        ? storeName[String(o.storeId)] : '',
       inDay: arrive, qty: Math.min(_b436Params.maxQty, +o.qty),
       unitPrice: _b436Round2(_b436Num(o.unitPrice, 0, 100000, 0)),
     });
   };
+  var storeName = Object.create(null);
+  var slist = st && _b436IsObj(st.stores) && Array.isArray(st.stores.list)
+    ? st.stores.list : [];
+  slist.forEach(function (x) {
+    if (_b436IsObj(x) && x.id != null) {
+      storeName[String(x.id)] = String(x.name || '').slice(0, 40);
+    }
+  });
   var sup = st && _b436IsObj(st.cross) ? st.cross.supply356 : null;
   if (sup && Array.isArray(sup.orders)) sup.orders.slice(0, 2000).forEach(take);
   var orders = st && _b436IsObj(st.inventory) ? st.inventory.orders : null;
@@ -620,6 +630,7 @@ function _b436Batches(stock, supply, scrapped, today) {
     var expiryDay = (b.inDay != null && shelf) ? b.inDay + shelf : null;
     return {
       id: b.id, src: b.src, docNo: b.docNo, supName: b.supName,
+      storeTxt: b.storeTxt || '',
       inDay: b.inDay,
       inTxt: b.inDay != null ? _b436Date(b.inDay) : '入仓日子暂缺',
       shelfDays: shelf, expiryDay: expiryDay,
@@ -630,12 +641,26 @@ function _b436Batches(stock, supply, scrapped, today) {
       unitPrice: b.unitPrice > 0 ? b.unitPrice : (spot.price || null),
       priceTxt: (b.unitPrice > 0 || spot.price > 0)
         ? _b436Price(b.unitPrice > 0 ? b.unitPrice : spot.price) +
-          (b.src === 'pool' ? '（' + spot.src + '，不是采购价）' : '')
+          (!(b.unitPrice > 0) ? '（' + spot.src + '，不是采购价）' : '')
         : '采购价暂缺',
       atRiskQty: 0, atRiskValueYuan: null, finishTxt: '',
       status: '', statusTxt: '', fefoOrder: null, fefoTxt: '',
     };
   });
+  /* v4.37深查：订量扣报废不是剩量，日常耗用没逐批记。
+   * 照先到期先出，旧批先用掉：仓里现有量从最新批往旧
+   * 批分摊封顶，剩量合计不超仓量，临期货值不虚高。 */
+  if (stock.qty != null && rows.length && rows[0].src !== 'pool') {
+    var capLeft = stock.qty;
+    rows.slice().sort(function (a, b) {
+      return (b.inDay || 0) - (a.inDay || 0);
+    }).forEach(function (r) {
+      var keep = Math.max(0, Math.min(r.remainQty, capLeft));
+      if (keep < r.remainQty) r.remainCapped = true;
+      r.remainQty = _b436Round1(keep);
+      capLeft = Math.max(0, capLeft - keep);
+    });
+  }
   var usable = rows.filter(function (r) {
     return r.remainQty > 0 && !(r.daysLeft != null && r.daysLeft < 0);
   }).sort(function (a, b) {
@@ -742,19 +767,19 @@ function _b436Book(today) {
       diffQty: null, txt: '' };
     if (stdQty != null && stock.dailyUse) {
       use.diffQty = _b436Round2(stock.dailyUse - stdQty);
-      use.txt = '标准耗用（照配方×销量记）' + _b436QtyTxt(stdQty) +
+      use.txt = '昨日配方耗用（照配方×销量记）' + _b436QtyTxt(stdQty) +
         (stock.unit || '') + '，仓里日耗账面 ' +
         _b436QtyTxt(stock.dailyUse) + (stock.unit || '') +
         (use.diffQty > 0
-          ? '，实际比标准多用 ' + _b436QtyTxt(use.diffQty) + (stock.unit || '')
+          ? '，账面比昨日配方多 ' + _b436QtyTxt(use.diffQty) + (stock.unit || '')
           : use.diffQty < 0
-            ? '，实际比标准少用 ' + _b436QtyTxt(-use.diffQty) + (stock.unit || '')
-            : '，实际与标准对得上');
+            ? '，账面比昨日配方少 ' + _b436QtyTxt(-use.diffQty) + (stock.unit || '')
+            : '，账面与昨日配方对得上');
     } else if (stdQty == null) {
-      use.txt = '标准耗用暂缺（照配方×销量记的当日耗用还没对上），' +
-        '标准与实际的差异先看不了，不编差异。';
+      use.txt = '昨日配方耗用暂缺（照配方×销量记的耗用还没对上），' +
+        '两边差异先看不了，不编差异。';
     } else {
-      use.txt = '仓里日耗账面暂缺，标准与实际的差异先看不了，不编差异。';
+      use.txt = '仓里日耗账面暂缺，两边差异先看不了，不编差异。';
     }
     var row = {
       inv: stock.inv, unit: stock.unit, stockQty: stock.qty,
@@ -1181,7 +1206,7 @@ function batch436CardHTML() {
     'padding:12px;color:#F3EAD8">';
   html += '<div style="font-weight:700;font-size:15px">库存真批次</div>';
   html += '<div style="' + _b436SubStyle() + '">' +
-    '按食材看仓里每一批：哪天到货、多少量、采购价多少、保质到哪天，先到期先出排第几；账上没记的明说暂缺。' +
+    '仓里哪批货先到期、哪批快放不住，一眼看清；账上没记的明说暂缺。' +
     '</div>';
   if (_b436Msg) {
     html += '<div role="status" style="margin:6px 0;overflow-wrap:anywhere">' +
@@ -1244,6 +1269,8 @@ function batch436CardHTML() {
           (sel.unit ? '/' + sel.unit : ''),
         [b.docNo ? '采购单 ' + b.docNo : '采购单号暂缺',
           b.supName ? '供应商' + b.supName : '',
+          b.storeTxt ? '送到' + b.storeTxt : '',
+          b.remainCapped ? '剩量照仓里现有量分摊' : '',
           b.inTxt + '到货',
           '保质到' + b.expiryTxt,
           b.atRiskQty > 0
@@ -1265,9 +1292,9 @@ function batch436CardHTML() {
     html += '<div style="' + _b436SubStyle() + ';padding:2px 0">' +
       _b436Esc(m) + '</div>';
   });
-  html += '<div style="' + _b436HeadStyle() + '">¥ 亲手干预</div>';
+  html += '<div style="' + _b436HeadStyle() + '">¥ 亲手办一回</div>';
   html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
-    '钱从公司现金出；这一笔只记干预本身与当时批次的样子，不改仓里量，一个月后回看当时与眼下对照。' +
+    '钱从公司现金出；这一笔只记办的事与当时批次的样子，不改仓里量，一个月后回看对照。' +
     '</div>';
   _b436Kinds.forEach(function (kind) {
     var step = view.steps[kind];

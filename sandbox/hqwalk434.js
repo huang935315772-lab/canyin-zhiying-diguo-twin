@@ -358,13 +358,13 @@ function _hq434Facts() {
     f.revIncomplete = rev.incomplete;
     f.revMissingWhy = rev.incomplete
       ? '本月营收流水完整合计（' + _hq434IncompleteTxt(rev) + '）'
-      : '本月营收流水';
+      : '本月堂食营收流水';
   } else {
     f.monthRevYuan = rev.netYuan;
     f.revCount = rev.revCount;
     f.revIncomplete = rev.incomplete;
     if (rev.incomplete) {
-      f.revMissingWhy = '本月营收流水完整合计（' +
+      f.revMissingWhy = '本月堂食营收流水完整合计（' +
         _hq434IncompleteTxt(rev) + '）';
     }
   }
@@ -404,7 +404,7 @@ function _hq434Facts() {
     if (!f.staffRoster) f.staffRoster = null;
   }
   var items = st && _hq434IsObj(st.inventory) ? st.inventory.items : null;
-  if (Array.isArray(items)) {
+  if (Array.isArray(items) && items.length) {
     var low = 0;
     items.forEach(function (it) {
       if (Array.isArray(it) && typeof it[3] === 'number' && it[3] < 2) low++;
@@ -421,10 +421,10 @@ function _hq434IncompleteTxt(rev) {
 function _hq434StoresTxt(f) {
   if (f.storesTotal != null) {
     return '全国 ' + f.storesTotal + ' 家门店，有档案的 ' +
-      f.storesListed + ' 家，营业中 ' + f.storesOpen + ' 家';
+      f.storesListed + ' 家，有档案的营业中 ' + f.storesOpen + ' 家';
   }
   if (f.storesListed != null) {
-    return '有档案的门店 ' + f.storesListed + ' 家，营业中 ' +
+    return '有档案的门店 ' + f.storesListed + ' 家，有档案的营业中 ' +
       f.storesOpen + ' 家，全国门店总数暂缺';
   }
   return '';
@@ -452,14 +452,14 @@ function hq434Report(role) {
   var lines = [], missing = [];
   var revLine = function () {
     if (f.monthRevYuan != null) {
-      return '本月各店营收流水 ' + _hq434Money(f.monthRevYuan) +
+      return '本月各店堂食营收流水 ' + _hq434Money(f.monthRevYuan) +
         '（' + f.revCount + ' 笔进账，退款已经冲减' +
         (f.revIncomplete ? '；流水没读完、合计不完整，不冒充全月合计' : '') +
         '）。';
     }
     return f.revMissingWhy === '总账流水'
-      ? '本月营收流水暂缺：总账流水还没对上，我不敢报数。'
-      : '本月营收流水暂缺：总账里还没记到各店本月的营收' +
+      ? '本月堂食营收流水暂缺：总账流水还没对上，我不敢报数。'
+      : '本月堂食营收流水暂缺：总账里还没记到各店本月的堂食营收' +
         (f.revIncomplete ? '，读到的部分也没读完，不敢说全月没有' : '') + '。';
   };
   if (role === 'fin') {
@@ -487,9 +487,7 @@ function hq434Report(role) {
       ? '账上现金 ' + _hq434Money(f.cashYuan) +
         (f.cashYuan < 0
           ? '，已经是负数，得先把回款和付款排个先后，别让账上断了气。'
-          : f.monthRevYuan != null && f.cashYuan < f.monthRevYuan
-            ? '，比本月营收流水还薄，周转要盯紧，付款别都挤在一处。'
-            : '，照眼下的进出还转得开，我盯着回款和付款的节奏。')
+          : '，我盯着回款和付款的节奏，付款别都挤在一处。')
       : '账上现金暂缺，现金账还没对上，我先把账对清楚再跟您报数。';
     base.answers.rev = revLine();
     base.answers.stores = (f.storesTotal != null || f.storesListed != null)
@@ -503,7 +501,7 @@ function hq434Report(role) {
         ? '眼下最要紧的是本月流水没读完、合计不完整，我先把流水补齐再报全月数。'
         : f.cashYuan < 0
           ? '眼下最要紧的是账上现金已经是负数，我先把回款和付款排个先后。'
-          : '账上现金 ' + _hq434Money(f.cashYuan) + '，本月营收流水 ' +
+          : '账上现金 ' + _hq434Money(f.cashYuan) + '，本月堂食营收流水 ' +
             _hq434Money(f.monthRevYuan) + '，我盯着回款和付款，有事第一时间报。';
   } else if (role === 'ops') {
     if (f.storesTotal != null || f.storesListed != null) {
@@ -545,10 +543,12 @@ function hq434Report(role) {
       : '门店名单暂缺，门店的账还没对上，我先把名单对清楚再跟您报数。';
     base.answers.orders =
       (f.ordersYesterday != null
-        ? '昨日一共 ' + f.ordersYesterday + ' 单'
+        ? '昨日有档案的店一共 ' + f.ordersYesterday + ' 单（' +
+          f.ordersStores + ' 家店报了单量）'
         : '昨日单量暂缺，各店还没报上来') +
       (f.ratingAvg != null
-        ? '，顾客评分均值 ' + f.ratingAvg + ' 分' +
+        ? '，顾客评分均值 ' + f.ratingAvg + ' 分（' +
+          f.ratingStores + ' 家店攒下了评分）' +
           (f.ratingAvg >= 4.5 ? '，客人大多吃得满意。'
             : f.ratingAvg >= 4 ? '，大体满意，还有能往上提的地方。'
             : '，客人意见不少，得盯紧出品和服务。')
@@ -566,8 +566,8 @@ function hq434Report(role) {
           ? '眼下最要紧的是顾客评分均值只有 ' + f.ratingAvg + ' 分，我先把各店出品和服务盯紧。'
           : f.ordersYesterday == null
             ? '眼下最要紧的是昨日单量暂缺，我催各店把单量报上来再跟您报数。'
-            : '各店照常转着，昨日一共 ' + f.ordersYesterday +
-              ' 单，我盯着高峰出餐和客人反馈，有事第一时间报。';
+            : '各店照常转着，昨日有档案的店一共 ' + f.ordersYesterday +
+              ' 单（有档案的店），我盯着高峰出餐和客人反馈，有事第一时间报。';
   } else {
     if (f.staffRoster != null) {
       lines.push('员工名册在职 ' + f.staffRoster + ' 人。');
@@ -590,8 +590,8 @@ function hq434Report(role) {
       missing.push('门店名单');
       lines.push('门店名单暂缺：门店的账还没对上。');
     }
-    var avgStaff = (f.storeStaff != null && f.storesOpen)
-      ? Math.round(f.storeStaff / f.storesOpen * 10) / 10 : null;
+    var avgStaff = (f.storeStaff != null && f.storeStaffStores)
+      ? Math.round(f.storeStaff / f.storeStaffStores * 10) / 10 : null;
     base.questions = [
       { key: 'roster', label: '现在多少人？' },
       { key: 'storeStaff', label: '门店人手够不够？' },
@@ -606,22 +606,24 @@ function hq434Report(role) {
     base.answers.storeStaff = f.storeStaff != null
       ? '门店名单记的店员 ' + f.storeStaff + ' 人' +
         (avgStaff != null
-          ? '，营业中的店平均每家约 ' + avgStaff + ' 人' +
+          ? '，报了人数的店平均每家约 ' + avgStaff + ' 人' +
             (avgStaff < 8
               ? '，有些店人手偏紧，高峰容易排队，我排个先后补人。'
               : '，照眼下的量大体转得开，缺人的店我单独盯。')
-          : '，营业中的店数还没对上，平均数先不报。')
+          : '，报人数的店数还没对上，平均数先不报。')
       : '门店店员人数暂缺，名单上没记，我回头把各店人数收齐再跟您报。';
     base.answers.hire = (f.staffRoster == null && f.storeStaff == null)
       ? '名册和门店人数都暂缺，我先把人数对清楚，再跟您说招人排在哪儿。'
       : avgStaff != null && avgStaff < 8
-        ? '要紧：营业中的店平均每家约 ' + avgStaff +
+        ? '要紧：报了人数的店平均每家约 ' + avgStaff +
           ' 人，有些店人手偏紧，我把缺人的店排个先后，先补最紧的。'
-        : '眼下不算最要紧：人手大体转得开，我盯着缺人的店和离职的动静，有变化第一时间报。';
+        : avgStaff == null
+          ? '先把各店人数收齐，平均数出来了再跟您说招人排在哪儿。'
+          : '眼下不算最要紧：人手大体转得开，我盯着缺人的店和离职的动静，有变化第一时间报。';
     base.situation = (f.staffRoster == null && f.storeStaff == null)
       ? '眼下最要紧的是把人数对清楚：名册和门店人数都暂缺，我对细了再跟您报数。'
       : avgStaff != null && avgStaff < 8
-        ? '眼下最要紧的是有些店人手偏紧，营业中的店平均每家约 ' +
+        ? '眼下最要紧的是有些店人手偏紧，报了人数的店平均每家约 ' +
           avgStaff + ' 人，我把缺人的店排个先后。'
         : '人手照常转着' +
           (f.staffRoster != null ? '，名册在职 ' + f.staffRoster + ' 人' : '') +
@@ -845,7 +847,7 @@ function hq434Open() {
       rep.questions.map(function (q) { return opt(q.key, q.label); }).join('') +
       opt('command', rep.command) +
       '<div style="opacity:.7;font-size:12px;margin-top:6px">' +
-        '交代的话先记下，不动账，办成什么样后续看执行。</div>' +
+        '我记下了，办得怎么样回头跟您报。</div>' +
       opt('close', '先聊到这儿');
   }
   function openTalk(npc) {
