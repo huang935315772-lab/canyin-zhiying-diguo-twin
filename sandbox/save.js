@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v4.11';
+var TWIN_GAME_VERSION = 'v4.12';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -237,7 +237,7 @@ function _saveTrimDeep(root) {
     causal364: 1, causal366: 1, causal367: 1, compliance360: 1,
     credit378: 1, delivery376: 1, delivery380: 1, dish376: 1,
     employee362: 1, equip359: 1, fin371: 1, funds363: 1,
-    chain383a: 1, chain383b: 1, chain384a: 1, chain384b: 1, chain386a: 1, chain386b: 1, chain387a: 1, chain387b: 1, chain388a: 1, chain388b: 1, chain390a: 1, chain390b: 1, chain391a: 1, chain391b: 1, chain392a: 1, chain392b: 1, chain394a: 1, chain394b: 1, chain395a: 1, chain395b: 1, chain396a: 1, chain396b: 1, chain398a: 1, chain398b: 1, chain399a: 1, chain399b: 1, chain400a: 1, chain400b: 1, chain402a: 1, chain402b: 1, chain403a: 1, chain403b: 1, chain404a: 1, chain404b: 1, chain406a: 1, chain406b: 1, chain407a: 1, chain407b: 1, chain408a: 1, chain408b: 1, chain410a: 1, chain410b: 1, chain411a: 1, chain411b: 1, ingredient380: 1, ingredient382: 1, member382: 1, supplier382: 1, inv358: 1, member375: 1, org370: 1,
+    chain383a: 1, chain383b: 1, chain384a: 1, chain384b: 1, chain386a: 1, chain386b: 1, chain387a: 1, chain387b: 1, chain388a: 1, chain388b: 1, chain390a: 1, chain390b: 1, chain391a: 1, chain391b: 1, chain392a: 1, chain392b: 1, chain394a: 1, chain394b: 1, chain395a: 1, chain395b: 1, chain396a: 1, chain396b: 1, chain398a: 1, chain398b: 1, chain399a: 1, chain399b: 1, chain400a: 1, chain400b: 1, chain402a: 1, chain402b: 1, chain403a: 1, chain403b: 1, chain404a: 1, chain404b: 1, chain406a: 1, chain406b: 1, chain407a: 1, chain407b: 1, chain408a: 1, chain408b: 1, chain410a: 1, chain410b: 1, chain411a: 1, chain411b: 1, chain412a: 1, chain412b: 1, ingredient380: 1, ingredient382: 1, member382: 1, supplier382: 1, inv358: 1, member375: 1, org370: 1,
     org375: 1, people378: 1, price380: 1, reg364: 1, reg366: 1,
     rent379: 1, res372: 1, store371: 1, supply374: 1, tax363: 1,
     tax367: 1, wealth372: 1
@@ -1948,6 +1948,8 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof chain410bRestore === 'function') chain410bRestore(g && g.cross ? _saveClone(g.cross.chain410b) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain410b'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof chain411aRestore === 'function') chain411aRestore(g && g.cross ? _saveClone(g.cross.chain411a) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain411a'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof chain411bRestore === 'function') chain411bRestore(g && g.cross ? _saveClone(g.cross.chain411b) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain411b'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof chain412aRestore === 'function') chain412aRestore(g && g.cross ? _saveClone(g.cross.chain412a) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain412a'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof chain412bRestore === 'function') chain412bRestore(g && g.cross ? _saveClone(g.cross.chain412b) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain412b'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会
