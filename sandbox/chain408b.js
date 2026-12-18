@@ -540,7 +540,7 @@ function _ch408bJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* v4.16：叫号屏/洗碗机先写到的那笔归新链，这边让行防一笔多账 */
-    var _newAt416 = memo.search(/(叫号屏|排号屏|洗碗机|洗碗设备)/);
+    var _newAt416 = memo.search(/(叫号屏|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机)/);
     if (_newAt416 >= 0 && (memo.search(/(餐具|碗碟|破损更换)/) < 0 ||
         _newAt416 < memo.search(/(餐具|碗碟|破损更换)/))) return;
     var isTableware = /(餐具|碗碟|破损更换)/.test(memo);

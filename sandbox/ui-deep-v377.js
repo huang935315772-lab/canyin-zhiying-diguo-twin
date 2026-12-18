@@ -271,16 +271,24 @@ function v377CumYuan(ledgerC, todayRev, revTotalSum, openingHistYuan) {
     led + today, hist + today, today);
   return best > 0 ? Math.round(best) : null;
 }
-var _v377OpeningHist = null;
+var _v377OpeningHist = 0;
+function v377CumLabel(total) {
+  var n = (typeof total === 'number' && isFinite(total) && total > 0)
+    ? Math.round(total) : 68;
+  return '累计营收（全国' + n + '店，含接管前历史与今日）';
+}
 function v377OpeningHistYuan() {
-  if (_v377OpeningHist != null) return _v377OpeningHist;
+  /* v4.18：不再冻结首采样——首采样可能在门店没摆齐/店均
+   * 还没起来时取到，冻住后门店与店均涨了历史段也不动。
+   * 每次按现店均×现门店数×接管前213天现算滚动，只取
+   * 历史最大值防累计回落；没数据回已记最大值不编。 */
   try {
     var list = (typeof BIZ !== 'undefined' && BIZ &&
       Array.isArray(BIZ.storesX)) ? BIZ.storesX : [];
     var revs = list.map(function (x) {
       return x && x.revenue > 0 ? x.revenue : 0;
     }).filter(function (v) { return v > 0; });
-    if (!revs.length) return 0;
+    if (!revs.length) return _v377OpeningHist;
     var avg = revs.reduce(function (n, v) { return n + v; }, 0) /
       revs.length;
     var total = 68;
@@ -293,9 +301,10 @@ function v377OpeningHistYuan() {
     var day = (typeof SIM !== 'undefined' && SIM && SIM.day > 0)
       ? SIM.day : 214;
     var daysBefore = Math.max(0, Math.min(day - 1, 213));
-    _v377OpeningHist = Math.round(avg * total * daysBefore);
+    _v377OpeningHist = Math.max(_v377OpeningHist,
+      Math.round(avg * total * daysBefore));
     return _v377OpeningHist;
-  } catch (e) { return 0; }
+  } catch (e) { return _v377OpeningHist; }
 }
 function v377MoneyWan(yuan) {
   if (typeof yuan !== 'number' || !isFinite(yuan)) return '—';
@@ -472,7 +481,16 @@ function _v377Labels() {
     var valEl = _v377ById('stRevVal');
     if (cum != null && valEl) _v377Text(valEl, v377MoneyWan(cum));
     var subEl = _v377ById('stRevSub');
-    if (subEl) _v377Text(subEl, '累计营收（68店开业至今，含今日）');
+    if (subEl) {
+      var _tot = 68;
+      try {
+        if (typeof GAME !== 'undefined' && GAME.state &&
+            GAME.state.stores && GAME.state.stores.total > 0) {
+          _tot = GAME.state.stores.total;
+        }
+      } catch (e) {}
+      _v377Text(subEl, v377CumLabel(_tot));
+    }
   } catch (e) {}
   /* 全市门店：今年约数与 2024 基数分开写 */
   _v377All('#cityPanel *').forEach(function (el) {

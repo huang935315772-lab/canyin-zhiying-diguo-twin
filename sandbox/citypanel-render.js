@@ -151,7 +151,7 @@ function cityMarketBlocksHTML() {
     ['今日全市餐饮消费（到现在）', cpMoney(v.mktDaySoFar), v.mktAnnual == null ? '暂无全年餐饮收入数据' : '年均 ' + cpYi(v.mktAnnual / 365, 2) + '/天'],
     ['全市餐饮门店（今年约数）', v.stores == null ? '暂无' : cpWan(v.stores) + '家', v.compNet == null ? '暂无净变化数据' : '今日净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家'],
     ['行无疆在' + v.city, v.cityStores + ' 家', '本市今日营收 ' + (typeof fmt === 'function' ? fmt(v.ourRev) : '¥' + v.ourRev)],
-    ['占全市份额', cpPct(v.share, 3), v.shareTrend.recorded ? '近 7 天平均 ' + cpPct(v.shareTrend.avg, 3) : '暂无记录']
+    ['占全市份额（今日开门至今）', cpPct(v.share, 3), '本市' + v.cityStores + '家今日营收 ÷ 全市今日消费，同为开门至今' + (v.shareTrend.recorded ? ' · 近 7 天平均 ' + cpPct(v.shareTrend.avg, 3) : '')]
   ].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
   h += '<div class="miniCard glass"><h4>各区商圈排行 · 今日</h4><table class="pl"><tr><th>商圈</th><th class="r">今日商圈客流</th><th class="r">今日商圈营收</th><th class="r">人均消费</th><th class="r">我方门店</th><th class="r">竞品门店</th></tr>' +
     v.districts.map(function (d) {
