@@ -540,7 +540,7 @@ function _ch399bJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进餐具洗消账 */
-    if (/团购|扣点|半成品|预制菜|午市|储值|员工餐/.test(memo)) return;
+    if (/团购|扣点|半成品|预制菜|午市|储值|员工餐|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇/.test(memo)) return;
     var isMeal = /(餐具|洗消|消毒|碗筷)/.test(memo);
     var isRefund = amtC < 0 && isMeal &&
       /(退款|退回|赔付)/.test(memo);
