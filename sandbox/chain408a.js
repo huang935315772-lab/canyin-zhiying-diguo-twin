@@ -1,0 +1,1542 @@
+/* ================= 油烟净化维保怎么传到账上（sandbox/chain408a.js）v4.08 =================
+ * 五链新一条（照 407 结构、单号前缀 YY/JH 与旧条分开）：净化器一天天积油、烟道一截截堵下去，一
+ * 路摆到账上——本月油烟净化维保花费约占堂食营收几成、食
+ * 材花费照真记多少作对照、每单到手摊算估算明说、门
+ * 店毛利还剩多少、传到集团现金多少，油烟净化集中清洗与净化巡检加派两头现金摆哪头，清洗师傅、店长、总部合规三方谁连着谁，一张卡看清；老
+ * 板亲手选一件办，钱真从公司现金出、留单号凭证；一
+ * 个月后回看当时与眼下对照。
+ *   ① 只读现账（现账没单独记油烟净化维保花费时明说暂缺、
+ *      不编不办）：门店名单与总账流水原格守卫读取，
+ *      油烟净化维保花费认摘要写油烟/净化器/烟道清洗
+ *      的花费，堂食营收认门店营收科目
+ *      （rev_store）进账，食材花费对照认食材科目
+ *      （food）与摘要写食材/进货的花费
+ *      （油烟净化维保本身不进对照、免双计），油烟净化退款类
+ *      （摘要写油烟/净化器/烟道清洗又写
+ *      退款/退回/退货/赔付）单列、不进油烟净化维保花费。现账无油烟净化维保
+ *      专用科目。账上没单独记净化器几台、烟道多长与单次清洗钱：占
+ *      比只拿本月真记油烟净化维保花费除堂食营收流水现算，
+ *      哪一头没记就明说暂缺、不估单次清洗钱；店员人数
+ *      读门店名单现数摆对照。每单摊算照全店单量估算
+ *      明说。只看不落键、不替总账落键，油烟净化维保花费已
+ *      在总账算过不重复算。
+ *   ② 亲手干预两件选一件：油烟净化集中清洗或净化巡检加派，
+ *      先问一句确认了才真办，钱只从公司现金一处出
+ *      （misc 科目、挂店编号）留单号，只记干预与办
+ *      时快照，不改总账流水、不改油烟净化安排、不替门
+ *      店记食材花费。干预可办只认真实账：店开着门、本
+ *      月门店营收真流水大于零就能办，没单独记油烟净化维保
+ *      花费就明说暂缺不估比例、不挡干预；没开门、营收
+ *      流水暂缺的店不花这笔钱。本卡干预流水挂本卡编号、不进油烟净化维保花费重
+ *      复认。
+ *   ③ 同店隔三十天再办下一回（两件合算冷却）；账暂
+ *      缺、现金不够整笔不动明说为什么；大额另过既
+ *      有重大事项核对，没确认一分不动。两步确认记
+ *      金额，变价拒绝重确认不扣款；办前预检快照越
+ *      界钳制。
+ *   ④ 一个月回看只读现账对照，只看变化不归因。
+ * 状态挂 GAME.state.cross.chain408a（格式仍为 1），懒
+ * 种子只看不落键，旧档照常打开。读档清洗白名单验
+ * 真：认领绑店名、全对平优先，假记录抢不走流水凭
+ * 证、不处置真记录；冷却截断保每店最近一笔；单独
+ * 塞的假日子不算数。文案只写游戏世界的事，日期年
+ * 月日，按钮不小于 44px。集成：拼版排在 chain407b.js
+ * 之后（本版资产块若改名以集成组顺序为准）、加块同
+ * 步改前一区块 end；总部 hq.js 加 chain408aBox 容器
+ * 调 chain408aMount；save.js 登记 chain408a 豁免一行
+ * （豁免表加 chain408a: 1）与恢复一行
+ * （chain408aRestore(_saveClone(g.cross.chain408a)，
+ * 旧档传 undefined）。函数名查重：chain408a /
+ * _ch408a 无重名。 */
+var _ch408aParams = {
+  coolDays: 30,           /* 同一家店隔这么久再办下一回 */
+  windowDays: 30,         /* 回看对照：近一个月对再往前一个月 */
+  entryCap: 60,           /* 干预记录留最近这么多笔 */
+  heavyRatePct: 3,       /* 油烟净化维保占比到这条线算油烟净化维保花费偏厚 */
+  prep: { baseYuan: 1400, revPct: 5, capYuan: 5500 },
+  care: { baseYuan: 850, revPct: 4, capYuan: 4200 },
+  topRows: 8,             /* 卡上先摆最要紧的这么多家 */
+};
+var _ch408aKinds = ['prep', 'care'];
+var _ch408aKindNames = { prep: '油烟净化集中清洗', care: '净化巡检加派' };
+var _ch408aDocPrefix = { prep: 'YY', care: 'JH' };
+var _ch408aPhaseNames = { heavy: '油烟净化维保花费偏厚', paying: '油烟净化维保花费在记',
+  calm: '没记油烟净化维保花费', closed: '没开门', missing: '油烟净化维保账暂缺' };
+var _ch408aSelId = '';    /* 卡上点选的店，只存页面变量 */
+var _ch408aMsg = '';
+var _ch408aConfirm = '';  /* 先问一句时记下种类与店，只记在眼前 */
+var _ch408aShowAll = false; /* 排行展开全部店，只存页面变量 */
+
+/* ---------- 小工具 ---------- */
+function _ch408aEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function _ch408aNum(v, lo, hi, dft) {
+  var n = +v;
+  if (!isFinite(n)) return dft;
+  return Math.max(lo, Math.min(hi, n));
+}
+function _ch408aRound1(n) { return Math.round((+n || 0) * 10) / 10; }
+function _ch408aDay() {
+  try {
+    var d = +GAME.state.time.day;
+    if (isFinite(d) && d >= 1 && d <= 100000) return Math.floor(d);
+  } catch (e) {}
+  try { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+  catch (e) { return 214; }
+}
+/* 日历锚点：第 1 天 = 2026年5月4日（store.js 唯一来源） */
+function _ch408aDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
+function _ch408aYmd(day) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(day); } catch (e) {}
+  return dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') +
+    String(dt.getDate()).padStart(2, '0');
+}
+function _ch408aYm(day) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  try { if (typeof gameDate === 'function') dt = gameDate(day); } catch (e) {}
+  return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
+}
+function _ch408aMoney(yuan) {
+  var n = Math.round(+yuan || 0);
+  return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('zh-CN');
+}
+function _ch408aState() {
+  try {
+    return (typeof GAME !== 'undefined' && GAME && GAME.state &&
+      typeof GAME.state === 'object') ? GAME.state : null;
+  } catch (e) { return null; }
+}
+function _ch408aIsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+/* 账上读到的数：是有限数才认，读不到返回 null（暂缺，不编） */
+function _ch408aReadNum(v, lo, hi) {
+  if (typeof v !== 'number' || !isFinite(v)) return null;
+  if (v < lo || v > hi) return null;
+  return v;
+}
+function _ch408aCash() {
+  var st = _ch408aState();
+  var c = st && st.money ? st.money.cash : null;
+  return (typeof c === 'number' && isFinite(c)) ? c : null;
+}
+function _ch408aReject(reason, msg, extra) {
+  var r = { ok: false, reason: reason, msg: msg };
+  if (extra) Object.keys(extra).forEach(function (k) { r[k] = extra[k]; });
+  _ch408aMsg = msg;
+  return r;
+}
+function _ch408aKindId(v) {
+  if (_ch408aKinds.indexOf(v) >= 0) return v;
+  var hit = null;
+  _ch408aKinds.forEach(function (k) {
+    if (_ch408aKindNames[k] === v) hit = k;
+  });
+  return hit;
+}
+function _ch408aBadId(id) {
+  return id == null || String(id) === '' || String(id) === '__proto__' ||
+    String(id) === 'constructor' || String(id) === 'prototype' ||
+    !/^[\w-]{1,64}$/.test(String(id));
+}
+/* 办事花费：底钱加照日营收算的跑动花费，封顶；清洗
+ * 时照同一规矩重算对平。 */
+function _ch408aCost(kind, dailyRevYuan) {
+  var kp = _ch408aParams[kind];
+  var basis = Math.max(0, Math.round(+dailyRevYuan || 0));
+  var sub = Math.round(basis * kp.revPct / 100 / 100) * 100;
+  var total = Math.min(kp.capYuan, kp.baseYuan + sub);
+  return { baseYuan: kp.baseYuan, subYuan: total - kp.baseYuan,
+    totalYuan: total };
+}
+/* 油烟净化维保花费偏厚到什么地步：本月油烟净化维保花费占堂食营收流水百分之
+ * 三以上算油烟净化维保花费偏厚，记着油烟净化维保但比例低一些算油烟净化维保花费在记；清洗
+ * 时照同一规矩对平。 */
+function _ch408aPhaseOf(ratePct) {
+  if (ratePct == null) return 'missing';
+  if (ratePct >= _ch408aParams.heavyRatePct) return 'heavy';
+  if (ratePct > 0) return 'paying';
+  return 'calm';
+}
+/* 办时快照一句话：特定花费真记着就照真记摆，没单独
+ * 记就明说暂缺、不编比例，只摆本月堂食营收流水。 */
+function _ch408aSnapTxt(row) {
+  if (row && row.deductYuan != null && row.ratePct != null) {
+    return '本月油烟净化维保花费 ' + _ch408aMoney(row.deductYuan) +
+      '、约占本月堂食营收流水的 ' + row.ratePct + '%';
+  }
+  return '这一项现账没单独记、暂缺不估比例，本月堂食营收流水 ' +
+    _ch408aMoney(row ? row.monthRevYuan : null);
+}
+function _ch408aHasState() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
+      GAME.state.cross.chain408a &&
+      typeof GAME.state.cross.chain408a === 'object' &&
+      !Array.isArray(GAME.state.cross.chain408a));
+  } catch (e) { return false; }
+}
+function _ch408aBlank(today) {
+  var stores = {};
+  try { Object.setPrototypeOf(stores, null); } catch (e) {}
+  return { v: 1, seq: 0, engagedDay: today, stores: stores, entries: [] };
+}
+function _ch408aNextSeq(st0) {
+  var seq = (st0 ? st0.seq : 0) + 1;
+  if (isFinite(seq) && seq >= 1 && seq <= 999999999) return seq;
+  var used = Object.create(null);
+  (st0 && Array.isArray(st0.entries) ? st0.entries : []).forEach(function (e) {
+    if (e && isFinite(e.seqNo)) used[e.seqNo] = true;
+  });
+  seq = 1;
+  while (used[seq]) seq++;
+  return seq;
+}
+/* 公司流水里对得上凭证的干预：单号、日子、金额都对得
+ * 上，摘要是干预那一处写下的那句，还认得出哪家店、
+ * 哪一件、当时油烟净化维保占比多少、本月油烟净化维保花费多少；清洗留记
+ * 录时这类先留。 */
+function _ch408aJournalVerified() {
+  var hits = [];
+  var st = _ch408aState();
+  var journal = st && st.money ? st.money.journal : null;
+  if (!Array.isArray(journal)) return hits;
+  journal.forEach(function (e) {
+    if (!e || typeof e !== 'object') return;
+    var memo = String(e.memo || '');
+    var kind = memo.indexOf('油烟净化集中清洗 ') === 0 ? 'prep'
+      : memo.indexOf('净化巡检加派 ') === 0 ? 'care' : '';
+    if (!kind) return;
+    var m = /(?:YY|JH)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
+    if (!m) return;
+    var hM = new RegExp('^' + _ch408aKindNames[kind] +
+      ' ([\\s\\S]+) 油烟净化维保占比(\\d+(?:\\.\\d+)?)% 本月油烟净化维保花费(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
+      m[0] + '）$').exec(memo);
+    var hM2 = hM ? null : new RegExp('^' + _ch408aKindNames[kind] +
+      ' ([\\s\\S]+) 本月营收(\\d+)元 日营收(\\d+)元 (\\d+)单（单号 ' +
+      m[0] + '）$').exec(memo);
+    var biz = (e.bizRef && typeof e.bizRef === 'object' &&
+      !Array.isArray(e.bizRef)) ? e.bizRef : null;
+    if (!biz || biz.type !== 'chain408a' || biz.id == null) return;
+    hits.push({
+      docNo: m[0], kind: kind,
+      storeName: hM ? hM[1] : hM2 ? hM2[1] : null,
+      day: Math.floor(_ch408aNum(e.day, 0, 100000, 0)),
+      amountYuan: Math.round(-_ch408aNum(e.amountC, -10000000000000, 0, 0) / 100),
+      ratePct: hM ? +hM[2] : null,
+      deductYuan: hM ? +hM[3] : null,
+      monthRevYuan: hM && hM[4] ? +hM[4] : hM2 ? +hM2[2] : null,
+      deductCount: hM && hM[5] ? +hM[5] : null,
+      dailyRevYuan: hM && hM[6] ? +hM[6] : hM2 ? +hM2[3] : null,
+      orders: hM && hM[7] ? +hM[7] : hM2 ? +hM2[4] : null,
+      bizId: String(biz.id),
+    });
+  });
+  return hits;
+}
+function _ch408aJournalCovered(day) {
+  var st = _ch408aState();
+  var money = st && _ch408aIsObj(st.money) ? st.money : null;
+  if (!money || !Array.isArray(money.journal)) return false;
+  try {
+    if (typeof LEDGER === 'undefined' || !LEDGER ||
+        typeof LEDGER.post !== 'function') return false;
+  } catch (e) { return false; }
+  var dropped = +money.journalDroppedDay;
+  return !(isFinite(dropped) && dropped >= day);
+}
+/* 坏档清洗：只认白名单字段。记录须种类对、店编号与店
+ * 名样子对、办时确记着油烟净化维保且油烟净化维保占比照本月油烟净化维保花费额除
+ * 本月堂食营收流水对得上、油烟净化维保样子与比例对得上、办事花
+ * 费照规矩重算对平、单号样子对且单号里的日子与记录
+ * 日子对得上、日子不在往后。合格记录先全筛出来再排
+ * 新旧截断，前面堆多少垃圾也挤不掉真记录；重复单号
+ * 在流水验真排序之后才去重，同单号优先留流水对得上
+ * 的那笔。同一家店挨得比三十天还近的后到记录不留；
+ * 每家店上回日子与次数由留下的记录现算，单独塞的假
+ * 日子不算数。只清洗已有状态，不给旧档添格。 */
+function _ch408aClean(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return null;
+  var today = _ch408aDay();
+  var P = _ch408aParams;
+  var hits = _ch408aJournalVerified();
+  var entries = [];
+  (Array.isArray(st.entries) ? st.entries : [])
+    .forEach(function (o) {
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+      var kind = _ch408aKindId(o.kind);
+      if (!kind || _ch408aBadId(o.storeId)) return;
+      var storeName = String(o.storeName || '').trim();
+      if (!storeName || storeName.length > 60 || /[<>]/.test(storeName)) return;
+      var phase = String(o.phaseBefore || '');
+      if (['heavy', 'paying', 'calm'].indexOf(phase) < 0) return;
+      var intOf = function (v, hi) {
+        var n = _ch408aReadNum(v, 0, hi);
+        return n == null ? null : Math.round(n);
+      };
+      var deduct = intOf(o.deductYuanBefore, 100000000);
+      var deductCount = intOf(o.deductCountBefore, 100000);
+      var monthRev = intOf(o.monthRevYuanBefore, 100000000);
+      var rateRaw = _ch408aReadNum(o.ratePctBefore, 0, 100);
+      var rate = rateRaw == null ? null : _ch408aRound1(rateRaw);
+      if (!(monthRev > 0)) return;
+      if (phase === 'calm') {
+        /* 没单独记特定花费就办的：三格须同为暂缺，
+         * 塞了数冒充 calm 的假记录不留。 */
+        if (deduct != null || deductCount != null || rate != null) return;
+      } else {
+        if (!(deduct > 0) || !(deductCount > 0) ||
+            rate == null || !(rate > 0)) return;
+        if (rate !== _ch408aRound1(deduct / monthRev * 100)) return;
+        if (_ch408aPhaseOf(rate) !== phase) return;
+      }
+      var opt = function (v, lo, hi, round1) {
+        if (v == null) return null;
+        var n = _ch408aReadNum(v, lo, hi);
+        if (n == null) return undefined;
+        return round1 ? _ch408aRound1(n) : Math.round(n);
+      };
+      var orders = opt(o.ordersBefore, 0, 1000000, false);
+      var storeRating = opt(o.storeRatingBefore, 0, 5, true);
+      var health = opt(o.healthBefore, 0, 100, false);
+      if (orders === undefined || storeRating === undefined ||
+          health === undefined) return;
+      var day = Math.round(_ch408aNum(o.day, 0, 100000, 0));
+      if (!(day >= 1) || day > today) return;
+      var dailyRev = Math.round(_ch408aNum(o.dailyRevBefore, 0, 100000000, 0));
+      if (!(dailyRev > 0)) return;
+      if (Math.round(_ch408aNum(o.basisYuan, 0, 1e12, 0)) !== dailyRev) return;
+      var cost = _ch408aCost(kind, dailyRev);
+      if (Math.round(_ch408aNum(o.baseYuan, 0, 1e12, 0)) !== cost.baseYuan ||
+          Math.round(_ch408aNum(o.subYuan, 0, 1e12, 0)) !== cost.subYuan ||
+          Math.round(_ch408aNum(o.totalYuan, 0, 1e12, 0)) !== cost.totalYuan) return;
+      var docNo = String(o.docNo || '');
+      var m = new RegExp('^' + _ch408aDocPrefix[kind] + '-(\\d{8})-(\\d{3,9})$')
+        .exec(docNo);
+      if (!m || m[1] !== _ch408aYmd(day)) return;
+      entries.push({
+        id: 'chain408a-' + (+m[2]), docNo: docNo, kind: kind,
+        kindName: _ch408aKindNames[kind],
+        storeId: String(o.storeId), storeName: storeName,
+        phaseBefore: phase,
+        ordersBefore: orders, deductYuanBefore: deduct,
+        deductCountBefore: deductCount, ratePctBefore: rate,
+        monthRevYuanBefore: monthRev,
+        dailyRevBefore: dailyRev,
+        storeRatingBefore: storeRating, healthBefore: health,
+        basisYuan: dailyRev,
+        baseYuan: cost.baseYuan, subYuan: cost.subYuan,
+        totalYuan: cost.totalYuan,
+        day: day, basis: String(o.basis || '').slice(0, 240),
+        seqNo: +m[2], verified: false,
+      });
+    });
+  var hitsByDoc = Object.create(null);
+  hits.forEach(function (h) {
+    (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
+  });
+  var claimOk = function (h, e) {
+    return h.docNo === e.docNo && h.day === e.day &&
+          h.amountYuan === e.totalYuan &&
+          h.bizId === e.storeId && h.kind === e.kind &&
+          h.storeName === e.storeName &&
+          h.ratePct === e.ratePctBefore &&
+          h.deductYuan === e.deductYuanBefore &&
+          (h.monthRevYuan == null ||
+            (h.monthRevYuan === e.monthRevYuanBefore &&
+             h.deductCount === e.deductCountBefore &&
+             h.dailyRevYuan === e.dailyRevBefore &&
+             h.orders === (e.ordersBefore || 0)));
+  };
+  entries.forEach(function (e) {
+    e._sortKey = JSON.stringify(e);
+    e._full = (hitsByDoc[e.docNo] || []).some(function (h) {
+      return claimOk(h, e);
+    });
+  });
+  /* 同单号先认与流水全对平的那笔，假记录抢不走凭证 */
+  entries.slice().sort(function (a, b) {
+    if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
+    if (a._full !== b._full) return a._full ? -1 : 1;
+    return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
+  }).forEach(function (e) {
+    var bucket = hitsByDoc[e.docNo] || [];
+    for (var i = 0; i < bucket.length; i++) {
+      if (claimOk(bucket[i], e)) {
+        bucket.splice(i, 1);
+        e.verified = true;
+        break;
+      }
+    }
+  });
+  entries.forEach(function (e) {
+    delete e._sortKey; delete e._full;
+  });
+  entries = entries.filter(function (e) {
+    return e.verified || !_ch408aJournalCovered(e.day);
+  });
+  entries.sort(function (a, b) {
+    if (a.verified !== b.verified) return a.verified ? -1 : 1;
+    if (b.day !== a.day) return b.day - a.day;
+    return b.seqNo - a.seqNo;
+  });
+  var seenDoc = Object.create(null);
+  entries = entries.filter(function (e) {
+    if (seenDoc[e.docNo]) return false;
+    seenDoc[e.docNo] = true;
+    return true;
+  });
+  /* 截断优先保流水验真过的：验真过的先留（每家店最
+   * 近一笔先保、其余照上限补），没验真的后留且不许
+   * 挤掉验真过的、也不许占验真记录的冷却日子。 */
+  var latestOf = function (wantVerified) {
+    var m = Object.create(null);
+    entries.forEach(function (e) {
+      if (!!e.verified !== wantVerified) return;
+      var cur = m[e.storeId];
+      if (!cur || e.day > cur.day ||
+          (e.day === cur.day && e.seqNo > cur.seqNo)) m[e.storeId] = e;
+    });
+    return m;
+  };
+  var latestVerified = latestOf(true);
+  var latestUnverified = latestOf(false);
+  var latestCap = Math.max(P.entryCap * 4,
+    Object.keys(latestVerified).length +
+    Object.keys(latestUnverified).length);
+  var kept = [];
+  var keptSet = new Set();
+  var keptDays = Object.create(null);
+  var clashOf = function (e) {
+    return (keptDays[e.storeId] || []).some(function (d) {
+      return Math.abs(d - e.day) < P.coolDays;
+    });
+  };
+  var keepOne = function (e) {
+    kept.push(e); keptSet.add(e);
+    (keptDays[e.storeId] || (keptDays[e.storeId] = [])).push(e.day);
+  };
+  entries.forEach(function (e) {
+    if (!e.verified || kept.length >= latestCap) return;
+    if (latestVerified[e.storeId] === e) keepOne(e);
+  });
+  entries.forEach(function (e) {
+    if (!e.verified || kept.length >= P.entryCap ||
+        keptSet.has(e)) return;
+    if (!clashOf(e)) keepOne(e);
+  });
+  entries.forEach(function (e) {
+    if (e.verified || kept.length >= latestCap) return;
+    if (latestUnverified[e.storeId] === e && !clashOf(e)) keepOne(e);
+  });
+  entries.forEach(function (e) {
+    if (e.verified || kept.length >= P.entryCap ||
+        keptSet.has(e)) return;
+    if (!clashOf(e)) keepOne(e);
+  });
+  entries = kept;
+  entries.sort(function (a, b) {
+    if (b.day !== a.day) return b.day - a.day;
+    return b.seqNo - a.seqNo;
+  });
+  var storeRecs = {};
+  try { Object.setPrototypeOf(storeRecs, null); } catch (e) {}
+  /* 单号序号保留存档里记的与留存记录里最大的那个，
+   * 记录被截断淘汰后也不重用旧单号，免得重复扣款。 */
+  var seq = Math.round(_ch408aNum(st.seq, 0, 999999999, 0));
+  entries.forEach(function (e) {
+    seq = Math.max(seq, e.seqNo);
+    var rec = storeRecs[e.storeId] ||
+      (storeRecs[e.storeId] = { storeId: e.storeId, lastDay: 0, count: 0 });
+    rec.count++;
+    if (e.day > rec.lastDay) rec.lastDay = e.day;
+  });
+  return {
+    v: 1, seq: seq,
+    engagedDay: Math.min(today,
+      Math.round(_ch408aNum(st.engagedDay, 0, 100000, 0))),
+    stores: storeRecs, entries: entries,
+  };
+}
+/* 只看不写回：清洗只在手里算一份，状态原格一字不动，
+ * 看卡、看链条、选店都不改存档里的样子。 */
+function _ch408aPeek() {
+  if (!_ch408aHasState()) return null;
+  try { return _ch408aClean(GAME.state.cross.chain408a); }
+  catch (e) { return null; }
+}
+function _ch408aEnsure() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (!_ch408aHasState()) GAME.state.cross.chain408a = _ch408aBlank(_ch408aDay());
+  var clean = _ch408aPeek();
+  if (clean) GAME.state.cross.chain408a = clean;
+  return clean;
+}
+/* 读档后以存档为准：传存档里的 chain408a，旧档传
+ * undefined 删掉残留，不串档。 */
+function chain408aRestore(saved) {
+  if (arguments.length === 0) return _ch408aPeek();
+  _ch408aMsg = ''; _ch408aConfirm = ''; _ch408aSelId = '';
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object' ||
+      Array.isArray(GAME.state.cross)) {
+    GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    GAME.state.cross.chain408a =
+      _ch408aClean(JSON.parse(JSON.stringify(saved)));
+  } else {
+    delete GAME.state.cross.chain408a;
+  }
+  return _ch408aPeek();
+}
+
+/* ---------- 读现账（只读，不落键、不替别家的账落键） ---------- */
+/* 公司本月利润：守卫读成本那张卡的公司口径，读不到明
+ * 说暂缺，不编利润。 */
+function _ch408aCompanyProfit() {
+  try {
+    if (typeof cost354CompanyView !== 'function') return null;
+    var pv = cost354CompanyView();
+    if (!pv || !pv.known || pv.profitC == null ||
+        !isFinite(+pv.profitC)) return null;
+    return { ymTxt: String(pv.ymTxt || ''),
+      profitYuan: Math.round(+pv.profitC / 100),
+      profitPct: pv.profitPct == null ? null : +pv.profitPct };
+  } catch (e) { return null; }
+}
+/* 本月油烟净化维保花费、堂食营收、食材花费对照与油烟净化退款流
+ * 水：只窥视总账原格里挂店号的流水。油烟净化维保花费认摘
+ * 要写油烟/净化器/维保的花费，堂食营收认门店营收科目进账，食
+ * 材花费对照认食材科目（food）与摘要写食材/进货
+ * 的花费（油烟净化维保本身不进对照、免双计，只作对
+ * 照），油烟净化退款类单列、不进油烟净化维保花费（最近一笔日
+ * 子不限本月）。本卡亲手办的钱挂的是本卡编号，不在
+ * 这里重复认。流水不在场返回 null，明说暂缺；流水
+ * 在场但没认到油烟净化维保，就是没记，不摆零。占比在行里
+ * 拿本月油烟净化维保花费除堂食营收流水现算。 */
+function _ch408aJournalBook(today) {
+  var state = _ch408aState();
+  var journal = state && _ch408aIsObj(state.money) ? state.money.journal : null;
+  if (!Array.isArray(journal)) return null;
+  var ym = _ch408aYm(today);
+  var byStore = Object.create(null);
+  journal.slice(0, 20000).forEach(function (e) {
+    if (!_ch408aIsObj(e) || !_ch408aIsObj(e.bizRef) ||
+        e.bizRef.type !== 'store' || e.bizRef.id == null) return;
+    if (typeof e.day !== 'number' || !isFinite(e.day) || e.day < 1 ||
+        e.day > today) return;
+    var amtC = _ch408aReadNum(e.amountC, -1000000000, 1000000000);
+    if (amtC == null || amtC === 0) return;
+    var memo = String(e.memo || '');
+    /* 跨链摘要去重：别条链的流水不进油烟净化维保账（维保二字本链也用，靠油烟/净化器/烟道清洗认账，纯维保流水不误认） */
+    if (/打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤/.test(memo)) return;
+    var isOil = /(油烟|净化器|烟道清洗|餐具|碗碟|破损更换)/.test(memo);
+    var isRefund = amtC > 0 && isOil &&
+      /(退款|退回|退货|赔付)/.test(memo);
+    var isFoodCost = amtC < 0 && !isOil && !isRefund &&
+      (e.acct === 'food' || /(食材|进货)/.test(memo));
+    var key = String(e.bizRef.id);
+    var rec = byStore[key] || (byStore[key] = {
+      deductYuan: 0, deductCount: 0, monthRevYuan: 0, revCount: 0,
+      foodYuan: 0, foodCount: 0,
+      refundYuan: 0, refundCount: 0, lastRefundDay: 0 });
+    if (isRefund && Math.floor(e.day) > rec.lastRefundDay) {
+      rec.lastRefundDay = Math.floor(e.day);
+    }
+    if (_ch408aYm(e.day) !== ym) return;
+    if (amtC < 0 && isOil && !isRefund) {
+      rec.deductYuan += Math.round(-amtC / 100);
+      rec.deductCount++;
+    }
+    if (isFoodCost) {
+      rec.foodYuan += Math.round(-amtC / 100);
+      rec.foodCount++;
+    }
+    if (amtC > 0 && e.acct === 'rev_store') {
+      rec.monthRevYuan += Math.round(amtC / 100);
+      rec.revCount++;
+    }
+    if (isRefund) {
+      rec.refundYuan += Math.round(amtC / 100);
+      rec.refundCount++;
+    }
+  });
+  /* 账本滚动淘汰过月初流水时，本月合计只剩后半截：
+   * 明说不完整，不冒充真记全月，干预也不照半截账办。 */
+  var droppedDay = state && _ch408aIsObj(state.money)
+    ? +state.money.journalDroppedDay : NaN;
+  var _dt = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+  try { if (typeof gameDate === 'function') _dt = gameDate(today); } catch (e) {}
+  var monthStartDay = Math.round(
+    (new Date(_dt.getFullYear(), _dt.getMonth(), 1) -
+     new Date(2026, 4, 4)) / 86400000) + 1;
+  return { ym: ym, byStore: byStore,
+    droppedDay: isFinite(droppedDay) ? droppedDay : null,
+    monthStartDay: monthStartDay,
+    incomplete: isFinite(droppedDay) && droppedDay >= monthStartDay };
+}
+
+function _ch408aRow(s, today, jb) {
+  var ld = _ch408aIsObj(s.lastDay) ? s.lastDay : {};
+  var lastRev = _ch408aReadNum(ld.revenue, 0, 100000000);
+  var todayRev = _ch408aReadNum(s.revenue, 0, 100000000);
+  var dailyRev = lastRev > 0 ? Math.round(lastRev)
+    : todayRev > 0 ? Math.round(todayRev) : null;
+  var dailyRevSrc = lastRev > 0 ? '昨日结算' : todayRev > 0 ? '今日' : '';
+  var ordersRaw = lastRev > 0 ? _ch408aReadNum(ld.orders, 0, 1000000)
+    : _ch408aReadNum(s.todayCust, 0, 1000000);
+  var orders = ordersRaw > 0 ? Math.round(ordersRaw) : null;
+  var netRaw = lastRev > 0
+    ? _ch408aReadNum(ld.netProfit, -100000000, 100000000) : null;
+  var netProfit = netRaw == null ? null : Math.round(netRaw);
+  var open = !s.status || s.status === '营业中';
+  var rec = jb ? jb.byStore[String(s.id)] || null : null;
+  var deductYuan = jb && rec && rec.deductCount > 0 ? rec.deductYuan : null;
+  var deductCount = jb && rec && rec.deductCount > 0 ? rec.deductCount : null;
+  var monthRevYuan = jb && rec && rec.revCount > 0 ? rec.monthRevYuan : null;
+  var foodYuan = jb && rec && rec.foodCount > 0 ? rec.foodYuan : null;
+  var refundYuan = jb && rec && rec.refundCount > 0 ? rec.refundYuan : null;
+  var refundCount = jb && rec && rec.refundCount > 0 ? rec.refundCount : null;
+  var lastRefundDay = jb && rec && rec.lastRefundDay > 0
+    ? rec.lastRefundDay : null;
+  var ratePct = deductYuan != null && monthRevYuan > 0
+    ? _ch408aRound1(deductYuan / monthRevYuan * 100) : null;
+  if (ratePct != null && !(ratePct > 0 && ratePct <= 100)) ratePct = null;
+  var phase = !open ? 'closed'
+    : !jb ? 'missing'
+    : !(monthRevYuan > 0) ? 'missing'
+    : deductYuan != null && ratePct == null ? 'missing'
+    : deductYuan == null ? 'calm'
+    : _ch408aPhaseOf(ratePct);
+  if (open && jb && jb.incomplete) phase = 'missing';
+  var rawName = String(s.name || '').trim().slice(0, 60);
+  var storeRating0 = _ch408aReadNum(s.rating, 0, 5);
+  var health0 = _ch408aReadNum(s.health, 0, 100);
+  var seats0 = _ch408aReadNum(s.seats, 0, 10000);
+  /* 日营收没单独记、但本月营收流水真记着：照本月
+   * 营收摊到每天估算明说，办事花费照这个数算，
+   * 不因日营收一格暂缺把干预挡死。 */
+  if (dailyRev == null && open && monthRevYuan > 0) {
+    var _dt406 = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+    try {
+      if (typeof gameDate === 'function') _dt406 = gameDate(today);
+    } catch (e) {}
+    dailyRev = Math.max(1,
+      Math.round(monthRevYuan / Math.max(1, _dt406.getDate())));
+    dailyRevSrc = '本月营收摊算';
+  }
+  var ticketYuan = dailyRev != null && orders > 0
+    ? Math.round(dailyRev / orders) : null;
+  var perOrderDeduct = ticketYuan != null && ratePct != null
+    ? Math.round(ticketYuan * ratePct / 100) : null;
+  var row = {
+    id: String(s.id), rawId: s.id,
+    name: rawName || '没名字的店',
+    nameOk: !!rawName && !/[<>]/.test(rawName),
+    city: String(s.city || '').trim().slice(0, 20),
+    zone: String(s.zone || '').trim().slice(0, 30),
+    kind: String(s.kind || '').trim().slice(0, 20),
+    mgr: String(s.mgr || '').trim().slice(0, 24),
+    status: String(s.status || '营业中').slice(0, 20),
+    open: open,
+    phase: phase, phaseName: _ch408aPhaseNames[phase],
+    eligible: phase === 'heavy' || phase === 'paying',
+    canHelp: phase === 'heavy' || phase === 'paying' || phase === 'calm',
+    seats: seats0 > 0 ? Math.floor(seats0) : null,
+    staff: (function () { var n = _ch408aReadNum(s.staff, 0, 100000); return n > 0 ? Math.round(n) : null; })(),
+    deductYuan: open ? deductYuan : null,
+    deductCount: open ? deductCount : null,
+    ratePct: open ? ratePct : null,
+    monthRevYuan: open ? monthRevYuan : null,
+    foodYuan: open ? foodYuan : null,
+    deductFoodPct: deductYuan != null && foodYuan > 0
+      ? _ch408aRound1(deductYuan / foodYuan * 100) : null,
+    foodDeductPct: foodYuan != null && deductYuan > 0
+      ? _ch408aRound1(foodYuan / deductYuan * 100) : null,
+    foodCountNote: jb && rec && rec.foodCount > 0
+      ? rec.foodCount + ' 笔流水' : '笔数暂缺',
+    revCountNote: jb && rec && rec.revCount > 0
+      ? rec.revCount + ' 笔流水' : '笔数暂缺',
+    refundYuan: open ? refundYuan : null,
+    refundCount: open ? refundCount : null,
+    lastRefundDay: open ? lastRefundDay : null,
+    lastRefundTxt: open && lastRefundDay ? _ch408aDate(lastRefundDay) : '',
+    refundGapDays: open && lastRefundDay ? today - lastRefundDay : null,
+    dailyRevYuan: dailyRev, dailyRevSrc: dailyRevSrc,
+    orders: orders,
+    ticketYuan: ticketYuan,
+    perOrderDeductYuan: perOrderDeduct,
+    perOrderNetYuan: perOrderDeduct != null
+      ? ticketYuan - perOrderDeduct : null,
+    netProfitYuan: netProfit,
+    marginPct: netProfit != null && dailyRev > 0
+      ? _ch408aRound1(netProfit / dailyRev * 100) : null,
+    storeRating: storeRating0 == null ? null : _ch408aRound1(storeRating0),
+    health: health0 == null ? null : Math.round(health0),
+    helpCount: 0, lastDay: 0, lastTxt: '', nextDay: 0, nextTxt: '',
+    missing: [],
+  };
+  if (open && jb && jb.incomplete) {
+    row.missing.push('本月月初流水（账本只剩后半截，合计不完整）');
+  } else if (open && !jb) row.missing.push('总账流水');
+  else if (open && deductYuan != null && ratePct == null) {
+    row.missing.push('本月堂食营收流水');
+  }
+  if (open && jb && deductYuan == null) row.missing.push('油烟净化维保花费（现账没单独记）');
+  if (dailyRev == null) row.missing.push('日营收');
+  return row;
+}
+function _ch408aBook(today, st) {
+  var state = _ch408aState();
+  var list = state && _ch408aIsObj(state.stores) &&
+    Array.isArray(state.stores.list) ? state.stores.list : null;
+  var book = { known: false, rows: [], storeCount: null,
+    openCount: null, heavyCount: 0, payingCount: 0,
+    deductTotal: null, monthRevTotal: null,
+    jb: null, missing: [] };
+  if (!list) {
+    book.missing = ['门店名单', '总账流水', '日营收'];
+    return book;
+  }
+  var jb = _ch408aJournalBook(today);
+  book.jb = jb;
+  var seen = Object.create(null);
+  var deductSum = 0, monthRevSum = 0, anyDeduct = false;
+  list.slice(0, 1000).forEach(function (s) {
+    if (!_ch408aIsObj(s) || _ch408aBadId(s.id)) return;
+    var key = String(s.id);
+    if (seen[key]) return;
+    seen[key] = true;
+    var row = _ch408aRow(s, today, jb);
+    var rec = st && st.stores ? st.stores[key] : null;
+    if (rec) {
+      row.helpCount = rec.count;
+      row.lastDay = rec.lastDay;
+      row.lastTxt = rec.lastDay ? _ch408aDate(rec.lastDay) : '';
+      row.nextDay = rec.lastDay ? rec.lastDay + _ch408aParams.coolDays : 0;
+      row.nextTxt = row.nextDay > today ? _ch408aDate(row.nextDay) : '';
+    }
+    if (row.phase === 'heavy') book.heavyCount++;
+    if (row.phase === 'paying') book.payingCount++;
+    if (row.eligible) {
+      anyDeduct = true;
+      deductSum += row.deductYuan || 0;
+      monthRevSum += row.monthRevYuan || 0;
+    }
+    book.rows.push(row);
+  });
+  book.storeCount = book.rows.length;
+  book.openCount = book.rows.filter(function (r) { return r.open; }).length;
+  book.known = book.storeCount > 0;
+  if (anyDeduct) {
+    book.deductTotal = deductSum;
+    book.monthRevTotal = monthRevSum;
+  }
+  var rank = { heavy: 0, paying: 1, calm: 2, closed: 3, missing: 3 };
+  book.rows.sort(function (a, b) {
+    if (rank[a.phase] !== rank[b.phase]) return rank[a.phase] - rank[b.phase];
+    return (b.ratePct || 0) - (a.ratePct || 0) ||
+      (b.deductYuan || 0) - (a.deductYuan || 0);
+  });
+  if (!book.storeCount) book.missing.push('门店名单');
+  else if (!book.heavyCount && !book.payingCount) {
+    book.missing.push('记着这一项的店');
+  }
+  return book;
+}
+function _ch408aStep(row, kind, today, cash) {
+  var cost = row && row.dailyRevYuan > 0
+    ? _ch408aCost(kind, row.dailyRevYuan)
+    : { baseYuan: _ch408aParams[kind].baseYuan, subYuan: 0, totalYuan: 0 };
+  var why = '';
+  if (!row) why = '没认出这是哪家店';
+  else if (_ch408aBadId(row.id) || !row.nameOk) {
+    why = '这家店的编号或名字暂缺，先把门店账记细了再办';
+  } else if (row.phase === 'closed') {
+    why = row.name + '眼下' + row.status + '，没开门迎客，没有流水可扣，不凭空花钱';
+  } else if (row.phase === 'missing') {
+    why = row.name + '的' + row.missing.join('、') +
+      '有一格暂缺，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (row.dailyRevYuan == null) {
+    why = row.name + '的日营收暂缺，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (row.dailyRevYuan != null && !(row.dailyRevYuan > 0)) {
+    why = row.name + '的日营收还没记清，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (!(cost.totalYuan > 0)) {
+    why = row.name + '这一回的办事花费还没算清，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (!(row.monthRevYuan > 0) ||
+      row.monthRevYuan > 100000000 ||
+      (row.deductYuan != null &&
+        (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
+         !(row.deductCount > 0) || row.deductCount > 100000 ||
+         !(row.ratePct > 0) || row.ratePct > 100)) ||
+      (row.deductYuan == null &&
+        (row.deductCount != null || row.ratePct != null))) {
+    why = row.name + '本月油烟净化维保花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
+  } else if (row.nextDay > today) {
+    why = '上回' + row.lastTxt + '刚给这家店办过，' +
+      row.nextTxt + '之后再办下一回';
+  } else if (cash == null) why = '公司现金的账还没对上，先不办';
+  else if (cash < cost.totalYuan) {
+    why = '这一回要花 ' + _ch408aMoney(cost.totalYuan) +
+      '，公司现金只有 ' + _ch408aMoney(cash) + '，还差 ' +
+      _ch408aMoney(cost.totalYuan - cash);
+  }
+  return {
+    kind: kind, kindName: _ch408aKindNames[kind],
+    baseYuan: cost.baseYuan, subYuan: cost.subYuan,
+    totalYuan: cost.totalYuan,
+    basisYuan: row ? row.dailyRevYuan : null,
+    can: !why, why: why || '现在就可以办',
+  };
+}
+function _ch408aChain(row, group) {
+  var steps = [];
+  if (!row) return steps;
+  var mgrTxt = row.mgr ? '店长' + row.mgr : '这家店的店长';
+  var place = [row.city, row.zone].filter(Boolean).join(' · ');
+  var t1, v1;
+  if (row.phase === 'closed') {
+    t1 = row.name + '眼下' + row.status + '，没开门迎客，油烟净化维保这串眼下传不到这家店账上；重新开门了这里就会摆出来。';
+    v1 = '没开门';
+  } else if (row.phase === 'missing') {
+    t1 = row.name + (place ? '在' + place : '') + '，油烟净化维保账暂缺：' +
+      row.missing.join('、') + '有一格没记上。油烟净化维保花费或堂食营收哪一头没记清就不估占比，不编净化器几台、烟道多长、单次清洗钱多少。';
+    v1 = '暂缺';
+  } else if (!row.eligible) {
+    t1 = row.name + (place ? '在' + place : '') + '，本月总账里没记油烟净化维保花费。这家店是油烟净化都还合规、还是油烟净化维保没单独记账，现账没记，明说暂缺，不估占比；没有油烟净化维保往账上传，日常安排照常走。';
+    v1 = '没记油烟净化维保花费';
+  } else {
+    t1 = row.name + (place ? '在' + place : '') + '，本月油烟净化维保花费 ' +
+      _ch408aMoney(row.deductYuan) + '（' + row.deductCount + ' 笔流水），本月堂食营收流水 ' +
+      _ch408aMoney(row.monthRevYuan) + '，油烟净化维保约占堂食营收的 ' + row.ratePct +
+      '%。这个占比是拿本月真记的油烟净化维保花费除堂食营收流水现算的，净化器几台、烟道多长、单次清洗钱多少，现账没单列，明说暂缺，不估单次清洗钱。油烟净化维保的钱一笔笔从这家店账上出去，油烟净化维保占比就是这串的头一环。';
+    v1 = '油烟净化维保约 ' + row.ratePct + '%';
+  }
+  steps.push({ key: 'rate', label: '一、油烟净化维保占营收多少', known: row.eligible, value: v1, text: t1 });
+  var t2;
+  if (!row.eligible) {
+    t2 = row.phase === 'closed' ? row.name + '没开门，每单到手这截眼下用不上。'
+      : row.name + '没记油烟净化维保花费或占比暂缺，每单里油烟净化维保占多少暂缺，不估。';
+  } else if (row.ticketYuan == null) {
+    t2 = '油烟净化维保约占营收 ' + row.ratePct + '%，但日营收或单量暂缺，每单到手多少先算不了，不编客单。';
+  } else {
+    t2 = row.name + '日营收约 ' + _ch408aMoney(row.dailyRevYuan) + '（' + row.dailyRevSrc +
+      '）、一天约 ' + row.orders + ' 单，客单约 ' + _ch408aMoney(row.ticketYuan) +
+      '。净化器台数现账没单列，这里照全店单量摊算估算明说：照本月油烟净化维保占比约 ' + row.ratePct +
+      '% 算，每单里油烟净化维保约占 ' + _ch408aMoney(row.perOrderDeductYuan) + '，其余约 ' +
+      _ch408aMoney(row.perOrderNetYuan) + ' 是食材人工那些的。油烟净化维保钱是清洗一回才出去一截的、跟单量没直接关系，客单未必跟油烟净化维保花费同涨同落，这截只摆在一起看，不把客单变化都算到油烟净化维保头上。';
+  }
+  steps.push({ key: 'ticket', label: '二、每单到手多少',
+    known: row.eligible && row.perOrderDeductYuan != null,
+    value: row.eligible && row.perOrderDeductYuan != null ? '每单油烟净化维保约占 ' + _ch408aMoney(row.perOrderDeductYuan) : '暂缺', text: t2 });
+  var t3;
+  if (row.phase === 'closed') {
+    t3 = row.name + '没开门，食材花费这截眼下用不上。';
+  } else if (row.foodYuan == null && row.refundYuan == null && !row.lastRefundDay) {
+    t3 = '现账没记食材花费，也没记油烟净化退款，净化器几台、烟道多长、单次清洗钱多少，现账没单列，明说暂缺，不编净化器台数不编单次清洗钱。油烟净化维保记进来、食材花费记进来，这里就摆得出对照。';
+  } else {
+    t3 = (row.foodYuan != null ? '本月食材花费照真记 ' + _ch408aMoney(row.foodYuan) + '（' + row.foodCountNote + '）' : '本月没记食材花费') +
+      (row.refundYuan != null ? '；本月油烟净化退款 ' + _ch408aMoney(row.refundYuan) + '，退回来的先从这头回来' : '；本月没记油烟净化退款') +
+      (row.lastRefundDay ? '，最近一笔油烟净化退款是' + row.lastRefundTxt + '，距今 ' + row.refundGapDays + ' 天' : '') +
+      '。净化器几台、烟道多长、单次清洗钱多少，现账没记，明说暂缺，不拿食材花费倒推净化器台数。灶台开得越久、烟道积油越厚，这截花费越厚，门店营收得先盖过它才谈得上挣钱。';
+  }
+  steps.push({ key: 'food', label: '三、食材花费花多少',
+    known: row.foodYuan != null || row.refundYuan != null || !!row.lastRefundDay,
+    value: row.foodYuan != null ? '本月食材花费 ' + _ch408aMoney(row.foodYuan) : '暂缺', text: t3 });
+  var t4;
+  if (!row.eligible) {
+    t4 = row.name + '没记油烟净化维保花费，油烟净化维保这截还剩多少毛利暂缺，不编。' +
+      (row.marginPct != null ? '昨日净利约 ' + _ch408aMoney(row.netProfitYuan) + '、约占日营收的 ' + row.marginPct + '%，先看这一截。' : '');
+  } else {
+    t4 = '本月油烟净化维保花费 ' + _ch408aMoney(row.deductYuan) +
+      (row.foodYuan != null ? '，本月食材花费 ' + _ch408aMoney(row.foodYuan) + '，油烟净化维保约占食材花费的 ' + row.deductFoodPct + '%，两截只作对照、不重复算' : '，本月食材花费暂缺，油烟净化维保跟食材花费比厚不厚算不了') +
+      '。' + (row.marginPct != null ? '昨日净利约 ' + _ch408aMoney(row.netProfitYuan) + '、约占日营收的 ' + row.marginPct + '%。' : '昨日净利暂缺，门店毛利还剩多少先算不了，不编。') +
+      '油烟排放合规能少担多少停业整改的风险，现账没单列，明说暂缺，不编油烟净化维保分摊的毛利率。这截营收与花费已在总账那条路算过，这里只摆出来看，不重复算。';
+  }
+  steps.push({ key: 'margin', label: '四、门店毛利还剩多少', known: row.eligible,
+    value: row.eligible && row.ratePct != null ? '油烟净化维保约 ' + row.ratePct + '%' : '暂缺', text: t4 });
+  var t5;
+  if (row.phase === 'missing' || row.phase === 'closed') {
+    t5 = row.name + '油烟净化维保这串眼下摆不全，传到账上多少先算不了；公司现金眼下 ' +
+      (group.cashYuan == null ? '暂缺' : _ch408aMoney(group.cashYuan)) + '。';
+  } else if (!row.eligible) {
+    t5 = row.name + '没记油烟净化维保花费，这串眼下不往账上传；公司现金眼下 ' +
+      (group.cashYuan == null ? '暂缺' : _ch408aMoney(group.cashYuan)) +
+      (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch408aMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') + '。';
+  } else {
+    t5 = row.name + '本月油烟净化维保花费 ' + _ch408aMoney(row.deductYuan) + '、约占本月堂食营收流水的 ' + row.ratePct + '%' +
+      (group.heavyCount || group.payingCount ? '；眼下油烟净化维保花费偏厚的店 ' + group.heavyCount + ' 家、油烟净化维保花费在记的 ' + group.payingCount + ' 家，这几家本月油烟净化维保花费一共 ' + _ch408aMoney(group.deductTotal || 0) + '、本月堂食营收流水一共 ' + _ch408aMoney(group.monthRevTotal || 0) : '') +
+      '。公司现金眼下 ' + (group.cashYuan == null ? '暂缺' : _ch408aMoney(group.cashYuan)) +
+      (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch408aMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') +
+      '。油烟净化维保先动的是检查时排放合不合格、后厨能不能安心开火，跟着动的是整改花费、油烟净化退款与口碑，最后才动集团现金；没记油烟净化维保花费的店不跟着一起变。';
+  }
+  steps.push({ key: 'money', label: '五、传到集团现金', known: row.eligible || row.phase === 'calm',
+    value: row.ratePct != null && row.eligible ? '油烟净化维保约 ' + row.ratePct + '%' : '暂缺', text: t5 });
+  var c1 = row.dailyRevYuan > 0 ? _ch408aCost('prep', row.dailyRevYuan).totalYuan : null;
+  var c2 = row.dailyRevYuan > 0 ? _ch408aCost('care', row.dailyRevYuan).totalYuan : null;
+  var t6;
+  if (row.phase === 'calm' && c1 != null) {
+    t6 = _ch408aKindNames.prep + '眼下要花 ' + _ch408aMoney(c1) + '，' + _ch408aKindNames.care + '花 ' + _ch408aMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月堂食营收流水 ' + _ch408aMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+  } else if (c1 == null || row.phase === 'missing' ||
+      row.phase === 'closed') {
+    t6 = '日营收暂缺或这家店油烟净化维保账暂缺，油烟净化集中清洗与净化巡检加派哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
+  } else {
+    t6 = '油烟净化集中清洗眼下要花 ' + _ch408aMoney(c1) + '，现金先出去这一截，换的是净化器滤芯、烟道积油一次清干净、检查时不被挑出排放超标；净化巡检加派花 ' +
+      _ch408aMoney(c2) + '，便宜些，把净化器、烟道、排烟口挨个巡一遍补好，净化效果多撑一阵。什么都不办，油烟照原样积下去，约 ' +
+      row.ratePct + '% 的势头靠门店自己接；油烟净化集中清洗跟一天营收比约是 ' +
+      _ch408aRound1(c1 / Math.max(1, row.dailyRevYuan) * 100) +
+      '%。哪头划算，看是眼下烟道积油太厚、检查在即，还是净化大体还好、只是个别小毛病多，现金眼下紧不紧。真换净化器、真记食材花费仍走门店那条路，这一笔不重复算。';
+  }
+  steps.push({ key: 'opportunity', label: '六、集中清洗还是巡检加派', known: c1 != null && row.canHelp,
+    value: row.ratePct != null && row.eligible ? '油烟净化维保约 ' + row.ratePct + '%' : '暂缺', text: t6 });
+  steps.push({ key: 'people', label: '七、谁和谁连着', known: true, value: row.name,
+    text: '清洗师傅上门勤不勤、烟道积油清得及不及时，先决定这家店油烟净化维保花费厚不厚；净化器转不转、排放合不合格，先决定这串接不接得住；' + mgrTxt +
+      '盯着净化器运转、烟道积油、排烟口通不通，先决定油烟是按期清洗还是拖到排放超标；总部合规算清油烟净化维保占比与食材花费对照、哪家店适合油烟净化集中清洗哪家适合净化巡检加派，别让每家店都硬扛。油烟净化维保先动的是检查时排放合不合格与后厨能不能安心开火，跟着动的是整改与口碑，再往后才是集团现金；拖着不理，烟道积油越积越厚，检查一来就得停业整改。' });
+  return steps;
+}
+
+function _ch408aEntryView(e, rowById, today) {
+  var row = rowById[e.storeId] || null;
+  var dueDay = e.day + _ch408aParams.windowDays;
+  var cmp = function (label, before, now) {
+    if (before == null && now == null) {
+      return label + '办时暂缺、眼下暂缺';
+    }
+    return label + '办时' + (before == null ? '暂缺' : before) +
+      '、眼下' + (now == null ? '暂缺' : now);
+  };
+  var parts = [
+    cmp('油烟净化维保样子', _ch408aPhaseNames[e.phaseBefore],
+      row ? row.phaseName : null),
+    cmp('油烟净化维保占比', e.ratePctBefore == null ? null : e.ratePctBefore + '%',
+      row && row.ratePct != null && row.eligible
+        ? row.ratePct + '%' : null),
+    cmp('本月油烟净化维保花费', e.deductYuanBefore == null ? null : _ch408aMoney(e.deductYuanBefore),
+      row && row.deductYuan != null ? _ch408aMoney(row.deductYuan) : null),
+    cmp('本月堂食营收流水', _ch408aMoney(e.monthRevYuanBefore),
+      row && row.monthRevYuan != null
+        ? _ch408aMoney(row.monthRevYuan) : null),
+    cmp('日营收', _ch408aMoney(e.dailyRevBefore),
+      row && row.dailyRevYuan != null
+        ? _ch408aMoney(row.dailyRevYuan) : null),
+  ].filter(Boolean);
+  var text = _ch408aDate(e.day) + '给' + e.storeName + '办了' + e.kindName +
+    '（单号 ' + e.docNo + '），花了' +
+    _ch408aMoney(e.totalYuan) + '；' + parts.join('；') +
+    (!row ? '。这家店眼下不在门店名单上，变化先对照不了。'
+      : today >= dueDay
+        ? '。已经满一个月，变化只对照，不都算到这一笔头上。'
+        : '。还没满一个月，' + _ch408aDate(dueDay) + '再回看，变化只对照。');
+  return {
+    docNo: e.docNo, kind: e.kind, kindName: e.kindName,
+    storeId: e.storeId, storeName: e.storeName,
+    phaseBefore: e.phaseBefore, phaseNow: row ? row.phase : null,
+    ordersBefore: e.ordersBefore, ordersNow: row ? row.orders : null,
+    deductYuanBefore: e.deductYuanBefore,
+    deductYuanNow: row ? row.deductYuan : null,
+    ratePctBefore: e.ratePctBefore,
+    ratePctNow: row && row.eligible ? row.ratePct : null,
+    monthRevYuanBefore: e.monthRevYuanBefore,
+    monthRevYuanNow: row ? row.monthRevYuan : null,
+    dailyRevBefore: e.dailyRevBefore,
+    dailyRevNow: row ? row.dailyRevYuan : null,
+    totalYuan: e.totalYuan, day: e.day, dateTxt: _ch408aDate(e.day),
+    dueTxt: _ch408aDate(dueDay), due: today >= dueDay,
+    text: text,
+  };
+}
+function _ch408aReview(st, rowById, today) {
+  var P = _ch408aParams;
+  var history = st ? st.entries.map(function (e) {
+    return _ch408aEntryView(e, rowById, today);
+  }) : [];
+  var bucket = function (fromDay, toDay) {
+    var rows = history.filter(function (e) {
+      return e.day > fromDay && e.day <= toDay;
+    });
+    return {
+      count: rows.length,
+      totalYuan: rows.reduce(function (n, e) { return n + e.totalYuan; }, 0),
+    };
+  };
+  var recent = bucket(today - P.windowDays, today);
+  var earlier = bucket(today - P.windowDays * 2, today - P.windowDays);
+  var text = recent.count
+    ? '近一个月亲手办过' + recent.count + '回，共花' +
+      _ch408aMoney(recent.totalYuan) + '；再往前一个月办过' +
+      earlier.count + '回，共花' + _ch408aMoney(earlier.totalYuan) +
+      '。每回办时油烟净化维保占比多少、本月油烟净化维保花费多少、本月堂食营收流水多少，' +
+      '眼下各是多少，都在下面对照。'
+    : '近一个月还没亲手给哪家店办油烟净化集中清洗或净化巡检加派' +
+      (earlier.count
+        ? '；再往前一个月办过' + earlier.count + '回，共花' +
+          _ch408aMoney(earlier.totalYuan) + '。'
+        : '；哪家店油烟净化维保花费偏厚，就亲手办一回，一个月后回看。');
+  return { recent: recent, earlier: earlier, text: text, history: history };
+}
+
+/* ---------- 只读现状 ---------- */
+function chain408aView(selId) {
+  var P = _ch408aParams;
+  var today = _ch408aDay();
+  var cash = _ch408aCash();
+  var st = _ch408aPeek();
+  var book = _ch408aBook(today, st);
+  var rowById = Object.create(null);
+  book.rows.forEach(function (r) { rowById[r.id] = r; });
+  var group = {
+    cashYuan: cash,
+    storeKnown: book.known,
+    storeCount: book.storeCount, openCount: book.openCount,
+    heavyCount: book.heavyCount, payingCount: book.payingCount,
+    deductTotal: book.deductTotal, monthRevTotal: book.monthRevTotal,
+    journalKnown: !!book.jb,
+    companyProfit: _ch408aCompanyProfit(),
+  };
+  var want = selId != null && selId !== '' ? String(selId) : _ch408aSelId;
+  var sel = want ? rowById[want] || null : null;
+  if (!sel && want) {
+    book.rows.forEach(function (r) { if (!sel && r.name === want) sel = r; });
+  }
+  if (!sel) sel = book.rows[0] || null;
+  var missing = [];
+  if (book.jb && book.jb.incomplete) {
+    missing.push('本月月初的流水已被账本滚动淘汰，本月合计不完整，只摆剩下的后半截，不冒充全月，照半截账不办干预。');
+  }
+  if (!book.storeCount) {
+    missing.push('门店名单暂缺，哪家店油烟净化维保花费偏厚先看不了，不编油烟净化维保花费。');
+  } else if (!book.heavyCount && !book.payingCount) {
+    missing.push('眼下没有哪家店把这一项单独记着，暂缺不估比例；开着门、本月营收流水真记着的店照样能亲手办。');
+  }
+  if (cash == null) {
+    missing.push('公司现金的账还没对上，干预要花多少、够不够付先看不了。');
+  }
+  if (sel && sel.missing.length) {
+    missing.push(sel.name + '的' + sel.missing.join('、') +
+      '暂缺，读到多少摆多少，不拿估算数充数。');
+  }
+  var review = _ch408aReview(st, rowById, today);
+  var text;
+  if (!book.rows.length) {
+    text = '门店名单还没对上，油烟净化维保这串先看不了，不编比例、不编油烟净化维保花费。';
+  } else {
+    text = '门店名单上 ' + book.storeCount + ' 家店，油烟净化维保花费偏厚的 ' +
+      book.heavyCount + ' 家、油烟净化维保花费在记的 ' + book.payingCount + ' 家' +
+      (book.deductTotal != null
+        ? '，这几家本月油烟净化维保花费一共 ' + _ch408aMoney(book.deductTotal) +
+          '、本月堂食营收流水一共 ' + _ch408aMoney(book.monthRevTotal) : '') +
+      '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
+      (sel.eligible && sel.ratePct != null
+        ? '，本月油烟净化维保花费 ' + _ch408aMoney(sel.deductYuan) +
+          '、约占本月堂食营收流水的 ' + sel.ratePct + '%'
+        : '') +
+      '。' + (cash == null ? '' : '公司现金眼下 ' + _ch408aMoney(cash) + '。');
+  }
+  return {
+    known: book.rows.length > 0, day: today, dateTxt: _ch408aDate(today),
+    cashYuan: cash, group: group,
+    rows: book.rows.slice(0, P.topRows), allRows: book.rows,
+    selId: sel ? sel.id : '', sel: sel,
+    chain: sel ? _ch408aChain(sel, group) : [],
+    steps: sel ? {
+      prep: _ch408aStep(sel, 'prep', today, cash),
+      care: _ch408aStep(sel, 'care', today, cash),
+    } : null,
+    history: review.history, review: review,
+    missing: missing, text: text,
+  };
+}
+function _ch408aGate(fee, opts, what) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  var gate = null;
+  try {
+    gate = governanceMajorExecuteGate('invest', fee, opts,
+      { boardCheck: true, boardConsume: true });
+  } catch (e) {
+    return { ok: false, reason: 'gate', cost: fee,
+      msg: '老板那边还没核对清楚，' + what + '先放一放，核对完再办，钱一分没动。' };
+  }
+  if (!gate) return null;
+  return {
+    ok: false, reason: 'gate', cost: fee,
+    needFounderConfirm: !!gate.needFounderConfirm,
+    founderMustDecide: !!gate.founderMustDecide,
+    blockedBy: gate.blockedBy || [],
+    msg: (gate.reason || '这件大事须你亲手拍板') + '。' + what + '要花 ' +
+      _ch408aMoney(fee) + '，没确认之前一分钱不动。',
+  };
+}
+function _ch408aGateRollback(opts) {
+  try {
+    if (typeof governanceMajorGateRollback === 'function') {
+      governanceMajorGateRollback(opts);
+    }
+  } catch (e) {}
+}
+function _ch408aGateCommit(opts) {
+  try {
+    if (typeof governanceMajorGateCommit === 'function') {
+      governanceMajorGateCommit(opts);
+    }
+  } catch (e) {}
+}
+/* 公司现金一处出钱：油烟净化集中清洗与净化巡检加派的办
+ * 事费只从这里走，misc 科目、挂这家店编号。付不出去
+ * 整笔不动。 */
+function _ch408aPayCompany(total, why, storeId) {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.spend === 'function' &&
+      GAME.mut.money.spend(total, why,
+        { acct: 'misc', bizRef: { type: 'chain408a', id: storeId },
+          memo: why }));
+  } catch (e) { return false; }
+}
+/* 付了钱记录却没留住时的退回：照原金额退回公司现金、
+ * 摘要写清退回与单号，不冒充干预凭证；退不回去就明
+ * 说，不装没事。 */
+function _ch408aRefundCompany(total, docNo, bizId) {
+  try {
+    var why = '办事费退回（单号 ' + docNo + '）';
+    return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money &&
+      typeof GAME.mut.money.earn === 'function' &&
+      GAME.mut.money.earn(total, why,
+        { acct: 'misc', bizRef: { type: 'chain408a', id: bizId },
+          memo: why }));
+  } catch (e) { return false; }
+}
+/* 付钱后验记录存活：照白名单再收一遍后这张单还在，
+ * 才算真办成；不在就是快照越界被清洗丢掉，须退钱。 */
+function _ch408aRecordAlive(docNo) {
+  var st = _ch408aPeek();
+  return !!(st && Array.isArray(st.entries) &&
+    st.entries.some(function (e) { return e.docNo === docNo; }));
+}
+
+/* ---------- 亲手干预：油烟净化集中清洗 / 净化巡检加派（两步确认） ---------- */
+function chain408aHelp(storeId, kindName, confirmed, opts) {
+  opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+  var kind = _ch408aKindId(kindName);
+  if (!kind) {
+    return _ch408aReject('kind',
+      '没认出办哪一件，先选油烟净化集中清洗还是净化巡检加派再办，钱一分没动。');
+  }
+  var view0 = chain408aView(storeId);
+  var row0 = view0.sel;
+  if (!row0 || (String(row0.id) !== String(storeId) &&
+      row0.name !== String(storeId))) {
+    return _ch408aReject('store',
+      '门店名单上没认出这家店，先选一家再办，钱一分没动。');
+  }
+  var today = _ch408aDay();
+  var view = view0;
+  var row = row0;
+  var step = view.steps ? view.steps[kind] : null;
+  if (!step || !step.can) {
+    return _ch408aReject('help',
+      row.name + '这一回先办不了：' +
+        (step ? step.why : '这家店的账暂缺') + '，钱一分没动。',
+      { storeId: row.id, kind: kind, phase: row.phase,
+        totalYuan: step ? step.totalYuan : 0 });
+  }
+  var askedKey = kind + ':' + row.id + ':';
+  var askedAmt = _ch408aConfirm.indexOf(askedKey) === 0
+    ? +_ch408aConfirm.slice(askedKey.length) : null;
+  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
+  if (confirmed !== true || askedAmt == null) {
+    _ch408aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
+    _ch408aSelId = row.id;
+    return _ch408aReject('confirm',
+      '真要给' + row.name + '办' + step.kindName + '吗？' + _ch408aSnapTxt(row) + '，日营收约 ' + _ch408aMoney(row.dailyRevYuan) +
+      '。' + (kind === 'prep'
+        ? '给这家店集中清洗油烟净化，办事底钱 '
+        : '给这家店加派净化巡检，办事底钱 ') +
+      _ch408aMoney(step.baseYuan) + '、跑动花费 ' +
+      _ch408aMoney(step.subYuan) + '，一共 ' +
+      _ch408aMoney(step.totalYuan) +
+      '，钱从公司现金出。这一笔只记你亲手办过这件事和当时油烟净化维保，' +
+      '不改总账流水、不改油烟净化安排、不替门店记食材花费，真换净化器真记食材花费仍走门店那条路，' +
+      '同一笔钱不算两遍。一个月后回看当时与眼下对照。' +
+      '想好了再确认，什么都还没变。',
+      { needConfirm: true, storeId: row.id, kind: kind,
+        phase: row.phase, orders: row.orders,
+        deductYuan: row.deductYuan, ratePct: row.ratePct,
+        monthRevYuan: row.monthRevYuan,
+        dailyRevYuan: row.dailyRevYuan,
+        totalYuan: step.totalYuan });
+  }
+  if (askedAmt !== step.totalYuan) {
+    var askedYuan = askedAmt;
+    _ch408aConfirm = askedKey + step.totalYuan;
+    _ch408aSelId = row.id;
+    return _ch408aReject('confirm',
+      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
+      _ch408aMoney(askedYuan) + '，眼下一共 ' +
+      _ch408aMoney(step.totalYuan) +
+      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      { needConfirm: true, storeId: row.id, kind: kind,
+        askedYuan: askedYuan, totalYuan: step.totalYuan });
+  }
+  var gateOpts = {
+    confirm: true, founderConfirmed: opts.founderConfirmed === true,
+  };
+  var gate = _ch408aGate(step.totalYuan, gateOpts, '这一回干预');
+  if (gate) { _ch408aMsg = gate.msg; return gate; }
+  var hadKey = _ch408aHasState();
+  var st = _ch408aEnsure();
+  var undoKey = function () {
+    if (!hadKey) {
+      try { delete GAME.state.cross.chain408a; } catch (e) {}
+    }
+  };
+  if (!st) {
+    _ch408aGateRollback(gateOpts);
+    return _ch408aReject('state', '眼下记不下这一笔，过会儿再试，钱一分没动。');
+  }
+  var fresh = chain408aView(row.id);
+  var freshRow = fresh.sel;
+  var freshStep = fresh.steps ? fresh.steps[kind] : null;
+  if (!freshRow || String(freshRow.id) !== String(row.id) ||
+      !freshStep || !freshStep.can ||
+      freshRow.phase !== row.phase ||
+      freshRow.orders !== row.orders ||
+      freshRow.deductYuan !== row.deductYuan ||
+      freshRow.deductCount !== row.deductCount ||
+      freshRow.ratePct !== row.ratePct ||
+      freshRow.monthRevYuan !== row.monthRevYuan ||
+      freshRow.dailyRevYuan !== row.dailyRevYuan ||
+      freshStep.totalYuan !== step.totalYuan) {
+    undoKey();
+    _ch408aGateRollback(gateOpts);
+    return _ch408aReject('help',
+      row.name + '眼下的账和刚才对不上，先不办，钱一分没动。',
+      { storeId: row.id, kind: kind });
+  }
+  row = freshRow;
+  step = freshStep;
+  st = _ch408aEnsure() || st;
+  var seq = _ch408aNextSeq(st);
+  var docNo = _ch408aDocPrefix[kind] + '-' + _ch408aYmd(today) + '-' +
+    String(seq).padStart(3, '0');
+  var basis = row.name + _ch408aSnapTxt(row) + '，日营收约 ' + _ch408aMoney(row.dailyRevYuan) +
+    '；亲手办' + step.kindName + '，底钱 ' +
+    _ch408aMoney(step.baseYuan) + '、跑动花费 ' +
+    _ch408aMoney(step.subYuan) +
+    '，钱从公司现金出，不改总账流水与油烟净化安排，真换净化器真记食材花费仍走门店那条路。';
+  var why = row.deductYuan != null
+    ? step.kindName + ' ' + row.name +
+      ' 油烟净化维保占比' + row.ratePct + '% 本月油烟净化维保花费' + row.deductYuan + '元' +
+      ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
+      '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
+      '（单号 ' + docNo + '）'
+    : step.kindName + ' ' + row.name +
+      ' 本月营收' + row.monthRevYuan + '元 日营收' + row.dailyRevYuan +
+      '元 ' + (row.orders || 0) + '单（单号 ' + docNo + '）';
+  if (!_ch408aPayCompany(step.totalYuan, why, row.rawId)) {
+    undoKey();
+    _ch408aGateRollback(gateOpts);
+    return _ch408aReject('settle',
+      '这一回的钱没能付出去，干预没办成，钱一分没动，稍后再试。',
+      { storeId: row.id, kind: kind });
+  }
+  st.seq = Math.max(Math.min(st.seq || 0, 999999999), seq);
+  st.entries.unshift({
+    id: 'chain408a-' + seq, docNo: docNo, kind: kind,
+    kindName: step.kindName,
+    storeId: row.id, storeName: row.name,
+    phaseBefore: row.phase,
+    ordersBefore: row.orders, deductYuanBefore: row.deductYuan,
+    deductCountBefore: row.deductCount, ratePctBefore: row.ratePct,
+    monthRevYuanBefore: row.monthRevYuan,
+    dailyRevBefore: row.dailyRevYuan,
+    storeRatingBefore: row.storeRating, healthBefore: row.health,
+    basisYuan: row.dailyRevYuan,
+    baseYuan: step.baseYuan, subYuan: step.subYuan,
+    totalYuan: step.totalYuan,
+    day: today, basis: basis, seqNo: seq, verified: true,
+  });
+  var _cleaned = _ch408aPeek();
+  if (_cleaned) GAME.state.cross.chain408a = _cleaned;
+  if (!_ch408aRecordAlive(docNo)) {
+    var refunded = _ch408aRefundCompany(step.totalYuan, docNo, row.rawId);
+    _ch408aGateRollback(gateOpts);
+    undoKey();
+    _ch408aConfirm = '';
+    return _ch408aReject('settle',
+      refunded
+        ? '这一回的账没能记稳，办事费已退回公司现金，先不办，稍后再试。'
+        : '这一回的账没能记稳，办事费退回也失败了，先别重复办，核对公司现金流水（单号 ' + docNo + '）再说。',
+      { storeId: row.id, kind: kind });
+  }
+  _ch408aGateCommit(gateOpts);
+  _ch408aConfirm = '';
+  _ch408aSelId = row.id;
+  try {
+    if (typeof feedAdd === 'function') {
+      feedAdd('法务合规中心', '油烟净化维保',
+        '亲手给' + row.name + '办了' + step.kindName + '，花了 ' +
+        _ch408aMoney(step.totalYuan) + '（单号 ' + docNo +
+        '）；当时' + _ch408aSnapTxt(row) + '，一个月后回看对照。',
+        '经营');
+    }
+  } catch (e) {}
+  _ch408aMsg = '✓ ' + _ch408aDate(today) + '，给' + row.name +
+    '办了' + step.kindName + '（单号 ' + docNo + '），花了 ' +
+    _ch408aMoney(step.totalYuan) + '（底钱 ' +
+    _ch408aMoney(step.baseYuan) + '、跑动花费 ' +
+    _ch408aMoney(step.subYuan) + '）；当时' + _ch408aSnapTxt(row) + '，' +
+    _ch408aDate(today + _ch408aParams.coolDays) +
+    '回看当时与眼下对照。同一家店隔三十天再办下一回。';
+  return {
+    ok: true, docNo: docNo, kind: kind, kindName: step.kindName,
+    storeId: row.id, storeName: row.name,
+    phaseBefore: row.phase, ordersBefore: row.orders,
+    deductYuanBefore: row.deductYuan, ratePctBefore: row.ratePct,
+    dailyRevBefore: row.dailyRevYuan,
+    baseYuan: step.baseYuan, subYuan: step.subYuan,
+    totalYuan: step.totalYuan,
+    dateTxt: _ch408aDate(today), basis: basis, msg: _ch408aMsg,
+  };
+}
+function chain408aAct(act, arg, confirmed) {
+  var kind = _ch408aKindId(act);
+  if (kind) {
+    var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
+    return chain408aHelp(storeId, kind, confirmed === true,
+      { founderConfirmed: !!(arg && typeof arg === 'object' &&
+          arg.founderConfirmed === true) });
+  }
+  return { ok: false, reason: 'act', msg: '这件事先不做，油烟净化维保这串慢慢看。' };
+}
+
+/* ---------- 卡片：油烟净化维保怎么传到账上（只看不落键） ---------- */
+function _ch408aBtnStyle(disabled, active) {
+  return 'box-sizing:border-box;max-width:100%;min-height:44px;' +
+    'padding:8px 14px;margin:4px 6px 4px 0;white-space:normal;' +
+    'overflow-wrap:anywhere;text-align:center;' +
+    'border-radius:999px;border:1px solid rgba(216,178,106,.65);' +
+    'background:' + (active
+      ? 'linear-gradient(165deg,rgba(96,74,34,.95),rgba(74,56,26,.95))'
+      : 'linear-gradient(165deg,rgba(46,74,84,.92),rgba(28,48,58,.92))') +
+    ';color:#F3EAD8;font-weight:700;cursor:' +
+    (disabled ? 'default' : 'pointer') +
+    ';opacity:' + (disabled ? '.55' : '1');
+}
+function _ch408aHeadStyle() {
+  return 'margin-top:10px;font-weight:700;color:#E8C87E;overflow-wrap:anywhere';
+}
+function _ch408aSubStyle() {
+  return 'opacity:.82;font-size:12px;color:#D8E2DC;overflow-wrap:anywhere';
+}
+function _ch408aRowHtml(label, amountTxt, note) {
+  return '<div style="box-sizing:border-box;display:flex;flex-wrap:wrap;' +
+    'justify-content:space-between;gap:4px 12px;min-width:0;' +
+    'padding:4px 0;border-top:1px solid rgba(216,178,106,.28)">' +
+    '<span style="flex:1 1 160px;min-width:0;overflow-wrap:anywhere">' +
+    _ch408aEsc(label) +
+    (note ? ' <span style="' + _ch408aSubStyle() + '">' +
+      _ch408aEsc(note) + '</span>' : '') +
+    '</span><span style="flex:0 1 auto;min-width:0;text-align:right;' +
+    'font-weight:700;overflow-wrap:anywhere;color:#E8C87E">' +
+    _ch408aEsc(amountTxt) + '</span></div>';
+}
+function chain408aCardHTML() {
+  var view = chain408aView();
+  var html = '<div class="chain408a-card" style="' +
+    'box-sizing:border-box;min-width:0;overflow-wrap:anywhere;' +
+    'background:linear-gradient(165deg,rgba(20,36,44,.92),' +
+    'rgba(24,42,50,.88) 58%,rgba(18,32,40,.92));' +
+    'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);' +
+    'border:1px solid rgba(216,178,106,.45);' +
+    'border-left:4px solid #C99A3C;border-radius:16px;' +
+    'padding:12px;color:#F3EAD8">';
+  html += '<div style="' + _ch408aSubStyle() + '">' +
+    '哪家店油烟净化维保花费偏厚，就亲手办油烟净化集中清洗、或净化巡检加派。' +
+    '</div>';
+  if (_ch408aMsg) {
+    html += '<div role="status" style="margin:6px 0;overflow-wrap:anywhere">' +
+      _ch408aEsc(_ch408aMsg) + '</div>';
+  }
+  html += '<div style="margin:6px 0;overflow-wrap:anywhere">' +
+    _ch408aEsc(view.text) + '</div>';
+  html += '<div style="' + _ch408aHeadStyle() + '">▲ 哪家店油烟净化维保花费偏厚</div>';
+  if (!view.rows.length) {
+    html += '<div style="' + _ch408aSubStyle() + ';padding:2px 0">' +
+      '门店名单暂缺，排行先空着，不编哪家油烟净化维保花费偏厚。' + '</div>';
+  }
+  var rowsShown = (_ch408aShowAll && view.allRows) ? view.allRows : view.rows;
+  if (view.allRows && view.allRows.length > view.rows.length) {
+    html += '<div style="' + _ch408aSubStyle() + ';padding:2px 0">' +
+      (_ch408aShowAll
+        ? '门店名单上一共 ' + view.allRows.length + ' 家店，全摆出来了。'
+        : '先摆最要紧的 ' + view.rows.length + ' 家店，还有 ' +
+          (view.allRows.length - view.rows.length) +
+          ' 家店没摆出来。') + '</div>';
+    html += '<button type="button" data-ch408a-act="more" style="' +
+      _ch408aBtnStyle(false, _ch408aShowAll) + '">' +
+      (_ch408aShowAll ? '收起，只看最要紧的 ' + view.rows.length + ' 家店'
+        : '展开全部 ' + view.allRows.length + ' 家店，挨个都能选') +
+      '</button>';
+  }
+  rowsShown.forEach(function (r) {
+    var active = r.id === view.selId;
+    html += '<div style="box-sizing:border-box;min-width:0;padding:5px 0;' +
+      'border-top:1px solid rgba(216,178,106,.28)">';
+    html += _ch408aRowHtml(
+      (r.canHelp ? '▲ ' : '● ') + r.name,
+      r.phaseName + (r.eligible && r.ratePct != null
+        ? ' · 油烟净化维保约 ' + r.ratePct + '%' : ''),
+      [[[r.city, r.zone].filter(Boolean).join(' · '),
+        r.mgr ? '店长' + r.mgr : '',
+        r.orders ? '一天约 ' + r.orders + ' 单' : '',
+        r.staff ? '店员 ' + r.staff + ' 人（净化器几台现账没记）' : '',
+        r.deductYuan != null && r.eligible
+          ? '本月油烟净化维保花费 ' + _ch408aMoney(r.deductYuan) : '']
+        .filter(Boolean).join('，'),
+       r.lastDay ? '上回' + r.lastTxt + '办过' +
+         (r.nextTxt ? '，' + r.nextTxt + '之后再办' : '') : '',
+      ].filter(Boolean).join('；'));
+    html += '<button type="button" data-ch408a-act="sel|' +
+      _ch408aEsc(encodeURIComponent(r.id)) +
+      '" aria-pressed="' + (active ? 'true' : 'false') + '" style="' +
+      _ch408aBtnStyle(false, active) + '">' +
+      (active ? '● 正在看这家' : '◆ 看这家') + ' · ' +
+      _ch408aEsc(r.name) + '</button>';
+    html += '</div>';
+  });
+  if (view.sel) {
+    html += '<div style="' + _ch408aHeadStyle() + '">☰ ' +
+      _ch408aEsc(view.sel.name) + '这一串</div>';
+    view.chain.forEach(function (s) {
+      html += _ch408aRowHtml(s.label, s.value, '');
+      html += '<div style="' + _ch408aSubStyle() + ';padding:2px 0">' +
+        _ch408aEsc(s.text) + '</div>';
+    });
+  }
+  view.missing.forEach(function (m) {
+    html += '<div style="' + _ch408aSubStyle() + ';padding:2px 0">' +
+      _ch408aEsc(m) + '</div>';
+  });
+  if (view.sel && view.steps) {
+    var sel = view.sel;
+    html += '<div style="' + _ch408aHeadStyle() + '">¥ 亲手干预 · ' +
+      _ch408aEsc(sel.name) + '</div>';
+    html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
+      '钱从公司现金出、记在这家店名下；这一笔只记干预本身与当时油烟净化维保占比，' +
+      '不改总账流水与油烟净化安排，不替门店记食材花费，一个月后回看当时与眼下对照。' +
+      '</div>';
+    _ch408aKinds.forEach(function (kind) {
+      var step = view.steps[kind];
+      var confirming = _ch408aConfirm.indexOf(kind + ':' + sel.id + ':') === 0;
+      html += '<div style="display:flex;flex-wrap:wrap;min-width:0">';
+      if (confirming) {
+        html += '<span style="flex:1 1 220px;min-width:0;margin:4px 0;' +
+          'overflow-wrap:anywhere">真要给' + _ch408aEsc(sel.name) +
+          '办' + step.kindName + '吗？一共 ' + _ch408aMoney(step.totalYuan) +
+          '，钱从公司现金出。</span>';
+        html += '<button type="button" data-ch408a-act="yes|' + kind + '|' +
+          _ch408aEsc(encodeURIComponent(sel.id)) + '" style="' +
+          _ch408aBtnStyle(false, true) + '">¥ 就这样办</button>';
+        html += '<button type="button" data-ch408a-act="no" style="' +
+          _ch408aBtnStyle(false, false) + '">✦ 再想想</button>';
+      } else {
+        html += '<button type="button" data-ch408a-act="ask|' + kind + '|' +
+          _ch408aEsc(encodeURIComponent(sel.id)) + '"' +
+          (step.can ? '' : ' disabled') + ' style="' +
+          _ch408aBtnStyle(!step.can, false) + '">¥ ' + step.kindName +
+          ' · ' + _ch408aMoney(step.totalYuan) + '</button>';
+      }
+      html += '</div>';
+      html += '<div style="' + _ch408aSubStyle() + ';padding:2px 0">' +
+        step.kindName + '，底钱 ' +
+        _ch408aMoney(step.baseYuan) + '、跑动花费 ' +
+        _ch408aMoney(step.subYuan) + '；' +
+        _ch408aEsc(step.why) + '。</div>';
+    });
+  }
+  html += '<div style="' + _ch408aHeadStyle() + '">☰ 一个月回看</div>';
+  html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
+    _ch408aEsc(view.review.text) + '</div>';
+  if (view.history.length > 6) {
+    html += '<div style="' + _ch408aSubStyle() + ';padding:2px 0">' +
+      '流水一共 ' + view.history.length + ' 笔，先摆最近 6 笔，还有 ' +
+      (view.history.length - 6) + ' 笔更早的没摆出来。</div>';
+  }
+  view.history.slice(0, 6).forEach(function (e) {
+    html += '<div style="' + _ch408aSubStyle() + ';padding:2px 0">' +
+      _ch408aEsc(e.text) + '</div>';
+  });
+  html += '</div>';
+  return html;
+}
+function chain408aBind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (m) {
+    _ch408aMsg = m || '';
+    if (typeof rerender === 'function') rerender();
+    else if (root) { root.innerHTML = chain408aCardHTML(); chain408aBind(root); }
+  };
+  root.querySelectorAll('[data-ch408a-act]').forEach(function (b) {
+    if (b._ch408aBound) return; /* 同一按钮绑两次会点一次办两遍 */
+    b._ch408aBound = true;
+    b.addEventListener('click', function () {
+      var act = String(b.getAttribute('data-ch408a-act') || '');
+      var parts = act.split('|');
+      var r = null;
+      var decode = function (v) {
+        try { return decodeURIComponent(v || ''); } catch (e) { return v || ''; }
+      };
+      if (act === 'more') {
+        _ch408aShowAll = !_ch408aShowAll;
+        done('');
+        return;
+      } else if (parts[0] === 'sel') {
+        _ch408aSelId = decode(parts[1]);
+        _ch408aConfirm = '';
+        done('');
+        return;
+      } else if (parts[0] === 'ask') {
+        r = chain408aHelp(decode(parts[2]), parts[1]);
+        if (!r || !r.needConfirm) _ch408aConfirm = '';
+      } else if (parts[0] === 'yes') {
+        r = chain408aHelp(decode(parts[2]), parts[1], true,
+          { founderConfirmed: true });
+        if (!r || !r.needConfirm) _ch408aConfirm = '';
+      } else if (act === 'no') {
+        _ch408aConfirm = '';
+        done('先不办，钱还留在公司现金里，这家店油烟净化照原样放着。');
+        return;
+      }
+      done(r && r.msg);
+    });
+  });
+}
+/* 总部总览挂载：整张卡摆到眼前，办完事重画。 */
+function chain408aMount(el, rerender) {
+  if (!el || typeof document === 'undefined' || !document.createElement) return false;
+  var card = document.createElement('div');
+  card.className = 'miniCard glass';
+  card.style.marginBottom = '12px';
+  card.innerHTML = '<h4>油烟净化维保怎么传到账上</h4><div id="chain408aCardBox"></div>';
+  el.appendChild(card);
+  var box = card.querySelector ? card.querySelector('#chain408aCardBox') : null;
+  if (!box) return false;
+  var draw = function () {
+    box.innerHTML = chain408aCardHTML();
+    chain408aBind(box, typeof rerender === 'function' ? rerender : draw);
+  };
+  draw();
+  return true;
+}
+/* ================= 油烟净化维保怎么传到账上结束 v4.08 ================= */
