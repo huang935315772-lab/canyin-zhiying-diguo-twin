@@ -263,10 +263,11 @@ function wbHire(el, d, x) {
   const _arrived = (_hireToday != null && typeof EMP !== 'undefined' && EMP)
     ? EMP.filter(e => e.dept === d.id && typeof e.joinDay === 'number' &&
         e.joinDay > _hireToday - 30 && e.joinDay <= _hireToday).length : null;
-  el.innerHTML = plCard('招聘配置 · 在招岗位', [{ t: '岗位' }, { t: '缺口', r: 1 }, { t: '渠道' }, { t: '状态' }, { t: '' }], x.openRoles.map((r, i) => [r[0], r[1] + ' 人', r[2], '<span class="pill mid">招聘中</span>', '<button class="actBtn" data-hire="' + i + '">推进面试</button>'])) +
-    kvCard('招聘计划', [['本月招聘目标', x.openRoles.reduce((n, r) => n + r[1], 0) + ' 人'], ['已到岗（近30天）', _arrived == null ? '暂无记录' : _arrived + ' 人'], ['面试通过率', '暂无记录，去候选人看板看走到哪一步'], ['平均到岗周期', '暂无记录，去候选人看板看走到哪一步']]) +
+  const hireRows = (typeof fix446HireLive === 'function' ? fix446HireLive(d, x.openRoles) : x.openRoles);
+  el.innerHTML = plCard('招聘配置 · 在招岗位', [{ t: '岗位' }, { t: '缺口', r: 1 }, { t: '渠道' }, { t: '状态' }, { t: '' }], hireRows.map((r, i) => [r[0], typeof r[1] === 'number' ? r[1] + ' 人' : r[1], r[2], '<span class="pill' + ((r[3] === '还没候选人' || r[3] === '暂缺' || !r[3]) ? ' mid' : '') + '">' + (r[3] || '招聘中') + '</span>', '<button class="actBtn" data-hire="' + i + '">推进面试</button>'])) +
+    kvCard('招聘计划', [['本月招聘目标', (() => { const _hs = hireRows.filter(r => typeof r[1] === 'number'); return _hs.length ? _hs.reduce((n, r) => n + r[1], 0) + ' 人' : '暂缺'; })()], ['已到岗（近30天）', _arrived == null ? '暂无记录' : _arrived + ' 人'], ['面试通过率', '暂无记录，去候选人看板看走到哪一步'], ['平均到岗周期', '暂无记录，去候选人看板看走到哪一步']]) +
     '<div id="hireMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800"></div>';
-  el.querySelectorAll('[data-hire]').forEach(b => b.addEventListener('click', () => { $('#hireMsg').textContent = '✔ 已安排 ' + x.openRoles[+b.dataset.hire][0] + ' 候选人面试，本周三 14:00。'; }));
+  el.querySelectorAll('[data-hire]').forEach(b => b.addEventListener('click', () => { $('#hireMsg').textContent = '✔ 已安排 ' + hireRows[+b.dataset.hire][0] + ' 候选人面试，本周三 14:00。'; }));
 }
 function wbBudget(el, d, x) {
   /* 这笔预算只是非人力额度；人力照本中心名册另计、同屏

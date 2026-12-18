@@ -1796,6 +1796,12 @@ function secHQ(B, tab) {
       try { if (typeof chain444Mount === 'function') chain444Mount(_chain444Box); } catch (e) {}
       var _asset444Box = document.createElement('div'); _asset444Box.id = 'asset444Box'; B.appendChild(_asset444Box);
       try { if (typeof asset444Mount === 'function') asset444Mount(_asset444Box); } catch (e) {}
+      var _offshore446Box = document.createElement('div'); _offshore446Box.id = 'offshore446Box'; B.appendChild(_offshore446Box);
+      try { if (typeof offshore446Mount === 'function') offshore446Mount(_offshore446Box); } catch (e) {}
+      var _chain446Box = document.createElement('div'); _chain446Box.id = 'chain446Box'; B.appendChild(_chain446Box);
+      try { if (typeof chain446Mount === 'function') chain446Mount(_chain446Box); } catch (e) {}
+      var _asset446Box = document.createElement('div'); _asset446Box.id = 'asset446Box'; B.appendChild(_asset446Box);
+      try { if (typeof asset446Mount === 'function') asset446Mount(_asset446Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
