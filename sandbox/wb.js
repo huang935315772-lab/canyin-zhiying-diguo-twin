@@ -55,7 +55,7 @@ function deptX(d) {
   const staffed = (typeof EMP !== 'undefined' && EMP) ? EMP.filter(e => e.dept === d.id).length : pos.reduce((n, p) => n + p[2], 0);
   const avg = wbDeptAvgSal(d);
   d._x = {
-    pos, staffed, vp: DEPT_VP[d.id] || '', avg,
+    pos, staffed, vp: (typeof fix450VpLive === 'function' ? fix450VpLive(d) : (DEPT_VP[d.id] || '')), avg,
     monthlySal: (typeof EMP !== 'undefined' && EMP) ? +(EMP.filter(e => e.dept === d.id).reduce((n, e) => n + e.salary, 0) / 10000).toFixed(1) : +(d.hc * avg / 10000).toFixed(1),
     annualBud: (typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) * 12,
     founded: 2021 + (d.id.charCodeAt(0) % 3),
@@ -345,7 +345,7 @@ function wbProfile(el, d, x) {
    * 摆，这几格明说暂缺。deptX 的 founded 字段留着不
    * 动，只是不再摆出来充数。 */
   el.innerHTML = kvCard('部门档案', [['成立时间', '暂缺'], ['部门使命', x.mission], ['现任负责人', d.lead], [vpTitle(d), x.vp], ['编制 / 在岗', d.hc + ' 人 / ' + x.staffed + ' 人']]) +
-    plCard('办公设备与资产', [{ t: '资产' }, { t: '数量 / 规格' }, { t: '状态' }], (typeof fix435AssetsLive === 'function' ? fix435AssetsLive(d, x.assets) : x.assets).map(a => [a[0], a[1], '<span style="color:#7BC98F">' + a[2] + '</span>'])) +
+    plCard('办公设备与资产', [{ t: '资产' }, { t: '数量 / 规格' }, { t: '状态' }], (typeof fix450AssetsLive === 'function' ? fix450AssetsLive(d, (typeof fix435AssetsLive === 'function' ? fix435AssetsLive(d, x.assets) : x.assets)) : (typeof fix435AssetsLive === 'function' ? fix435AssetsLive(d, x.assets) : x.assets)).map(a => [a[0], a[1], '<span style="color:#7BC98F">' + a[2] + '</span>'])) +
     plCard('制度文件', [{ t: '文件' }, { t: '版本' }, { t: '更新' }], [[d.name + '工作手册', '暂缺', '暂缺'], [d.name + '审批权限表', '暂缺', '暂缺'], [d.name + '绩效考核办法', '暂缺', '暂缺']]);
 }
 function wbHeadcount(el, B, d, x) {
