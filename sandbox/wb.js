@@ -76,6 +76,7 @@ function deptWorkbench(B, d, navIx, targetSp) {
   if (typeof deptCaliberLive === 'function') deptCaliberLive(d);
   if (typeof fix430DeptLive === 'function') fix430DeptLive(d);
   if (typeof fix431DeptLive === 'function') fix431DeptLive(d);
+  if (typeof fix432DeptLive === 'function') fix432DeptLive(d);
   const kpisShow = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d)
     : (d.id === 'aud' && typeof auditOpsKpis === 'function') ? auditOpsKpis() : d.kpis;
   if (d.id === 'mkt') { try { // 会员总数与储值余额读 member 台账现算（MEMBER-SPLICE 第 6 条）

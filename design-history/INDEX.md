@@ -305,3 +305,4 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 - v415/V415.md 现金量级+点餐屏烤箱双链
 - v431.md — v4.31 设计快照（阶段二厨房工序瓶颈）
+- v432.md — v4.32 设计快照（阶段四证券市场订单簿撮合）
