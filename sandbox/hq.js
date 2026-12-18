@@ -495,6 +495,136 @@ function deptCaliberLive(d) {
     if (label === '批次追溯覆盖') return '暂缺';
     if (label === '员工健康证') return '暂缺';
     if (label === '食品投诉（本月）') return '暂缺';
+    /* v4.27 合理性清假数三组（运营管理/拓展建设/法务合规）：
+     * 原行是写死静态数（评级 S 9 家/A 31 家/C 3 家、出餐达
+     * 标率 94%、区域经理绩效华南 A、在建 4 家、候选 86 个、
+     * 本年开业 11 家、回本 14.2 个月、合同 312 份、证照全
+     * 部有效、诉讼 2 起、到期提醒 5 份等），跟真账对不上、
+     * 跑多久都不动。有账的现算（有档案门店健康度分档、筹
+     * 开台账阶段与开业日与租约、合同证照索赔商标台账），
+     * 没账的明说暂缺或去哪看，不留旧数。评级分档：S 健康
+     * 度≥90、A 80–89、C<80（与异常门店<80 同口径）。 */
+    if (label === '门店评级 S 级' || label === '门店评级 A 级' ||
+        label === '门店评级 C 级（整改中）') {
+      var graded = _storeList().filter(function (s) {
+        return s && s.status !== '已关店' &&
+          typeof s.health === 'number' && isFinite(s.health);
+      });
+      if (!graded.length) return '暂缺';
+      var band = label.indexOf('S 级') >= 0
+        ? graded.filter(function (s) { return s.health >= 90; }).length
+        : label.indexOf('A 级') >= 0
+          ? graded.filter(function (s) {
+              return s.health >= 80 && s.health < 90; }).length
+          : graded.filter(function (s) { return s.health < 80; }).length;
+      return band + ' 家（有档案店里）';
+    }
+    if (label === '区域经理绩效（月）') return '暂缺';
+    if (label === '出餐标准时长') return '≤ 12 分钟 · 达标率暂缺';
+    if (label === '在建门店' || label === '候选铺位库' ||
+        label === '本年已开业' || label === '候选地址库' ||
+        label === '租赁合同到期') {
+      var projs = null;
+      try {
+        if (typeof expPrepState === 'function') {
+          var pst = expPrepState(false);
+          if (pst && Array.isArray(pst.projects)) projs = pst.projects;
+        }
+      } catch (e) {}
+      if (!projs) return '暂缺';
+      if (label === '在建门店') {
+        return projs.filter(function (p) {
+          return p && p.stage === '装修工程'; }).length + ' 家（筹开台账）';
+      }
+      if (label === '候选铺位库' || label === '候选地址库') {
+        return projs.filter(function (p) {
+          return p && p.stage === '选址评估'; }).length + ' 个（筹开台账）';
+      }
+      if (label === '本年已开业') {
+        var yr = _ymNow ? +String(_ymNow).slice(0, 4) : null;
+        if (!yr) return '暂缺';
+        return projs.filter(function (p) {
+          if (!p || typeof p.openDay !== 'number') return false;
+          try { return +String(finYmOfDay(p.openDay)).slice(0, 4) === yr; }
+          catch (e) { return false; }
+        }).length + ' 家（筹开台账）';
+      }
+      return '近一年内到期 ' + projs.filter(function (p) {
+        return p && p.lease && typeof p.lease.endDay === 'number' &&
+          p.lease.endDay >= _dayNow && p.lease.endDay <= _dayNow + 365;
+      }).length + ' 家（筹开台账）';
+    }
+    if (label === '平均回本周期') return '暂缺';
+    if (label === '行无疆·科学城·万达广场店' ||
+        label === '行无疆·番禺·大学城北亭店') return '看选址评估那张卡';
+    if (label === '行无疆·杭州湖滨店装修' ||
+        label === '行无疆·成都太古里店') return '看工程建设那摊';
+    if (label === '工程质量验收') return '暂缺';
+    if (label === '装修费用审核') return '暂缺';
+    if (label === '合同在管' || label === '证照有效' ||
+        label === '诉讼仲裁' || label === '到期提醒' ||
+        label === '门店证照台账' || label === '证照续办' ||
+        label === '商标续展' || label === '供应商合同审核') {
+      var law = null;
+      try { if (typeof lawState === 'function') law = lawState(false); }
+      catch (e) {}
+      if (!law) return '暂缺';
+      var contracts = Array.isArray(law.contracts) ? law.contracts : [];
+      var licenses = Array.isArray(law.licenses) ? law.licenses : [];
+      var due30 = function (x, dayField) {
+        return x && typeof x[dayField] === 'number' &&
+          x[dayField] >= _dayNow && x[dayField] <= _dayNow + 30;
+      };
+      if (label === '合同在管') {
+        return contracts.filter(function (c) {
+          return c && c.status !== '已终止'; }).length + ' 份';
+      }
+      if (label === '证照有效') {
+        if (!licenses.length) return '暂缺';
+        var valid = licenses.filter(function (l) {
+          return l && l.status === '有效'; }).length;
+        var expired = licenses.filter(function (l) {
+          return l && l.status === '已过期'; }).length;
+        return valid + '/' + licenses.length + ' 张 · 过期 ' + expired + ' 张';
+      }
+      if (label === '诉讼仲裁') {
+        var arb = (Array.isArray(law.claims) ? law.claims : [])
+          .filter(function (c) { return c && c.status === '仲裁中'; }).length;
+        var suit = (law.ip && Array.isArray(law.ip.cases) ? law.ip.cases : [])
+          .filter(function (c) { return c && c.status === '诉讼中'; }).length;
+        return (arb + suit) + ' 起进行中（仲裁 ' + arb + ' · 诉讼 ' + suit + '）';
+      }
+      if (label === '到期提醒') {
+        var nDue = contracts.filter(function (c) {
+          return c && c.status === '履约中' && due30(c, 'endDay'); }).length +
+          licenses.filter(function (l) {
+            return l && l.status === '有效' && due30(l, 'expiryDay'); }).length;
+        return nDue + ' 份 / 30 天';
+      }
+      if (label === '门店证照台账') {
+        return licenses.length ? licenses.length + ' 张证照在册' : '暂缺';
+      }
+      if (label === '证照续办') {
+        var licDue = licenses.filter(function (l) {
+          return l && l.status === '有效' && due30(l, 'expiryDay'); }).length;
+        var licExp = licenses.filter(function (l) {
+          return l && l.status === '已过期'; }).length;
+        return '30天内到期 ' + licDue + ' 张 · 已过期 ' + licExp + ' 张';
+      }
+      if (label === '商标续展') {
+        var tm = law.ip && law.ip.trademark;
+        if (!tm || typeof tm.expiryDay !== 'number') return '暂缺';
+        var left = tm.expiryDay - _dayNow;
+        return left >= 0
+          ? '「' + (tm.name || '行无疆') + '」还有 ' + left + ' 天到期'
+          : '「' + (tm.name || '行无疆') + '」已过期 ' + (-left) + ' 天';
+      }
+      return '履约中 ' + contracts.filter(function (c) {
+        return c && c.type === 'supplier' && c.status === '履约中';
+      }).length + ' 份';
+    }
+    if (label === '劳动争议') return '暂缺';
+    if (label === '监管政策跟踪') return '暂缺';
     return value;
   };
   (d.kpis || []).forEach(function (k) { if (k) k[1] = fix(k[0], k[1]); });
@@ -1310,6 +1440,12 @@ function secHQ(B, tab) {
       try { if (typeof chain426Mount === 'function') chain426Mount(_chain426Box); } catch (e) {}
       var _asset426Box = document.createElement('div'); _asset426Box.id = 'asset426Box'; B.appendChild(_asset426Box);
       try { if (typeof asset426Mount === 'function') asset426Mount(_asset426Box); } catch (e) {}
+      var _rival427Box = document.createElement('div'); _rival427Box.id = 'rival427Box'; B.appendChild(_rival427Box);
+      try { if (typeof rival427Mount === 'function') rival427Mount(_rival427Box); } catch (e) {}
+      var _chain427Box = document.createElement('div'); _chain427Box.id = 'chain427Box'; B.appendChild(_chain427Box);
+      try { if (typeof chain427Mount === 'function') chain427Mount(_chain427Box); } catch (e) {}
+      var _asset427Box = document.createElement('div'); _asset427Box.id = 'asset427Box'; B.appendChild(_asset427Box);
+      try { if (typeof asset427Mount === 'function') asset427Mount(_asset427Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
