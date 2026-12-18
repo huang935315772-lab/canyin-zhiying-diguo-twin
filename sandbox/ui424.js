@@ -382,14 +382,14 @@ function _ui424Paint() {
         !_ui424HasClass(chip, 'ui419Hidden') &&
         !_ui424HasClass(chip, 'ui420Hidden') &&
         !_ui424HasClass(chip, 'ui422Hidden') &&
-        !_ui424HasClass(chip, 'ui423Hidden');
+        !_ui424HasClass(chip, 'ui423Hidden') && !_ui424HasClass(chip, 'ui426Hidden');
     }).length;
     var showEmpty = _ui424Only && m > 0 && showing === 0;
     /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
      * 只由排最前那档说一句话，写明哪几档叠着、怎么
      * 摆回来，其余档的空态收起，不再同亮几句近义话
      * 把行撑高。亮起那一拍重写文案，读屏才播报。 */
-    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期']];
+    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期'], [426, '后年到期']];
     var _activeNames = [], _firstActive = 0;
     _emptyOrder.forEach(function (pair) {
       var b = _ui424ById('ui' + pair[0] + 'OnlyBtn');
@@ -430,7 +430,7 @@ function _ui424Paint() {
       !_ui424HasClass(chip, 'ui419Hidden') &&
         !_ui424HasClass(chip, 'ui420Hidden') &&
         !_ui424HasClass(chip, 'ui422Hidden') &&
-        !_ui424HasClass(chip, 'ui423Hidden');
+        !_ui424HasClass(chip, 'ui423Hidden') && !_ui424HasClass(chip, 'ui426Hidden');
   });
   var visNextYear = visChips.filter(_ui424ChipNextYear).length;
   var showingNow = visNextYear; /* 未挑也报交集眼前数，点下去对得上 */
@@ -497,7 +497,7 @@ function ui424ToggleOnly() {
         !_ui424HasClass(chip, 'ui419Hidden') &&
         !_ui424HasClass(chip, 'ui420Hidden') &&
         !_ui424HasClass(chip, 'ui422Hidden') &&
-        !_ui424HasClass(chip, 'ui423Hidden');
+        !_ui424HasClass(chip, 'ui423Hidden') && !_ui424HasClass(chip, 'ui426Hidden');
     });
     var _visMine = _visNow.filter(_ui424ChipNextYear).length;
     if (_visNow.length === 0 || _visMine === 0 ||
@@ -524,7 +524,7 @@ function ui424ToggleOnly() {
             !_ui424HasClass(chip, 'ui419Hidden') &&
         !_ui424HasClass(chip, 'ui420Hidden') &&
         !_ui424HasClass(chip, 'ui422Hidden') &&
-            !_ui424HasClass(chip, 'ui423Hidden') &&
+            !_ui424HasClass(chip, 'ui423Hidden') && !_ui424HasClass(chip, 'ui426Hidden') &&
             !_ui424HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
           target = chip;
@@ -572,7 +572,7 @@ function _ui424EnsureBtn() {
       'ui410UrgentBtn', 'ui411SortBtn',
       'ui412OnlyBtn', 'ui414OnlyBtn', 'ui415OnlyBtn', 'ui416OnlyBtn',
       'ui418OnlyBtn', 'ui419OnlyBtn', 'ui420OnlyBtn',
-      'ui422OnlyBtn', 'ui423OnlyBtn'].forEach(function (id) {
+      'ui422OnlyBtn', 'ui423OnlyBtn', 'ui426OnlyBtn'].forEach(function (id) {
       var el = _ui424ById(id);
       if (el && el.addEventListener &&
           !(el.dataset && el.dataset.ui424Note)) {

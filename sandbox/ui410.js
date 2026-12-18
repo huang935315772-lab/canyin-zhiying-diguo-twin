@@ -218,7 +218,7 @@ function _ui410VisibleByOthers(chip) {
         !_ui410HasClass(chip, 'ui420Hidden') &&
         !_ui410HasClass(chip, 'ui422Hidden') &&
         !_ui410HasClass(chip, 'ui423Hidden') &&
-        !_ui410HasClass(chip, 'ui424Hidden');
+        !_ui410HasClass(chip, 'ui424Hidden') && !_ui410HasClass(chip, 'ui426Hidden');
 }
 /* 弹层开着没：开着就先让开，不添钮不切换，免得
  * 底下的页在弹层背后动来动去。空盒子、藏起来的、

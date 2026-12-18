@@ -404,7 +404,7 @@ function _ui407Paint() {
     for (var ci = rescueFrom + 1; ci < chips.length; ci++) {
       if ((!chips[ci].style ||
           chips[ci].style.display !== 'none') &&
-          !/ui4(10|12|14|15|16|18|19|20|22|23|24)Hidden/.test(chips[ci].className || '')) { /* v4.25救援认全各档藏卡 */
+          !/ui4(10|12|14|15|16|18|19|20|22|23|24|26)Hidden/.test(chips[ci].className || '')) { /* v4.26救援认全各档藏卡 */
         next = chips[ci];
         break;
       }
