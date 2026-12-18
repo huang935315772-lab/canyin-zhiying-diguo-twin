@@ -309,12 +309,20 @@ function _ui411Paint() {
   }
   var chips = _ui411Chips();
   var total = chips.length;
+  var visTotal = chips.filter(function (chip) {
+    return (!chip.style || chip.style.display !== 'none') &&
+      !(chip.classList && chip.classList.contains &&
+        (chip.classList.contains('ui410Hidden') ||
+         chip.classList.contains('ui412Hidden')));
+  }).length;
   if (_ui411SortOn && total < 2) _ui411SortOn = false;
   if (_ui411SortOn) {
     ui411SortedChips().forEach(function (chip, i) {
       if (chip.style) chip.style.order = String(i + 1);
       if (chip.setAttribute) {
         chip.setAttribute('data-ui411-order', '1');
+        chip.setAttribute('aria-posinset', String(i + 1));
+        chip.setAttribute('aria-setsize', String(total));
       }
     });
   } else {
@@ -325,12 +333,16 @@ function _ui411Paint() {
           chip.removeAttribute('data-ui411-order');
         }
         if (chip.style) chip.style.order = '';
+        if (chip.removeAttribute) {
+          chip.removeAttribute('aria-posinset');
+          chip.removeAttribute('aria-setsize');
+        }
       }
     });
   }
   var btn = _ui411ById('ui411SortBtn');
   if (!btn) return;
-  var few = total < 2;
+  var few = !_ui411SortOn && visTotal < 2;
   btn.textContent = total === 0
     ? '眼前没哪张有事，不用排'
     : total === 1

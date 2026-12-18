@@ -292,9 +292,9 @@ function _ch410aClean(st) {
         if (deduct != null || deductCount != null || rate != null) return;
       } else {
         if (!(deduct > 0) || !(deductCount > 0) ||
-            rate == null || !(rate > 0)) return;
+            rate == null || !(rate >= 0)) return;
         if (rate !== _ch410aRound1(deduct / monthRev * 100)) return;
-        if (_ch410aPhaseOf(rate) !== phase) return;
+        if ((rate > 0 ? _ch410aPhaseOf(rate) : 'paying') !== phase) return;
       }
       var opt = function (v, lo, hi, round1) {
         if (v == null) return null;
@@ -337,6 +337,34 @@ function _ch410aClean(st) {
         seqNo: +m[2], verified: false,
       });
     });
+  /* v4.13深查：entries 丢失但流水凭证还在时，照凭证重建记录，
+   * 冷却与单号不因存档丢格失效重扣。凭证对不平的不重建。 */
+  hits.forEach(function (h) {
+    if (entries.some(function (e) { return e.docNo === h.docNo; })) return;
+    if (!h.storeName || !(h.dailyRevYuan > 0) || !(h.day >= 1) ||
+        h.day > today) return;
+    var _cost413 = _ch410aCost(h.kind, h.dailyRevYuan);
+    if (_cost413.totalYuan !== h.amountYuan) return;
+    var _seq413 = +(String(h.docNo).match(/-(\d{3,9})$/) || [])[1];
+    if (!(_seq413 >= 1)) return;
+    var _phase413 = h.ratePct == null ? 'calm'
+      : h.ratePct > 0 ? _ch410aPhaseOf(h.ratePct) : 'paying';
+    entries.push({
+      id: 'chain410a-' + _seq413, docNo: h.docNo, kind: h.kind,
+      kindName: _ch410aKindNames[h.kind],
+      storeId: h.bizId, storeName: h.storeName,
+      phaseBefore: _phase413,
+      ordersBefore: h.orders, deductYuanBefore: h.deductYuan,
+      deductCountBefore: h.deductCount, ratePctBefore: h.ratePct,
+      monthRevYuanBefore: h.monthRevYuan,
+      dailyRevBefore: h.dailyRevYuan,
+      storeRatingBefore: null, healthBefore: null,
+      basisYuan: h.dailyRevYuan,
+      baseYuan: _cost413.baseYuan, subYuan: _cost413.subYuan,
+      totalYuan: _cost413.totalYuan,
+      day: h.day, basis: '', seqNo: _seq413, verified: false,
+    });
+  });
   var hitsByDoc = Object.create(null);
   hits.forEach(function (h) {
     (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
@@ -356,6 +384,8 @@ function _ch410aClean(st) {
   };
   entries.forEach(function (e) {
     e._sortKey = JSON.stringify(e);
+    e._fullScore413 = (e.storeRatingBefore != null ? 1 : 0) +
+      (e.healthBefore != null ? 1 : 0) + (e.basis ? 1 : 0);
     e._full = (hitsByDoc[e.docNo] || []).some(function (h) {
       return claimOk(h, e);
     });
@@ -364,6 +394,9 @@ function _ch410aClean(st) {
   entries.slice().sort(function (a, b) {
     if (a.seqNo !== b.seqNo) return a.seqNo - b.seqNo;
     if (a._full !== b._full) return a._full ? -1 : 1;
+    if (a._fullScore413 !== b._fullScore413) {
+      return b._fullScore413 - a._fullScore413;
+    }
     return a._sortKey < b._sortKey ? -1 : a._sortKey > b._sortKey ? 1 : 0;
   }).forEach(function (e) {
     var bucket = hitsByDoc[e.docNo] || [];
@@ -376,10 +409,17 @@ function _ch410aClean(st) {
     }
   });
   entries.forEach(function (e) {
-    delete e._sortKey; delete e._full;
+    delete e._sortKey; delete e._full; delete e._fullScore413;
   });
   entries = entries.filter(function (e) {
-    return e.verified || !_ch410aJournalCovered(e.day);
+    if (e.verified) return true;
+    /* v4.13深查：没验真的记录只在流水已滚动淘汰、真假不可区分时留；
+     * 流水缺失或总账不在场时不凭未验记录占冷却。 */
+    var _st413 = _ch410aState();
+    var _mo413 = _st413 && _ch410aIsObj(_st413.money) ? _st413.money : null;
+    if (!_mo413 || !Array.isArray(_mo413.journal)) return false;
+    var _dr413 = +_mo413.journalDroppedDay;
+    return isFinite(_dr413) && _dr413 >= e.day;
   });
   entries.sort(function (a, b) {
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
@@ -450,6 +490,10 @@ function _ch410aClean(st) {
   /* 单号序号保留存档里记的与留存记录里最大的那个，
    * 记录被截断淘汰后也不重用旧单号，免得重复扣款。 */
   var seq = Math.round(_ch410aNum(st.seq, 0, 999999999, 0));
+  hits.forEach(function (h) {
+    var _hs413 = +(String(h.docNo).match(/-(\d{3,9})$/) || [])[1];
+    if (_hs413 >= 1) seq = Math.max(seq, _hs413);
+  });
   entries.forEach(function (e) {
     seq = Math.max(seq, e.seqNo);
     var rec = storeRecs[e.storeId] ||
@@ -540,12 +584,19 @@ function _ch410aJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     var isAir = /(空调|制冷|加氟)/.test(memo);
+    /* v4.13深查：一笔流水只进一条账——摘要同时写了几条链的强词时，
+     * 先写到的那条认领，其余让行，免组合词跨链双计。 */
+    if (isAir) {
+      var _ownAt413 = memo.search(/(空调|制冷|加氟)/);
+      if (/(刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵)/.test(memo) &&
+          memo.search(/(刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵)/) < _ownAt413) return;
+    }
     /* 本链词优先：摘要写了本链的事就不因顺带写了别条链的词整笔丢掉；
      * 没写本链、只写别条链的才去重。 */
-    if (!isAir && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇/.test(memo)) return;
+    if (!isAir && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵/.test(memo)) return;
     /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
      * 挂营收科目进账也不当堂食营收。 */
-    var isRefundWord = /(退款|退回|退货|赔付)/.test(memo);
+    var isRefundWord = /(退款|退回|退货|赔付|退费|冲回)/.test(memo);
     var isRefund = amtC > 0 && isAir && isRefundWord;
     var isFoodCost = amtC < 0 && !isAir && !isRefundWord &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
@@ -559,7 +610,7 @@ function _ch410aJournalBook(today) {
     }
     if (_ch410aYm(e.day) !== ym) return;
     if (amtC < 0 && isAir && !isRefundWord) {
-      rec.deductYuan += Math.round(-amtC / 100);
+      rec.deductYuan += Math.max(1, Math.round(-amtC / 100));
       rec.deductCount++;
     }
     if (isFoodCost) {
@@ -569,6 +620,10 @@ function _ch410aJournalBook(today) {
     if (amtC > 0 && e.acct === 'rev_store' && !isRefundWord) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
+    }
+    /* v4.13深查：营收退款出账冲减本月营收，不再只进不出。 */
+    if (amtC < 0 && e.acct === 'rev_store' && isRefundWord && !isAir) {
+      rec.monthRevYuan -= Math.round(-amtC / 100);
     }
     if (isRefund) {
       rec.refundYuan += Math.round(amtC / 100);
@@ -615,13 +670,13 @@ function _ch410aRow(s, today, jb) {
     ? rec.lastRefundDay : null;
   var ratePct = deductYuan != null && monthRevYuan > 0
     ? _ch410aRound1(deductYuan / monthRevYuan * 100) : null;
-  if (ratePct != null && !(ratePct > 0 && ratePct <= 100)) ratePct = null;
+  if (ratePct != null && !(ratePct >= 0 && ratePct <= 100)) ratePct = null;
   var phase = !open ? 'closed'
     : !jb ? 'missing'
     : !(monthRevYuan > 0) ? 'missing'
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
-    : _ch410aPhaseOf(ratePct);
+    : ratePct > 0 ? _ch410aPhaseOf(ratePct) : 'paying';
   if (open && jb && jb.incomplete) phase = 'missing';
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch410aReadNum(s.rating, 0, 5);
@@ -1157,7 +1212,9 @@ function chain410aHelp(storeId, kindName, confirmed, opts) {
    * 确认时整串对得上才办；变价、隔日、样子变了或拿
    * 旧串来，都重新问一遍，钱一分不动。 */
   var confirmKey = kind + ':' + row.id + ':' + step.totalYuan +
-    ':' + today + ':' + row.phase;
+    ':' + today + ':' + row.phase + ':' + row.name + ':' +
+    row.deductYuan + ':' + row.ratePct + ':' + row.monthRevYuan +
+    ':' + row.orders + ':' + row.dailyRevYuan;
   var askedKey = _ch410aConfirm;
   var yesKey = typeof confirmed === 'string' ? confirmed
     : confirmed === true ? askedKey : '';
