@@ -512,7 +512,7 @@ function _ch395bJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：团购、扣点、夜宵、午市不进半成品账 */
-    if (/团购|扣点|夜宵|午市/.test(memo)) return;
+    if (/团购|扣点|夜宵|午市|排号屏|洗碗机|洗碗设备/.test(memo)) return;
     /* 真实生产者：中央厨房半成品链花费（挂中央厨房编号，
      * 冷链配送、自制补缺、召回与超温损耗），公司一本账 */
     if (e.bizRef.type === 'kitchen') {

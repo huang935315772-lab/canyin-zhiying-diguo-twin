@@ -13,6 +13,23 @@ const CROSS = [
   { id: 'org248', name: '组织与事业部', ic: 'users', desc: '后台的活集中起来办，一摊生意先试点着单算账', stat: () => (typeof org248Overview === 'function' ? (() => { const o = org248Overview(); return (o.ssc.active ? '共享中心运转中' : '共享中心未设立') + ' · 事业部 ' + o.divisions.filter(d => d.status !== '已叫停').length + ' 个 · 健康度 ' + (o.health.score == null ? '暂无' : o.health.score + ' 分'); })() : '待打开') },
 ];
 /* XPROJ / XMEET / XREG / XARCH / XTASK / XWARN 已迁入 GAME.state.cross（store.js 代理） */
+/* 资金风险按每店现金分档（v4.16 合理性）：68 店日
+ * 营收约 60 万、每店约 8,800 元，旧阈值现金 100 万
+ * 以上一律低风险不成立——100 万摊到每店约 1.5 万、
+ * 不到两天营收。每店现金 <2 万严重、<6 万高（约一
+ * 周营收，安全线）、<12 万中，其余低；开局每店约
+ * 18.6 万为低。 */
+function _crossCashLv() {
+  var stores = 68;
+  try {
+    if (typeof GAME_STORES === 'number' && GAME_STORES > 0) {
+      stores = GAME_STORES;
+    }
+  } catch (e) {}
+  var perStore = GAME_CASH / stores;
+  return perStore < 20000 ? 4 : perStore < 60000 ? 3
+    : perStore < 120000 ? 2 : 1;
+}
 function seedCross() {
   if (XPROJ) return;
   XPROJ = [
@@ -54,16 +71,20 @@ function seedCross() {
     { name: '行无疆·北京1店整改复查', dept: '质量安全中心', owner: '孙丽', due: gDay + 0, pr: 70 },
   ];
   XWARN = [
-    { name: '可用现金低于安全线', cat: '资金', lv: 3, dept: '财务管理中心', when: '今日' },
     { name: '行无疆·北京1店卫生评分 58 分', cat: '食品安全', lv: 3, dept: '质量安全中心', when: '昨日' },
     { name: '原材料价格环比上涨 9.2%', cat: '供应链', lv: 2, dept: '供应链中心', when: '今日' },
     { name: '3 份租赁合同 90 天内到期', cat: '法律', lv: 2, dept: '法务合规中心', when: '本周' },
     { name: '门店网络中断 2 起', cat: '信息安全', lv: 2, dept: '信息技术中心', when: '昨日' },
   ];
+  /* 现金真低于安全线才挂这条预警，开局健康不误报 */
+  if (_crossCashLv() >= 3) {
+    XWARN.unshift({ name: '可用现金低于安全线', cat: '资金',
+      lv: 3, dept: '财务管理中心', when: '今日' });
+  }
 }
 function XRISK() {
   seedCross();
-  const cashLv = GAME_CASH < 50000 ? 4 : GAME_CASH < 300000 ? 3 : GAME_CASH < 1000000 ? 2 : 1;
+  const cashLv = _crossCashLv();
   const cats = [
     { cat: '资金', ind: '可用现金 ' + fmt(GAME_CASH) + ' · 贷款 ' + fmt(GAME_LOAN), base: cashLv },
     { cat: '食品安全', ind: '本月巡检 64 家 · 食品安全事件 0 起', base: 1 },
@@ -72,7 +93,11 @@ function XRISK() {
     { cat: '法律', ind: '合同到期提醒 3 份 · 诉讼 0 起', base: 1 },
     { cat: '信息安全', ind: '系统可用率 99.9% · 本周告警 2 起', base: 1 },
   ];
-  return cats.map(c => ({ ...c, lv: Math.max(c.base, ...XWARN.filter(w => w.cat === c.cat).map(w => w.lv), 0) }));
+  /* 旧档残留的「低于安全线」预警，现金回到安全线
+   * 以上就不再抬高资金风险（预警本身不动） */
+  const warns = XWARN.filter(w => !(cashLv < 3 &&
+    w.cat === '资金' && w.name === '可用现金低于安全线'));
+  return cats.map(c => ({ ...c, lv: Math.max(c.base, ...warns.filter(w => w.cat === c.cat).map(w => w.lv), 0) }));
 }
 function lvPill(lv) { return ['<span class="pill">低</span>', '<span class="pill">低</span>', '<span class="pill mid">中</span>', '<span class="pill warn">高</span>', '<span class="pill warn">严重</span>'][lv] || ''; }
 function renderCrossHub(B) {

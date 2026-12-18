@@ -537,6 +537,10 @@ function _ch400aJournalBook(today) {
     var amtC = _ch400aReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
+    /* v4.16：叫号屏/洗碗机先写到的那笔归新链，这边让行防一笔多账 */
+    var _newAt416 = memo.search(/(叫号屏|排号屏|洗碗机|洗碗设备)/);
+    if (_newAt416 >= 0 && (memo.search(/(排队|等位|叫号(?!屏))/) < 0 ||
+        _newAt416 < memo.search(/(排队|等位|叫号(?!屏))/))) return;
     /* 跨链摘要去重：别条链的流水不进等位账 */
     if (/团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工/.test(memo)) return;
     var isMeal = /(排队|等位|叫号)/.test(memo);

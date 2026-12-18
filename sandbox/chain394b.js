@@ -571,7 +571,7 @@ function _ch394bJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：团购、半成品、夜宵、午市的流水不进扣点账 */
-    if (/团购|半成品|预制菜|夜宵|午市/.test(memo)) return;
+    if (/团购|半成品|预制菜|夜宵|午市|排号屏|洗碗机|洗碗设备/.test(memo)) return;
     var isSettle = amtC > 0 && e.bizRef.type === 'store' &&
       (memo.indexOf('商场结算') >= 0 ||
       memo.indexOf('联营结算') >= 0 || memo.indexOf('对账结算') >= 0);

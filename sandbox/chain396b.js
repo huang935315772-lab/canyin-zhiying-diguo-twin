@@ -517,7 +517,7 @@ function _ch396bJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进午市账 */
-    if (/团购|扣点|半成品|预制菜|夜宵/.test(memo)) return;
+    if (/团购|扣点|半成品|预制菜|夜宵|排号屏|洗碗机|洗碗设备/.test(memo)) return;
     var isLunch = /(午市|午高峰|写字楼午餐|工作日午餐)/.test(memo);
     var isSettle = amtC > 0 && (isLunch || memo.indexOf('企业订餐') >= 0) &&
       /(结算|月结)/.test(memo);
