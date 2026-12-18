@@ -38,7 +38,7 @@
   .crchip.on{background:#E8890C;border-color:#E8890C;color:#fff}
   #crStage{flex:1;position:relative;overflow:hidden;background:#C7C0A6}
   #crMap{position:absolute;inset:0;background:#C7C0A6}
-  #crWxCanvas{position:absolute;inset:0;pointer-events:none;z-index:3}
+  #crWxCanvas{position:absolute;inset:0;pointer-events:none;z-index:3;background:transparent}
   #crAtmo{position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;transition:opacity 1.2s}
   #crFog{position:absolute;inset:0;background:#E8ECEE;opacity:0;pointer-events:none;z-index:4;transition:opacity 1.2s}
   #crFlash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:5}
@@ -2612,7 +2612,7 @@
     /* 未知城市先拒绝再动任何状态：此前 cfg/标题先改、cityCfg
      * 为空才抛，切城失败后顶栏与地图对不上。 */
     if (!c || !CITIES[c.city]) return false;
-    if (MAP_BASE && window.pmtiles && window.maplibregl && !window.__pmReg) { try { const pr = new pmtiles.Protocol(); maplibregl.addProtocol('pmtiles', pr.tile); window.__pmReg = true; } catch (e) {} }
+    if (MAP_BASE && window.pmtiles && window.maplibregl && !window.__pmReg) { try { const pr = new pmtiles.Protocol(); maplibregl.addProtocol('pmtiles', pr.tilev4 || pr.tile) /* MapLibre 4.7 须 tilev4 promise 协议，旧 tile 回调式瓦片取到不画只剩地皮淡黄 */; window.__pmReg = true; } catch (e) {} }
     cfg = c; applyGeoCenters(); cityCfg = CITIES[c.city];
     lmAttached = false; lmCity = ''; riders = []; roadGraph = null;
     lastCycleH = -9; // 新地图按当前画面时刻重新调色（切城后不残留白天底色）
@@ -2664,6 +2664,7 @@
       maxZoom: 16.5, minZoom: 3.6, maxPitch: 68, antialias: !perfDetectSoftware(), fadeDuration: 0, maxTileCacheSize: 220, preserveDrawingBuffer: !!perfDetectSoftware(), pixelRatio: perfDetectSoftware() ? 1 : Math.min(window.devicePixelRatio || 1, window.innerWidth <= 820 ? 1.5 : 2)
     });
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showCompass: true }), 'bottom-right');
+    window.__crMap = map; // 供截图探针核图层（只读引用，不改经营数据）
     // 首屏加载进度：每次建图都重新起一轮，由真实加载事件推进，idle 收尾；15 秒兜底，不一直挡地图
     loadTiles = 0; loadPct = 0; loadDone = false; loadErrors = 0; loadWaits = 0;
     clearTimeout(loadTimer); clearTimeout(loadHideTimer);
