@@ -167,7 +167,9 @@ function _ob432Cost(kind, amountYuan) {
 function _ob432SnapTxt(row) {
   if (!row) return '盘口账暂缺';
   return '买一 ' + _ob432PriceC(row.bid1C) + '、卖一 ' +
-    _ob432PriceC(row.ask1C) + '，中间差 ' + row.spreadC + ' 分，今日成交 ' +
+    _ob432PriceC(row.ask1C) + '，中间差 ' + row.spreadC + ' 分' +
+    (row.crossed ? '（卖一比买一还低、买卖价交叉）' : '') +
+    '，今日成交 ' +
     row.tradeCount + ' 笔、' + row.volumeQty.toLocaleString('zh-CN') +
     ' 股、成交额 ' + _ob432Money(row.amountYuan) + '，均价 ' +
     _ob432PriceC(row.vwapC);
@@ -614,13 +616,17 @@ function _ob432Book(wantSym, today, st) {
     book.known = true;
     book.sel = {
       sym: comp.sym, name: comp.name, nameOk: comp.nameOk,
-      sectorName: comp.sectorName, refPriceC: comp.priceC,
+      sectorName: comp.sectorName,
+      refPriceC: comp.priceC > 0 ? comp.priceC : null,
       changePct: comp.changePct, phase: 'missing',
       phaseName: _ob432PhaseNames.missing, canHelp: false,
       bid1C: null, ask1C: null, spreadC: null, tradeCount: null,
       volumeQty: null, amountYuan: null, vwapC: null,
+      crossed: false,
+      refMissing: !(comp.priceC > 0),
       helpCount: 0, lastDay: 0, lastTxt: '', nextDay: 0, nextTxt: '',
-      missing: ['买卖挂单', '成交记录'],
+      missing: ['买卖挂单', '成交记录']
+        .concat(comp.priceC > 0 ? [] : ['参考价']),
     };
     book.missing = ['买卖挂单与成交记录暂缺，只读到同业名单与参考价，不编盘口。'];
     return book;
@@ -629,12 +635,14 @@ function _ob432Book(wantSym, today, st) {
   var asks = _ob432Levels(v.asks);
   var trades = null;
   var tradesNote = '';
+  var tradesFromSeats = false;
   try {
     if (typeof orderBookSeatOrders === 'function' &&
         typeof orderBookMatch === 'function') {
       var matched = orderBookMatch(orderBookSeatOrders(comp.sym, today));
       if (matched && Array.isArray(matched.trades)) {
         trades = matched.trades;
+        tradesFromSeats = true;
         tradesNote = '席位彼此撮合的每一笔都在这里；你自己挂单的成交另记在盘口挂单那张卡，不在这里重复算。';
       }
     }
@@ -664,8 +672,15 @@ function _ob432Book(wantSym, today, st) {
     ? Math.round(amountYuan * 100 / volumeQty) : null;
   var bid1C = bids.length ? bids[0].priceC : null;
   var ask1C = asks.length ? asks[0].priceC : null;
-  var refPriceC = _ob432ReadNum(v.refPriceC, 0, 10000000) || comp.priceC;
-  var phase = bid1C != null && ask1C != null && cleanTrades.length
+  var refPriceRaw = _ob432ReadNum(v.refPriceC, 0, 10000000);
+  var refPriceC = refPriceRaw > 0 ? refPriceRaw
+    : comp.priceC > 0 ? comp.priceC : null;
+  /* 交叉盘（卖一低于买一）与参考价暂缺：盘口对不上，
+   * 明说并拦在付钱前，不照坏盘口办干预。 */
+  var crossed = bid1C != null && ask1C != null && ask1C < bid1C;
+  var refMissing = !(refPriceC > 0);
+  var phase = bid1C != null && ask1C != null && cleanTrades.length &&
+    !crossed && !refMissing
     ? 'trading' : 'quiet';
   var sel = {
     sym: comp.sym, name: String(v.name || comp.name).slice(0, 60),
@@ -676,6 +691,7 @@ function _ob432Book(wantSym, today, st) {
     capYi: _ob432ReadNum(v.capYi, 0, 1000000000),
     phase: phase, phaseName: _ob432PhaseNames[phase],
     canHelp: phase === 'trading',
+    crossed: crossed, refMissing: refMissing,
     bid1C: bid1C, ask1C: ask1C,
     spreadC: bid1C != null && ask1C != null ? ask1C - bid1C : null,
     tradeCount: cleanTrades.length, volumeQty: volumeQty,
@@ -685,6 +701,8 @@ function _ob432Book(wantSym, today, st) {
   };
   if (bid1C == null) sel.missing.push('买盘挂单');
   if (ask1C == null) sel.missing.push('卖盘挂单');
+  if (crossed) sel.missing.push('买卖价交叉（卖一低于买一）');
+  if (refMissing) sel.missing.push('参考价');
   if (!cleanTrades.length) sel.missing.push('今日成交');
   var rec = st && st.syms ? st.syms[comp.sym] : null;
   if (rec) {
@@ -717,10 +735,17 @@ function _ob432Book(wantSym, today, st) {
       volumeQty: volumeQty, amountYuan: amountYuan, vwapC: vwapC,
       tradeCount: cleanTrades.length,
       basis: '今日这根照成交一笔笔算：第一笔的价是开、最后一笔的价是收、' +
-        '最高最低照每一笔比，量与额照每一笔加。K线是成交摆出来的样子，' +
-        '不是先画好再找成交来凑；参考价 ' + _ob432PriceC(refPriceC) +
+        '最高最低照每一笔比，量与额照每一笔加。开和收照撮合先后排、' +
+        '不是照盘中时分排（盘中时分现账没记、暂缺）；' +
+        (tradesFromSeats
+          ? '这根只算席位彼此撮合的成交，不含你自己挂单的成交，' +
+            '你自己的成交另记在盘口挂单那张卡，不在这里重复算。'
+          : '这根照盘口账摆出的成交算，你自己挂单的成交在不在里头' +
+            '现账没单列，不冒充全含。') +
+        'K线是成交摆出来的样子，不是先画好再找成交来凑；参考价 ' +
+        _ob432PriceC(refPriceC) +
         ' 只作对照，不进这根的开高低收，同一笔成交不重复算。' +
-        '盘中时分现账没记、暂缺，成交只记到' + _ob432Date(today) + '。',
+        '成交只记到' + _ob432Date(today) + '。',
     };
     sel.openC = book.kline.openC;
     sel.highC = book.kline.highC;
@@ -742,6 +767,12 @@ function _ob432Step(row, kind, today, cash) {
     why = '这家公司的代码或名字暂缺，先把同业账记细了再办';
   } else if (row.phase === 'missing') {
     why = row.name + '的买卖挂单与成交记录暂缺，盘口看不清，先把账记细了再办，免得闭着眼睛花钱';
+  } else if (row.crossed) {
+    why = row.name + '眼下卖一 ' + _ob432PriceC(row.ask1C) +
+      ' 比买一 ' + _ob432PriceC(row.bid1C) +
+      ' 还低、买卖价交叉，盘口对不上，先把盘口账核细了再办，不照交叉盘花钱';
+  } else if (row.refMissing) {
+    why = row.name + '的参考价暂缺，盘口成价没个对照，先把同业账记细了再办，不凭空花钱';
   } else if (row.phase === 'quiet') {
     why = row.name + '的' + row.missing.join('、') +
       '有一头暂缺，买卖还没成价，先等盘口有价有成交再办，不凭空花钱';
@@ -853,8 +884,11 @@ function orderbook432View(selSym) {
     missing.push('公司现金的账还没对上，干预要花多少、够不够付先看不了。');
   }
   if (sel && sel.missing.length && sel.phase !== 'missing') {
-    missing.push(sel.name + '的' + sel.missing.join('、') +
-      '暂缺，读到多少摆多少，不拿估算数充数。');
+    missing.push(sel.crossed
+      ? sel.name + '眼下买卖价交叉（卖一低于买一），盘口对不上，' +
+        '先核细盘口账再办干预，钱先不动。'
+      : sel.name + '的' + sel.missing.join('、') +
+        '暂缺，读到多少摆多少，不拿估算数充数。');
   }
   var review = _ob432Review(st, sel, today);
   var text;

@@ -225,6 +225,7 @@ function _ui431Paint() {
         !_ui431HasClass(chip, 'ui423Hidden') &&
         !_ui431HasClass(chip, 'ui424Hidden') &&
         !_ui431HasClass(chip, 'ui426Hidden') &&
+        !_ui431HasClass(chip, 'ui427Hidden') &&
         !_ui431HasClass(chip, 'ui428Hidden') &&
         !_ui431HasClass(chip, 'ui430Hidden');
     }).length;
@@ -277,6 +278,7 @@ function _ui431Paint() {
         !_ui431HasClass(chip, 'ui423Hidden') &&
         !_ui431HasClass(chip, 'ui424Hidden') &&
         !_ui431HasClass(chip, 'ui426Hidden') &&
+        !_ui431HasClass(chip, 'ui427Hidden') &&
         !_ui431HasClass(chip, 'ui428Hidden') &&
         !_ui431HasClass(chip, 'ui430Hidden');
   });
@@ -348,6 +350,7 @@ function ui431ToggleOnly() {
         !_ui431HasClass(chip, 'ui423Hidden') &&
         !_ui431HasClass(chip, 'ui424Hidden') &&
         !_ui431HasClass(chip, 'ui426Hidden') &&
+        !_ui431HasClass(chip, 'ui427Hidden') &&
         !_ui431HasClass(chip, 'ui428Hidden') &&
         !_ui431HasClass(chip, 'ui430Hidden');
     });
@@ -379,6 +382,7 @@ function ui431ToggleOnly() {
             !_ui431HasClass(chip, 'ui423Hidden') &&
         !_ui431HasClass(chip, 'ui424Hidden') &&
         !_ui431HasClass(chip, 'ui426Hidden') &&
+        !_ui431HasClass(chip, 'ui427Hidden') &&
         !_ui431HasClass(chip, 'ui428Hidden') &&
         !_ui431HasClass(chip, 'ui430Hidden') &&
             !_ui431HasClass(chip, 'ui410Hidden') &&

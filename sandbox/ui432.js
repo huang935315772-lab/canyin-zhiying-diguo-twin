@@ -225,9 +225,9 @@ function _ui432Paint() {
         !_ui432HasClass(chip, 'ui423Hidden') &&
         !_ui432HasClass(chip, 'ui424Hidden') &&
         !_ui432HasClass(chip, 'ui426Hidden') &&
+        !_ui432HasClass(chip, 'ui427Hidden') &&
         !_ui432HasClass(chip, 'ui428Hidden') &&
         !_ui432HasClass(chip, 'ui430Hidden') &&
-        !_ui432HasClass(chip, 'ui431Hidden') &&
         !_ui432HasClass(chip, 'ui431Hidden');
     }).length;
     var showEmpty = _ui432Only && m > 0 && showing === 0;
@@ -279,9 +279,9 @@ function _ui432Paint() {
         !_ui432HasClass(chip, 'ui423Hidden') &&
         !_ui432HasClass(chip, 'ui424Hidden') &&
         !_ui432HasClass(chip, 'ui426Hidden') &&
+        !_ui432HasClass(chip, 'ui427Hidden') &&
         !_ui432HasClass(chip, 'ui428Hidden') &&
         !_ui432HasClass(chip, 'ui430Hidden') &&
-        !_ui432HasClass(chip, 'ui431Hidden') &&
         !_ui432HasClass(chip, 'ui431Hidden');
   });
   var visSevenYear = visChips.filter(_ui432ChipSevenYear).length;
@@ -352,9 +352,9 @@ function ui432ToggleOnly() {
         !_ui432HasClass(chip, 'ui423Hidden') &&
         !_ui432HasClass(chip, 'ui424Hidden') &&
         !_ui432HasClass(chip, 'ui426Hidden') &&
+        !_ui432HasClass(chip, 'ui427Hidden') &&
         !_ui432HasClass(chip, 'ui428Hidden') &&
         !_ui432HasClass(chip, 'ui430Hidden') &&
-        !_ui432HasClass(chip, 'ui431Hidden') &&
         !_ui432HasClass(chip, 'ui431Hidden');
     });
     var _visMine = _visNow.filter(_ui432ChipSevenYear).length;
@@ -385,6 +385,7 @@ function ui432ToggleOnly() {
             !_ui432HasClass(chip, 'ui423Hidden') &&
         !_ui432HasClass(chip, 'ui424Hidden') &&
         !_ui432HasClass(chip, 'ui426Hidden') &&
+        !_ui432HasClass(chip, 'ui427Hidden') &&
         !_ui432HasClass(chip, 'ui428Hidden') &&
         !_ui432HasClass(chip, 'ui430Hidden') &&
         !_ui432HasClass(chip, 'ui431Hidden') &&

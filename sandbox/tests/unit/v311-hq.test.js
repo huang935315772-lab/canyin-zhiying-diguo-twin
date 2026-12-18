@@ -62,8 +62,8 @@ test('总部读数读真账：14 中心在岗/效率/预算/门店，开局加�
     expect(d.eff).toBeLessThanOrEqual(100);
     expect(d.level).toBeGreaterThanOrEqual(1);
     expect(d.level).toBeLessThanOrEqual(4);
-    expect(d.usedPct).toBeGreaterThanOrEqual(0);
-    expect(d.usedPct).toBeLessThanOrEqual(100);
+    expect(d.usedPct==null||d.usedPct>=0).toBe(true); // v4.33 预算消耗暂缺
+    expect(d.usedPct==null||d.usedPct<=100).toBe(true);
   }
   /* 账变了读数跟着变：门店与待审批都不是写死的 */
   ev(g, 'GAME.state.stores.total = 71; GAME.state.stores.gz = 9');
@@ -118,8 +118,8 @@ test('右侧部门面板与底部数据条：名字等级在岗效率齐，文�
   expect(panel).toContain('效率');
   expect(panel).toContain('预算消耗暂缺'); // v4.29：消耗没真账明说暂缺
   const strip = ev(g, 'hqRefStripHTML()');
-  for (const label of ['总部员工总数', '总部运营效率', '日常运转成本',
-    '覆盖门店', '总部办公提升', '满编率', '各中心月预算合计']) {
+  for (const label of ['总部员工总数', '总部运营效率', '非人力运转额度',
+    '覆盖门店', '总部办公提升', '满编率', '各中心非人力月预算合计']) {
     expect(strip).toContain(label);
   }
   /* 部门名里混进尖括号也只当字看，不当标签 */
@@ -143,7 +143,7 @@ test('总览页：假数退场，右侧一列与底部条进页，部门名单�
   expect(html).toContain('办公提升');
   expect(html).toContain('总部部门与人员');
   expect(html).toContain('总部员工总数');
-  expect(html).toContain('日常运转成本');
+  expect(html).toContain('非人力运转额度');
   expect(html).toContain('覆盖门店');
   expect(html).toContain('<div id="deptTbl">');
   expect(html).toContain('正在打开部门名单…');

@@ -58,8 +58,8 @@ test('只看不落键：审批现账未摆上桌明说暂缺，摆上后每部�
   expect(ops.lead).toBe('王建国');
   expect(ops.pending).toBe(4);
   expect(ops.budgetWan).toBe(182);
-  expect(ops.usedPct).toBe(64);
-  expect(ops.usedWan).toBe(116.5);
+  expect(ops.usedPct).toBeNull(); // v4.33 静态消耗退役暂缺
+  expect(ops.usedWan).toBeNull();
   expect(ops.eff).toBe(ev(g, "deptEffLive(deptById('ops'))"));
   expect(ops.canUrge).toBe(true);
   expect(v.depts.reduce((n, d) => n + d.pending, 0)).toBe(40);

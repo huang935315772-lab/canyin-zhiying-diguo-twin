@@ -89,7 +89,7 @@ function deptWorkbench(B, d, navIx, targetSp) {
   $('#sheetCrumb').textContent = '行无疆总部 › ' + d.name;
   $('#sheetSub').textContent = (DEPT_MISSION[d.id] || (d.lead + ' · 编制 ' + d.hc + ' 人'));
   B.innerHTML = '<button type="button" class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
-    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + portraitImg(leadName(d), 44) + ' ' + leadRole(d) + ' ' + leadName(d) + ' · ' + portraitImg(x.vp, 32) + ' ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + (typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) + ' 万（照营收比例）· 预算消耗暂缺 · 本月已过 ' + (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '%"></i></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + portraitImg(leadName(d), 44) + ' ' + leadRole(d) + ' ' + leadName(d) + ' · ' + portraitImg(x.vp, 32) + ' ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">非人力月预算 ¥' + (typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) + ' 万 · ' + (typeof deptLaborTxt === 'function' ? deptLaborTxt(d) : '月薪资总额 ¥' + x.monthlySal + ' 万另计') + ' · 预算消耗暂缺 · 本月已过 ' + (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '%</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '%"></i></div></div>' +
     ((typeof apprDragView === 'function' && apprDragView(d).text) ? '<div class="alertStrip warn" role="status" style="margin-bottom:12px">' + apprDragView(d).text + '</div>' : '') +
     '<div class="kpiRow">' + kpisShow.map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     '<div class="wbWrap"><div class="wbNav">' + WBNAV.map((n, i) => '<button type="button" data-wb="' + i + '"' + (i === wbNav ? ' class="on" aria-current="true"' : '') + '>' + n + '</button>').join('') + '</div><div class="wbBody" id="wbBody"></div></div>';
@@ -271,9 +271,37 @@ function wbHire(el, d, x) {
   el.querySelectorAll('[data-hire]').forEach(b => b.addEventListener('click', () => { $('#hireMsg').textContent = '✔ 已安排 ' + x.openRoles[+b.dataset.hire][0] + ' 候选人面试，本周三 14:00。'; }));
 }
 function wbBudget(el, d, x) {
-  const lines = [['人力成本', .55], ['项目费用', .20], ['办公行政', .12], ['差旅交通', .08], ['其他', .05]];
-  el.innerHTML = kvCard('部门预算 · 年度', [['年度预算', '¥' + Math.round((typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) * 120) / 10 + ' 万'], ['本月预算（照营收比例）', '¥' + (typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) + ' 万'], ['本月已消耗', '暂缺'], ['本月已过', (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '%']]) +
-    plCard('预算科目（本月）', [{ t: '科目' }, { t: '预算', r: 1 }, { t: '已用', r: 1 }, { t: '执行率', r: 1 }], lines.map(l => { const bud = ((typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) * l[1]).toFixed(1); return [l[0], '¥' + bud + ' 万', '暂缺', '暂缺']; }));
+  /* 这笔预算只是非人力额度；人力照本中心名册另计、同屏
+   * 摆清。科目不再按固定比例切：人力读名册，非人力只摆
+   * 总额，项目/办公/差旅/其他没分项账就明说暂缺。 */
+  const nonHuman = (typeof deptBudgetLiveWan === 'function'
+    ? deptBudgetLiveWan(d) : d.budget);
+  const labor = (typeof deptLaborWan === 'function')
+    ? deptLaborWan(d) : null;
+  const laborTxt = labor
+    ? '¥' + labor.laborWan + ' 万（月薪 ¥' + labor.salaryWan +
+      ' 万 + 社保公积金 ¥' + labor.socialWan + ' 万 · ' +
+      labor.people + ' 人）'
+    : '暂缺';
+  el.innerHTML = kvCard('部门预算 · 非人力与人力分开看', [
+    ['本月非人力预算', '¥' + nonHuman + ' 万'],
+    ['年度非人力预算', '¥' + Math.round(nonHuman * 120) / 10 + ' 万'],
+    ['本中心人力（另计）', laborTxt],
+    ['两摊合计', labor
+      ? '¥' + (Math.round((nonHuman + labor.laborWan) * 10) / 10) + ' 万'
+      : '暂缺'],
+    ['本月已消耗', '暂缺'],
+    ['本月已过', (typeof _hqMonthElapsedPct === 'function'
+      ? _hqMonthElapsedPct() : 0) + '%']]) +
+    plCard('预算科目（本月）',
+      [{ t: '科目' }, { t: '金额', r: 1 }, { t: '已用', r: 1 },
+       { t: '执行率', r: 1 }],
+      [['人力成本（另计 · 照名册）', laborTxt, '暂缺', '暂缺'],
+       ['非人力额度', '¥' + nonHuman + ' 万', '暂缺', '暂缺'],
+       ['项目费用', '暂缺', '暂缺', '暂缺'],
+       ['办公行政', '暂缺', '暂缺', '暂缺'],
+       ['差旅交通', '暂缺', '暂缺', '暂缺'],
+       ['其他', '暂缺', '暂缺', '暂缺']]);
 }
 function wbProjects(el, B, d) {
   const activePlan = PLANS.find(pp => pp.status === 'active');
@@ -334,7 +362,9 @@ function wbSalary(el, d, x) {
     ['人均月薪', emps.length ? '¥' + Math.round(totalYuan / emps.length).toLocaleString('zh-CN') : '暂缺'],
     ['年度薪资预算', m == null ? '暂缺' : '¥' + (m * 12).toFixed(1) + ' 万'],
     ['社保公积金（月）', socialYuan == null ? '暂缺' : '¥' + (socialYuan / 10000).toFixed(1) + ' 万'],
-    ['薪资占部门预算', (m == null) ? '暂缺' : Math.round(m / ((typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) || 1) * 100) + '%']]) +
+    ['人力合计（另计）', (m == null || socialYuan == null) ? '暂缺'
+      : '¥' + (Math.round((totalYuan + socialYuan) / 1000) / 10) +
+        ' 万 · 非人力预算另算']]) +
     plCard('薪资构成（月）', [{ t: '构成' }, { t: '金额', r: 1 }, { t: '占比', r: 1 }], [['基本工资', '暂缺', '暂缺'], ['绩效奖金', '暂缺', '暂缺'], ['补贴及其他', '暂缺', '暂缺']]) +
     '<div style="font-size:11.5px;color:var(--mut);font-weight:700">薪资分项还没单独记账，先只看总额；社保公积金（公司缴纳）另计。</div>';
 }

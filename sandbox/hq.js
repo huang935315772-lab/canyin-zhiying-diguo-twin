@@ -1,72 +1,72 @@
 /* ================= 总部管理 · 企业级组织运营系统 ================= */
 const DEPTS = [
-  { id: 'ceo', icon: '👑', name: 'CEO 办公室', lead: '林静姝 · 董事会秘书', hc: 8, budget: 42, used: 46, eff: 96,
+  { id: 'ceo', icon: '👑', name: 'CEO 办公室', lead: '林静姝 · 董事会秘书', hc: 8, budget: 42, used: null, eff: 96,
     kpis: [['待批事项', '6 件'], ['年度战略目标', '达成 78%'], ['董事会决议', '12 项'], ['重点督办', '4 项']],
-    mods: [{ t: 'CEO 经营总览', sp: 'ceohub' }, { t: '战略目标追踪', rows: [['全国门店目标 100 家', '全国 68 家 · 68%', 'mid'], ['本年营收目标 ¥3 亿', '本年账目暂无', 'mid'], ['新一线城市全覆盖', '11 / 15 城', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
+    mods: [{ t: 'CEO 经营总览', sp: 'ceohub' }, { t: '战略目标追踪', rows: [['全国门店目标 100 家', '全国 68 家 · 68%', 'mid'], ['本年营收目标 ¥3 亿', '本年账目暂无', 'mid'], ['六城分布', '暂缺', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
     appr: [['华东大区 Q3 预算追加 ¥120 万', '财务管理中心'], ['新总部大楼购置合同终稿', '法务合规中心']],
     proj: [['集团五年战略规划', 62], ['组织架构升级（13 中心）', 85]] },
-  { id: 'ops', icon: '🎯', name: '运营管理中心', lead: '王建国 · 运营总监', hc: 46, budget: 182, used: 64, eff: 92,
+  { id: 'ops', icon: '🎯', name: '运营管理中心', lead: '王建国 · 运营总监', hc: 46, budget: 182, used: null, eff: 92,
     kpis: [['全国直营门店', '68 家'], ['有档案门店平均健康度', '88.6 分'], ['本月巡店完成（全国）', '61 / 68 家'], ['异常门店', '3 家']],
-    mods: [{ t: '门店巡检', sp: 'diag' }, { t: '区域运营', rows: [['华南大区（广州/深圳）', '广州 8 家 · 深圳 1 家', ''], ['华东大区（上海/杭州）', '上海 2 家 · 杭州 1 家', ''], ['华北大区（北京）', '北京 2 家', ''], ['其他城市', '54 家', ''], ['区域经理绩效（月）', '华南 A · 华东 B+ · 华北 B', '']] }, { t: '营业标准与评级', rows: [['门店评级 S 级', '9 家', ''], ['门店评级 A 级', '31 家', ''], ['门店评级 C 级（整改中）', '3 家', 'warn'], ['出餐标准时长', '≤ 12 分钟 · 达标率 94%', '']] }, { t: '菜品研发', sp: 'dishes' }],
+    mods: [{ t: '门店巡检', sp: 'diag' }, { t: '区域运营', rows: [['华南大区（广州/深圳）', '广州 8 家 · 深圳 1 家', ''], ['华东大区（上海/杭州）', '上海 2 家 · 杭州 1 家', ''], ['华北大区（北京）', '北京 2 家', ''], ['华西大区（成都）', '成都 0 家', ''], ['城市未分配', '暂缺', ''], ['区域经理绩效（月）', '华南 A · 华东 B+ · 华北 B', '']] }, { t: '营业标准与评级', rows: [['门店评级 S 级', '9 家', ''], ['门店评级 A 级', '31 家', ''], ['门店评级 C 级（整改中）', '3 家', 'warn'], ['出餐标准时长', '≤ 12 分钟 · 达标率 94%', '']] }, { t: '菜品研发', sp: 'dishes' }],
     appr: [['行无疆·北京1店关停调整方案', '区域运营'], ['行无疆·天河城店营业时间延长申请', '门店']],
     proj: [['门店标准化手册 V3', 74], ['店长轮训计划', 48]] },
-  { id: 'scm', icon: '🚚', name: '供应链中心', lead: '赵天宇 · 供应链总监', hc: 28, budget: 264, used: 71, eff: 88,
+  { id: 'scm', icon: '🚚', name: '供应链中心', lead: '赵天宇 · 供应链总监', hc: 28, budget: 264, used: null, eff: 88,
     kpis: [['合作供应商', '26 家'], ['采购成本指数', '101.2'], ['冷链准时率', '98.2%'], ['库存周转', '9.6 天']],
     mods: [{ t: '中央厨房', sp: 'kitchen' }, { t: '采购舞弊监控', sp: 'fraud' }, { t: '供应商管理', sp: 'scmops' }, { t: '仓储与冷链', rows: [['中央仓库存健康', '青菜告急 · 已自动补货', 'mid'], ['冷链在途', '7 车 · 温度异常 0', ''], ['配送路线优化', '本周节省 412 公里', '']] }],
     appr: [['PO-2026-0841 肉类采购 ¥28,600', '采购部'], ['新供应商「粤西禽业」准入', '品控部']],
     proj: [['华东区域仓选址', 35], ['批次追溯系统上线', 67]] },
-  { id: 'mkt', icon: '📣', name: '品牌营销中心', lead: '孙悦 · 品牌总监', hc: 22, budget: 220, used: 83, eff: 90,
+  { id: 'mkt', icon: '📣', name: '品牌营销中心', lead: '孙悦 · 品牌总监', hc: 22, budget: 220, used: null, eff: 90,
     kpis: [['会员总数', '暂缺'], ['本月营销 ROI', '暂缺'], ['品牌舆情', '暂缺'], ['活动进行中', '暂缺']],
-    mods: [{ t: '营销实验（A/B）', sp: 'abtest' }, { t: '品牌与舆情', rows: [['品牌视觉规范 V4', '执行率 96%', ''], ['社交媒体粉丝', '抖音 42 万 · 小红书 18 万', ''], ['舆情预警', '1 条待处理（差评发酵）', 'warn'], ['竞品情报', '粤陈记新开旗舰店', 'mid']] }, { t: '会员运营', sp: 'member', rows: [['复购率（30 天）', '41%', ''], ['储值余额', '¥386 万', ''], ['流失预警会员', '2,140 人', 'mid']] }],
+    mods: [{ t: '营销实验（A/B）', sp: 'abtest' }, { t: '品牌与舆情', rows: [['品牌视觉规范 V4', '执行率 96%', ''], ['社交媒体粉丝', '抖音 42 万 · 小红书 18 万', ''], ['舆情预警', '1 条待处理（差评发酵）', 'warn'], ['竞品情报', '粤陈记新开旗舰店', 'mid']] }, { t: '会员运营', sp: 'member', rows: [['外卖回头指数', '41（开局数，还没实测）', ''], ['储值余额', '¥386 万', ''], ['流失预警会员', '2,140 人', 'mid']] }],
     appr: [['国庆全国活动预算 ¥86,000', '市场部'], ['新品上市推广方案', '产品部']],
     proj: [['品牌升级 V4 视觉', 58], ['会员分层运营体系', 71]] },
-  { id: 'fin', icon: '💰', name: '财务管理中心', lead: '郑会计 · 财务总监', hc: 14, budget: 86, used: 48, eff: 95,
+  { id: 'fin', icon: '💰', name: '财务管理中心', lead: '郑会计 · 财务总监', hc: 14, budget: 86, used: null, eff: 95,
     kpis: [['现金余额', '¥12,665,700'], ['本月净利润率', '9.8%'], ['应付账款', '¥412 万'], ['贷款余额', '¥180 万']],
     mods: [{ t: '三级财务核算', rows: [['总部汇总', '费用率 11.2% · 预算内', ''], ['华南大区', '利润率 11.4%', ''], ['华东大区', '利润率 9.6%', ''], ['门店逐店', '单店盈亏全覆盖 · 可追溯至交易', '']] }, { t: '三大报表与资金', rows: [['利润表（本月）', '实时值见「月度 / 年度经营总表」', ''], ['资产负债表', '—', ''], ['现金流量表', '实时值见「月度 / 年度经营总表」', ''], ['银行贷款', '经营贷 ¥180 万 · 利率 3.85%', 'mid']] }, { t: '供应商付款审核', sp: 'finpay' }, { t: '月度 / 年度经营总表', sp: 'finreport' }, { t: '税务筹划与申报', sp: 'tax' }, { t: '薪酬与五险一金核发', sp: 'payroll' }, { t: '银行与融资', sp: 'bankfin' }, { t: '企业信用', sp: 'credit' }, { t: '企业估值', sp: 'valuation' }],
     appr: [['市场部 Q3 投放报销 ¥42,300', '品牌营销中心'], ['拓展部装修款拨付 ¥210,000', '拓展建设中心']],
     proj: [['三级核算系统升级', 44], ['全面预算管理落地', 59]] },
-  { id: 'hr', icon: '👥', name: '人力资源中心', lead: '林小梅 · HR 总监', hc: 11, budget: 64, used: 52, eff: 89,
+  { id: 'hr', icon: '👥', name: '人力资源中心', lead: '林小梅 · HR 总监', hc: 11, budget: 64, used: null, eff: 89,
     kpis: [['全公司员工', '515 人'], ['月度流失率', '2.1%'], ['编制满足率', '94%'], ['储备店长', '9 人']],
     mods: [{ t: '人力资源预测系统', sp: 'forecast' }, { t: '五险一金与企业年金', sp: 'benefits' }, { t: '招聘与编制', sp: 'hrcontract' }, { t: '绩效与梯队', rows: [['绩效优秀率', '31%', ''], ['店长继任梯队', '9 人储备 · 覆盖率 82%', ''], ['培训完成率', '91%', '']] }],
     appr: [['华东大区区域经理任命', '运营管理中心'], ['秋季校招计划（30 人）', '招聘部']],
     proj: [['人才梯队与继任计划', 53], ['岗位技能认证体系', 66]] },
-  { id: 'it', icon: '💻', name: '信息技术中心', lead: '陈工 · 技术总监', hc: 9, budget: 118, used: 66, eff: 87,
+  { id: 'it', icon: '💻', name: '信息技术中心', lead: '陈工 · 技术总监', hc: 9, budget: 118, used: null, eff: 87,
     kpis: [['门店系统巡检', '见运维卡'], ['隐患整改', '逐店销项'], ['备份恢复演练', '一季一次'], ['离职账号回收', '清查办结']],
     mods: [{ t: '门店系统运维', sp: 'monitor' }, { t: '系统与资产', rows: [['核心业务系统', '收银/供应链/会员', ''], ['门店设备', '收银机/打印机/店里网络', ''], ['数据备份', '恢复演练在运维卡里办', 'mid'], ['离职账号', '清查回收在运维卡里办', 'mid']] }],
     appr: [['门店收银系统 v24 推送', '产品部'], ['新服务器采购 ¥36,000', '运维部']],
     proj: [['数据中台建设', 41], ['灾备演练（季度）', 80]] },
-  { id: 'exp', icon: '🏗', name: '拓展建设中心', lead: '刘志强 · 拓展总监', hc: 12, budget: 310, used: 58, eff: 90,
+  { id: 'exp', icon: '🏗', name: '拓展建设中心', lead: '刘志强 · 拓展总监', hc: 12, budget: 310, used: null, eff: 90,
     kpis: [['在建门店', '4 家'], ['候选铺位库', '86 个'], ['本年已开业', '11 家'], ['平均回本周期', '14.2 个月']],
     mods: [{ t: '选址评估与工程督办', sp: 'expops' }, { t: '选址与商圈', rows: [['行无疆·科学城·万达广场店', '评分 91 · 已立项', ''], ['行无疆·番禺·大学城北亭店', '评分 86 · 待立项会', 'mid'], ['候选地址库', '86 个 · 本周新增 5', ''], ['租赁合同到期', '2 家门店 2026 年到期', 'warn']] }, { t: '工程建设', rows: [['行无疆·杭州湖滨店装修', '82% · 预计 6 天完工', ''], ['行无疆·成都太古里店', '图纸审核中', 'mid'], ['工程质量验收', '本月 2 家通过', ''], ['装修费用审核', '平均节约 6.3%', '']] }],
     appr: [['行无疆·科学城店租赁合同签署', '法务合规中心'], ['行无疆·杭州店装修尾款 ¥96,000', '工程部']],
     proj: [['2027 拓展规划（+40 店）', 47], ['门店翻新标准 V2', 63]] },
-  { id: 'qa', icon: '🛡', name: '质量安全中心', lead: '周敏 · 品控总监', hc: 10, budget: 58, used: 55, eff: 93,
+  { id: 'qa', icon: '🛡', name: '质量安全中心', lead: '周敏 · 品控总监', hc: 10, budget: 58, used: null, eff: 93,
     kpis: [['有档案门店质量均分', '91.2 分'], ['本月巡检（全国）', '64 / 68 家'], ['食品安全事件', '0 起'], ['整改关闭率', '96%']],
     mods: [{ t: '独立否决权 · 重大隐患处置', sp: 'veto' }, { t: '加盟店巡店', sp: 'franchiseInspect' }, { t: '质量巡检与追溯', rows: [['食品留样合规率', '99.2%', ''], ['冷藏温度监控', '全国 68 店在线 · 异常 1 次已处理', ''], ['批次追溯覆盖', '100%（供应商→门店）', ''], ['员工健康证', '3 人待续期', 'warn']] }, { t: '投诉与抽检', rows: [['食品投诉（本月）', '5 起 · 已闭环 4', 'mid'], ['产品质量抽检', '合格率 98.6%', '']] }],
     appr: [['行无疆·北京1店整改复查结论', '巡检组'], ['新供应商准入品控意见', '供应链中心']],
     proj: [['食安追溯二期', 72], ['明厨亮灶全覆盖', 55]] },
-  { id: 'law', icon: '⚖️', name: '法务合规中心', lead: '吴律师 · 法务总监', hc: 6, budget: 48, used: 43, eff: 94,
-    kpis: [['合同在管', '312 份'], ['证照有效', '全部有效'], ['诉讼仲裁', '2 起进行中'], ['到期提醒', '5 份 / 30 天']],
+  { id: 'law', icon: '⚖️', name: '法务合规中心', lead: '吴律师 · 法务总监', hc: 6, budget: 48, used: null, eff: 94,
+    kpis: [['合同在管', '312 份'], ['证照有效', '暂缺'], ['诉讼仲裁', '2 起进行中'], ['到期提醒', '5 份 / 30 天']],
     mods: [{ t: '合同审查与证照合规', sp: 'lawreview' }, { t: '特许合同与备案', sp: 'franchiseLegal' }, { t: '合同与证照', rows: [['门店证照台账', '食品经营许可/消防/健康证/年报逐店可查', ''], ['证照续办', '临期与逾期在证照台账里办', 'mid'], ['商标续展', '「行无疆」商标到期日在台账里', 'mid'], ['供应商合同审核', '本月 9 份', '']] }, { t: '法律事务', rows: [['劳动争议', '1 起调解中', 'mid'], ['诉讼仲裁', '租赁纠纷 1 · 商标异议 1', 'mid'], ['监管政策跟踪', '新《食品安全法》细则解读中', '']] }],
     appr: [['行无疆·科学城店租赁合同终稿', '拓展建设中心'], ['外包保洁服务协议', '行政部']],
     proj: [['合同电子化归档', 69], ['合规培训全员覆盖', 51]] },
-  { id: 'aud', icon: '🔍', name: '审计风控中心', lead: '郑丽娟 · 审计总监（独立汇报董事会）', hc: 7, budget: 52, used: 39, eff: 95,
+  { id: 'aud', icon: '🔍', name: '审计风控中心', lead: '郑丽娟 · 审计总监（独立汇报董事会）', hc: 7, budget: 52, used: null, eff: 95,
     kpis: [['在审专项', '见审计卡'], ['待整改问题', '逐项销项'], ['待核查举报', '见举报箱'], ['内控评价', '逐中心打分']],
     mods: [{ t: '专项审计与风控核查', sp: 'audcheck' }, { t: '专项审计', rows: [['采购专项审计', '在审计卡里立项翻账', 'mid'], ['门店经营审计', '逐店对现金日结', ''], ['库存盘点审计', '进仓盘实数对账面', ''], ['工程结算审计', '翻工程与装修结算', 'mid']] }, { t: '风险监控', rows: [['举报箱', '半夜大额支出、关联往来、拆单在审计卡里核查', 'warn'], ['问题清单', '拖过两周升级督办', 'warn'], ['内控评价', '分低的中心办事先慢一截', ''], ['舞弊线索', '在下方内控里立案深挖', 'mid']] }],
     appr: [['采购审计报告发布', '审计部'], ['门店审计问题整改延期申请', '运营管理中心']],
     proj: [['内控评价体系', 57], ['风控数据看板', 45]] },
-  { id: 'str', icon: '📊', name: '战略数据中心', lead: '数据总监 · 沈亦舟', hc: 12, budget: 96, used: 61, eff: 91,
+  { id: 'str', icon: '📊', name: '战略数据中心', lead: '数据总监 · 沈亦舟', hc: 12, budget: 96, used: null, eff: 91,
     kpis: [['年度目标达成', '78%'], ['市场份额（广州）', '6.8%'], ['数据仓库', '覆盖 14 域'], ['决策报告', '本月 9 份']],
     mods: [{ t: '经营情景模拟', sp: 'sim' }, { t: '并购与转让市场', sp: 'acquire' }, { t: '加盟事业', sp: 'franchise' }, { t: '集团的品牌', sp: 'brands' }, { t: '市场与预测', rows: [['全国餐饮市场', '规模 +5.4% · 快餐品类 +7.1%', ''], ['扩张预测', '按当前速度 2027 年达 96 家', ''], ['企业估值', '¥4.2 亿 · +18%', ''], ['竞品份额变化', '粤陈记 +0.4pt 需关注', 'mid']] }],
     appr: [['Q4 经营决策报告发布', '数据部'], ['新城市进入评估（武汉）', '战略部']],
     proj: [['经营数据仓库二期', 64], ['管理驾驶舱升级', 77]] },
-  { id: 'cs', icon: '🎧', name: '客户服务中心', lead: '客服总监 · 何晓彤', hc: 18, budget: 72, used: 57, eff: 88,
+  { id: 'cs', icon: '🎧', name: '客户服务中心', lead: '客服总监 · 何晓彤', hc: 18, budget: 72, used: null, eff: 88,
     kpis: [['待处理客诉', '见客服卡'], ['重大客诉', '逐单盯着'], ['近30天投诉办结', '看投诉账'], ['高价值会员待回访', '金卡黑金']],
     mods: [{ t: '客诉工单队列', sp: 'tickets' }, { t: '服务质量', rows: [['门店服务分', '电话回访抽检在客服卡里办', ''], ['高价值会员挽回', '金卡黑金待回访在客服卡里派', 'mid'], ['赔偿与补券', '近30天花了多少看客服卡', '']] }],
     appr: [['重大客诉赔偿 ¥2,000', '客服部'], ['会员回访外包方案', '运营部']],
     proj: [['智能客服系统', 38], ['满意度调研体系', 70]] },
-  { id: 'dlv', icon: '🚚', name: '配送管理中心', lead: '周建军 · 配送总监', hc: 16, budget: 96, used: 58, eff: 89,
-    kpis: [['今日配送', '—'], ['准时率', '—'], ['在途订单', '—'], ['复购率', '—']],
+  { id: 'dlv', icon: '🚚', name: '配送管理中心', lead: '周建军 · 配送总监', hc: 16, budget: 96, used: null, eff: 89,
+    kpis: [['今日配送', '—'], ['准时率', '—'], ['在途订单', '—'], ['外卖回头指数', '—']],
     mods: [{ t: '实时配送地图', sp: 'dlvmap' }, { t: '订单调度', sp: 'dlvorders' }, { t: '运力管理', sp: 'dlvcapacity' }, { t: '配送区域', sp: 'dlvzones' }, { t: '配送时效', sp: 'dlvtimeliness' }, { t: '配送费用', sp: 'dlvfees' }, { t: '配送质量', sp: 'dlvquality' }, { t: '服务商管理', sp: 'dlvproviders' }, { t: '数据分析', sp: 'dlvanalysis' }, { t: '平台运营', sp: 'dlvplatform' }],
     appr: [['顺丰同城季度账单核对', '财务部'], ['行无疆·天河城店配送范围扩大申请', '门店']],
     proj: [['骑手排班优化', 42], ['配送范围全市覆盖', 63]] },
@@ -191,6 +191,37 @@ function hqCashSafeDays(cash, dailyYuan) {
   if (cash <= 0) return 0;
   return Math.floor(cash / dailyYuan);
 }
+/* 贷款分两摊看：loans 台账里的经营贷按各自利率算日息；
+ * 开局那笔旧贷不在台账里，利息没记账就明说暂缺，不拿
+ * 台账的利率套到旧贷头上。台账读不到，日息整项暂缺。 */
+function hqLoanSplit() {
+  var total = null, loans = null;
+  try {
+    if (typeof GAME_LOAN !== 'undefined' && isFinite(GAME_LOAN)) total = GAME_LOAN;
+  } catch (e) {}
+  try {
+    var money = (typeof GAME !== 'undefined' && GAME && GAME.state)
+      ? GAME.state.money : null;
+    if (total == null && money && isFinite(money.loan)) total = money.loan;
+    if (money && Array.isArray(money.loans)) loans = money.loans;
+  } catch (e) {}
+  if (!loans) {
+    return { total: total, known: false, ledgerBal: null,
+      dailyInt: null, oldBal: null };
+  }
+  var ledgerBal = 0, daily = 0, intKnown = true;
+  loans.forEach(function (ln) {
+    if (!ln || !isFinite(ln.balance) || ln.balance < 0) { intKnown = false; return; }
+    ledgerBal += ln.balance;
+    var rate = isFinite(ln.rate) ? ln.rate
+      : (ln.kind === 'op385' ? 0.0385 : null);
+    if (ln.balance > 0 && rate == null) intKnown = false;
+    else if (rate != null) daily += ln.balance * rate / 365;
+  });
+  return { total: total, known: true, ledgerBal: ledgerBal,
+    dailyInt: intKnown ? Math.round(daily) : null,
+    oldBal: total == null ? null : Math.max(0, total - ledgerBal) };
+}
 function deptCaliberLive(d) {
   if (!d) return d;
   var total = null, byCity = null;
@@ -203,7 +234,8 @@ function deptCaliberLive(d) {
    * 下面逐行现算，读不到的那行明说暂缺。 */
   total = (total == null || !isFinite(total)) ? null : Math.round(total);
   var city = function (name) { return (byCity && isFinite(byCity[name])) ? Math.round(byCity[name]) : null; };
-  var known = ['广州', '深圳', '上海', '杭州', '北京'].reduce(function (n, c) { var v = city(c); return n + (v == null ? 0 : v); }, 0);
+  var known = byCity ? Object.keys(byCity).reduce(function (n, c) {
+    var v = city(c); return n + (v == null ? 0 : v); }, 0) : 0;
   var yearRevTxt = null, yearRevPct = null;
   try {
     if (typeof finLedgerMonths === 'function') {
@@ -331,7 +363,13 @@ function deptCaliberLive(d) {
     if (label === '华南大区（广州/深圳）') return (city('广州') != null && city('深圳') != null) ? '广州 ' + city('广州') + ' 家 · 深圳 ' + city('深圳') + ' 家' : '暂缺';
     if (label === '华东大区（上海/杭州）') return (city('上海') != null && city('杭州') != null) ? '上海 ' + city('上海') + ' 家 · 杭州 ' + city('杭州') + ' 家' : '暂缺';
     if (label === '华北大区（北京）') return city('北京') != null ? '北京 ' + city('北京') + ' 家' : '暂缺';
-    if (label === '其他城市') return (byCity && total != null) ? Math.max(0, total - known) + ' 家' : '暂缺';
+    if (label === '华西大区（成都）') return city('成都') != null ? '成都 ' + city('成都') + ' 家' : '暂缺';
+    /* v4.33：没分到城市的店不冒充「其他城市」已经开遍了，
+     * 全国总数减六城已分配，余下的直说还没分到哪座城。 */
+    if (label === '城市未分配' || label === '其他城市') {
+      return (byCity && total != null)
+        ? Math.max(0, total - known) + ' 家 · 还没分到哪座城' : '暂缺';
+    }
     /* v4.26：原行尾「异常 1 次已处理」也是写死的，一并去掉，
      * 只留现算的全国店数，异常次数没账不编。 */
     if (label === '冷藏温度监控') return total == null ? '暂缺' : '全国 ' + total + ' 店在线';
@@ -457,12 +495,17 @@ function deptCaliberLive(d) {
     if (label === '社交媒体粉丝') return '暂缺';
     if (label === '舆情预警') return '暂缺';
     if (label === '竞品情报') return '看同业盘口';
-    if (label === '复购率（30 天）') {
+    if (label === '外卖回头指数' || label === '复购率（30 天）') {
+      /* 这是外卖差评好评推着走的回头指数，开局就是 41，
+       * 不是近 30 天真数出来的复购率，摆出来要标清。 */
       try {
         if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
             typeof GAME.sel.delivRepurchase === 'function') {
           var _rep429 = GAME.sel.delivRepurchase();
-          if (typeof _rep429 === 'number' && isFinite(_rep429)) return Math.round(_rep429) + '%';
+          if (typeof _rep429 === 'number' && isFinite(_rep429)) {
+            return (Math.round(_rep429 * 10) / 10) +
+              '（开局 41 · 不是近30天实测）';
+          }
         }
       } catch (e) {}
       return '暂缺';
@@ -596,7 +639,18 @@ function deptCaliberLive(d) {
           return l && l.status === '有效'; }).length;
         var expired = licenses.filter(function (l) {
           return l && l.status === '已过期'; }).length;
-        return valid + '/' + licenses.length + ' 张 · 过期 ' + expired + ' 张';
+        var licStores = {};
+        licenses.forEach(function (l) {
+          if (l && l.storeId != null) licStores[String(l.storeId)] = 1;
+        });
+        var licN = Object.keys(licStores).length;
+        var licScope = licN
+          ? '（' + licN + ' 家有档案' +
+            (total != null && total > licN
+              ? ' · 其余 ' + (total - licN) + ' 家暂缺' : '') + '）'
+          : '（其余门店暂缺）';
+        return valid + '/' + licenses.length + ' 张 · 过期 ' +
+          expired + ' 张' + licScope;
       }
       if (label === '诉讼仲裁') {
         var arb = (Array.isArray(law.claims) ? law.claims : [])
@@ -613,7 +667,17 @@ function deptCaliberLive(d) {
         return nDue + ' 份 / 30 天';
       }
       if (label === '门店证照台账') {
-        return licenses.length ? licenses.length + ' 张证照在册' : '暂缺';
+        if (!licenses.length) return '暂缺';
+        var licStores2 = {};
+        licenses.forEach(function (l) {
+          if (l && l.storeId != null) licStores2[String(l.storeId)] = 1;
+        });
+        var licN2 = Object.keys(licStores2).length;
+        return licenses.length + ' 张证照在册' + (licN2
+          ? '（' + licN2 + ' 家有档案' +
+            (total != null && total > licN2
+              ? ' · 其余 ' + (total - licN2) + ' 家暂缺' : '') + '）'
+          : '（其余门店暂缺）');
       }
       if (label === '证照续办') {
         var licDue = licenses.filter(function (l) {
@@ -660,13 +724,15 @@ function deptCaliberLive(d) {
       } catch (e) {}
       return '暂缺';
     }
-    if (label === '新一线城市全覆盖') {
-      if (!byCity) return '暂缺';
-      var cities = Object.keys(byCity);
-      var entered = cities.filter(function (c) { return byCity[c] > 0; });
-      var notYet = cities.filter(function (c) { return !(byCity[c] > 0); });
-      return '门店账里已进 ' + entered.length + ' 城' +
-        (notYet.length ? ' · ' + notYet.join('、') + '还没店' : '');
+    if (label === '六城分布' || label === '新一线城市全覆盖') {
+      if (!byCity || total == null) return '暂缺';
+      var six = ['广州', '深圳', '成都', '上海', '北京', '杭州'];
+      var parts = six.map(function (c) {
+        return isFinite(byCity[c]) ? c + ' ' + Math.round(byCity[c]) : null;
+      });
+      if (parts.indexOf(null) >= 0) return '暂缺';
+      return parts.join(' · ') + ' · 未分配 ' +
+        Math.max(0, total - known) + ' 家';
     }
     if (label === '数字化覆盖率') return '暂缺';
     if (label === '新总部大楼购置' || label === '华东大区组织调整' ||
@@ -682,8 +748,15 @@ function deptCaliberLive(d) {
             isFinite(GAME_CASH)) return _fmt428(GAME_CASH);
         if (label !== '现金余额' && typeof GAME_LOAN !== 'undefined' &&
             isFinite(GAME_LOAN)) {
-          return label === '银行贷款'
-            ? '贷款余额 ' + _fmt428(GAME_LOAN) : _fmt428(GAME_LOAN);
+          if (label !== '银行贷款') return _fmt428(GAME_LOAN);
+          var _ls = hqLoanSplit();
+          if (!_ls.known || _ls.dailyInt == null) {
+            return '贷款余额 ' + _fmt428(GAME_LOAN) + ' · 日息暂缺';
+          }
+          return '贷款余额 ' + _fmt428(GAME_LOAN) + ' · 台账内 ' +
+            _fmt428(_ls.ledgerBal) + '（日息 ' + _fmt428(_ls.dailyInt) +
+            '）' + (_ls.oldBal > 0
+              ? ' · 旧贷 ' + _fmt428(_ls.oldBal) + '利息暂缺' : '');
         }
       } catch (e) {}
       return '暂缺';
@@ -750,12 +823,16 @@ function _hqRefEsc(t) {
 }
 /* 总部当下读数（只读）：总部装修的运营汇总接得上就用它，
  * 接不上就按各中心编制与门店账现算，哪本账没有就回 0。 */
-/* v4.29 合理性：总部月预算照月营收比例现算（约占营收
- * 9%），不再是各中心写死数合计 1708 万（占月营收 95%）。
- * 月营收读全国门店数 × 有档案店日均营收 × 30；读不到
- * 营收时按权重十分之一兜底（合计约 171 万），不冒充真账。
- * DEPTS.budget 只作分配权重。预算已用没有部门级流水，
- * 明说暂缺，只摆本月已过进度，不编消耗率。 */
+/* v4.29 合理性：总部非人力月预算照月营收比例现算（约占
+ * 营收 9%），不再是各中心写死数合计 1708 万（占月营收
+ * 95%）。v4.33 标清口径：这笔只是非人力额度，本中心月
+ * 薪与社保公积金另计、同屏摆出来，不再拿一笔小预算跟
+ * 一笔大薪资对着看还不说明。月营收读全国门店数 × 有档
+ * 案店日均营收 × 30；读不到营收时按权重十分之一兜底
+ * （合计约 171 万），不冒充真账。DEPTS.budget 只作分配
+ * 权重，DEPTS.used 没有部门级流水、恒为暂缺（null），
+ * 审计与跨部门提醒不许拿它生成问题。预算已用明说暂缺，
+ * 只摆本月已过进度，不编消耗率。 */
 function _hqMonthlyRevWan() {
   try {
     var st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null;
@@ -781,6 +858,58 @@ function deptBudgetLiveWan(d) {
   var totalWan = revWan != null ? revWan * 0.09 : weights / 10;
   return Math.max(1, Math.round(totalWan *
     Math.max(0, _hqRefNum(d && d.budget, 0)) / weights));
+}
+/* 本中心人力一摊：月薪读名册，社保公积金（公司缴纳）
+ * 逐人照薪酬核发同口径算。名册读不到就回 null，摆的
+ * 地方明说暂缺，不拿编制乘平均数冒充名册。 */
+function deptLaborWan(d) {
+  if (!d || !d.id) return null;
+  var roster = null;
+  try {
+    if (typeof EMP !== 'undefined' && Array.isArray(EMP)) roster = EMP;
+  } catch (e) {}
+  if (!roster) {
+    try {
+      var list = (typeof GAME !== 'undefined' && GAME && GAME.state &&
+        GAME.state.employees) ? GAME.state.employees.list : null;
+      if (Array.isArray(list)) roster = list;
+    } catch (e) {}
+  }
+  if (!roster) return null;
+  var emps = roster.filter(function (e) {
+    return e && e.dept === d.id && isFinite(e.salary) && e.salary > 0 &&
+      e.status !== '离职' && e.status !== '已离职';
+  });
+  if (!emps.length) return null;
+  var salaryYuan = 0, socialYuan = 0;
+  emps.forEach(function (e) {
+    salaryYuan += e.salary;
+    var corp = null;
+    try {
+      if (typeof SIM !== 'undefined' && SIM &&
+          typeof SIM.calcEmpBenefits === 'function') {
+        var b = SIM.calcEmpBenefits(e);
+        if (b && isFinite(b.corpExtra)) corp = b.corpExtra;
+      }
+    } catch (err) {}
+    if (corp == null) {
+      /* 薪酬核发不在场时照同一套费率与基数上下限估：
+       * 五险公司部分 22.85% + 公积金 8% + 年金 2%。 */
+      var base = Math.max(5500, Math.min(28000, e.salary));
+      corp = Math.round(base * 0.3285);
+    }
+    socialYuan += corp;
+  });
+  return { people: emps.length,
+    salaryWan: Math.round(salaryYuan / 1000) / 10,
+    socialWan: Math.round(socialYuan / 1000) / 10,
+    laborWan: Math.round((salaryYuan + socialYuan) / 1000) / 10 };
+}
+function deptLaborTxt(d) {
+  var l = deptLaborWan(d);
+  return l ? '本中心月薪 ¥' + l.salaryWan + ' 万 + 社保公积金 ¥' +
+    l.socialWan + ' 万另计（' + l.people + ' 人）'
+    : '本中心月薪与社保暂缺';
 }
 function _hqMonthElapsedPct() {
   try {
@@ -1110,12 +1239,12 @@ function hqRefPanelHTML(sum) {
       '<span style="color:#f2c14e;margin-left:6px">Lv.' + d.level + '</span></div>' +
       '<div style="font-size:12px;color:#9fc6dd;line-height:1.55;margin-top:2px">' +
       _hqRefEsc(d.lead) + '<br>在岗 ' + d.onDuty + ' / ' + d.cap + ' 人 · 效率 ' +
-      '<b style="color:' + effColor + '">' + d.eff + '%</b> · 月预算 ¥' +
+      '<b style="color:' + effColor + '">' + d.eff + '%</b> · 非人力月预算 ¥' +
       d.budgetWan + ' 万</div></div></div>' +
       '<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.12);' +
       'overflow:hidden;margin-top:5px"><i style="display:block;height:100%;width:' +
       d.usedPct + '%;background:' + barColor + '"></i></div>' +
-      '<div style="font-size:11px;color:#7d9db8;margin-top:3px">预算消耗暂缺 · 本月已过 ' +
+      '<div style="font-size:11px;color:#7d9db8;margin-top:3px">非人力预算消耗暂缺 · 人力另计 · 本月已过 ' +
       d.usedPct + '%</div></div>';
   }).join('');
   return '<div style="border:1px solid #8a6d2f;border-radius:10px;' +
@@ -1142,7 +1271,7 @@ function hqRefStripHTML(sum) {
     cell('总部员工总数', sum.staff + ' / ' + sum.staffCap + ' 人',
       '满编率 ' + Math.round(sum.fillRate * 100) + '%') +
     cell('总部运营效率', sum.effAvg + '%', sum.effAvg >= 92 ? '高效' : '') +
-    cell('日常运转成本', '¥' + sum.budgetMonthlyWan + ' 万/月', '各中心月预算合计') +
+    cell('非人力运转额度', '¥' + sum.budgetMonthlyWan + ' 万/月', '各中心非人力月预算合计 · 人力另计') +
     cell('全国覆盖门店', sum.stores + ' 家', '广州本市 ' + sum.storesGz + ' 家') +
     cell('总部办公提升', bonus, '摆得越舒服，大家办事越顺', bonusColor) +
     '</div>';
@@ -1267,7 +1396,7 @@ function secHQ(B, tab) {
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + deptBudgetLiveWan(d), 0);
   const hqSum = hqRefSummary();
   const hqBonus = (hqSum.bonusPct > 0 ? '+' : '') + hqSum.bonusPct.toFixed(1) + '%';
-  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部' + (hqSum.tierName ? ' · ' + _hqRefEsc(hqSum.tierName) : '') + (hqSum.area ? ' · ' + hqSum.area + '㎡' : '') + '</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>总部运营效率 <b style="color:#fff">' + hqSum.effAvg + '%</b></span><span>办公提升 <b style="color:' + (hqSum.bonusPct < 0 ? '#FF9D9D' : '#7BC98F') + '">' + hqBonus + '</b></span><span>总部员工 <b style="color:#fff">' + hqSum.staff + ' / ' + (hqSum.staffCap || totHc) + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + (hqSum.budgetMonthlyWan || totBud) + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">覆盖门店 ' + hqSum.stores + ' 家 · 本市 ' + hqSum.storesGz + ' 家</span><button type="button" class="actBtn" id="hqDecorBtn" style="margin-left:14px">进总部装修</button></div><div class="progWrap"><i style="width:' + Math.max(0, Math.min(100, Math.round(hqSum.fillRate * 100))) + '%"></i></div></div>' +
+  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部' + (hqSum.tierName ? ' · ' + _hqRefEsc(hqSum.tierName) : '') + (hqSum.area ? ' · ' + hqSum.area + '㎡' : '') + '</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>总部运营效率 <b style="color:#fff">' + hqSum.effAvg + '%</b></span><span>办公提升 <b style="color:' + (hqSum.bonusPct < 0 ? '#FF9D9D' : '#7BC98F') + '">' + hqBonus + '</b></span><span>总部员工 <b style="color:#fff">' + hqSum.staff + ' / ' + (hqSum.staffCap || totHc) + ' 人</b></span><span>部门非人力月预算 <b style="color:#fff">¥' + (hqSum.budgetMonthlyWan || totBud) + ' 万</b>（人力另计）</span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">覆盖门店 ' + hqSum.stores + ' 家 · 本市 ' + hqSum.storesGz + ' 家</span><button type="button" class="actBtn" id="hqDecorBtn" style="margin-left:14px">进总部装修</button></div><div class="progWrap"><i style="width:' + Math.max(0, Math.min(100, Math.round(hqSum.fillRate * 100))) + '%"></i></div></div>' +
     '<div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1 1 520px;min-width:0"><div id="deptTbl"><div class="imm-empty" role="status" aria-live="polite">正在打开部门名单…</div></div></div>' +
     '<div style="flex:0 1 300px;min-width:250px">' + hqRefPanelHTML(hqSum) + '</div></div>' +
     hqRefStripHTML(hqSum);
@@ -1630,7 +1759,7 @@ function secHQ(B, tab) {
       { title: '部门', field: 'name', widthGrow: 1.5, formatter: c => '<span style="color:var(--gold2);vertical-align:-3px;margin-right:6px">' + ic(DICON[c.getRow().getData().id] || 'building', 15) + '</span><b style="color:#EAF2FB">' + c.getValue() + '</b>' },
       { title: '负责人', formatter: c => leadName(c.getRow().getData()), width: 86 },
       { title: '编制', field: 'hc', hozAlign: 'center', width: 62, formatter: c => c.getValue() + ' 人' },
-      { title: '月预算', field: 'budget', hozAlign: 'right', width: 88, formatter: c => '¥' + deptBudgetLiveWan(c.getRow().getData()) + ' 万' },
+      { title: '非人力月预算', field: 'budget', hozAlign: 'right', width: 108, formatter: c => '¥' + deptBudgetLiveWan(c.getRow().getData()) + ' 万' },
       { title: '本月已过', field: 'used', hozAlign: 'center', widthGrow: 1, formatter: c => { const v = _hqMonthElapsedPct(); return '<span style="display:inline-block;width:74px;height:6px;border-radius:3px;background:rgba(255,255,255,.12);vertical-align:middle;overflow:hidden"><i style="display:block;height:100%;width:' + v + '%;background:#53B7F5"></i></span> ' + v + '%'; } },
       { title: '效率', field: 'eff', hozAlign: 'center', width: 64, formatter: c => { const v = (typeof deptEffLive === 'function') ? deptEffLive(c.getRow().getData()) : c.getValue(); return '<b style="color:' + (v >= 92 ? '#7BC98F' : '#EAF2FB') + '">' + v + '</b>'; } },
       { title: '待审批', field: 'appr', hozAlign: 'center', width: 74, formatter: c => { const d = c.getRow().getData(); const n = (typeof APPR !== 'undefined' && APPR) ? APPR.filter(a => a.dept === d.name && a.status === '待审批').length : 0; return n ? '<b style="color:#F5C86B">' + n + ' 件</b>' : '<span style="color:var(--mut)">—</span>'; } },
@@ -1710,7 +1839,7 @@ function hqOrg(B) {
     '<div class="orgNode">CEO 办公室<small>战略 / 督办 / 董事会 · ' + ((deptById('ceo') || {}).hc || 8) + ' 人</small></div><div class="orgLink"></div>' +
     '<div class="orgRow">' + rest.slice(0, half).map(node).join('') + '</div><div style="height:8px"></div>' +
     '<div class="orgRow">' + rest.slice(half).map(node).join('') + '</div><div class="orgLink"></div>' +
-    '<div class="orgRow">' + [['华南大区', cityTxt(['广州', '深圳'])], ['华东大区', cityTxt(['上海', '杭州'])], ['华北大区', cityTxt(['北京'])]].map(d => '<div class="orgNode" style="font-size:12.3px;padding:7px 13px;background:rgba(123,201,143,.13);border-color:rgba(123,201,143,.45)">' + d[0] + '<small style="color:#7BC98F">' + d[1] + '</small></div>').join('') + '</div></div>' +
+    '<div class="orgRow">' + [['华南大区', cityTxt(['广州', '深圳'])], ['华东大区', cityTxt(['上海', '杭州'])], ['华北大区', cityTxt(['北京'])], ['华西大区', cityTxt(['成都'])], ['城市未分配', (function () { if (!byCityOrg) return '店数暂缺'; var tot = null; try { tot = GAME.sel.storeCount(); } catch (e) {} if (!isFinite(tot)) return '店数暂缺'; var assigned = Object.keys(byCityOrg).reduce(function (n, c) { return n + (isFinite(byCityOrg[c]) ? byCityOrg[c] : 0); }, 0); return Math.max(0, Math.round(tot - assigned)) + ' 家 · 还没分到哪座城'; })()]].map(d => '<div class="orgNode" style="font-size:12.3px;padding:7px 13px;background:rgba(123,201,143,.13);border-color:rgba(123,201,143,.45)">' + d[0] + '<small style="color:#7BC98F">' + d[1] + '</small></div>').join('') + '</div></div>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">审计风控中心独立向董事会汇报；质量安全中心对门店握有停业否决权；其余中心向 CEO 办公室汇报，改过汇报线的在上面标了新上级。合并、拆分与汇报线调整在「人力资源中心 · 组织编制」里办，管理层级、授权额度、考核制度与组织重组也在那里定。</div></div>';
 }
 function hqApprovals(B) {
@@ -1761,7 +1890,7 @@ function deptWorkbench(B, d, modIx) {
     }
   } catch (e) {}
   B.innerHTML = '<button type="button" class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
-    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6">' + d.icon + ' ' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">负责人 ' + d.lead + ' · 编制 ' + d.hc + ' 人 · 部门效率 ' + (_effLive != null && isFinite(_effLive) ? Math.round(_effLive) : '暂缺') + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + _budLive + ' 万（照营收比例）· 预算消耗暂缺 · 本月已过 ' + _elapsed + '%</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + _elapsed + '%"></i></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6">' + d.icon + ' ' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">负责人 ' + d.lead + ' · 编制 ' + d.hc + ' 人 · 部门效率 ' + (_effLive != null && isFinite(_effLive) ? Math.round(_effLive) : '暂缺') + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">非人力月预算 ¥' + _budLive + ' 万 · ' + deptLaborTxt(d) + ' · 预算消耗暂缺 · 本月已过 ' + _elapsed + '%</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + _elapsed + '%"></i></div></div>' +
     '<div class="kpiRow">' + kpis.map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v" style="font-size:19px">' + x[1] + '</div></div>').join('') + '</div>' +
     '<div style="display:flex;gap:8px;margin-bottom:10px">' + d.mods.map((m, i) => '<button type="button" class="actBtn' + (i === modIx ? '' : ' blue') + '" data-mod="' + i + '"' + (i === modIx ? ' aria-current="true"' : '') + '>' + m.t + '</button>').join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="modBody"></div>' +
@@ -1992,7 +2121,16 @@ function finPatchStaticRows(mod) {
       return;
     }
     if (r[0] === '银行贷款') {
-      try { if (typeof GAME_LOAN !== 'undefined') r[1] = '贷款余额 ' + _f(GAME_LOAN) + ' · 经营贷利率 3.85%'; } catch (e) {}
+      try {
+        if (typeof GAME_LOAN !== 'undefined') {
+          var _ls2 = hqLoanSplit();
+          r[1] = '贷款余额 ' + _f(GAME_LOAN) + ((!_ls2.known ||
+            _ls2.dailyInt == null) ? ' · 日息暂缺'
+            : ' · 台账内 ' + _f(_ls2.ledgerBal) + '（日息 ' +
+              _f(_ls2.dailyInt) + '）' + (_ls2.oldBal > 0
+                ? ' · 旧贷 ' + _f(_ls2.oldBal) + '利息暂缺' : ''));
+        }
+      } catch (e) {}
       out.push(r); return;
     }
     if (r[0] === '华南大区' || r[0] === '华东大区') return; // 无分区账目，删行
@@ -4189,14 +4327,17 @@ function renderMod(el, d, mod) {
         }
       });
     }
-    /* 会员运营行的复购率读实时值（RUN-7：锚点 41% 只是起点，跑起来后以
-     * 配送 stats 的实时复购率为准；配送系统不在场时才留 41% 初值）。 */
+    /* 会员运营行摆的是外卖回头指数：开局 41，差评好评推着
+     * 走，不是近 30 天真数出来的复购率，标清再摆。 */
     if (mod.t === '会员运营') {
       mod.rows.forEach(function (r) {
-        if (r[0] === '复购率（30 天）') {
+        if (r[0] === '外卖回头指数' || r[0] === '复购率（30 天）') {
           try {
             var _rep = (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.delivRepurchase === 'function') ? GAME.sel.delivRepurchase() : null;
-            if (typeof _rep === 'number') r[1] = _rep + '%';
+            if (typeof _rep === 'number' && isFinite(_rep)) {
+              r[1] = (Math.round(_rep * 10) / 10) +
+                '（开局 41 · 不是近30天实测）';
+            }
           } catch (e) {}
         }
       });
@@ -4224,7 +4365,12 @@ function renderMod(el, d, mod) {
     const annRevYi = annRev.annRevYi;
     const lastSet = (typeof SIM !== 'undefined' && SIM.lastSettle) ? SIM.lastSettle : null;
     const liveToday = (typeof SIM !== 'undefined' && SIM.today) ? (SIM.today.rev || 0) : 0;
-    const dailyInt = Math.round(_loanNow() * 0.0385 / 365);
+    const _loanSplit = hqLoanSplit();
+    const _loanDailyTxt = (!_loanSplit.known || _loanSplit.dailyInt == null)
+      ? '日息暂缺'
+      : '台账内日息约 ' + _fmtC(_loanSplit.dailyInt) +
+        (_loanSplit.oldBal > 0
+          ? ' · 旧贷 ' + _fmtC(_loanSplit.oldBal) + '利息暂缺' : '');
     const paySum = (typeof SIM !== 'undefined' && SIM.calcPayrollSummary) ? SIM.calcPayrollSummary() : null;
     const spend = (typeof hqDailySpendYuan === 'function') ? hqDailySpendYuan() : null;
     const monthlyFixed = (paySum ? paySum.totalCost : 0) + stores.reduce((n, s) => n + ((s.area || 180) * 120), 0) * scale;
@@ -4278,16 +4424,17 @@ function renderMod(el, d, mod) {
 
     el.innerHTML =
       '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px">' +
-        [['可用现金 / 安全天数', _fmtC(_cashNow()), safeTxt], ['银行贷款（3.85%）', _fmtC(_loanNow()), '日息约 ' + _fmtC(dailyInt)], ['有档案门店今日实时 / 昨日全国营收', _fmtC(liveToday), lastSet ? ('昨日全国' + totalStores + '店 ' + _fmtC(lastSet.rev) + ' · 净利 ' + _fmtC(lastSet.profit)) : ('有档案门店今日合计 ' + _fmtC(dayRevSum))], ['全国门店网络', totalStores + ' 家', '有档案 ' + stores.length + ' 家 · 营业 ' + openCnt + ' / 停业 ' + stoppedCnt]].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:15.5px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('') +
+        [['可用现金 / 安全天数', _fmtC(_cashNow()), safeTxt], ['银行贷款', _fmtC(_loanNow()), _loanDailyTxt], ['有档案门店今日实时 / 昨日全国营收', _fmtC(liveToday), lastSet ? ('昨日全国' + totalStores + '店 ' + _fmtC(lastSet.rev) + ' · 净利 ' + _fmtC(lastSet.profit)) : ('有档案门店今日合计 ' + _fmtC(dayRevSum))], ['全国门店网络', totalStores + ' 家', '有档案 ' + stores.length + ' 家 · 营业 ' + openCnt + ' / 停业 ' + stoppedCnt]].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:15.5px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('') +
       '</div>' +
       '<div class="grid2" style="grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">' +
         '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">年度战略目标与扩张管线</b>' +
           okrs.map(o => '<div style="margin-top:6px"><div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--mut);font-weight:700"><span>' + o[0] + '</span><b style="color:#EAF2FB">' + o[1] + '</b></div><div class="bar2" style="margin-top:3px"><i style="width:' + o[2] + '%"></i></div></div>').join('') +
           '<div class="kvR" style="margin-top:6px"><span>进行中扩张批次</span><b>' + (activePlans.length ? activePlans.length + ' 批筹建中' : '暂无进行中扩张') + '</b></div>' +
         '</div>' +
-        '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">资本运作与银行授信（年化 3.85%）</b>' +
-          '<div class="kvR" style="margin-top:4px"><span>当前贷款余额</span><b>' + _fmtC(_loanNow()) + '（日息 ' + _fmtC(dailyInt) + '）</b></div>' +
-          '<div class="kvR"><span>新开 1 家门店参考投资</span><b>¥116,000（当前现金可开 ' + Math.floor(_cashNow() / 116000) + ' 家）</b></div>' +
+        '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">资本运作与银行授信（台账内年化 3.85%）</b>' +
+          '<div class="kvR" style="margin-top:4px"><span>当前贷款余额</span><b>' + _fmtC(_loanNow()) + '（' + _loanDailyTxt + '）</b></div>' +
+          (_loanSplit.known && _loanSplit.oldBal > 0 ? '<div class="kvR"><span>其中旧贷（不在台账里）</span><b>' + _fmtC(_loanSplit.oldBal) + ' · 利息暂缺</b></div>' : '') +
+          '<div class="kvR"><span>新开 1 家的装修设备</span><b>¥116,000（现金够付 ' + Math.floor(_cashNow() / 116000) + ' 家的装修设备，铺租押金与人工另算）</b></div>' +
           '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="actBtn" id="ceoBorrow20">授信放款 +¥20万</button><button class="actBtn" id="ceoBorrow50">授信放款 +¥50万</button><button class="actBtn blue" id="ceoRepay20">提前还贷 ¥20万</button></div>' +
           '<div id="ceoCapMsg" style="font-size:11.5px;color:#7BC98F;font-weight:800;margin-top:5px"></div>' +
         '</div>' +
@@ -4307,8 +4454,8 @@ function renderMod(el, d, mod) {
       '</div>' +
       '<div class="grid2" style="grid-template-columns:1.1fr 1fr;gap:10px">' +
         '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px;max-height:190px;overflow:auto"><b style="font-size:12px;color:#FFD98A">'+DEPTS.length+' 大中心执行力透视（点击进入）</b>' +
-          '<table class="pl" style="margin-top:4px"><tr><th>中心 · 负责人</th><th class="r">效率</th><th class="r">在岗/编</th><th class="r">预算</th><th class="r">待批</th></tr>' +
-          deptRows.map(r => '<tr data-ceo-dp="' + r.dp.id + '" style="cursor:pointer"><td>' + r.dp.name + ' · <span style="color:var(--mut)">' + portraitImg(_lead(r.dp), 24) + ' ' + _lead(r.dp) + '</span></td><td class="r" style="color:' + (r.eff >= 90 ? '#7BC98F' : r.eff < 80 ? '#FF9D9D' : '#FFD98A') + '"><b>' + r.eff + '</b></td><td class="r">' + r.onJob + '/' + r.dp.hc + '</td><td class="r">' + r.dp.used + '%</td><td class="r">' + (r.apCnt || '—') + '</td></tr>').join('') +
+          '<table class="pl" style="margin-top:4px"><tr><th>中心 · 负责人</th><th class="r">效率</th><th class="r">在岗/编</th><th class="r">预算消耗</th><th class="r">待批</th></tr>' +
+          deptRows.map(r => '<tr data-ceo-dp="' + r.dp.id + '" style="cursor:pointer"><td>' + r.dp.name + ' · <span style="color:var(--mut)">' + portraitImg(_lead(r.dp), 24) + ' ' + _lead(r.dp) + '</span></td><td class="r" style="color:' + (r.eff >= 90 ? '#7BC98F' : r.eff < 80 ? '#FF9D9D' : '#FFD98A') + '"><b>' + r.eff + '</b></td><td class="r">' + r.onJob + '/' + r.dp.hc + '</td><td class="r">' + '暂缺 · 本月已过 ' + _hqMonthElapsedPct() + '%</td><td class="r">' + (r.apCnt || '—') + '</td></tr>').join('') +
         '</table></div>' +
         '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px;max-height:190px;overflow:auto"><b style="font-size:12px;color:#FFD98A">高管经营简报与近期大事</b>' +
           (feeds.length ? feeds.map(f => '<div style="font-size:11.5px;color:var(--mut);padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.07);line-height:1.5">' + f + '</div>').join('') : '<div class="cpNote" style="margin-top:4px">暂无新动态。</div>') +
@@ -4781,7 +4928,8 @@ function renderMod(el, d, mod) {
   if (mod.sp === 'payroll') {
     if (typeof SIM === 'undefined' || typeof SIM.calcPayrollSummary !== 'function') { el.innerHTML = '<h4>薪酬与五险一金核发</h4><div class="cpNote">薪酬账还没算出来，稍后再看。</div>'; return; }
     const sum = SIM.calcPayrollSummary(), cfg = SIM.benefits;
-    el.innerHTML = '<h4>薪酬与五险一金核发 · 本月用工总支出 ' + fmt(sum.totalCost) + '</h4>' +
+    el.innerHTML = '<h4>薪酬与五险一金核发 · 本月总部用工支出 ' + fmt(sum.totalCost) + '</h4>' +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700">只算总部名册上的人，门店员工的工资不在这张单里。</div>' +
       '<div class="kvR"><span>在职人数 / 应发工资总额</span><b>' + sum.count + ' 人 · ' + fmt(sum.gross) + '</b></div>' +
       '<div class="kvR"><span>个人代扣（五险 ' + fmt(sum.insEmp) + ' + 公积金 ' + fmt(sum.fundEmp) + ' + 年金 ' + fmt(sum.annEmp) + '）</span><b style="color:#FF9D9D">−' + fmt(sum.empDeduct) + '</b></div>' +
       '<div class="kvR"><span>员工实发到手总额</span><b style="color:#7BC98F">' + fmt(sum.netPay) + '</b></div>' +
@@ -4915,8 +5063,12 @@ function renderMod(el, d, mod) {
     const stores = (typeof BIZ !== 'undefined' && BIZ.storesX) ? BIZ.storesX : [];
     const issues = stores.filter(s => (s.cert && s.cert !== '齐全') || (s.lease && s.lease.indexOf('2026') >= 0));
     const contracts = (typeof APPR !== 'undefined' && Array.isArray(APPR)) ? APPR.filter(a => a.status === '待审批' && (a.type === '合同审批' || a.amount >= 50000)) : [];
+    const _lawTotal = (typeof GAME_STORES !== 'undefined' && isFinite(GAME_STORES)) ? GAME_STORES : null;
+    const _lawRest = (_lawTotal != null && _lawTotal > stores.length)
+      ? '其余 ' + (_lawTotal - stores.length) + ' 家还没逐店建档，这项暂缺，不敢说全都合规。'
+      : '其余门店还没逐店建档，这项暂缺。';
     el.innerHTML = '<h4>合同审查与门店证照/租约合规</h4>' +
-      (issues.length ? '<table class="pl"><tr><th>门店</th><th>合规风险项</th><th></th></tr>' + issues.map((s, i) => '<tr><td>' + s.name + '</td><td style="color:#FF9D9D">' + (s.cert !== '齐全' ? s.cert : ('租约 ' + s.lease)) + '</td><td class="r"><button class="actBtn" data-law-fix="' + s.id + '">合规处理</button></td></tr>').join('') + '</table>' : '<div class="cpNote">全部门店证照与租约均处于合规有效期内。</div>') +
+      (issues.length ? '<table class="pl"><tr><th>门店</th><th>合规风险项</th><th></th></tr>' + issues.map((s, i) => '<tr><td>' + s.name + '</td><td style="color:#FF9D9D">' + (s.cert !== '齐全' ? s.cert : ('租约 ' + s.lease)) + '</td><td class="r"><button class="actBtn" data-law-fix="' + s.id + '">合规处理</button></td></tr>').join('') + '</table><div class="cpNote">上面只查了有档案的 ' + stores.length + ' 家；' + _lawRest + '</div>' : '<div class="cpNote">有档案的 ' + stores.length + ' 家店里，没查出证照或租约到期的问题；' + _lawRest + '</div>') +
       '<div style="margin-top:10px"><b style="font-size:12px;color:#FFD98A">高额/合同待审（' + contracts.length + ' 份）</b>' +
       (contracts.length ? contracts.slice(0, 3).map(c => '<div class="kvR"><span>' + c.no + ' · ' + c.title + '（' + _fmtL(c.amount || 0) + '）</span><button class="actBtn blue" data-law-ok="' + c.id + '">法务审签</button></div>').join('') : '<div class="cpNote" style="margin-top:4px">当前无积压待审合同。</div>') +
       '</div><div id="lawMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div><div id="lawBox" style="margin-top:14px"></div>';

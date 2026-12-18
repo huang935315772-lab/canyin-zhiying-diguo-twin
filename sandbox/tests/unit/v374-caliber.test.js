@@ -33,7 +33,8 @@ test('部门页眉/战略/区域行读同一本账：全国总数与各城店数
   expect(rows[0][1]).toBe('广州 9 家 · 深圳 1 家');
   expect(rows[1][1]).toBe('上海 2 家 · 杭州 1 家');
   expect(rows[2][1]).toBe('北京 2 家');
-  expect(rows[3]).toEqual(['其他城市', '55 家', '']); // 9+1+2+1+2+55 = 全国 70
+  expect(rows[3]).toEqual(['华西大区（成都）', '成都 0 家', '']);
+  expect(rows[4][0]).toContain('城市未分配'); // v4.33 残差不再冒充其他城市
   const ceo = J(g, `deptById('ceo').mods.find(m => m.t === '战略目标追踪').rows`);
   expect(ceo[0][1]).toBe('全国 70 家 · 70%');
   expect(ceo[1][0]).toBe('本年营收目标 ¥3 亿');

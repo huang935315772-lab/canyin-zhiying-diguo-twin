@@ -259,6 +259,18 @@ function _dv430MonthRev(storeId, today) {
   if (!Array.isArray(journal)) return null;
   var ym = _dv430Ym(today);
   var netYuan = 0, revCount = 0;
+  /* 流水截断明说：只读前两万笔、月初流水被账本滚动
+   * 淘汰、或本月有单笔金额超限读不了，合计都不完整，
+   * 不冒充真记全月。 */
+  var truncated = journal.length > 20000;
+  var overLimit = false;
+  var droppedDay = st && _dv430IsObj(st.money)
+    ? +st.money.journalDroppedDay : NaN;
+  var dt = _dv430DateObj(today);
+  var monthStartDay = Math.round(
+    (new Date(dt.getFullYear(), dt.getMonth(), 1) -
+     new Date(2026, 4, 4)) / 86400000) + 1;
+  var dropped = isFinite(droppedDay) && droppedDay >= monthStartDay;
   journal.slice(0, 20000).forEach(function (e) {
     if (!_dv430IsObj(e) || !_dv430IsObj(e.bizRef)) return;
     if (e.bizRef.type !== 'store' || String(e.bizRef.id) !== String(storeId)) return;
@@ -266,7 +278,12 @@ function _dv430MonthRev(storeId, today) {
     if (typeof e.day !== 'number' || !isFinite(e.day) ||
         e.day < 1 || e.day > today || _dv430Ym(e.day) !== ym) return;
     var amtC = _dv430ReadNum(e.amountC, -20000000000, 20000000000);
-    if (amtC == null || amtC === 0) return;
+    if (amtC == null) {
+      if (typeof e.amountC === 'number' && isFinite(e.amountC) &&
+          Math.abs(e.amountC) > 20000000000) overLimit = true;
+      return;
+    }
+    if (amtC === 0) return;
     var refundWord = /(退款|退回|退货|赔付|退费|冲回|冲销|冲减|红冲)/
       .test(String(e.memo || ''));
     if (amtC > 0 && !refundWord) {
@@ -276,7 +293,9 @@ function _dv430MonthRev(storeId, today) {
       netYuan -= Math.round(-amtC / 100);
     }
   });
-  return { netYuan: netYuan, revCount: revCount };
+  return { netYuan: netYuan, revCount: revCount,
+    truncated: truncated, overLimit: overLimit, dropped: dropped,
+    incomplete: truncated || overLimit || dropped };
 }
 function _dv430LowStock() {
   var st = _dv430State();
@@ -292,7 +311,7 @@ function dual430ManagerReport(storeId) {
   var today = _dv430Day();
   var base = { ok: false, storeId: storeId == null ? null : String(storeId),
     storeName: '', mgrName: '店长', dateTxt: _dv430Date(today),
-    monthRevYuan: null, revCount: null, staff: null,
+    monthRevYuan: null, revCount: null, incomplete: false, staff: null,
     orders: null, ordersSrc: '', custToday: null, rating: null,
     lowStock: null, lines: [], missing: [],
     answers: { biz: '', staff: '', feedback: '' }, situation: '' };
@@ -314,17 +333,33 @@ function dual430ManagerReport(storeId) {
   base.mgrName = String(s.mgr || '').trim().slice(0, 24) || '店长';
   var lines = [], missing = [];
   var rev = _dv430MonthRev(s.id, today);
+  var incompleteTxt = rev && rev.incomplete
+    ? (rev.truncated ? '本月流水太多没读完（只读了前两万笔，合计不完整）'
+      : rev.overLimit ? '本月有单笔金额超限没读完（合计不完整）'
+      : '本月月初流水已被账本滚动淘汰（只剩后半截，合计不完整）')
+    : '';
+  base.incomplete = !!(rev && rev.incomplete);
   if (!rev) {
     missing.push('总账流水');
     lines.push('本月营收流水暂缺：总账流水还没对上，我不敢报数。');
   } else if (!rev.revCount) {
-    missing.push('本月营收流水');
-    lines.push('本月营收流水暂缺：总账里还没记到这家店本月的营收。');
+    missing.push(rev.incomplete
+      ? '本月营收流水完整合计（' + incompleteTxt + '）'
+      : '本月营收流水');
+    lines.push(rev.incomplete
+      ? '本月营收流水' + incompleteTxt +
+        '：读到的部分还没记到这家店本月的营收，不敢说全月没有。'
+      : '本月营收流水暂缺：总账里还没记到这家店本月的营收。');
   } else {
     base.monthRevYuan = rev.netYuan;
     base.revCount = rev.revCount;
+    if (rev.incomplete) {
+      missing.push('本月营收流水完整合计（' + incompleteTxt + '）');
+    }
     lines.push('本月营收流水 ' + _dv430Money(rev.netYuan) +
-      '（' + rev.revCount + ' 笔进账，退款已经冲减）。');
+      '（' + rev.revCount + ' 笔进账，退款已经冲减' +
+      (rev.incomplete ? '；' + incompleteTxt + '，不冒充全月合计' : '') +
+      '）。');
   }
   var staff = _dv430ReadNum(s.staff, 0, 100000);
   if (staff != null && staff > 0) {
@@ -375,8 +410,11 @@ function dual430ManagerReport(storeId) {
       (base.orders != null
         ? '，' + base.ordersSrc + (base.ordersSrc === '昨日'
           ? '做了 ' + base.orders + ' 单' : '进了 ' + base.orders + ' 位客人')
-        : '，单量还没记细') + '。'
-    : '本月营收流水暂缺，总账里还没记到这家店头上，我先把账对清楚再跟您报数。';
+        : '，单量还没记细') +
+      (base.incomplete ? '；本月流水没读完、合计不完整，先照读到的报。' : '') + '。'
+    : base.incomplete
+      ? '本月流水没读完、合计不完整，读到的部分还没记到这家店头上，我先把账对清楚再跟您报数。'
+      : '本月营收流水暂缺，总账里还没记到这家店头上，我先把账对清楚再跟您报数。';
   base.answers.staff = base.staff != null
     ? '店里 ' + base.staff + ' 个人在岗' +
       (base.orders != null && base.orders / base.staff > 30
@@ -492,8 +530,16 @@ function dual430CardHTML() {
     });
     return html + '</div>';
   }
-  html += '<div style="font-weight:600;margin-top:8px">门店（共 ' +
-    data.rows.length + ' 家）</div>';
+  var _dv430Total = (function () {
+    var st = _dv430State();
+    var t = st && _dv430IsObj(st.stores)
+      ? _dv430ReadNum(st.stores.total, 0, 1000000) : null;
+    return t != null && t >= data.rows.length ? Math.round(t) : null;
+  })();
+  html += '<div style="font-weight:600;margin-top:8px">有档案门店共 ' +
+    data.rows.length + ' 家 · ' +
+    (_dv430Total != null ? '全国 ' + _dv430Total + ' 家'
+      : '全国门店总数暂缺') + '</div>';
   if (!data.rows.length) {
     if (data.missing.length) {
       data.missing.forEach(function (t) {
