@@ -206,3 +206,6 @@ ACQUIRE / AMAP / BACKEND / BANK / BRANDS / CAPITAL / COMPETITION / CREDIT / CRIS
 
 ## v3.97（2026-12-18）
 全面深查+UI深优重点 v3.94–v3.96：五链改读真实账、资产卡性能、认领截断seq修复、UI认卡置顶登记修复、工程发布硬化。快照 v397/（DEEP-AUDIT-V397.md）。设计文档历史永久保留。
+
+## v3.98（2026-12-18）
+五链储值卡+员工餐、物件总册第十二步+赛道食材抽样第九批、跳到本摊最后一张。快照 v398/（V398-DESIGN.md）。设计文档历史永久保留。

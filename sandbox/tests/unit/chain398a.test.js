@@ -1,0 +1,416 @@
+/* twin v3.98 · 储值卡怎么传到账上（chain398a.js）：
+ * 储值占比现算→储值赠送让利照真记→每单到手摊算估
+ * 算明说→门店毛利→集团现金机会成本→持卡老客/会员岗
+ * 员工/店长/总部运营关系，只读现账（现账无储值卡张数
+ * 与持卡人数就明说暂缺不估）；亲手办储值活动筹备或会员岗
+ * 慰问（两步确认、只走公司现金 misc 科目一处出口挂
+ * 店编号留单号凭证、同店隔三十天、拒绝零副作用、只
+ * 记台账快照不改总账流水会员岗排班、未受影响店不
+ * 动）；一个月回看对照。只看不落键、读档清洗防假记
+ * 录挤占。 */
+import { test, expect } from 'vitest';
+import { runInContext } from 'node:vm';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ev } from './tests/unit/harness.js';
+import { createGameWithNewMods } from './tests/unit/newmods-harness.js';
+
+const SB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const load = (g, f) => runInContext(fs.readFileSync(path.join(SB, f), 'utf8'), g, { filename: f });
+function J(g, code) { return JSON.parse(ev(g, `JSON.stringify(${code})`)); }
+
+/* 游戏日 214 = 2026年12月3日。天河店本月全店营收流
+ * 水 ¥200,000、储值充值 ¥50,000（2 笔）、占比 25%
+ * 储值厚，储值赠送让利 ¥10,000，本月储值退款
+ * ¥3,000，日营收 ¥8,600/240 单，储值活动筹备 ¥1,600、
+ * 老客储值回访 ¥1,100；北京1店全店 ¥100,000、储值
+ * ¥12,000、占比 12% 在卖；深圳店没记储值；广州旧店
+ * 没开门；上海店记着储值但全店营收流水暂缺；无账店
+ * 储值厚但日营收暂缺。 */
+function fresh() {
+  const g = createGameWithNewMods();
+  load(g, 'ledger.js'); /* 总账在场时 spend 落 journal，与正式拼版一致 */
+  load(g, 'chain398a.js');
+  ev(g, `
+  GAME.state.money.cash = 500000;
+  GAME.state.member = { stored: { balance: 386000 } };
+  GAME.state.time.day = 214; GAME.state.time.min = 12 * 60 + 30;
+  GAME.state.stores.list = [
+    { id: 1, name: '行无疆·天河店', city: '广州', zone: '天河',
+      kind: '正餐', mgr: '陈店长', status: '营业中', seats: 64,
+      staff: 20, rating: 4.3, health: 82, revenue: 8000,
+      lastDay: { revenue: 8600, orders: 240, netProfit: 1200 } },
+    { id: 2, name: '行无疆·北京1店', city: '北京', zone: '三里屯',
+      kind: '正餐', mgr: '王店长', status: '营业中', seats: 72,
+      staff: 16, rating: 4.6, health: 90, revenue: 5000,
+      lastDay: { revenue: 4800, orders: 150, netProfit: 500 } },
+    { id: 3, name: '行无疆·深圳店', city: '深圳', zone: '海岸城',
+      kind: '快餐', mgr: '李店长', status: '营业中', seats: 48,
+      staff: 12, rating: 4.5, health: 88, revenue: 6200,
+      lastDay: { revenue: 6000, orders: 180, netProfit: 900 } },
+    { id: 4, name: '行无疆·广州旧店', city: '广州', zone: '客村',
+      kind: '正餐', mgr: '赵店长', status: '装修中', seats: 56,
+      staff: 10, rating: 4.2, health: 80, revenue: 0,
+      lastDay: { revenue: 3000, orders: 90, netProfit: 200 } },
+    { id: 5, name: '行无疆·上海店', city: '上海', zone: '静安寺',
+      kind: '正餐', mgr: '刘店长', status: '营业中', seats: 60,
+      staff: 14, rating: 4.4, health: 85, revenue: 5200,
+      lastDay: { revenue: 5000, orders: 160, netProfit: 700 } },
+    { id: 6, name: '行无疆·无账店', city: '广州', zone: '天河',
+      kind: '正餐', mgr: '周店长', status: '营业中', seats: 50,
+      staff: 18, rating: 0, health: 75, revenue: 0,
+      lastDay: { revenue: 0, orders: 0 } }
+  ];
+  GAME.state.money.journal = [
+    { day: 212, acct: 'misc', amountC: 3000000,
+      memo: '储值充值 行无疆·天河店', bizRef: { type: 'store', id: 1 } },
+    { day: 213, acct: 'misc', amountC: 2000000,
+      memo: '会员卡充值 行无疆·天河店', bizRef: { type: 'store', id: 1 } },
+    { day: 212, acct: 'rev_store', amountC: 20000000,
+      memo: '门店营收 行无疆·天河店', bizRef: { type: 'store', id: 1 } },
+    { day: 212, acct: 'misc', amountC: -800000,
+      memo: '储值赠送让利', bizRef: { type: 'store', id: 1 } },
+    { day: 213, acct: 'misc', amountC: -200000,
+      memo: '储值返现', bizRef: { type: 'store', id: 1 } },
+    { day: 213, acct: 'misc', amountC: -300000,
+      memo: '储值退款', bizRef: { type: 'store', id: 1 } },
+    { day: 212, acct: 'misc', amountC: 1200000,
+      memo: '储值充值 行无疆·北京1店', bizRef: { type: 'store', id: 2 } },
+    { day: 212, acct: 'rev_store', amountC: 10000000,
+      memo: '门店营收 行无疆·北京1店', bizRef: { type: 'store', id: 2 } },
+    { day: 212, acct: 'rev_store', amountC: 9000000,
+      memo: '门店营收 行无疆·深圳店', bizRef: { type: 'store', id: 3 } },
+    { day: 200, acct: 'misc', amountC: 9990000,
+      memo: '上月储值充值', bizRef: { type: 'store', id: 3 } },
+    { day: 212, acct: 'misc', amountC: 6000000,
+      memo: '储值充值 行无疆·广州旧店', bizRef: { type: 'store', id: 4 } },
+    { day: 212, acct: 'misc', amountC: 800000,
+      memo: '储值充值 行无疆·上海店', bizRef: { type: 'store', id: 5 } },
+    { day: 212, acct: 'misc', amountC: 1000000,
+      memo: '储值充值 行无疆·无账店', bizRef: { type: 'store', id: 6 } },
+    { day: 212, acct: 'rev_store', amountC: 5000000,
+      memo: '门店营收 行无疆·无账店', bizRef: { type: 'store', id: 6 } }
+  ];`);
+  return g;
+}
+const snap = g => J(g, `({ cash: GAME.state.money.cash,
+  journal: GAME.state.money.journal, stores: GAME.state.stores.list,
+  chain: (GAME.state.cross && GAME.state.cross.chain398a) || null })`);
+const hasKey = g => ev(g, '!!(GAME.state.cross && GAME.state.cross.chain398a)');
+function adv(g, n) { ev(g, `gDay += ${n}; GAME.state.time.day = gDay;`); }
+
+test('链条读现账：占比会员岗每单毛利现金关系，暂缺不估，只看不落键', () => {
+  const g = fresh();
+  const before = snap(g);
+  const v = J(g, 'chain398aView()');
+  expect(v.known).toBe(true);
+  expect(v.dateTxt).toBe('2026年12月3日');
+  expect(v.group.storeCount).toBe(6);
+  expect(v.group.heavyCount).toBe(2); // 天河店、无账店
+  expect(v.group.payingCount).toBe(1); // 北京1店
+  expect(v.group.storedBalanceYuan).toBe(386000);
+  expect(v.group.deductTotal).toBe(72000); // 50000+12000+10000
+  expect(v.group.monthRevTotal).toBe(350000);
+  expect(v.rows[0].name).toBe('行无疆·天河店');
+  const v1 = J(g, 'chain398aView(1)');
+  expect(v1.sel).toMatchObject({ id: '1', phase: 'heavy',
+    phaseName: '储值厚', deductYuan: 50000, deductCount: 2,
+    monthRevYuan: 200000, ratePct: 25, rentYuan: 10000,
+    rentDeductPct: 20, settleYuan: 3000, settleCount: 1,
+    lastSettleTxt: '2026年12月2日', settleGapDays: 1,
+    dailyRevYuan: 8600, orders: 240, ticketYuan: 36,
+    perOrderDeductYuan: 9, perOrderNetYuan: 27,
+    netProfitYuan: 1200, marginPct: 14, mgr: '陈店长' });
+  expect(v1.chain.map(s => s.key)).toEqual(
+    ['rate', 'ticket', 'settle', 'margin', 'money', 'opportunity', 'people']);
+  const chainText = v1.chain.map(s => s.text).join('');
+  expect(chainText).toContain('持卡老客');
+  expect(chainText).toContain('收银与会员岗的伙计');
+  expect(chainText).toContain('店长');
+  expect(chainText).toContain('总部运营');
+  expect(chainText).toContain('暂缺'); // 储值卡张数、持卡人数没单独记
+  expect(chainText).toContain('不重复算');
+  expect(chainText).toContain('摊算估算明说');
+  expect(v1.steps.prep).toMatchObject(
+    { can: true, baseYuan: 1200, subYuan: 400, totalYuan: 1600 });
+  expect(v1.steps.care).toMatchObject(
+    { can: true, baseYuan: 800, subYuan: 300, totalYuan: 1100 });
+  const v2 = J(g, 'chain398aView(2)');
+  expect(v2.sel).toMatchObject({ phase: 'paying', ratePct: 12, deductYuan: 12000 });
+  expect(v2.sel.rentYuan).toBeNull(); // 没记会员岗花费，暂缺不编
+  expect(v2.chain[2].value).toBe('暂缺');
+  expect(v2.steps.prep.totalYuan).toBe(1400);
+  expect(v2.steps.care.totalYuan).toBe(1000);
+  /* 没记储值、没开门、全店营收暂缺、日营收暂缺明说，不估 */
+  const calm = J(g, 'chain398aView(3)');
+  expect(calm.sel.phase).toBe('missing'); // 上月流水不算本月；现账没单独记储值充值，明说暂缺不编
+  expect(calm.sel.missing.join('')).toContain('没单独记');
+  expect(calm.sel.deductYuan).toBeNull();
+  expect(calm.sel.ratePct).toBeNull();
+  expect(calm.steps.prep.can).toBe(false);
+  const closed = J(g, 'chain398aView(4)');
+  expect(closed.sel.phase).toBe('closed');
+  expect(closed.chain[0].value).toBe('没开门');
+  const noRev = J(g, 'chain398aView(5)');
+  expect(noRev.sel.phase).toBe('missing');
+  expect(noRev.sel.ratePct).toBeNull();
+  expect(noRev.missing.join('')).toContain('暂缺');
+  expect(noRev.steps.care.can).toBe(false);
+  const noDaily = J(g, 'chain398aView(6)');
+  expect(noDaily.sel.phase).toBe('heavy');
+  expect(noDaily.sel.dailyRevYuan).toBeNull();
+  expect(noDaily.steps.prep.can).toBe(false);
+  const html = ev(g, 'chain398aCardHTML()');
+  expect(html).toContain('min-height:44px');
+  expect(html).toContain('data-ch398a-act');
+  expect(html).not.toMatch(/引擎|模型|状态机|出口|系数|字段/);
+  expect(hasKey(g)).toBe(false);
+  expect(snap(g)).toEqual(before);
+});
+
+test('亲手二选一：先问一句、确认真扣公司现金一处留单号，冷却防双计', () => {
+  const g = fresh();
+  const before = snap(g);
+  const ask = J(g, `chain398aHelp(1, 'prep')`);
+  expect(ask.ok).toBe(false);
+  expect(ask.needConfirm).toBe(true);
+  expect(ask.totalYuan).toBe(1600);
+  expect(ask.msg).toContain('什么都还没变');
+  expect(hasKey(g)).toBe(false);
+  expect(snap(g)).toEqual(before);
+  const r = J(g, `chain398aHelp(1, 'prep', true)`);
+  expect(r.ok).toBe(true);
+  expect(r.docNo).toBe('CZ-20261203-001');
+  expect(r.totalYuan).toBe(1600);
+  expect(r.ratePctBefore).toBe(25);
+  expect(r.deductYuanBefore).toBe(50000);
+  expect(r.dateTxt).toBe('2026年12月3日');
+  expect(ev(g, 'GAME.state.money.cash')).toBe(500000 - 1600);
+  const journal = J(g, 'GAME.state.money.journal');
+  const hit = journal.find(e => String(e.memo || '').includes(r.docNo));
+  expect(hit.acct).toBe('misc');
+  expect(hit.amountC).toBe(-160000);
+  expect(hit.bizRef).toEqual({ type: 'chain398a', id: 1 });
+  expect(hit.memo).toContain('储值活动筹备');
+  expect(J(g, 'GAME.state.stores.list')).toEqual(before.stores);
+  /* 亲手办的钱不进本月储值充值重复算 */
+  expect(J(g, 'chain398aView(1)').sel.deductYuan).toBe(50000);
+  const again = J(g, `chain398aHelp(1, 'care', true)`);
+  expect(again.ok).toBe(false);
+  expect(again.msg).toContain('2027年1月2日');
+  expect(ev(g, 'GAME.state.money.cash')).toBe(500000 - 1600);
+  expect(J(g, 'GAME.state.money.journal')).toHaveLength(journal.length);
+  adv(g, 30);
+  /* 一个月后新月份储值流水记上，隔三十天可办下一回，走统一入口 */
+  ev(g, `GAME.state.money.journal.push(
+    { day: 243, acct: 'misc', amountC: 2850000,
+      memo: '储值充值 行无疆·天河店', bizRef: { type: 'store', id: 1 } },
+    { day: 243, acct: 'rev_store', amountC: 19000000,
+      memo: '门店营收 行无疆·天河店', bizRef: { type: 'store', id: 1 } });`);
+  const r2 = J(g, `chain398aAct('care', 1, true)`);
+  expect(r2.ok).toBe(true);
+  expect(r2.docNo).toBe('ZK-20270102-002');
+  expect(r2.totalYuan).toBe(1100);
+  expect(r2.deductYuanBefore).toBe(28500);
+  expect(r2.ratePctBefore).toBe(15);
+});
+
+test('拒绝零副作用：没记储值、没开门、暂缺、假店、假种类、现金不够、流水不在场、大额核对', () => {
+  const g = fresh();
+  const before = snap(g);
+  for (const code of [
+    `chain398aHelp(3, 'prep', true)`,
+    `chain398aHelp(4, 'care', true)`,
+    `chain398aHelp(5, 'prep', true)`,
+    `chain398aHelp(6, 'care', true)`,
+    `chain398aHelp(999, 'prep', true)`,
+    `chain398aHelp(1, 'night', true)`,
+    `chain398aAct('nope', 1, true)`,
+  ]) {
+    expect(J(g, code).ok).toBe(false);
+  }
+  expect(hasKey(g)).toBe(false);
+  expect(snap(g)).toEqual(before);
+  ev(g, 'GAME.state.money.cash = 100;');
+  const poor = J(g, `chain398aHelp(1, 'prep', true)`);
+  expect(poor.ok).toBe(false);
+  expect(poor.msg).toContain('还差');
+  expect(hasKey(g)).toBe(false);
+  const g2 = fresh();
+  ev(g2, 'delete GAME.state.money.journal;');
+  const v2 = J(g2, 'chain398aView(1)');
+  expect(v2.sel.phase).toBe('missing');
+  expect(v2.sel.deductYuan).toBeNull();
+  expect(v2.sel.ratePct).toBeNull();
+  expect(v2.missing.join('')).toContain('暂缺');
+  expect(J(g2, `chain398aHelp(1, 'prep', true)`).ok).toBe(false);
+  expect(hasKey(g2)).toBe(false);
+  expect(ev(g2, 'GAME.state.money.cash')).toBe(500000);
+  const g3 = fresh();
+  ev(g3, `var governanceMajorExecuteGate = function () {
+    return { needFounderConfirm: true, reason: '这件大事须你亲手拍板' }; };`);
+  const gated = J(g3, `chain398aHelp(1, 'prep', true)`);
+  expect(gated.ok).toBe(false);
+  expect(gated.reason).toBe('gate');
+  expect(hasKey(g3)).toBe(false);
+  expect(ev(g3, 'GAME.state.money.cash')).toBe(500000);
+});
+
+test('一个月回看：办时对眼下对照，近一月与再往前一月分开算', () => {
+  const g = fresh();
+  J(g, `chain398aHelp(1, 'prep', true)`);
+  let v = J(g, 'chain398aView(1)');
+  expect(v.history).toHaveLength(1);
+  expect(v.history[0].due).toBe(false);
+  expect(v.history[0].dueTxt).toBe('2027年1月2日');
+  expect(v.history[0].text).toContain('还没满一个月');
+  expect(v.review.recent).toEqual({ count: 1, totalYuan: 1600 });
+  adv(g, 30);
+  ev(g, `GAME.state.money.journal.push(
+      { day: 243, acct: 'misc', amountC: 2600000,
+        memo: '储值充值 行无疆·天河店', bizRef: { type: 'store', id: 1 } },
+      { day: 243, acct: 'rev_store', amountC: 20000000,
+        memo: '门店营收 行无疆·天河店', bizRef: { type: 'store', id: 1 } });
+    GAME.state.stores.list[0].lastDay =
+      { revenue: 9800, orders: 270, netProfit: 2100 };`);
+  v = J(g, 'chain398aView(1)');
+  expect(v.history[0].due).toBe(true);
+  expect(v.history[0].phaseBefore).toBe('heavy');
+  expect(v.history[0].phaseNow).toBe('paying');
+  expect(v.history[0].ratePctBefore).toBe(25);
+  expect(v.history[0].ratePctNow).toBe(13);
+  expect(v.history[0].deductYuanBefore).toBe(50000);
+  expect(v.history[0].deductYuanNow).toBe(26000);
+  expect(v.history[0].dailyRevNow).toBe(9800);
+  expect(v.history[0].text).toContain('已经满一个月');
+  expect(v.history[0].text).toContain('不都算到这一笔头上');
+  expect(v.review.recent).toEqual({ count: 0, totalYuan: 0 });
+  expect(v.review.earlier).toEqual({ count: 1, totalYuan: 1600 });
+});
+
+test('读档清洗验真：假记录挤不掉真记录、堵不了真干预，旧档清残留', () => {
+  const g = fresh();
+  J(g, `chain398aHelp(1, 'prep', true)`);
+  const saved = J(g, 'GAME.state.cross.chain398a');
+  const base = { storeId: '1', storeName: '行无疆·天河店',
+    phaseBefore: 'heavy', ordersBefore: 240, deductYuanBefore: 50000,
+    deductCountBefore: 2, ratePctBefore: 25,
+    monthRevYuanBefore: 200000, dailyRevBefore: 8600,
+    storeRatingBefore: 4.3, healthBefore: 82,
+    basisYuan: 8600, day: 214, basis: '假' };
+  saved.entries.push(
+    { kind: 'care', storeId: '2', storeName: '行无疆·北京1店',
+      phaseBefore: 'paying', ordersBefore: 150, deductYuanBefore: 12000,
+      deductCountBefore: 1, ratePctBefore: 12,
+      monthRevYuanBefore: 100000, dailyRevBefore: 4800,
+      storeRatingBefore: 4.6, healthBefore: 90,
+      basisYuan: 4800, baseYuan: 800, subYuan: 200, totalYuan: 1000,
+      day: 214, docNo: 'ZK-20261203-777', basis: '假' },
+    { ...base, kind: 'care', baseYuan: 800, subYuan: 300,
+      totalYuan: 9999, docNo: 'ZK-20261203-778' },
+    { ...base, kind: 'care', baseYuan: 800, subYuan: 300,
+      totalYuan: 1100, day: 999, docNo: 'ZK-20261203-001' },
+    { ...base, kind: 'prep', phaseBefore: 'calm',
+      baseYuan: 1200, subYuan: 400, totalYuan: 1600,
+      docNo: 'CZ-20261203-779' },
+    { ...base, kind: 'prep', ratePctBefore: 24,
+      baseYuan: 1200, subYuan: 400, totalYuan: 1600,
+      docNo: 'CZ-20261203-780' },
+    { ...base, kind: 'prep', deductYuanBefore: 0,
+      ratePctBefore: 0,
+      baseYuan: 1200, subYuan: 400, totalYuan: 1600,
+      docNo: 'CZ-20261203-781' },
+    { ...base, kind: 'prep', storeId: '__proto__',
+      baseYuan: 1200, subYuan: 400, totalYuan: 1600,
+      docNo: 'CZ-20261203-782' },
+  );
+  saved.stores = { 2: { storeId: '2', lastDay: 214, count: 9 } };
+  ev(g, `chain398aRestore(${JSON.stringify(saved)})`);
+  const v = J(g, 'chain398aView(1)');
+  expect(v.history).toHaveLength(1);
+  expect(v.history[0].docNo).toBe('CZ-20261203-001');
+  const r = J(g, `chain398aHelp(2, 'care', true)`);
+  expect(r.ok).toBe(true);
+  expect(r.totalYuan).toBe(1000);
+  ev(g, 'chain398aRestore(undefined)');
+  expect(hasKey(g)).toBe(false);
+  expect(J(g, 'chain398aView(1)').history).toHaveLength(0);
+});
+
+test('卡片按钮与挂载：选店、先问、确认、再想想都走得通，按钮不小于44px', () => {
+  const g = fresh();
+  ev(g, `
+  var _btns = [];
+  function mkBtn(act) {
+    var b = { _act: act, _fn: null,
+      getAttribute: function () { return this._act; },
+      addEventListener: function (evName, fn) { this._fn = fn; } };
+    _btns.push(b); return b;
+  }
+  var _root = { innerHTML: '',
+    querySelectorAll: function () { return _btns; } };
+  `);
+  ev(g, `_btns = [mkBtn('sel|2')]; chain398aBind(_root, function () {});
+    _btns[0]._fn();`);
+  expect(J(g, 'chain398aView()').selId).toBe('2');
+  ev(g, `_btns = [mkBtn('ask|prep|1')]; chain398aBind(_root, function () {});
+    _btns[0]._fn();`);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(500000);
+  expect(ev(g, 'chain398aCardHTML()')).toContain('就这样办');
+  ev(g, `_btns = [mkBtn('yes|prep|1')]; chain398aBind(_root, function () {});
+    _btns[0]._fn();`);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(500000 - 1600);
+  ev(g, `
+  var _box = { innerHTML: '', querySelectorAll: function () { return []; } };
+  var document = { createElement: function () {
+    return { className: '', style: {}, innerHTML: '',
+      querySelector: function () { return _box; } };
+  } };
+  var _el = { children: [], appendChild: function (c) { this.children.push(c); } };
+  var _mounted = chain398aMount(_el);`);
+  expect(ev(g, '_mounted')).toBe(true);
+  expect(ev(g, '_el.children.length')).toBe(1);
+  expect(ev(g, '_box.innerHTML')).toContain('min-height:44px');
+  expect(ev(g, '_box.innerHTML')).toContain('储值卡');
+});
+
+test('两步确认变价拒绝：问完价变了不扣款，照新价再确认才办；同单号假记录抢不走凭证', () => {
+  const g = fresh();
+  const ask = J(g, `chain398aHelp(1, 'prep')`);
+  expect(ask.needConfirm).toBe(true);
+  ev(g, `GAME.state.stores.list[0].lastDay = { revenue: 20000, orders: 240, netProfit: 1200 };`);
+  const drift = J(g, `chain398aHelp(1, 'prep', true)`);
+  expect(drift.ok).toBe(false);
+  expect(drift.needConfirm).toBe(true);
+  expect(drift.msg).toContain('对不上了');
+  expect(ev(g, 'GAME.state.money.cash')).toBe(500000);
+  expect(hasKey(g)).toBe(false);
+  const r = J(g, `chain398aHelp(1, 'prep', true)`);
+  expect(r.ok).toBe(true);
+  expect(r.totalYuan).toBe(2200);
+  const saved = J(g, 'GAME.state.cross.chain398a');
+  const fake = { ...saved.entries[0], storeName: '假店', basis: '假' };
+  saved.entries.push(fake);
+  ev(g, `chain398aRestore(${JSON.stringify(saved)})`);
+  const v = J(g, 'chain398aView(1)');
+  expect(v.history).toHaveLength(1);
+  expect(v.history[0].storeName).toBe('行无疆·天河店');
+  expect(v.history[0].docNo).toBe('CZ-20261203-001');
+});
+
+test('v3.97审计：现账没单独记储值充值就明说暂缺、不编不办', () => {
+  const g = fresh();
+  ev(g, `GAME.state.money.journal = [
+    { day: 212, acct: 'rev_store', amountC: 20000000,
+      memo: '门店日结营收 行无疆·天河店', bizRef: { type: 'store', id: 1 } } ];`);
+  const v = J(g, 'chain398aView(1)');
+  expect(v.sel.phase).toBe('missing');
+  expect(v.sel.deductYuan).toBeNull();
+  expect(v.sel.missing.join('')).toContain('没单独记');
+  expect(J(g, `chain398aHelp(1, 'prep', true)`).ok).toBe(false);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(500000);
+  ev(g, 'GAME.state.money.journalDroppedDay = 212;');
+  const v2 = J(g, 'chain398aView(1)');
+  expect(v2.missing.join('')).toContain('不完整');
+});
