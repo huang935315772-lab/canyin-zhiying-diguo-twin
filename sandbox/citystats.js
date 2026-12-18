@@ -521,10 +521,33 @@ function cityOurRevenue(city) {
   var avg = list.length ? allRev / list.length : 0;
   return cityRev + aggCity * avg;
 }
+function cityShareCaliberText() {
+  return '本市门店今日营收 ÷ 全市今日餐饮消费，同为开门至今';
+}
 function cityOurShare(day, min, city) {
+  /* v4.18：无参调用（战略中心页眉）此前 day/min 为空，
+   * 分母算出 NaN 后回落写死约数；现读当下日子时刻，
+   * 分子分母同为今日开门至今，份额钳在 0..1。 */
+  if (!(typeof day === 'number' && isFinite(day))) {
+    try {
+      if (typeof SIM !== 'undefined' && SIM && SIM.day > 0) day = SIM.day;
+      else if (typeof GAME !== 'undefined' && GAME.state &&
+               GAME.state.time) day = GAME.state.time.day;
+      else if (typeof gDay !== 'undefined') day = gDay;
+    } catch (e) {}
+  }
+  if (!(typeof min === 'number' && isFinite(min))) {
+    try {
+      if (typeof SIM !== 'undefined' && SIM &&
+          typeof SIM.min === 'number') min = SIM.min;
+      else if (typeof GAME !== 'undefined' && GAME.state &&
+               GAME.state.time) min = GAME.state.time.min;
+      else if (typeof gMin !== 'undefined') min = gMin;
+    } catch (e) {}
+  }
   var soFar = cityMarketDaySoFar(day, min, city);
   if (!(soFar > 0)) return null;
-  return cityOurRevenue(city) / soFar;
+  return _cityClamp(cityOurRevenue(city) / soFar, 0, 1);
 }
 
 /* ---- 9 项动态信息 ---- */

@@ -538,7 +538,7 @@ function _ch400bJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进骑手等餐账 */
-    if (/团购|扣点|半成品|预制菜|午市|储值|员工餐|餐具|洗消|消毒|碗筷|排号屏|洗碗机|洗碗设备/.test(memo)) return;
+    if (/团购|扣点|半成品|预制菜|午市|储值|员工餐|餐具|洗消|消毒|碗筷|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机/.test(memo)) return;
     var isMeal = /(骑手等餐|等餐|催单|超时赔付|出餐超时|骑手等待)/.test(memo);
     var isRefund = amtC < 0 && /(等餐|催单|骑手)/.test(memo) &&
       /(退款|退回)/.test(memo);

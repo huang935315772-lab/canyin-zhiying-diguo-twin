@@ -142,6 +142,55 @@ function mountTable(sel, config, onReady, onFail) {
 /* v3.74 数据口径：部门页眉与战略/区域行里的门店数、营收只读同一本账——
  * 全国数读门店总数账，各城数读按城店数，本年营收读财务月账合计；
  * 读不到就不改原字样，不拿开局数冒充现数。界面只写范围（全国/本年/各城）。 */
+/* 员工 KPI 现算（v4.18）：此前人力中心流失率/编制满足率/
+ * 储备店长是写死静态数，人招了走了也不动。现读名册与
+ * 近30天离职流水：流失率=近30天离职/(在职+近30天离职)，
+ * 编制满足率=在职/各中心编制合计，储备店长按运营中心
+ * 区域经理/运营督导/店长教练岗位现数。没名册回 null 不编。 */
+function hrKpiLiveValues(emps, flows, cap, day) {
+  if (!Array.isArray(emps) || !emps.length) return null;
+  var d0 = (typeof day === 'number' && isFinite(day)) ? day : 214;
+  var leavers = (Array.isArray(flows) ? flows : []).filter(function (f) {
+    return f && f.kind === '离职' && typeof f.day === 'number' &&
+      f.day > d0 - 30 && f.day <= d0;
+  }).length;
+  var reserve = emps.filter(function (e) {
+    return e && /区域经理|运营督导|店长教练/.test(String(e.pos || ''));
+  }).length;
+  return {
+    headcount: emps.length, leavers30: leavers,
+    churnPct: leavers / (emps.length + leavers) * 100,
+    fillPct: cap > 0 ? Math.round(emps.length / cap * 100) : null,
+    reserve: reserve,
+  };
+}
+/* 现金安全天数（v4.18）：按近30天有账日子的日均支出
+ * （journalDaily outC 合计/有账天数）算，不再拿月薪打
+ * 三五折加房租凑固定开支。无账回 null，调用方回退并标注。 */
+function hqDailySpendYuan() {
+  try {
+    var st = (typeof GAME !== 'undefined' && GAME && GAME.state)
+      ? GAME.state : null;
+    var jd = st && st.money && st.money.journalDaily;
+    if (!jd || typeof jd !== 'object') return null;
+    var day = (st.time && typeof st.time.day === 'number')
+      ? st.time.day : 214;
+    var days = Object.keys(jd).map(Number).filter(function (d) {
+      return isFinite(d) && d > day - 30 && d <= day &&
+        jd[d] && typeof jd[d].outC === 'number' && jd[d].outC > 0;
+    }).sort(function (a, b) { return a - b; });
+    if (!days.length) return null;
+    var outC = days.reduce(function (n, d) { return n + jd[d].outC; }, 0);
+    return { days: days.length,
+      dailyYuan: Math.round(outC / days.length / 100) };
+  } catch (e) { return null; }
+}
+function hqCashSafeDays(cash, dailyYuan) {
+  if (typeof cash !== 'number' || !isFinite(cash)) return null;
+  if (!(typeof dailyYuan === 'number' && dailyYuan > 0)) return null;
+  if (cash <= 0) return 0;
+  return Math.floor(cash / dailyYuan);
+}
 function deptCaliberLive(d) {
   if (!d) return d;
   var total = null, byCity = null;
@@ -195,11 +244,33 @@ function deptCaliberLive(d) {
       if (hqN > 0) return '总部 ' + hqN + ' 人 · 门店另计';
       return value;
     }
+    if (label === '月度流失率' || label === '编制满足率' ||
+        label === '储备店长') {
+      var hv = null;
+      try {
+        var capAll = DEPTS.reduce(function (n, x) {
+          return n + (x.hc || 0); }, 0);
+        hv = hrKpiLiveValues(
+          (typeof EMP !== 'undefined') ? EMP : null,
+          (typeof XFLOWS !== 'undefined') ? XFLOWS : [],
+          capAll,
+          (typeof gDay !== 'undefined') ? gDay : 214);
+      } catch (e) {}
+      if (!hv) return '暂无记录';
+      if (label === '月度流失率') {
+        return hv.churnPct.toFixed(1) + '%（近30天离职' +
+          hv.leavers30 + '人）';
+      }
+      if (label === '编制满足率') {
+        return hv.fillPct == null ? '暂无记录' : hv.fillPct + '%';
+      }
+      return hv.reserve + ' 人';
+    }
     if (label === '市场份额（广州）') {
       var share = null;
       try { if (typeof cityOurShare === 'function') share = cityOurShare(); } catch (e) {}
-      if (share != null && isFinite(share)) { var pct = share * 100; return (pct < 0.1 ? pct.toFixed(3) : pct.toFixed(2)) + '%'; }
-      return '约 0.03%';
+      if (share != null && isFinite(share)) { var pct = share * 100; return (pct < 0.1 ? pct.toFixed(3) : pct.toFixed(2)) + '%（今日开门至今）'; }
+      return '暂无记录';
     }
     return value;
   };
@@ -974,6 +1045,12 @@ function secHQ(B, tab) {
       try { if (typeof asset415Mount === 'function') asset415Mount(_asset415Box); } catch (e) {}
       var _asset416Box = document.createElement('div'); _asset416Box.id = 'asset416Box'; B.appendChild(_asset416Box);
       try { if (typeof asset416Mount === 'function') asset416Mount(_asset416Box); } catch (e) {}
+      var _chain418aBox = document.createElement('div'); _chain418aBox.id = 'chain418aBox'; B.appendChild(_chain418aBox);
+      try { if (typeof chain418aMount === 'function') chain418aMount(_chain418aBox); } catch (e) {}
+      var _chain418bBox = document.createElement('div'); _chain418bBox.id = 'chain418bBox'; B.appendChild(_chain418bBox);
+      try { if (typeof chain418bMount === 'function') chain418bMount(_chain418bBox); } catch (e) {}
+      var _asset418Box = document.createElement('div'); _asset418Box.id = 'asset418Box'; B.appendChild(_asset418Box);
+      try { if (typeof asset418Mount === 'function') asset418Mount(_asset418Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -3497,8 +3574,12 @@ function renderMod(el, d, mod) {
     const liveToday = (typeof SIM !== 'undefined' && SIM.today) ? (SIM.today.rev || 0) : 0;
     const dailyInt = Math.round(_loanNow() * 0.0385 / 365);
     const paySum = (typeof SIM !== 'undefined' && SIM.calcPayrollSummary) ? SIM.calcPayrollSummary() : null;
-    const monthlyFixed = (paySum ? paySum.totalCost * 0.35 : 687000) + stores.reduce((n, s) => n + ((s.area || 180) * 120), 0) * scale;
-    const safeDays = monthlyFixed > 0 ? Math.max(0, Math.round(_cashNow() / (monthlyFixed / 30))) : 99;
+    const spend = (typeof hqDailySpendYuan === 'function') ? hqDailySpendYuan() : null;
+    const monthlyFixed = (paySum ? paySum.totalCost : 0) + stores.reduce((n, s) => n + ((s.area || 180) * 120), 0) * scale;
+    const dailySpend = spend ? spend.dailyYuan : (monthlyFixed > 0 ? monthlyFixed / 30 : 0);
+    const safeDays = (typeof hqCashSafeDays === 'function') ? hqCashSafeDays(_cashNow(), dailySpend) : null;
+    const safeTxt = safeDays == null ? '支出账还没记够，先算不了'
+      : '按' + (spend ? '近' + spend.days + '天日均支出 ' + _fmtC(spend.dailyYuan) : '月薪与房租折日均支出 ' + _fmtC(Math.round(dailySpend))) + '，可支撑约 ' + safeDays + ' 天';
 
     // 2) Strategic OKRs & Plans
     const activePlans = (typeof PLANS !== 'undefined' && Array.isArray(PLANS)) ? PLANS.filter(p => p.status === 'active') : [];
@@ -3545,7 +3626,7 @@ function renderMod(el, d, mod) {
 
     el.innerHTML =
       '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px">' +
-        [['可用现金 / 安全天数', _fmtC(_cashNow()), '可支撑约 ' + safeDays + ' 天'], ['银行贷款（3.85%）', _fmtC(_loanNow()), '日息约 ' + _fmtC(dailyInt)], ['全国今日实时 / 昨日营收', _fmtC(liveToday), lastSet ? ('昨日全国 ' + _fmtC(lastSet.rev) + ' · 净利 ' + _fmtC(lastSet.profit)) : ('有档案门店今日合计 ' + _fmtC(dayRevSum))], ['全国门店网络', totalStores + ' 家', '有档案 ' + stores.length + ' 家 · 营业 ' + openCnt + ' / 停业 ' + stoppedCnt]].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:15.5px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('') +
+        [['可用现金 / 安全天数', _fmtC(_cashNow()), safeTxt], ['银行贷款（3.85%）', _fmtC(_loanNow()), '日息约 ' + _fmtC(dailyInt)], ['全国今日实时 / 昨日营收', _fmtC(liveToday), lastSet ? ('昨日全国 ' + _fmtC(lastSet.rev) + ' · 净利 ' + _fmtC(lastSet.profit)) : ('有档案门店今日合计 ' + _fmtC(dayRevSum))], ['全国门店网络', totalStores + ' 家', '有档案 ' + stores.length + ' 家 · 营业 ' + openCnt + ' / 停业 ' + stoppedCnt]].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:15.5px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('') +
       '</div>' +
       '<div class="grid2" style="grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">' +
         '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">年度战略目标与扩张管线</b>' +
