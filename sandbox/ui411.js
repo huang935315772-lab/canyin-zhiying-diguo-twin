@@ -315,7 +315,8 @@ function _ui411Paint() {
         (chip.classList.contains('ui410Hidden') ||
          chip.classList.contains('ui412Hidden') ||
          chip.classList.contains('ui414Hidden') ||
-         chip.classList.contains('ui415Hidden')));
+         chip.classList.contains('ui415Hidden') ||
+         chip.classList.contains('ui416Hidden')));
   }).length;
   if (_ui411SortOn && total < 2) _ui411SortOn = false;
   if (_ui411SortOn) {
