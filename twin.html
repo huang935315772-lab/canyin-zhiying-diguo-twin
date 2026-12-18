@@ -41077,7 +41077,8 @@ function wbHeadcount(el, B, d, x) {
   $('#cutBtn').addEventListener('click', () => { const st = (typeof deptStaffed === 'function') ? deptStaffed(d.id) : x.staffed; if (st >= d.hc) { $('#hcMsg').textContent = '在岗人数已满编，缩编前需先调岗或办理离职。'; return; } const ap = newAppr('组织调整', '人力资源中心', leadName(deptByName('人力资源中心')), 0, d.name + '缩编 1 人', '编制 ' + d.hc + ' → ' + (d.hc - 1) + '，上限同步下调'); ap.orgChange = { deptId: d.id, kind: 'shrink', n: 1 }; $('#hcMsg').textContent = '✔ 组织调整审批 ' + ap.no + ' 已提交，批准执行后编制 −1。'; });
 }
 function wbPositions(el, d, x) {
-  el.innerHTML = plCard('岗位管理', [{ t: '岗位' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '职级' }, { t: '薪资带宽', r: 1 }], x.pos.map((p, i) => [p[0], p[1] + ' 人', ((typeof posStaffed === 'function') ? posStaffed(d.id, p[0]) : p[2]) + ' 人', 'P' + (6 - Math.min(5, i)) + ' · ' + (i === 0 ? '管理层' : '执行层'), p[3]]));
+  const _posRows444 = x.pos.map((p, i) => [p[0], p[1] + ' 人', ((typeof posStaffed === 'function') ? posStaffed(d.id, p[0]) : p[2]) + ' 人', 'P' + (6 - Math.min(5, i)) + ' · ' + (i === 0 ? '管理层' : '执行层'), p[3]]);
+  el.innerHTML = plCard('岗位管理', [{ t: '岗位' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '职级' }, { t: '薪资带宽', r: 1 }], (typeof fix444PosLevelLive === 'function' ? fix444PosLevelLive(d, _posRows444) : _posRows444));
 }
 function wbSalary(el, d, x) {
   /* v4.25：总额/人均读本部门名册月薪现算；基本/奖金/
