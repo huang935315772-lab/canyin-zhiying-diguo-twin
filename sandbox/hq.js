@@ -889,6 +889,12 @@ function secHQ(B, tab) {
       try { if (typeof chain402bMount === 'function') chain402bMount(_chain402bBox); } catch (e) {}
       var _asset402Box = document.createElement('div'); _asset402Box.id = 'asset402Box'; B.appendChild(_asset402Box);
       try { if (typeof asset402Mount === 'function') asset402Mount(_asset402Box); } catch (e) {}
+      var _chain403aBox = document.createElement('div'); _chain403aBox.id = 'chain403aBox'; B.appendChild(_chain403aBox);
+      try { if (typeof chain403aMount === 'function') chain403aMount(_chain403aBox); } catch (e) {}
+      var _chain403bBox = document.createElement('div'); _chain403bBox.id = 'chain403bBox'; B.appendChild(_chain403bBox);
+      try { if (typeof chain403bMount === 'function') chain403bMount(_chain403bBox); } catch (e) {}
+      var _asset403Box = document.createElement('div'); _asset403Box.id = 'asset403Box'; B.appendChild(_asset403Box);
+      try { if (typeof asset403Mount === 'function') asset403Mount(_asset403Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
