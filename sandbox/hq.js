@@ -182,6 +182,25 @@ function deptCaliberLive(d) {
     if (label === '华北大区（北京）' && city('北京') != null) return '北京 ' + city('北京') + ' 家';
     if (label === '其他城市' && byCity) return Math.max(0, total - known) + ' 家';
     if (label === '冷藏温度监控') return String(value).replace(/全国\s*\d+\s*店/, '全国 ' + total + ' 店');
+    if (label === '全公司员工') {
+      var hqN = 0, storeN = 0;
+      try { hqN = (typeof GAME !== 'undefined' && GAME.sel && GAME.sel.totalStaff) ? GAME.sel.totalStaff() : 0; } catch (e) {}
+      try {
+        var det = (typeof SIM !== 'undefined' && SIM.stores) ? SIM.stores : [];
+        det.forEach(function (s) { storeN += (s && s.staff) || 0; });
+        var agg = (typeof SIM !== 'undefined' && SIM.aggStores) ? SIM.aggStores() : [];
+        agg.forEach(function (s) { storeN += (s && s.staff) || 0; });
+      } catch (e) {}
+      if (hqN > 0 && storeN > 0) return (hqN + storeN) + ' 人（总部 ' + hqN + ' · 门店 ' + storeN + '）';
+      if (hqN > 0) return '总部 ' + hqN + ' 人 · 门店另计';
+      return value;
+    }
+    if (label === '市场份额（广州）') {
+      var share = null;
+      try { if (typeof cityOurShare === 'function') share = cityOurShare(); } catch (e) {}
+      if (share != null && isFinite(share)) { var pct = share * 100; return (pct < 0.1 ? pct.toFixed(3) : pct.toFixed(2)) + '%'; }
+      return '约 0.03%';
+    }
     return value;
   };
   (d.kpis || []).forEach(function (k) { if (k) k[1] = fix(k[0], k[1]); });
@@ -937,6 +956,12 @@ function secHQ(B, tab) {
       try { if (typeof chain412bMount === 'function') chain412bMount(_chain412bBox); } catch (e) {}
       var _asset412Box = document.createElement('div'); _asset412Box.id = 'asset412Box'; B.appendChild(_asset412Box);
       try { if (typeof asset412Mount === 'function') asset412Mount(_asset412Box); } catch (e) {}
+      var _chain414aBox = document.createElement('div'); _chain414aBox.id = 'chain414aBox'; B.appendChild(_chain414aBox);
+      try { if (typeof chain414aMount === 'function') chain414aMount(_chain414aBox); } catch (e) {}
+      var _chain414bBox = document.createElement('div'); _chain414bBox.id = 'chain414bBox'; B.appendChild(_chain414bBox);
+      try { if (typeof chain414bMount === 'function') chain414bMount(_chain414bBox); } catch (e) {}
+      var _asset414Box = document.createElement('div'); _asset414Box.id = 'asset414Box'; B.appendChild(_asset414Box);
+      try { if (typeof asset414Mount === 'function') asset414Mount(_asset414Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -3875,7 +3900,7 @@ function renderMod(el, d, mod) {
         ['门店今日实时营收', _fmt(liveTodayRev), lastSet ? ('昨日全店实收 ' + _fmt(lastSet.rev)) : '今日尚未结算'],
         ['本月净利（按账目）', curM && curM.netC != null ? fmtWC(curM.netC) : '—', curM && curM.netC != null ? ('净利率 ' + curM.rate + '%' + (curM.source === 'estimate' ? ' · 估算' : ' · 已记 ' + curM.days + ' 天')) : '本月账目还没产生'],
         ['可用现金余额', _fmt(_cash), '贷款余额 ' + _fmt(_loan)],
-        ['累计营收（开业至今）', cumRevC > 0 ? fmtWC(cumRevC) : '—', '年度已入账净利 ' + (dataMonths.length ? fmtWC(tot.netC) : '—') + (hasEst ? '（含估算月份）' : '')],
+        ['累计营收（全店开业至今）', (typeof v377CumYuan === 'function' && v377CumYuan(cumRevC, (typeof SIM !== 'undefined' && SIM.today) ? SIM.today.rev : 0, (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) ? BIZ.storesX.reduce(function(n,x){return n+(x&&x.revTotal>0?x.revTotal:0)},0) : 0, (typeof v377OpeningHistYuan === 'function') ? v377OpeningHistYuan() : 0) > 0) ? fmtWC(v377CumYuan(cumRevC, (typeof SIM !== 'undefined' && SIM.today) ? SIM.today.rev : 0, (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) ? BIZ.storesX.reduce(function(n,x){return n+(x&&x.revTotal>0?x.revTotal:0)},0) : 0, (typeof v377OpeningHistYuan === 'function') ? v377OpeningHistYuan() : 0) * 100) : (cumRevC > 0 ? fmtWC(cumRevC) : '—'), '年度已入账净利 ' + (dataMonths.length ? fmtWC(tot.netC) : '—') + (hasEst ? '（含估算月份）' : '')],
       ].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:16px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('');
 
       // 2) 本月成本结构（只用当月真实账目列；缺列不显示，不拿比例凑数）
