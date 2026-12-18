@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v4.40）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v4.41）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -41035,17 +41035,22 @@ function wbApprovals(el, B, d) {
 
 function wbTrain(el, d) {
   /* v4.25：完成率/预算/时长/通过率没培训台账，明说
-   * 暂缺；在培训人数读名册现数。 */
+   * 暂缺；在培训人数读名册现数。v4.41：下期开课日
+   * 子同样没排课账，不摆每月 1 日之类写死日期。 */
   const inTrain = (typeof EMP !== 'undefined' && Array.isArray(EMP))
     ? EMP.filter(e => e && e.dept === d.id && (e.state === '培训中' || (typeof e.trainDue === 'number' && e.trainDue >= wbRaiseDay()))).length
     : null;
-  el.innerHTML = plCard('培训管理', [{ t: '课程' }, { t: '对象' }, { t: '完成率', r: 1 }, { t: '下期', r: 1 }], [['新员工入职培训', '全体新员工', '暂缺', '每月 1 日'], ['岗位技能认证', '一线岗位', '暂缺', '本月 20 日'], ['管理能力提升', '主管及以上', '暂缺', '下月 8 日'], [d.name + '专业技能课', '部门全员', '暂缺', '本周五']]) +
+  el.innerHTML = plCard('培训管理', [{ t: '课程' }, { t: '对象' }, { t: '完成率', r: 1 }, { t: '下期', r: 1 }], [['新员工入职培训', '全体新员工', '暂缺', '暂缺'], ['岗位技能认证', '一线岗位', '暂缺', '暂缺'], ['管理能力提升', '主管及以上', '暂缺', '暂缺'], [d.name + '专业技能课', '部门全员', '暂缺', '暂缺']]) +
     kvCard('培训概况', [['本部门在培训', inTrain == null ? '暂缺' : inTrain + ' 人'], ['年度培训预算', '暂缺'], ['人均培训时长', '暂缺'], ['认证通过率', '暂缺']]);
 }
 function wbProfile(el, d, x) {
-  el.innerHTML = kvCard('部门档案', [['成立时间', x.founded + ' 年'], ['部门使命', x.mission], ['现任负责人', d.lead], [vpTitle(d), x.vp], ['编制 / 在岗', d.hc + ' 人 / ' + x.staffed + ' 人']]) +
+  /* v4.41：成立年份原是按部门 id 哈希编的、制度文件
+   * 版本与更新月是写死的，都没档案账撑着——文件名照
+   * 摆，这几格明说暂缺。deptX 的 founded 字段留着不
+   * 动，只是不再摆出来充数。 */
+  el.innerHTML = kvCard('部门档案', [['成立时间', '暂缺'], ['部门使命', x.mission], ['现任负责人', d.lead], [vpTitle(d), x.vp], ['编制 / 在岗', d.hc + ' 人 / ' + x.staffed + ' 人']]) +
     plCard('办公设备与资产', [{ t: '资产' }, { t: '数量 / 规格' }, { t: '状态' }], (typeof fix435AssetsLive === 'function' ? fix435AssetsLive(d, x.assets) : x.assets).map(a => [a[0], a[1], '<span style="color:#7BC98F">' + a[2] + '</span>'])) +
-    plCard('制度文件', [{ t: '文件' }, { t: '版本' }, { t: '更新' }], [[d.name + '工作手册', 'V3.2', '2026-10'], [d.name + '审批权限表', 'V2.0', '2026-09'], [d.name + '绩效考核办法', 'V1.8', '2026-08']]);
+    plCard('制度文件', [{ t: '文件' }, { t: '版本' }, { t: '更新' }], [[d.name + '工作手册', '暂缺', '暂缺'], [d.name + '审批权限表', '暂缺', '暂缺'], [d.name + '绩效考核办法', '暂缺', '暂缺']]);
 }
 function wbHeadcount(el, B, d, x) {
   el.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>人员编制 · 编制 ' + d.hc + ' 人 / 在岗 ' + x.staffed + ' 人 / 缺编 ' + (d.hc - x.staffed) + ' 人</h4><div class="bar2"><i style="width:' + Math.round(x.staffed / d.hc * 100) + '%"></i></div><div style="display:flex;gap:8px;margin-top:10px"><button class="actBtn" id="expBtn">提交扩编申请</button><button class="actBtn red" id="cutBtn">制定缩编计划</button></div><div id="hcMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
@@ -317792,7 +317797,9 @@ function labor438View(selId) {
   var text = !book.known
     ? '门店名单还没对上，各店编制、在岗与缺口先看不了，不编人数。'
     : '在营 ' + g.openCount + ' 家店，编制合计 ' + g.quotaTotal +
-      ' 人、在岗合计 ' + g.onDutyTotal + ' 人，缺口一共 ' +
+      ' 人（' + g.quotaKnownCount + ' 家读得到编制）、在岗合计 ' +
+      g.onDutyTotal + ' 人（' + g.onDutyKnownCount +
+      ' 家读得到在岗名单），缺口一共 ' +
       g.gapTotal + ' 人（' + g.tightCount + ' 家店人手紧' +
       (g.unknownGapCount ? '、' + g.unknownGapCount + ' 家缺口暂缺' : '') +
       '）。' + (g.wageRatePct != null
@@ -320525,8 +320532,9 @@ function _i439BlankSeat(id, meta) {
  * 成交汇总。哪一头不在场就明说暂缺，不拿参考价编挂单
  * 成交。老板自己的挂单成交不在这本账里重复算。 */
 function _i439Book(today) {
-  var book = { known: false, companyCount: 0, tradeCount: 0,
-    amountC: 0, seats: Object.create(null), meta: _i439SeatMeta() };
+  var book = { known: false, companyCount: 0, companyTotal: 0,
+    tradeCount: 0, amountC: 0, seats: Object.create(null),
+    meta: _i439SeatMeta() };
   var companies = null;
   try {
     if (typeof sectorInvCompanies === 'function') {
@@ -320550,6 +320558,9 @@ function _i439Book(today) {
   Object.keys(book.meta).forEach(function (id) {
     book.seats[id] = _i439BlankSeat(id, book.meta[id]);
   });
+  /* 逐家读，读到的才算数：失败的家数不吞、不冒充全
+   * 场都读到了，一家没读到整本账就不算已知。 */
+  var okCount = 0;
   syms.forEach(function (sym) {
     var orders = null, matched = null;
     try {
@@ -320558,6 +320569,7 @@ function _i439Book(today) {
     } catch (e) { orders = null; matched = null; }
     if (!Array.isArray(orders) || !matched ||
         !Array.isArray(matched.trades)) return;
+    okCount++;
     orders.slice(0, 64).forEach(function (o) {
       if (!_i439IsObj(o) || !book.seats[String(o.seatId)]) return;
       var s = book.seats[String(o.seatId)];
@@ -320580,8 +320592,9 @@ function _i439Book(today) {
       if (s) { s.sellTrades++; s.sellQty += qty; s.sellC += amountC; }
     });
   });
-  book.companyCount = syms.length;
-  book.known = true;
+  book.companyCount = okCount;
+  book.companyTotal = syms.length;
+  book.known = okCount > 0;
   return book;
 }
 function _i439FundBook(today) {
@@ -320647,11 +320660,13 @@ function _i439ClassRow(def, book, fund) {
   var buyOrders = known ? sum('buyOrders') : null;
   var sellOrders = known ? sum('sellOrders') : null;
   var active = known && (buyOrders + sellOrders) > 0;
+  var tradeRows = known ? sum('buyTrades') + sum('sellTrades') : 0;
   var directionTxt = !known ? '方向暂缺'
     : !active ? '今天没出手'
     : netYuan > 0 ? '▲ 今日净买入 ' + _i439Money(netYuan)
     : netYuan < 0 ? '▼ 今日净卖出 ' + _i439Money(-netYuan)
-    : '● 今日买卖相抵';
+    : tradeRows > 0 ? '● 今日买卖相抵'
+    : '● 今日没成交';
   var rhythmParts = seats.filter(function (s) {
     return s.freq != null;
   }).map(function (s) {
@@ -320670,6 +320685,12 @@ function _i439ClassRow(def, book, fund) {
     missing.push('成长基金没单列席位，这一类的资金、持仓与今日买卖暂缺，不拿一只产品冒充一类人。');
   } else if (def.key === 'index') {
     missing.push('指数基金现账整类没记，资金、持仓与今日买卖全暂缺，不编数。');
+  }
+  if (known && book.companyTotal > book.companyCount) {
+    missing.push('同业股 ' + book.companyTotal + ' 家里只读到 ' +
+      book.companyCount + ' 家的挂单与成交，剩下 ' +
+      (book.companyTotal - book.companyCount) +
+      ' 家暂缺，这一类的数只算读到的。');
   }
   if (known) {
     missing.push(def.name + '赚了亏了现账没记，收益暂缺，不编收益。');
@@ -320707,17 +320728,20 @@ function _i439ClassRow(def, book, fund) {
       : '可认购的成长产品账也暂缺，这一类先整类看不了。';
     if (!product) missing.push('成长精选产品的净值账暂缺。');
   }
+  var scopeTxt = book.companyTotal > book.companyCount
+    ? '读到的 ' + book.companyCount + ' 家同业股里'
+    : '全场 ' + book.companyCount + ' 家同业股里';
   var todayTxt = !known
     ? '今日挂单与成交暂缺。'
     : !active
-      ? '今日全场 ' + book.companyCount + ' 家同业股里，这一类没挂单、没成交。'
-      : '今日在 ' + book.companyCount + ' 家同业股里挂买单 ' + buyOrders +
+      ? '今日' + scopeTxt + '，这一类没挂单、没成交。'
+      : '今日在' + scopeTxt + '挂买单 ' + buyOrders +
         ' 笔、挂卖单 ' + sellOrders + ' 笔，成交买入 ' + sum('buyTrades') +
         ' 笔 ' + _i439Money(buyYuan) + '、卖出 ' + sum('sellTrades') +
         ' 笔 ' + _i439Money(sellYuan) + '，' +
         (netYuan > 0 ? '净买入 ' + _i439Money(netYuan)
           : netYuan < 0 ? '净卖出 ' + _i439Money(-netYuan)
-          : '买卖相抵') + '。';
+          : tradeRows > 0 ? '买卖相抵' : '没成交') + '。';
   return {
     key: def.key, name: def.name, watch: def.watch, note: def.note,
     known: known,
@@ -320739,6 +320763,14 @@ function _i439ClassRow(def, book, fund) {
       (fundTxt ? fundTxt + '。' : '') + productTxt,
   };
 }
+/* 同业股读到几家照实说：全读到才称全场，部分失败
+ * 明说总共几家里读到几家。 */
+function _i439ScopeTxt(group) {
+  return group.companyTotal > group.companyCount
+    ? '同业股 ' + group.companyTotal + ' 家里读到 ' +
+      group.companyCount + ' 家'
+    : '全场 ' + group.companyCount + ' 家同业股';
+}
 function _i439Step(kind, today, cash, group, bookKnown, st) {
   var cost = _i439Cost(kind, group.classesKnown);
   var last = st && st.entries.length ? st.entries[0] : null;
@@ -320759,8 +320791,8 @@ function _i439Step(kind, today, cash, group, bookKnown, st) {
       '之后再办下一回';
   }
   return { kind: kind, kindName: _i439KindNames[kind],
-    can: !why, why: why || ('今日全场 ' + group.companyCount +
-      ' 家同业股成交 ' + group.tradeCount + ' 笔、' +
+    can: !why, why: why || ('今日' + _i439ScopeTxt(group) +
+      '、成交 ' + group.tradeCount + ' 笔、' +
       group.classesKnown + ' 类有席位账，照这个样子办'),
     baseYuan: cost.baseYuan, subYuan: cost.subYuan,
     totalYuan: cost.totalYuan, nextDay: nextDay || null,
@@ -320769,10 +320801,10 @@ function _i439Step(kind, today, cash, group, bookKnown, st) {
 function _i439EntryView(e, group, today) {
   var due = today >= e.day + _i439Params.coolDays;
   var text = _i439Date(e.day) + '办了' + e.kindName + '（单号 ' +
-    e.docNo + '），花了 ' + _i439Money(e.totalYuan) + '；当时全场 ' +
+    e.docNo + '），花了 ' + _i439Money(e.totalYuan) + '；当时读到 ' +
     e.companiesBefore + ' 家同业股、成交 ' + e.tradesBefore + ' 笔、' +
-    e.classesBefore + ' 类有席位账。眼下全场 ' + group.companyCount +
-    ' 家、成交 ' + group.tradeCount + ' 笔、' + group.classesKnown +
+    e.classesBefore + ' 类有席位账。眼下' + _i439ScopeTxt(group) +
+    '、成交 ' + group.tradeCount + ' 笔、' + group.classesKnown +
     ' 类有席位账。' + (due
       ? '两头只摆对照，成交多了少了有行情冷暖、消息面这些缘故，不都算到这一笔头上。'
       : _i439Date(e.day + _i439Params.coolDays) + '回看当时与眼下对照。');
@@ -320816,6 +320848,7 @@ function investors439View() {
   var amountYuan = Math.round(book.amountC / 100);
   var group = {
     companyCount: book.companyCount,
+    companyTotal: book.companyTotal,
     tradeCount: book.tradeCount,
     amountYuan: amountYuan,
     buyYuan: amountYuan, sellYuan: amountYuan,
@@ -320837,12 +320870,19 @@ function investors439View() {
       _i439Money(foreign.sellYuan) + '，' +
       (foreign.netYuan > 0 ? '净买入 ' + _i439Money(foreign.netYuan)
         : foreign.netYuan < 0 ? '净卖出 ' + _i439Money(-foreign.netYuan)
-        : '买卖相抵') + '，看城里大气候出手。';
+        : (foreignSeat.buyTrades + foreignSeat.sellTrades) > 0
+          ? '买卖相抵' : '没成交') + '，看城里大气候出手。';
   }
   var missing = [];
   if (!book.known) {
     missing.push('同业名单、席位挂单与成交记录暂缺，七类人眼下怎么买卖先看不了，不编方向。');
-  } else if (!book.tradeCount) {
+  } else if (book.companyTotal > book.companyCount) {
+    missing.push('同业股 ' + book.companyTotal + ' 家里只读到 ' +
+      book.companyCount + ' 家的挂单与成交，剩下 ' +
+      (book.companyTotal - book.companyCount) +
+      ' 家暂缺，下面的数只算读到的，不冒充全场。');
+  }
+  if (book.known && !book.tradeCount) {
     missing.push('今日全场还没成交，各类方向先摆不出来，明说暂缺。');
   }
   missing.push('成长基金没单列席位、指数基金整类没记，这两类暂缺明说，不编资金持仓。');
@@ -320852,7 +320892,10 @@ function investors439View() {
   var review = _i439Review(st, group, today);
   var text = !book.known
     ? '席位与成交的账还没对上，七类投资者眼下怎么买卖先看不了，不编方向、不编资金。'
-    : '今日全场 ' + group.companyCount + ' 家同业股，席位彼此成交 ' +
+    : (group.companyTotal > group.companyCount
+        ? '今日同业股 ' + group.companyTotal + ' 家里读到 ' +
+          group.companyCount + ' 家的挂单与成交，席位彼此成交 '
+        : '今日全场 ' + group.companyCount + ' 家同业股，席位彼此成交 ') +
       group.tradeCount + ' 笔、成交额 ' + _i439Money(group.amountYuan) +
       '；七类里 ' + group.classesKnown +
       ' 类有席位账可看，成长基金与指数基金暂缺明说。' +
@@ -320956,8 +320999,8 @@ function investors439Help(kindName, confirmed, opts) {
   if (!yesKey || !askedKey) {
     _i439Confirm = confirmKey;
     return _i439Reject('confirm',
-      '真要' + step.kindName + '吗？今日全场 ' + g.companyCount +
-      ' 家同业股成交 ' + g.tradeCount + ' 笔、成交额 ' +
+      '真要' + step.kindName + '吗？今日' + _i439ScopeTxt(g) +
+      '、成交 ' + g.tradeCount + ' 笔、成交额 ' +
       _i439Money(g.amountYuan) + '，七类里 ' + g.classesKnown +
       ' 类有席位账。' + (kind === 'roadshow'
         ? '请券商把机构请到一起，讲自家门店与现金流的样子，办事底钱 '
@@ -321020,7 +321063,7 @@ function investors439Help(kindName, confirmed, opts) {
   var seq = _i439NextSeq(st);
   var docNo = _i439DocPrefix[kind] + '-' + _i439Ymd(today) + '-' +
     String(seq).padStart(3, '0');
-  var basis = '全场 ' + g.companyCount + ' 家同业股、成交 ' +
+  var basis = _i439ScopeTxt(g) + '、成交 ' +
     g.tradeCount + ' 笔、成交额 ' + _i439Money(g.amountYuan) + '、' +
     g.classesKnown + ' 类有席位账；亲手办' + step.kindName +
     '，底钱 ' + _i439Money(step.baseYuan) + '、跑动花费 ' +
@@ -323051,7 +323094,7 @@ function chain439Mount(el, rerender) {
  *      额，流水没读完明说不完整，读法照 hqwalk434）、
  *      门店数；运营总监报门店数、昨日单量、顾客评
  *      分均值、集团仓快见底的食材样数；人力经理报
- *      员工名册在职人数、门店名单记的店员合计。姓
+ *      员工名册在职人数、门店名单记的编制合计。姓
  *      名读总部名册（DEPTS 各中心 lead），读不到只
  *      称职务。行事风格读负责人那本账（orgExecOf
  *      的保守/稳健/激进），读不到明说性格账暂缺、
@@ -323265,8 +323308,8 @@ function _m440JournalVerified() {
     var m = /(?:MT|MR)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
     var hM = new RegExp('^' + _m440KindNames[kind] +
-      ' 门店(\\d+)家 单量(\\d+) 评分(\\d+) 营收(-?\\d+)（单号 ' +
-      m[0] + '）$').exec(memo);
+      ' 门店(\\d+)家 单量(\\d+|暂缺) 评分(\\d+|暂缺) ' +
+      '营收(-?\\d+|暂缺)（单号 ' + m[0] + '）$').exec(memo);
     if (!hM) return;
     var biz = _m440IsObj(e.bizRef) ? e.bizRef : null;
     if (!biz || biz.type !== 'meeting440' || String(biz.id) !== 'hq') return;
@@ -323274,7 +323317,10 @@ function _m440JournalVerified() {
       docNo: m[0], kind: kind,
       day: Math.floor(_m440Num(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_m440Num(e.amountC, -10000000000000, 0, 0) / 100),
-      stores: +hM[1], orders: +hM[2], ratingTenths: +hM[3], revYuan: +hM[4],
+      stores: +hM[1],
+      orders: hM[2] === '暂缺' ? null : +hM[2],
+      ratingTenths: hM[3] === '暂缺' ? null : +hM[3],
+      revYuan: hM[4] === '暂缺' ? null : +hM[4],
     });
   });
   journal.forEach(function (e) {
@@ -323311,11 +323357,15 @@ function _m440Clean(st) {
     var n = _m440ReadNum(v, lo, hi);
     return n == null ? null : Math.round(n);
   };
+  /* 当时暂缺的单量/评分/营收照实记暂缺（null），不写
+   * 0 冒充真记；清洗允许 null，有数时照范围验。 */
   var snapOk = function (stores, orders, ratingTenths, revYuan) {
     return stores != null && stores >= 1 &&
-      orders != null && orders >= 0 &&
-      ratingTenths != null && ratingTenths >= 0 && ratingTenths <= 50 &&
-      revYuan != null;
+      (orders == null || (orders >= 0 && orders <= 100000000)) &&
+      (ratingTenths == null ||
+        (ratingTenths >= 0 && ratingTenths <= 50)) &&
+      (revYuan == null ||
+        (revYuan >= -100000000000 && revYuan <= 100000000000));
   };
   var pushEntry = function (o) {
     var cost = _m440Cost(o.kind, o.storesBefore);
@@ -323324,7 +323374,7 @@ function _m440Clean(st) {
       kindName: _m440KindNames[o.kind],
       storesBefore: o.storesBefore,
       ordersBefore: o.ordersBefore,
-      ratingBefore: o.ratingTenths / 10,
+      ratingBefore: o.ratingTenths == null ? null : o.ratingTenths / 10,
       revBefore: o.revYuan,
       baseYuan: cost.baseYuan, subYuan: cost.subYuan,
       totalYuan: cost.totalYuan,
@@ -323380,7 +323430,9 @@ function _m440Clean(st) {
       h.amountYuan === e.totalYuan && h.kind === e.kind &&
       h.stores === e.storesBefore &&
       h.orders === e.ordersBefore &&
-      h.ratingTenths === Math.round(e.ratingBefore * 10) &&
+      (h.ratingTenths == null ? e.ratingBefore == null
+        : e.ratingBefore != null &&
+          h.ratingTenths === Math.round(e.ratingBefore * 10)) &&
       h.revYuan === e.revBefore;
   };
   entries.forEach(function (e) {
@@ -323762,32 +323814,33 @@ function _m440Speaker(role, f) {
       lines.push('员工名册暂缺：名册还没对上，我不敢报人数。');
     }
     if (f.storeStaff != null) {
-      lines.push('门店名单记的店员一共 ' + f.storeStaff + ' 人（' +
-        f.storeStaffStores + ' 家店报了人数' +
+      /* 名单上记的是各店编制，不是实际在岗店员人数 */
+      lines.push('门店名单记的编制合计 ' + f.storeStaff + ' 人（' +
+        f.storeStaffStores + ' 家店报了编制' +
         (f.storesOpen ? '，营业中 ' + f.storesOpen + ' 家店' : '') + '）。');
     } else {
-      missing.push('门店店员人数');
-      lines.push('门店店员人数暂缺：名单上没记各店几个人。');
+      missing.push('门店编制合计');
+      lines.push('门店编制暂缺：名单上没记各店编制几人。');
     }
     lines.push(storesLine());
     var avgStaff = (f.storeStaff != null && f.storeStaffStores)
       ? Math.round(f.storeStaff / f.storeStaffStores * 10) / 10 : null;
     if (f.staffRoster == null && f.storeStaff == null) {
       stance = '提醒';
-      opinion = '名册和门店人数都暂缺，我先把人数对清楚，' +
+      opinion = '名册和门店编制都暂缺，我先把人数对清楚，' +
         '人手够不够说不准之前，排班的决议别下太满。';
     } else if (avgStaff != null && avgStaff < 8) {
       stance = '提醒';
-      opinion = '报了人数的店平均每家约 ' + avgStaff +
-        ' 人，有些店人手偏紧，高峰容易排队；' +
+      opinion = '报了编制的店平均每家编制约 ' + avgStaff +
+        ' 人，有些店编制偏小、人手偏紧，高峰容易排队；' +
         '先把缺人的店排个先后，补人比催出餐要紧。';
     } else if (avgStaff == null) {
       stance = '保留';
-      opinion = '在职人数报得上来，但各店几个人还没收齐，' +
+      opinion = '在职人数报得上来，但各店编制还没收齐，' +
         '平均数出来之前，招人的先后先别拍死。';
     } else {
       stance = '保留';
-      opinion = '报了人数的店平均每家约 ' + avgStaff +
+      opinion = '报了编制的店平均每家编制约 ' + avgStaff +
         ' 人，人手大体转得开，但缺人的店和离职的动静还得盯着，' +
         '高峰那几家别抽人去支援新店。';
     }
@@ -323846,8 +323899,13 @@ function _m440EntryView(e, f, today) {
       : '、本月营收流水暂缺');
   var text = _m440Date(e.day) + '下了决议' + e.kindName + '（单号 ' +
     e.docNo + '），花了 ' + _m440Money(e.totalYuan) + '；当时有档案的门店 ' +
-    e.storesBefore + ' 家、昨日 ' + e.ordersBefore + ' 单、评分 ' +
-    e.ratingBefore + ' 分、本月堂食营收流水 ' + _m440Money(e.revBefore) +
+    e.storesBefore + ' 家、' +
+    (e.ordersBefore == null ? '昨日单量暂缺'
+      : '昨日 ' + e.ordersBefore + ' 单') + '、' +
+    (e.ratingBefore == null ? '评分暂缺'
+      : '评分 ' + e.ratingBefore + ' 分') + '、' +
+    (e.revBefore == null ? '本月堂食营收流水暂缺'
+      : '本月堂食营收流水 ' + _m440Money(e.revBefore)) +
     '。' + nowTxt + '。' + (due
       ? '两头只摆对照，单量评分多了少了有天气、商圈人流这些缘故，不都算到这一笔头上。'
       : _m440Date(e.day + _m440Params.coolDays) + '回看当时与眼下对照。');
@@ -323999,12 +324057,13 @@ function _m440RecordAlive(docNo) {
   return !!(st && Array.isArray(st.entries) &&
     st.entries.some(function (e) { return e.docNo === docNo; }));
 }
+/* 当时账面的样子：暂缺保留 null，不写 0 冒充真记 */
 function _m440Snap(f) {
   return {
-    stores: f.storesListed || 0,
-    orders: f.ordersYesterday || 0,
-    ratingTenths: f.ratingAvg != null ? Math.round(f.ratingAvg * 10) : 0,
-    revYuan: f.monthRevYuan || 0,
+    stores: f.storesListed == null ? null : f.storesListed,
+    orders: f.ordersYesterday == null ? null : f.ordersYesterday,
+    ratingTenths: f.ratingAvg != null ? Math.round(f.ratingAvg * 10) : null,
+    revYuan: f.monthRevYuan == null ? null : f.monthRevYuan,
   };
 }
 
@@ -324099,14 +324158,21 @@ function meeting440Help(kindName, confirmed, opts) {
   var seq = _m440NextSeq(st);
   var docNo = _m440DocPrefix[kind] + '-' + _m440Ymd(today) + '-' +
     String(seq).padStart(3, '0');
-  var basis = '有档案的门店 ' + snap.stores + ' 家、昨日 ' + snap.orders +
-    ' 单、评分 ' + (snap.ratingTenths / 10) + ' 分、本月堂食营收流水 ' +
-    _m440Money(snap.revYuan) + '；亲手下决议' + step.kindName +
+  var basis = '有档案的门店 ' + snap.stores + ' 家、' +
+    (snap.orders == null ? '昨日单量暂缺'
+      : '昨日 ' + snap.orders + ' 单') + '、' +
+    (snap.ratingTenths == null ? '评分暂缺'
+      : '评分 ' + (snap.ratingTenths / 10) + ' 分') + '、' +
+    (snap.revYuan == null ? '本月堂食营收流水暂缺'
+      : '本月堂食营收流水 ' + _m440Money(snap.revYuan)) +
+    '；亲手下决议' + step.kindName +
     '，底钱 ' + _m440Money(step.baseYuan) + '、跑动花费 ' +
     _m440Money(step.subYuan) + '，钱从公司现金出，不改门店经营账。';
   var why = step.kindName + ' 门店' + snap.stores +
-    '家 单量' + snap.orders + ' 评分' + snap.ratingTenths +
-    ' 营收' + snap.revYuan + '（单号 ' + docNo + '）';
+    '家 单量' + (snap.orders == null ? '暂缺' : snap.orders) +
+    ' 评分' + (snap.ratingTenths == null ? '暂缺' : snap.ratingTenths) +
+    ' 营收' + (snap.revYuan == null ? '暂缺' : snap.revYuan) +
+    '（单号 ' + docNo + '）';
   if (!_m440PayCompany(step.totalYuan, why)) {
     undoKey();
     _m440GateRollback(gateOpts);
@@ -324120,7 +324186,8 @@ function meeting440Help(kindName, confirmed, opts) {
     kindName: step.kindName,
     storesBefore: snap.stores,
     ordersBefore: snap.orders,
-    ratingBefore: snap.ratingTenths / 10,
+    ratingBefore: snap.ratingTenths == null ? null
+      : snap.ratingTenths / 10,
     revBefore: snap.revYuan,
     baseYuan: step.baseYuan, subYuan: step.subYuan,
     totalYuan: step.totalYuan,
@@ -324144,15 +324211,19 @@ function meeting440Help(kindName, confirmed, opts) {
   _m440Msg = '✓ ' + _m440Date(today) + '，下了决议' + step.kindName +
     '（单号 ' + docNo + '），花了 ' + _m440Money(step.totalYuan) +
     '（底钱 ' + _m440Money(step.baseYuan) + '、跑动花费 ' +
-    _m440Money(step.subYuan) + '）；当时昨日 ' + snap.orders +
-    ' 单、评分 ' + (snap.ratingTenths / 10) + ' 分，' +
+    _m440Money(step.subYuan) + '）；' +
+    (snap.orders == null ? '当时昨日单量暂缺'
+      : '当时昨日 ' + snap.orders + ' 单') + '、' +
+    (snap.ratingTenths == null ? '评分暂缺'
+      : '评分 ' + (snap.ratingTenths / 10) + ' 分') + '，' +
     _m440Date(today + _m440Params.coolDays) +
     '回看当时与眼下对照。两条决议合算隔三十天再下下一条。';
   return {
     ok: true, docNo: docNo, kind: kind, kindName: step.kindName,
     storesBefore: snap.stores,
     ordersBefore: snap.orders,
-    ratingBefore: snap.ratingTenths / 10,
+    ratingBefore: snap.ratingTenths == null ? null
+      : snap.ratingTenths / 10,
     revBefore: snap.revYuan,
     baseYuan: step.baseYuan, subYuan: step.subYuan,
     totalYuan: step.totalYuan,
@@ -363622,6 +363693,28 @@ function _f439Day() {
   } catch (e) {}
   return null;
 }
+/* 任务账里决议任务的部门写的是简称或简称+中心（运
+ * 营/运营中心这类），照部门编号对上全名（简称表照
+ * fix440 的 _F440_SHORT）；全名、简称、简称+中心都
+ * 认，认不出就不算本部门的活。 */
+var _F439_SHORT = {
+  ceo: ['CEO 办公室'], ops: ['运营'], scm: ['供应链'],
+  mkt: ['品牌营销', '营销'], fin: ['财务'],
+  hr: ['人力', '人力资源'], it: ['信息技术'],
+  exp: ['拓展', '拓展建设'], qa: ['质量安全'],
+  law: ['法务', '法务合规'], aud: ['审计', '审计风控'],
+  str: ['战略', '战略数据'], cs: ['客服', '客户服务'],
+  dlv: ['配送', '配送管理'],
+};
+function _f439Mine(d, dept) {
+  if (typeof dept !== 'string' || !dept.trim()) return false;
+  dept = dept.trim();
+  if (dept === d.name || dept + '中心' === d.name) return true;
+  var shorts = _F439_SHORT[d.id] || [];
+  if (shorts.indexOf(dept) >= 0) return true;
+  return dept.slice(-2) === '中心' &&
+    shorts.indexOf(dept.slice(0, -2)) >= 0;
+}
 /* 写死那四行的活名：认得出才换成任务账现算的行，
  * 认不出的表原样返回，不替别人改话。 */
 var _F439_OLD_NAMES = ['完成 Q3 预算执行复盘', '组织部门周例会',
@@ -363642,7 +363735,7 @@ function fix439TasksLive(d, tasks) {
   } catch (e) {}
   if (!book) return [['本部门任务', '暂缺', '暂缺', false]];
   var mine = book.filter(function (t) {
-    return t && typeof t === 'object' && t.dept === d.name &&
+    return t && typeof t === 'object' && _f439Mine(d, t.dept) &&
       typeof t.name === 'string' && t.name;
   });
   if (!mine.length) return [['眼下没派到本部门的活', '—', '—', false]];
@@ -431058,7 +431151,7 @@ var V377_HIST_DAYS = 213;
 function v377CumLabel(total) {
   var n = (typeof total === 'number' && isFinite(total) && total > 0)
     ? Math.round(total) : 68;
-  return '累计营收（全国' + n + '店，接管前推算、接管后逐日实收）';
+  return '累计营收（全国' + n + '店，接管前推算、接管后实收）';
 }
 /* 历史段折日均：冻结的历史段 ÷ 接管前天数，没冻结回 0 */
 function v377HistDailyYuan() {
@@ -458766,14 +458859,16 @@ function _ui438Paint() {
         !_ui438HasClass(chip, 'ui432Hidden') &&
         !_ui438HasClass(chip, 'ui434Hidden') &&
         !_ui438HasClass(chip, 'ui435Hidden') &&
-        !_ui438HasClass(chip, 'ui436Hidden');
+        !_ui438HasClass(chip, 'ui436Hidden') &&
+        !_ui438HasClass(chip, 'ui439Hidden') &&
+        !_ui438HasClass(chip, 'ui440Hidden');
     }).length;
     var showEmpty = _ui438Only && m > 0 && showing === 0;
     /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
      * 只由排最前那档说一句话，写明哪几档叠着、怎么
      * 摆回来，其余档的空态收起，不再同亮几句近义话
      * 把行撑高。亮起那一拍重写文案，读屏才播报。 */
-    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期'], [426, '后年到期'], [427, '大后年到期'], [428, '四年后到期'], [430, '五年后到期'], [431, '六年后到期'], [432, '七年后到期'], [434, '七到八年内到期'], [435, '八到九年内到期'], [436, '九到十年内到期'], [438, '十一年后到期']];
+    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期'], [426, '后年到期'], [427, '大后年到期'], [428, '四年后到期'], [430, '五年后到期'], [431, '六年后到期'], [432, '七年后到期'], [434, '七到八年内到期'], [435, '八到九年内到期'], [436, '九到十年内到期'], [438, '十一年后到期'], [439, '十二年后到期'], [440, '十三年后到期']];
     var _activeNames = [], _firstActive = 0;
     _emptyOrder.forEach(function (pair) {
       var b = _ui438ById('ui' + pair[0] + 'OnlyBtn');
@@ -458824,7 +458919,9 @@ function _ui438Paint() {
         !_ui438HasClass(chip, 'ui432Hidden') &&
       !_ui438HasClass(chip, 'ui434Hidden') &&
         !_ui438HasClass(chip, 'ui435Hidden') &&
-        !_ui438HasClass(chip, 'ui436Hidden');
+        !_ui438HasClass(chip, 'ui436Hidden') &&
+        !_ui438HasClass(chip, 'ui439Hidden') &&
+        !_ui438HasClass(chip, 'ui440Hidden');
   });
   var visElevenYear = visChips.filter(_ui438ChipElevenYear).length;
   var showingNow = visElevenYear; /* 未挑也报交集眼前数，点下去对得上 */
@@ -458901,7 +458998,9 @@ function ui438ToggleOnly() {
         !_ui438HasClass(chip, 'ui432Hidden') &&
         !_ui438HasClass(chip, 'ui434Hidden') &&
         !_ui438HasClass(chip, 'ui435Hidden') &&
-        !_ui438HasClass(chip, 'ui436Hidden');
+        !_ui438HasClass(chip, 'ui436Hidden') &&
+        !_ui438HasClass(chip, 'ui439Hidden') &&
+        !_ui438HasClass(chip, 'ui440Hidden');
     });
     var _visMine = _visNow.filter(_ui438ChipElevenYear).length;
     if (_visNow.length === 0 || _visMine === 0 ||
@@ -458939,6 +459038,8 @@ function ui438ToggleOnly() {
         !_ui438HasClass(chip, 'ui434Hidden') &&
         !_ui438HasClass(chip, 'ui435Hidden') &&
         !_ui438HasClass(chip, 'ui436Hidden') &&
+        !_ui438HasClass(chip, 'ui439Hidden') &&
+        !_ui438HasClass(chip, 'ui440Hidden') &&
             !_ui438HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
           target = chip;
@@ -459364,14 +459465,15 @@ function _ui439Paint() {
         !_ui439HasClass(chip, 'ui434Hidden') &&
         !_ui439HasClass(chip, 'ui435Hidden') &&
         !_ui439HasClass(chip, 'ui436Hidden') &&
-        !_ui439HasClass(chip, 'ui438Hidden');
+        !_ui439HasClass(chip, 'ui438Hidden') &&
+        !_ui439HasClass(chip, 'ui440Hidden');
     }).length;
     var showEmpty = _ui439Only && m > 0 && showing === 0;
     /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
      * 只由排最前那档说一句话，写明哪几档叠着、怎么
      * 摆回来，其余档的空态收起，不再同亮几句近义话
      * 把行撑高。亮起那一拍重写文案，读屏才播报。 */
-    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期'], [426, '后年到期'], [427, '大后年到期'], [428, '四年后到期'], [430, '五年后到期'], [431, '六年后到期'], [432, '七年后到期'], [434, '七到八年内到期'], [435, '八到九年内到期'], [436, '九到十年内到期'], [438, '十一年后到期'], [439, '十二年后到期']];
+    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期'], [426, '后年到期'], [427, '大后年到期'], [428, '四年后到期'], [430, '五年后到期'], [431, '六年后到期'], [432, '七年后到期'], [434, '七到八年内到期'], [435, '八到九年内到期'], [436, '九到十年内到期'], [438, '十一年后到期'], [439, '十二年后到期'], [440, '十三年后到期']];
     var _activeNames = [], _firstActive = 0;
     _emptyOrder.forEach(function (pair) {
       var b = _ui439ById('ui' + pair[0] + 'OnlyBtn');
@@ -459423,7 +459525,8 @@ function _ui439Paint() {
       !_ui439HasClass(chip, 'ui434Hidden') &&
         !_ui439HasClass(chip, 'ui435Hidden') &&
         !_ui439HasClass(chip, 'ui436Hidden') &&
-        !_ui439HasClass(chip, 'ui438Hidden');
+        !_ui439HasClass(chip, 'ui438Hidden') &&
+        !_ui439HasClass(chip, 'ui440Hidden');
   });
   var visTwelveYear = visChips.filter(_ui439ChipTwelveYear).length;
   var showingNow = visTwelveYear; /* 未挑也报交集眼前数，点下去对得上 */
@@ -459501,7 +459604,8 @@ function ui439ToggleOnly() {
         !_ui439HasClass(chip, 'ui434Hidden') &&
         !_ui439HasClass(chip, 'ui435Hidden') &&
         !_ui439HasClass(chip, 'ui436Hidden') &&
-        !_ui439HasClass(chip, 'ui438Hidden');
+        !_ui439HasClass(chip, 'ui438Hidden') &&
+        !_ui439HasClass(chip, 'ui440Hidden');
     });
     var _visMine = _visNow.filter(_ui439ChipTwelveYear).length;
     if (_visNow.length === 0 || _visMine === 0 ||
@@ -459540,6 +459644,7 @@ function ui439ToggleOnly() {
         !_ui439HasClass(chip, 'ui435Hidden') &&
         !_ui439HasClass(chip, 'ui436Hidden') &&
         !_ui439HasClass(chip, 'ui438Hidden') &&
+        !_ui439HasClass(chip, 'ui440Hidden') &&
             !_ui439HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
           target = chip;
@@ -459975,7 +460080,7 @@ function _ui440Paint() {
      * 只由排最前那档说一句话，写明哪几档叠着、怎么
      * 摆回来，其余档的空态收起，不再同亮几句近义话
      * 把行撑高。亮起那一拍重写文案，读屏才播报。 */
-    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期'], [426, '后年到期'], [427, '大后年到期'], [428, '四年后到期'], [430, '五年后到期'], [431, '六年后到期'], [432, '七年后到期'], [434, '七到八年内到期'], [435, '八到九年内到期'], [436, '九到十年内到期'], [438, '十一年后到期'], [439, '十三年后到期'], [440, '十三年后到期']];
+    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期'], [426, '后年到期'], [427, '大后年到期'], [428, '四年后到期'], [430, '五年后到期'], [431, '六年后到期'], [432, '七年后到期'], [434, '七到八年内到期'], [435, '八到九年内到期'], [436, '九到十年内到期'], [438, '十一年后到期'], [439, '十二年后到期'], [440, '十三年后到期']];
     var _activeNames = [], _firstActive = 0;
     _emptyOrder.forEach(function (pair) {
       var b = _ui440ById('ui' + pair[0] + 'OnlyBtn');
@@ -472214,7 +472319,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v4.40';
+var TWIN_GAME_VERSION = 'v4.41';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。

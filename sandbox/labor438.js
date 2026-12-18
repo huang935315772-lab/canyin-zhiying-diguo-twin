@@ -852,7 +852,9 @@ function labor438View(selId) {
   var text = !book.known
     ? '门店名单还没对上，各店编制、在岗与缺口先看不了，不编人数。'
     : '在营 ' + g.openCount + ' 家店，编制合计 ' + g.quotaTotal +
-      ' 人、在岗合计 ' + g.onDutyTotal + ' 人，缺口一共 ' +
+      ' 人（' + g.quotaKnownCount + ' 家读得到编制）、在岗合计 ' +
+      g.onDutyTotal + ' 人（' + g.onDutyKnownCount +
+      ' 家读得到在岗名单），缺口一共 ' +
       g.gapTotal + ' 人（' + g.tightCount + ' 家店人手紧' +
       (g.unknownGapCount ? '、' + g.unknownGapCount + ' 家缺口暂缺' : '') +
       '）。' + (g.wageRatePct != null
