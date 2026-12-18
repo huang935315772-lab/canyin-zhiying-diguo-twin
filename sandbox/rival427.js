@@ -16,7 +16,7 @@
  *      开销五万五。只看不落键、不替对手账落键。
  *   ② 亲手干预两件选一件：商圈价格应对或新店选址复
  *      核，先问一句确认了才真办，钱只从公司现金一处出
- *      （misc 科目、挂对手编号）留单号 RW/RX，只记干预
+ *      （misc 科目、挂对手编号）留单号 RW/RV，只记干预
  *      与办时快照，不改对手现金门店、不替我们改价、不替
  *      新店选址落子。对手在营、现金与店数真记着就能办；
  *      已退出或账暂缺明说不办。
@@ -57,7 +57,7 @@ var _riv427Params = {
 };
 var _riv427Kinds = ['price', 'site'];
 var _riv427KindNames = { price: '商圈价格应对', site: '新店选址复核' };
-var _riv427DocPrefix = { price: 'RW', site: 'RX' };
+var _riv427DocPrefix = { price: 'RW', site: 'RV' };
 var _riv427PhaseNames = { expanding: '钱宽裕想扩张', steady: '平稳经营',
   pressured: '承压抢客', distress: '钱枯竭收缩', exited: '已退出',
   missing: '对手账暂缺' };
@@ -199,7 +199,7 @@ function _riv427JournalVerified() {
     var kind = memo.indexOf('商圈价格应对 ') === 0 ? 'price'
       : memo.indexOf('新店选址复核 ') === 0 ? 'site' : '';
     if (!kind) return;
-    var m = /(?:RW|RX)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
+    var m = /(?:RW|RV|RX)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
     var hM = new RegExp('^' + _riv427KindNames[kind] +
       ' ([\\s\\S]+) 对手现金(\\d+)元 广州(\\d+)店 储备(\\d+(?:\\.\\d+)?)个月（单号 ' +
@@ -550,6 +550,9 @@ function _riv427Decision(row) {
     if (row.strategy === '保守型') return '承压收紧排班省钱，守着现有门店';
     return '承压降价做活动抢客，价钱先动';
   }
+  if (row.stance === '守势') {
+    return '手头紧先守着现有门店，不扩张也不大降价抢客';
+  }
   if (row.phase === 'expanding') {
     return row.strategy === '品质型'
       ? '钱宽裕投研发上新，也盘算再开新店'
@@ -623,7 +626,7 @@ function _riv427Book(today, st) {
   var brands = rivals && Array.isArray(rivals.brands) ? rivals.brands : null;
   var book = { known: false, rows: [], rivalCount: null, activeCount: null,
     expandingCount: 0, pressuredCount: 0, distressCount: 0,
-    cashTotal: null, storesTotal: null, missing: [] };
+    cashTotal: null, storesTotal: null, knownCount: 0, missingCount: 0, missing: [] };
   if (!brands || !brands.length) {
     book.missing = ['对手账'];
     return book;
@@ -670,8 +673,9 @@ function _riv427Book(today, st) {
     if (row.phase === 'expanding') book.expandingCount++;
     if (row.phase === 'pressured') book.pressuredCount++;
     if (row.phase === 'distress') book.distressCount++;
+    if (row.phase === 'missing') book.missingCount++;
     if (row.eligible) {
-      anyKnown = true;
+      anyKnown = true; book.knownCount++;
       cashSum += row.cashYuan || 0;
       storesSum += row.storesGZ || 0;
     }
@@ -909,6 +913,7 @@ function rival427View(selId) {
     pressuredCount: book.pressuredCount,
     distressCount: book.distressCount,
     rivalCashTotal: book.cashTotal, rivalStoresTotal: book.storesTotal,
+    rivalKnownCount: book.knownCount, rivalMissingCount: book.missingCount,
     listTruncated: !!book.listTruncated,
   };
   var want = selId != null && selId !== '' ? String(selId) : _riv427SelId;
@@ -941,8 +946,10 @@ function rival427View(selId) {
       ' 家、承压抢客的 ' + book.pressuredCount + ' 家、钱枯竭收缩的 ' +
       book.distressCount + ' 家' +
       (book.cashTotal != null
-        ? '，在营对手现金一共 ' + _riv427Money(book.cashTotal) +
-          '、广州一共 ' + book.storesTotal + ' 家店' : '') +
+        ? '，已记清现金的 ' + book.knownCount + ' 家合计 ' +
+          _riv427Money(book.cashTotal) + '、广州合计 ' + book.storesTotal +
+          ' 家店' + (book.missingCount
+            ? '（另有 ' + book.missingCount + ' 家现金或店数暂缺，没计进合计）' : '') : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
       (sel.eligible
         ? '，' + _riv427SnapTxt(sel) : '') +

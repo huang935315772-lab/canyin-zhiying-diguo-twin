@@ -1,5 +1,5 @@
 /* ================= 后厨燃气灶维保怎么传到账上（sandbox/chain422b.js）v4.22 =================
- * 五链新一条（照 420 结构、单号前缀 RZ/RX 与旧条分开）：后厨燃气灶一天天开火、火头一天天积碳下去，一
+ * 五链新一条（照 420 结构、单号前缀 RZ/QY 与旧条分开）：后厨燃气灶一天天开火、火头一天天积碳下去，一
  * 路摆到账上——本月后厨燃气灶维保花费约占堂食营收几成、食
  * 材花费照真记多少作对照、每单到手摊算估算明说、门
  * 店毛利还剩多少、传到集团现金多少，后厨燃气灶集中维保与后厨燃气灶巡检加派两头现金摆哪头，后厨师傅、店长、总部三方谁连着谁，一张卡看清；老
@@ -59,7 +59,7 @@ var _ch422bParams = {
 };
 var _ch422bKinds = ['prep', 'care'];
 var _ch422bKindNames = { prep: '后厨燃气灶集中维保', care: '后厨燃气灶巡检加派' };
-var _ch422bDocPrefix = { prep: 'RZ', care: 'RX' };
+var _ch422bDocPrefix = { prep: 'RZ', care: 'QY' };
 var _ch422bPhaseNames = { heavy: '后厨燃气灶维保花费偏厚', paying: '后厨燃气灶维保花费在记',
   calm: '没记后厨燃气灶维保花费', closed: '没开门', missing: '后厨燃气灶维保账暂缺' };
 var _ch422bSelId = '';    /* 卡上点选的店，只存页面变量 */
@@ -213,7 +213,7 @@ function _ch422bJournalVerified() {
     var kind = memo.indexOf('后厨燃气灶集中维保 ') === 0 ? 'prep'
       : memo.indexOf('后厨燃气灶巡检加派 ') === 0 ? 'care' : '';
     if (!kind) return;
-    var m = /(?:RZ|RX)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
+    var m = /(?:RZ|QY)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
     var hM = new RegExp('^' + _ch422bKindNames[kind] +
       ' ([\\s\\S]+) 后厨燃气灶维保占比(\\d+(?:\\.\\d+)?)% 本月后厨燃气灶维保花费(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
@@ -713,7 +713,7 @@ function _ch422bJournalBook(today) {
     }
     if (_ch422bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -721,15 +721,15 @@ function _ch422bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOwn) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -740,7 +740,7 @@ function _ch422bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOwn && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOwn && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }

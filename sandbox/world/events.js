@@ -50,7 +50,7 @@ var WEV_PARAMS = {
   tickMaxDays: 120,       // 单次 wevTick 最多补推进天数（跳天补齐上限）
   historyCap: 120,        // 历史事件保留条数
   ledgerCap: 300,         // 事件流水保留条数
-  perStoreRevYuan: 1600,  // 读不到近期营收时，按每店每日营收估事件分量
+  perStoreRevYuan: 8800,  // 读不到近期营收时，按每店每日营收估事件分量（与门店日营收量级对齐）
   revBaseMinYuan: 20000,
   revBaseMaxYuan: 2000000,
   severityMul: [0.7, 1, 1.45], // 轻 / 中 / 重三档分量
@@ -319,6 +319,18 @@ function _wevRevBase() {
         var avg = sum / rows.length;
         if (avg > 0) return Math.round(Math.max(WEV_PARAMS.revBaseMinYuan, Math.min(WEV_PARAMS.revBaseMaxYuan, avg)));
       }
+    }
+  } catch (e) {}
+  try {
+    var _list = _wevStoreList();
+    var _revs = _list.map(function (s) {
+      var r = _wevNum(s && s.lastDay && s.lastDay.revenue) || _wevNum(s && s.revenue);
+      return r > 0 && r < 1000000 ? r : 0;
+    }).filter(function (r) { return r > 0; });
+    if (_revs.length && _wevStoreTotal() > 0) {
+      var _avg = _revs.reduce(function (n, r) { return n + r; }, 0) / _revs.length;
+      return Math.round(Math.max(WEV_PARAMS.revBaseMinYuan,
+        Math.min(WEV_PARAMS.revBaseMaxYuan, _wevStoreTotal() * _avg)));
     }
   } catch (e) {}
   return Math.round(Math.max(WEV_PARAMS.revBaseMinYuan,

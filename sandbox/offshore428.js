@@ -580,10 +580,12 @@ function _off428Book(st) {
   };
   var list = state && _off428IsObj(state.stores) &&
     Array.isArray(state.stores.list) ? state.stores.list : null;
-  if (list) {
-    book.stores = Math.min(100000, list.length);
-    book.storesKnown = book.stores > 0;
-  }
+  book.storesDetailed = list ? Math.min(100000, list.length) : 0;
+  var _totalStores = state && _off428IsObj(state.stores)
+    ? _off428ReadNum(state.stores.total, 0, 100000) : null;
+  book.stores = Math.max(book.storesDetailed,
+    _totalStores == null ? 0 : Math.round(_totalStores));
+  book.storesKnown = book.stores > 0;
   var cap = state && _off428IsObj(state.capital) ? state.capital : null;
   var eq = cap && _off428IsObj(cap.equityStruct) ? cap.equityStruct : null;
   if (eq) {
@@ -634,7 +636,7 @@ function _off428Book(st) {
   }
   var gov = state && _off428IsObj(state.governance) ? state.governance : null;
   var board = gov && _off428IsObj(gov.board) ? gov.board : null;
-  if (board && Array.isArray(board.seats)) {
+  if (board && Array.isArray(board.seats) && board.seats.length) {
     book.boardKnown = true;
     book.boardSeats = 0;
     board.seats.slice(0, 1000).forEach(function (s) {
@@ -780,6 +782,10 @@ function _off428Rights(book) {
       value: book.equityKnown ? '创始人 ' + _off428Pct(book.founderPct) : '暂缺',
       text: book.equityKnown
         ? '眼下股权这样分：' + holderTxt +
+          (book.holderTotalPct != null && Math.abs(book.holderTotalPct - 100) > 0.5
+            ? '；记着的合计 ' + _off428Pct(book.holderTotalPct) +
+              '，差 ' + _off428Pct(Math.abs(100 - book.holderTotalPct)) +
+              ' 没记清在谁名下，先按记着的看、不替它凑满' : '') +
           (book.regCapitalYuan
             ? '；注册资本 ' + _off428Money(book.regCapitalYuan) : '') +
           '。这是境内公司账上的股权，还没有转到任何境外公司名下。'
@@ -898,7 +904,10 @@ function _off428Chain(sel, book, rights, vieRisk, group) {
   steps.push({ key: 'cost', label: '五、要花多少钱',
     known: book.storesKnown,
     value: '筹备约 ' + _off428Money(sel.setupYuan),
-    text: sel.name + '照眼下 ' + book.stores + ' 家店粗算，筹备约 ' +
+    text: sel.name + '照眼下全国 ' + book.stores + ' 家店粗算' +
+      (book.storesDetailed && book.storesDetailed < book.stores
+        ? '（其中有档案的 ' + book.storesDetailed + ' 家）' : '') +
+      '，筹备约 ' +
       _off428Money(sel.setupYuan) + '，往后年年维护约 ' +
       _off428Money(sel.annualYuan) +
       '。这是筹备时拿来比的粗数，不是已经花出去的钱，不进账、' +
@@ -1022,6 +1031,7 @@ function offshore428View(selArch) {
   var rights = _off428Rights(book);
   var group = {
     cashYuan: cash, stores: book.stores, storesKnown: book.storesKnown,
+    storesDetailed: book.storesDetailed,
     founderPct: book.founderPct, holders: book.holders,
     holderTotalPct: book.holderTotalPct,
     regCapitalYuan: book.regCapitalYuan,

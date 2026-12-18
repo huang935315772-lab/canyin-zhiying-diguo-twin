@@ -157,6 +157,34 @@ function suitePLDisplay(pl) {
   return { ym: pl.ym, source: pl.source, days: pl.days, partial: false, revU: revU, rows: rows, costU: costU, netU: revU - costU, rate: revU > 0 ? +((revU - costU) / revU * 100).toFixed(1) : 0 };
 }
 function suiteWan(u) { return (u / 10).toFixed(1); } // 0.1 万元单位 → 万元显示
+/* v4.29 合理性：员工/会员读真账，读不到明说暂缺，不摆写死数。 */
+function suiteEmpCount() {
+  try {
+    var list = GAME.state.employees.list;
+    if (Array.isArray(list) && list.length) {
+      return list.filter(p => p && p.status !== '离职' && p.status !== '已离职').length;
+    }
+  } catch (e) {}
+  return null;
+}
+function suiteMemberTotal() {
+  try {
+    if (GAME.sel && typeof GAME.sel.memberTotal === 'function') {
+      var v = GAME.sel.memberTotal();
+      if (typeof v === 'number' && isFinite(v) && v > 0) return Math.round(v);
+    }
+  } catch (e) {}
+  return null;
+}
+function suiteStoredWan() {
+  try {
+    if (GAME.sel && typeof GAME.sel.storedLiability === 'function') {
+      var v = GAME.sel.storedLiability();
+      if (typeof v === 'number' && isFinite(v)) return Math.round(v / 10000);
+    }
+  } catch (e) {}
+  return null;
+}
 /* ================= 经营分析 ================= */
 function secAnalysis(B, tab) {
   setTabs(['损益总览', '单店对比', '成本中心'], tab);
@@ -195,11 +223,11 @@ function secAnalysis(B, tab) {
       '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><div style="font-size:12px;color:var(--mut);font-weight:700">本月只有营收与盈亏汇总，没有成本明细，列不出完整损益表；明细见「月度 / 年度经营总表」。</div></div>';
     return;
   }
-  var _plRows = [['营业收入', _dp.revU, 100]].concat(_dp.rows.map(r => [r.label, -r.wanU, r.pct]));
+  var _plRows = [['营业收入', _dp.revU, _dp.revU > 0 ? 100 : 0]].concat(_dp.rows.map(r => [r.label, -r.wanU, r.pct]));
   B.innerHTML = '<div class="kpiRow">' + [['本月营收', '¥' + suiteWan(_dp.revU) + '<small> 万</small>', '本月账目' + _srcNote], ['本月净利润', '¥' + suiteWan(_dp.netU) + '<small> 万</small>', '营收 − 成本'], ['净利润率', _dp.rate + '<small> %</small>', '行业均值 8.1%'], ['现金余额', _cashTxt, '']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
     '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><table class="pl"><tr><th>项目</th><th class="r">金额</th><th class="r">占营收</th></tr>' +
     _plRows.map(r => '<tr><td>' + r[0] + '</td><td class="r" style="color:' + (r[1] < 0 ? '#FF9D9D' : '#7BC98F') + '">' + (r[1] > 0 ? '+' : '') + suiteWan(r[1]) + '</td><td class="r">' + r[2].toFixed(1) + '%</td></tr>').join('') +
-    '<tr class="tot"><td>净利润</td><td class="r">+' + suiteWan(_dp.netU) + '</td><td class="r">' + _dp.rate + '%</td></tr></table><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">按本月账目逐笔归拢；净利润 = 营业收入 − 各项成本' + _srcNote + '。</div></div>';
+    '<tr class="tot"><td>净利润</td><td class="r">' + (_dp.netU > 0 ? '+' : '') + suiteWan(_dp.netU) + '</td><td class="r">' + _dp.rate + '%</td></tr></table><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">按本月账目逐笔归拢；净利润 = 营业收入 − 各项成本' + _srcNote + '。</div></div>';
 }
 /* ================= 总部管理 ================= */
 function secHQ(B, tab) {
@@ -218,7 +246,7 @@ function secHQ(B, tab) {
     B.querySelectorAll('[data-proj]').forEach(b => b.addEventListener('click', () => { $('#pjMsg').textContent = '✔ 已为「' + b.dataset.proj + '」提交 ¥50,000 追加投资，待财务审批。'; }));
     return;
   }
-  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>🏛 星火总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>员工总数 <b style="color:#fff">412 人</b></span><span>年度预算已用 <b style="color:#fff">57%</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
+  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>🏛 星火总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>员工总数 <b style="color:#fff">' + (suiteEmpCount() != null ? suiteEmpCount() + ' 人（有档案）' : '暂缺') + '</b></span><span>年度预算已用 <b style="color:#fff">57%</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
     '<div class="deptGrid">' + [['🎯', '运营部', 46, 92, '¥18.2 万', 64], ['🚚', '供应链部', 28, 88, '¥26.4 万', 71], ['📣', '市场部', 22, 90, '¥22.0 万', 83], ['💰', '财务部', 14, 95, '¥8.6 万', 48], ['👥', '人事部', 11, 89, '¥6.4 万', 52], ['💻', 'IT 部', 9, 87, '¥11.8 万', 66]].map(d => '<div class="dept glass"><div class="dt2">' + d[0] + ' ' + d[1] + '</div><div class="dm">' + d[2] + ' 人 · 效率 ' + d[3] + ' · 本月预算 ' + d[4] + '</div><div class="bar2 blue"><i style="width:' + d[3] + '%"></i></div><div style="font-size:10.8px;color:var(--mut);font-weight:700;margin-top:5px">预算消耗 ' + d[5] + '%</div></div>').join('') + '</div>' +
     '<div class="miniCard glass" style="margin-top:12px"><h4>办公资产</h4><div class="kvR"><span>工位 / 高级工位</span><b>48 / 12</b></div><div class="kvR"><span>服务器机柜</span><b>6 台 · 运行正常</b></div><div class="kvR"><span>待审批采购</span><b>2 项 · 双屏工位 ×4、咖啡机 ×1</b></div></div>';
 }
@@ -257,7 +285,7 @@ function secSupply(B, tab) {
 /* ================= 人才管理 ================= */
 function secHR(B, tab) {
   setTabs(['员工花名册', '招聘管线', '排班培训'], tab);
-  $('#sheetSub').textContent = '全公司 412 人 · 门店 296 · 总部 116';
+  $('#sheetSub').textContent = suiteEmpCount() != null ? '有档案员工 ' + suiteEmpCount() + ' 人' : '员工名册暂缺';
   if (tab === '招聘管线') {
     B.innerHTML = '<div class="kanban">' + Object.entries(BIZ.cand).map(([stage, list]) => '<div class="kbCol glass"><h5>' + stage + '<span>' + list.length + ' 人</span></h5>' + list.map(c => '<div class="kbCard">' + c[0] + '<br><small>' + c[1] + '</small>' + (stage === '面试' ? '<br><button class="actBtn" style="margin-top:5px" data-cand="' + c[0] + '">推进录用 →</button>' : '') + '</div>').join('') + '</div>').join('') + '</div><div id="cdMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:10px"></div>';
     B.querySelectorAll('[data-cand]').forEach(b => b.addEventListener('click', () => { const name = b.dataset.cand; const i = BIZ.cand['面试'].findIndex(c => c[0] === name); if (i >= 0) { BIZ.cand['录用'].push(BIZ.cand['面试'].splice(i, 1)[0]); } renderSection('hr', '招聘管线'); $('#cdMsg').textContent = '✔ ' + name + ' 已推进到「录用」，HR 将发送 offer。'; }));
@@ -284,7 +312,7 @@ function secHR(B, tab) {
       '<div class="miniCard glass"><h4>培训计划</h4>' + [['食品安全（全员必修）', 96], ['服务礼仪（门店）', 92], ['新品制作（后厨）', 78], ['店长领导力（储备）', 64]].map(r => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:9px">' + r[0] + ' · ' + r[1] + '%</div><div class="bar2 blue"><i style="width:' + r[1] + '%"></i></div>').join('') + '<div class="kvR" style="margin-top:10px"><span>下期培训</span><b>秋季新品制作 · 本周四 14:00</b></div></div></div>';
     return;
   }
-  B.innerHTML = '<div class="kpiRow">' + [['在职员工', '412<small> 人</small>', '▲ 本月 +18'], ['平均绩效', '88.4<small> 分</small>', '优秀率 31%'], ['月度流失率', '2.1<small> %</small>', '行业均值 3.4%'], ['人力成本占比', '24.0<small> %</small>', '健康区间']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div><div id="empTbl"></div>';
+  B.innerHTML = '<div class="kpiRow">' + [['在职员工（有档案）', suiteEmpCount() != null ? suiteEmpCount() + '<small> 人</small>' : '暂缺', '照员工名册现算'], ['平均绩效', '暂缺', '照绩效账现算'], ['月度流失率', '暂缺', '照人事账现算'], ['人力成本占比', '暂缺', '照月账现算']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div><div id="empTbl"></div>';
   sheetTable = new Tabulator('#empTbl', {
     data: BIZ.emps.map(e => ({ n: e[0], role: e[1], store: e[2], sal: e[3], perf: e[4], yrs: e[5], st: e[6] })),
     layout: 'fitColumns', height: 392,
@@ -292,15 +320,14 @@ function secHR(B, tab) {
   });
 }
 /* ================= 营销活动 ================= */
-let CAMPS = [['抖音团购 · 双人餐', '投放 ¥18,000 · 核销 3,214 单', 'ROI <b>3.8×</b> · 带动营收 ¥24.6 万', 72], ['会员日 · 每月 8 号', '会员 12.4 万人 · 复购率 41%', '客单价 <b>+16%</b>', 45], ['新品上市 · 秋季菜单', '6 道新品 · 试卖 14 天', '好评率 <b>94%</b> · 毛利 63%', 58], ['小红书探店合作', '12 位本地达人 · 曝光 86 万', '到店转化 <b>+9.2%</b>', 33], ['企业团餐拓展', '签约 7 家写字楼客户', '月增收 <b>¥11.8 万</b>', 26], ['外卖平台冲榜', '天河商圈类目第 3', '单量 <b>+22%</b> · 评分 4.8', 81]];
+let CAMPS = []; /* v4.29：活动照真账摆，没记的活动不摆写死投放与核销 */
 function secMarket(B, tab) {
   setTabs(['进行中活动', '会员 CRM', '口碑评价', '竞品情报'], tab);
   $('#sheetSub').textContent = '品牌与增长 · 本月营销预算 ¥60,000';
   if (tab === '会员 CRM') {
     var _rep = 41;
     try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.delivRepurchase === 'function') { var _rv = GAME.sel.delivRepurchase(); if (typeof _rv === 'number') _rep = _rv; } } catch (e) {}
-    B.innerHTML = '<div class="kpiRow">' + [['会员总数', '124,380<small> 人</small>', '▲ 本月 +3,214'], ['储值余额', '¥386<small> 万</small>', '锁定未来消费'], ['复购率（30 天）', _rep + '<small> %</small>', '▲ +2.3pt'], ['会员客单价', '¥86', '非会员 ¥61']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
-      '<div class="miniCard glass"><h4>会员等级体系</h4><table class="pl"><tr><th>等级</th><th class="r">人数</th><th class="r">占比</th><th class="r">客单价</th><th>核心权益</th></tr>' + [['普通会员', '86,240', '69.3%', '¥64', '积分兑换 · 生日券'], ['银卡会员', '24,860', '20.0%', '¥82', '9.5 折 · 免排队通道'], ['金卡会员', '10,420', '8.4%', '¥108', '9 折 · 新品优先尝'], ['黑金会员', '2,860', '2.3%', '¥156', '8.8 折 · 专属客服 · 包间预留']].map(r => '<tr><td>' + r[0] + '</td><td class="r">' + r[1] + '</td><td class="r">' + r[2] + '</td><td class="r">' + r[3] + '</td><td>' + r[4] + '</td></tr>').join('') + '</table></div>';
+    B.innerHTML = '<div class="kpiRow">' + [['会员总数', suiteMemberTotal() != null ? suiteMemberTotal().toLocaleString('zh-CN') + '<small> 人</small>' : '暂缺', '照会员账现算'], ['储值余额', suiteStoredWan() != null ? '¥' + suiteStoredWan() + '<small> 万</small>' : '暂缺', '锁定未来消费'], ['复购率（30 天）', _rep + '<small> %</small>', '照配送账现算'], ['会员客单价', '暂缺', '照订单账现算']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' + '<div class="miniCard glass"><h4>会员等级体系</h4><div style="font-size:12.5px;color:var(--mut);font-weight:700">各等级人数与客单暂缺，照会员账记细了再摆，不编分层数。</div></div>';
     return;
   }
   if (tab === '口碑评价') {
@@ -320,7 +347,7 @@ function secMarket(B, tab) {
   }
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>➕ 新建营销活动</h4><div class="formGrid"><div><label>活动类型</label><select id="ncType"><option>抖音团购</option><option>会员储值</option><option>新品上市</option><option>外卖冲榜</option><option>企业团餐</option></select></div><div><label>预算（元）</label><input id="ncBudget" type="number" value="20000"></div><div><label>参与范围</label><select id="ncScope"><option>全部门店</option><option>广州门店</option><option>单店（天河城店）</option></select></div><div><label>周期</label><select id="ncDays"><option>7 天</option><option>14 天</option><option>30 天</option></select></div></div>' +
     '<div style="display:flex;gap:18px;align-items:center;font-size:12.5px;font-weight:700;color:var(--mut)"><span>预估曝光 <b style="color:#fff" id="ncExp">42 万</b></span><span>预估到店 <b style="color:#fff" id="ncVisit">3,800 人</b></span><span>预估 ROI <b style="color:#7BC98F" id="ncRoi">3.4×</b></span><button class="actBtn" id="ncGo" style="margin-left:auto">发布活动</button></div><div id="ncMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
-    '<div class="campGrid">' + CAMPS.map(c => '<div class="camp glass"><div class="ct2">' + c[0] + '</div><div class="cm">' + c[1] + '<br>' + c[2] + '</div><div style="font-size:10.8px;color:var(--mut);font-weight:700;margin-top:8px">投放进度 ' + c[3] + '%</div><div class="bar2"><i style="width:' + c[3] + '%"></i></div></div>').join('') + '</div>';
+    (CAMPS.length ? '<div class="campGrid">' + CAMPS.map(c => '<div class="camp glass"><div class="ct2">' + c[0] + '</div><div class="cm">' + c[1] + '<br>' + c[2] + '</div><div style="font-size:10.8px;color:var(--mut);font-weight:700;margin-top:8px">投放进度 ' + c[3] + '%</div><div class="bar2"><i style="width:' + c[3] + '%"></i></div></div>').join('') + '</div>' : '<div class="miniCard glass"><div style="font-size:12.5px;color:var(--mut);font-weight:700">眼下没有记着的进行中活动，投放与核销暂缺；新建活动发布后在这里跟。</div></div>');
   const upd = () => { const bud = Math.max(0, +$('#ncBudget').value || 0); $('#ncExp').textContent = Math.round(bud * 21 / 10000 * 10) / 10 + ' 万'; $('#ncVisit').textContent = Math.round(bud * .19).toLocaleString() + ' 人'; $('#ncRoi').textContent = (2.6 + Math.min(1.6, bud / 30000)).toFixed(1) + '×'; };
   ['ncType', 'ncBudget', 'ncScope', 'ncDays'].forEach(id => $('#' + id).addEventListener('input', upd)); upd();
   $('#ncGo').addEventListener('click', () => { CAMPS.unshift([$('#ncType').value + ' · 新活动', '预算 ' + fmt(+$('#ncBudget').value || 0) + ' · ' + $('#ncScope').value + ' · ' + $('#ncDays').value, '刚刚发布 · 数据积累中', 2]); renderSection('market', '进行中活动'); $('#ncMsg').textContent = '✔ 活动已发布，投放数据将在 1 小时后开始回流。'; });

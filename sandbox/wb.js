@@ -48,7 +48,7 @@ function deptX(d) {
   d._x = {
     pos, staffed, vp: DEPT_VP[d.id] || '', avg,
     monthlySal: (typeof EMP !== 'undefined' && EMP) ? +(EMP.filter(e => e.dept === d.id).reduce((n, e) => n + e.salary, 0) / 10000).toFixed(1) : +(d.hc * avg / 10000).toFixed(1),
-    annualBud: d.budget * 12,
+    annualBud: (typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) * 12,
     founded: 2021 + (d.id.charCodeAt(0) % 3),
     assets: DEPT_ASSETS[d.id] || [],
     mission: DEPT_MISSION[d.id] || '',
@@ -87,7 +87,7 @@ function deptWorkbench(B, d, navIx, targetSp) {
   $('#sheetCrumb').textContent = '行无疆总部 › ' + d.name;
   $('#sheetSub').textContent = (DEPT_MISSION[d.id] || (d.lead + ' · 编制 ' + d.hc + ' 人'));
   B.innerHTML = '<button type="button" class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
-    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + portraitImg(leadName(d), 44) + ' ' + leadRole(d) + ' ' + leadName(d) + ' · ' + portraitImg(x.vp, 32) + ' ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + portraitImg(leadName(d), 44) + ' ' + leadRole(d) + ' ' + leadName(d) + ' · ' + portraitImg(x.vp, 32) + ' ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + (typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) + ' 万（照营收比例）· 预算消耗暂缺 · 本月已过 ' + (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '%"></i></div></div>' +
     ((typeof apprDragView === 'function' && apprDragView(d).text) ? '<div class="alertStrip warn" role="status" style="margin-bottom:12px">' + apprDragView(d).text + '</div>' : '') +
     '<div class="kpiRow">' + kpisShow.map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     '<div class="wbWrap"><div class="wbNav">' + WBNAV.map((n, i) => '<button type="button" data-wb="' + i + '"' + (i === wbNav ? ' class="on" aria-current="true"' : '') + '>' + n + '</button>').join('') + '</div><div class="wbBody" id="wbBody"></div></div>';
@@ -136,7 +136,7 @@ function wbHome(el, B, d) {
   el.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + d.mods.map((m, i) => '<button type="button" class="actBtn' + (i === wbMod ? '' : ' blue') + '" data-mod="' + i + '"' + (i === wbMod ? ' aria-current="true"' : '') + '>' + m.t + '</button>').join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="modBody"></div>' +
     '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + myAppr.length + '）</h4><div id="dAppr">' + (myAppr.length ? myAppr.map(a => '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + fmt(a.amount) : '') + ' · 当前：' + (curLevel(a) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><button class="actBtn" data-dap="' + a.id + '">批准</button></div>').join('') : '<div class="imm-empty">暂无待审批 · 可到审批中心发起</div>') + '</div></div>' +
-    '<div class="miniCard glass"><h4>本部门项目</h4>' + d.proj.map(p => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">' + p[0] + ' · ' + p[1] + '%</div><div class="bar2 blue"><i style="width:' + p[1] + '%"></i></div>').join('') + '</div></div></div>';
+    '<div class="miniCard glass"><h4>本部门项目</h4>' + '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">项目进度暂缺 · 具体推进看本部门各页的真单子，不摆写死的百分比。</div>' + '</div></div></div>';
   el.querySelectorAll('[data-mod]').forEach(b => b.addEventListener('click', () => { wbMod = +b.dataset.mod; renderWb(el, B, d, deptX(d)); }));
   el.querySelectorAll('[data-dap]').forEach(b => b.addEventListener('click', () => { apprAct(+b.dataset.dap, 'approve', '同意'); deptWorkbench(B, d, 0); }));
   /* v2.2 P11 平时入口：审计风控中心常驻「最近的风险与处置记录」总览
@@ -270,14 +270,13 @@ function wbHire(el, d, x) {
 }
 function wbBudget(el, d, x) {
   const lines = [['人力成本', .55], ['项目费用', .20], ['办公行政', .12], ['差旅交通', .08], ['其他', .05]];
-  el.innerHTML = kvCard('部门预算 · 年度', [['年度预算', '¥' + x.annualBud + ' 万'], ['本月预算', '¥' + d.budget + ' 万'], ['本月已消耗', d.used + '%'], ['年度执行进度', Math.round(d.used * .9) + '%']]) +
-    plCard('预算科目（本月）', [{ t: '科目' }, { t: '预算', r: 1 }, { t: '已用', r: 1 }, { t: '执行率', r: 1 }], lines.map(l => { const bud = (d.budget * l[1]).toFixed(1); const used = (bud * d.used / 100).toFixed(1); return [l[0], '¥' + bud + ' 万', '¥' + used + ' 万', d.used + '%']; }));
+  el.innerHTML = kvCard('部门预算 · 年度', [['年度预算', '¥' + Math.round((typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) * 120) / 10 + ' 万'], ['本月预算（照营收比例）', '¥' + (typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) + ' 万'], ['本月已消耗', '暂缺'], ['本月已过', (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '%']]) +
+    plCard('预算科目（本月）', [{ t: '科目' }, { t: '预算', r: 1 }, { t: '已用', r: 1 }, { t: '执行率', r: 1 }], lines.map(l => { const bud = ((typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) * l[1]).toFixed(1); return [l[0], '¥' + bud + ' 万', '暂缺', '暂缺']; }));
 }
 function wbProjects(el, B, d) {
   const activePlan = PLANS.find(pp => pp.status === 'active');
   const planCard = activePlan ? '<div class="miniCard glass" style="margin-bottom:12px"><h4>扩张计划 · 跨部门协作（进行中）</h4><div class="kvR"><span>' + activePlan.city + ' ' + activePlan.count + ' 家直营店</span><b>当前：' + (activePlan.stages[activePlan.cur] ? activePlan.stages[activePlan.cur].name : '') + '</b></div><button class="actBtn" id="goPlan">查看协作流程 →</button></div>' : '';
-  el.innerHTML = planCard + plCard('项目管理', [{ t: '项目' }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], d.proj.map((p, i) => [p[0], p[1] + '%', '<span class="pill' + (p[1] < 50 ? ' mid' : '') + '">' + (p[1] < 50 ? '推进中' : '进行中') + '</span>', '<button class="actBtn" data-pj="' + i + '">更新进度</button>'])) + '<div id="pjMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800"></div>';
-  el.querySelectorAll('[data-pj]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.pj; d.proj[i][1] = Math.min(100, d.proj[i][1] + 5); toastMsg('✔ 「' + d.proj[i][0] + '」进度已更新至 ' + d.proj[i][1] + '%'); deptWorkbench(B, d, 4); }));
+  el.innerHTML = planCard + '<div class="miniCard glass"><h4>项目管理</h4><div style="font-size:12px;font-weight:700;color:var(--mut)">项目进度暂缺 · 具体推进看本部门各页的真单子，不摆写死的百分比，也不能点一下就涨进度。</div></div>';
   const gp = $('#goPlan'); if (gp) gp.addEventListener('click', () => { closeSheet(); openSheet('develop', '城市发展'); renderSection('develop', '开店管线'); });
 }
 function wbApprovals(el, B, d) {
@@ -333,7 +332,7 @@ function wbSalary(el, d, x) {
     ['人均月薪', emps.length ? '¥' + Math.round(totalYuan / emps.length).toLocaleString('zh-CN') : '暂缺'],
     ['年度薪资预算', m == null ? '暂缺' : '¥' + (m * 12).toFixed(1) + ' 万'],
     ['社保公积金（月）', socialYuan == null ? '暂缺' : '¥' + (socialYuan / 10000).toFixed(1) + ' 万'],
-    ['薪资占部门预算', (m == null || !d.budget) ? '暂缺' : Math.round(m / d.budget * 100) + '%']]) +
+    ['薪资占部门预算', (m == null) ? '暂缺' : Math.round(m / ((typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) || 1) * 100) + '%']]) +
     plCard('薪资构成（月）', [{ t: '构成' }, { t: '金额', r: 1 }, { t: '占比', r: 1 }], [['基本工资', '暂缺', '暂缺'], ['绩效奖金', '暂缺', '暂缺'], ['补贴及其他', '暂缺', '暂缺']]) +
     '<div style="font-size:11.5px;color:var(--mut);font-weight:700">薪资分项还没单独记账，先只看总额；社保公积金（公司缴纳）另计。</div>';
 }
@@ -463,7 +462,7 @@ function wbPerf(el, d, x) {
   }));
 }
 function wbTasks(el, d) {
-  const tasks = [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进「' + d.proj[0][0] + '」', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]];
+  const tasks = [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进本部门重点事项', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]];
   el.innerHTML = '<div class="miniCard glass"><h4>任务管理</h4>' + tasks.map((t, i) => '<div class="kvR" id="tkRow' + i + '"><span><input type="checkbox" data-task="' + i + '"' + (t[3] ? ' checked' : '') + ' style="accent-color:#E8890C;margin-right:7px">' + t[0] + '</span><span style="color:var(--mut);font-size:12px">' + t[2] + '</span><b>' + t[1] + '</b></div>').join('') + '</div>';
   el.querySelectorAll('[data-task]').forEach(c => c.addEventListener('change', () => { const row = $('#tkRow' + c.dataset.task); if (row) row.style.opacity = c.checked ? .45 : 1; }));
 }

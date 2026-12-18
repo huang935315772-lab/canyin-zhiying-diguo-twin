@@ -28,6 +28,15 @@
  * 高；不算一张卡、分组张数不变。
  * 界面话只说游戏世界的事。 */
 var UI428_CSS = [
+  /* v4.29 深查：弹层宽随视口、启动屏盖满、顶栏不截断 */
+  '#sheet{width:min(1380px,96vw)!important;max-width:96vw!important;' +
+    'height:min(840px,92dvh)!important;max-height:92dvh!important}',
+  '#twin-start-screen{inset:0!important;width:auto!important;' +
+    'height:auto!important;max-width:none!important;max-height:none!important}',
+  '@media (max-width:1500px){#top{gap:7px!important;padding:0 9px!important}' +
+    '.tstat{padding:4px 8px!important}.tstat .v{font-size:14px!important}' +
+    '.tchip{font-size:11.5px!important;padding:5px 8px!important}' +
+    '.brand .bs{display:none!important}}',
   '#ui407SeenRow button#ui428OnlyBtn{min-width:44px;' +
     'min-height:44px;border-style:dotted}',
   '#ui407SeenRow button#ui428OnlyBtn[aria-disabled="true"]{opacity:.55;' +

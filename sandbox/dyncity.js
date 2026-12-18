@@ -2467,10 +2467,11 @@
     return '<div class="dyn-sec"><h4>地图上看什么</h4><p>' +
       (plan.allOn ? '招牌灯火、街区绿化和路面标线都挂在地图上，想清净些看街景可以先收起一样。'
         : '已经收起' + esc(off.join('、')) + '，点回来就重新挂上。') + '</p><p>' +
+      '<span style="display:flex;flex-wrap:wrap;gap:8px">' +
       plan.items.map(function (it) {
         return '<button data-dyn-layer="' + it.key + '" aria-pressed="' + it.on +
-          '" style="min-height:44px">' + esc(it.text) + '</button>';
-      }).join(' ') + '</p></div>';
+          '" style="min-height:44px;white-space:normal;line-height:1.35;padding:6px 12px">' + esc(it.text) + '</button>';
+      }).join('') + '</span></p></div>';
   }
 
   /* 总编排：一处取齐四项，输入全是游戏世界已有口径（时段/天气/繁荣度/

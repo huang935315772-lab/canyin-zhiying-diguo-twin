@@ -704,7 +704,7 @@ function startScreenCSS() {
        金箔 #f2cf8b / 暖白 #f6ecd8 / 灯火琥珀 #ffb85c / 朱红印 #b03a2e。
        构图不对称：标题与菜单靠左成列，右侧留给旗舰店的灯火；
        大胆只花在旗舰店玻璃幕墙与金箔大字上，其余克制。 */
-    '#twin-start-screen{position:fixed;inset:0;z-index:99990;overflow:hidden;',
+    '#twin-start-screen{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;z-index:99990;overflow:hidden;background:#0a1626;',
     'background:#050d24;color:#f6ecd8;font-family:' + sans + ';',
     'opacity:1;transition:opacity .62s ease}',
     '#twin-start-screen.ss-leaving{opacity:0;pointer-events:none}',
