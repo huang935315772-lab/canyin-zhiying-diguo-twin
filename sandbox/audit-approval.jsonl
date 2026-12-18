@@ -1,0 +1,14 @@
+{"tag":"INIT","pend":40,"total":40,"mine":null,"cash":"¥271,438"}
+{"tag":"SUBMIT_EMPTY","pend":40,"total":40,"mine":null}
+{"tag":"SUBMIT_A","before":{"pend":40,"total":40,"mine":null},"after":{"pend":41,"total":41,"mine":null},"no":"SP-2026-141","cash":"¥271,527"}
+{"tag":"APPROVE_A_L1","found":true,"btn":true,"state":{"pend":41,"total":41,"mine":"SP-2026-141 · 采购申请待审批¥10,000审计测试采购A申请人 审 审计测试员 · 供应链中心 · 审计全链路测试✓ 部门总监 赵天宇 · 权限 部门内「同意」2026年12月3日 10:59▶ 财务总监 郑会计 · 权限 ≤"}}
+{"tag":"APPROVE_A_L2","found":true,"btn":true,"state":{"pend":40,"total":40}}
+{"tag":"EXEC_A","found":false,"state":{"pend":40,"total":40},"cashBefore":"¥271,591","cashAfter":"¥271,783"}
+{"tag":"SUBMIT_B","before":{"pend":40,"total":40,"mine":null},"after":{"pend":41,"total":41,"mine":null},"no":"SP-2026-142"}
+{"tag":"REJECT_B_EMPTY_OPINION","found":true,"btn":true,"state":{"pend":41,"total":41,"mine":"SP-2026-142 · 采购申请待审批¥20,000审计测试采购B申请人 审 审计测试员 · 供应链中心 · 审计全链路测试▶ 部门总监 赵天宇 · 权限 部门内○ 财务总监 郑会计 · 权限 ≤¥100 万当前审批人：部门总监 赵天宇"}}
+{"tag":"REJECT_B_WITH_OPINION","found":true,"btn":true,"state":{"pend":40,"total":40},"cash":"¥271,954"}
+{"tag":"SUBMIT_C","before":{"pend":40,"total":40,"mine":null},"after":{"pend":41,"total":41,"mine":null},"no":"SP-2026-143"}
+{"tag":"RETURN_C","found":true,"btn":true,"state":{"pend":40,"total":40}}
+{"tag":"RESUBMIT_C","found":false,"state":{"pend":40,"total":40}}
+{"tag":"RITUAL_PROBE","hasSignWord":true,"snippet":"批¥86,865行无疆·科学城店租赁合同签署申请人  刘志强 · 拓展建设中心 · 来自 法务合规中心✓","portraits":116}
+{"tag":"ERRORS","errs":[]}

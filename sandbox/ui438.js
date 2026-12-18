@@ -237,7 +237,7 @@ function _ui438Paint() {
         !_ui438HasClass(chip, 'ui435Hidden') &&
         !_ui438HasClass(chip, 'ui436Hidden') &&
         !_ui438HasClass(chip, 'ui439Hidden') &&
-        !_ui438HasClass(chip, 'ui440Hidden');
+        !_ui438HasClass(chip, 'ui440Hidden') && !_ui438HasClass(chip, 'ui442Hidden');
     }).length;
     var showEmpty = _ui438Only && m > 0 && showing === 0;
     /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
@@ -297,7 +297,7 @@ function _ui438Paint() {
         !_ui438HasClass(chip, 'ui435Hidden') &&
         !_ui438HasClass(chip, 'ui436Hidden') &&
         !_ui438HasClass(chip, 'ui439Hidden') &&
-        !_ui438HasClass(chip, 'ui440Hidden');
+        !_ui438HasClass(chip, 'ui440Hidden') && !_ui438HasClass(chip, 'ui442Hidden');
   });
   var visElevenYear = visChips.filter(_ui438ChipElevenYear).length;
   var showingNow = visElevenYear; /* 未挑也报交集眼前数，点下去对得上 */
@@ -376,7 +376,7 @@ function ui438ToggleOnly() {
         !_ui438HasClass(chip, 'ui435Hidden') &&
         !_ui438HasClass(chip, 'ui436Hidden') &&
         !_ui438HasClass(chip, 'ui439Hidden') &&
-        !_ui438HasClass(chip, 'ui440Hidden');
+        !_ui438HasClass(chip, 'ui440Hidden') && !_ui438HasClass(chip, 'ui442Hidden');
     });
     var _visMine = _visNow.filter(_ui438ChipElevenYear).length;
     if (_visNow.length === 0 || _visMine === 0 ||
@@ -415,7 +415,7 @@ function ui438ToggleOnly() {
         !_ui438HasClass(chip, 'ui435Hidden') &&
         !_ui438HasClass(chip, 'ui436Hidden') &&
         !_ui438HasClass(chip, 'ui439Hidden') &&
-        !_ui438HasClass(chip, 'ui440Hidden') &&
+        !_ui438HasClass(chip, 'ui440Hidden') && !_ui438HasClass(chip, 'ui442Hidden') &&
             !_ui438HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
           target = chip;

@@ -515,7 +515,7 @@ function wbReports(el, d) {
 }
 function wbSettings(el, B, d, x) {
   const others = DEPTS.filter(dd => dd.id !== d.id);
-  const collab = others.slice(0, 3).map((o, i) => [o.name, ['月度数据对接', '联合项目推进', '制度会签'][i], i === 0 ? '<span class="pill">进行中</span>' : '<span class="pill mid">待确认</span>']);
+  const collab = (typeof fix442CollabLive === 'function' ? fix442CollabLive(d, others.slice(0, 3).map((o, i) => [o.name, ['月度数据对接', '联合项目推进', '制度会签'][i], i === 0 ? '<span class="pill">进行中</span>' : '<span class="pill mid">待确认</span>'])) : others.slice(0, 3).map((o, i) => [o.name, ['月度数据对接', '联合项目推进', '制度会签'][i], i === 0 ? '<span class="pill">进行中</span>' : '<span class="pill mid">待确认</span>']));
   const cands = [leadName(d), x.vp, '张伟（储备干部）'];
   el.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>部门负责人任免</h4><div style="display:flex;gap:8px;align-items:center;font-size:12.5px;font-weight:700;color:var(--mut)">现任总监 <b style="color:#fff">' + d.lead + '</b><select id="leadSel" style="background:rgba(18,40,68,.7);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;font-family:inherit;font-size:12.5px;font-weight:600;padding:7px 10px">' + cands.map(c => '<option>' + c + '</option>').join('') + '</select><button class="actBtn" id="leadBtn">任免生效</button></div><div id="leadMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">任免需经 CEO 办公室与人力资源中心联签，记录进入人事档案。</div></div>' +
     plCard('部门间协作与工作交接', [{ t: '协作部门' }, { t: '交接事项' }, { t: '状态' }], collab) +

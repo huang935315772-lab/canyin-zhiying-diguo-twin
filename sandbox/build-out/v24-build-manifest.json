@@ -1,0 +1,69 @@
+{
+  "version": "v24-7",
+  "builtWith": "build-v24.mjs",
+  "gameSha256": "341053abf64000c173d81be7be1f3175046b3b5747187fe5bd6d4a560d5145c5",
+  "twinSha256": "f1abbf92782bb6ce78f92981705dd7c7381662a35bf772128a0cbde6185b4f26",
+  "twinsaveSha256": "ce9acb1560a97b47ac45bb9f41ecc1424879cd77e3c06ad91864be23ef859dde",
+  "bridgeSha256": "65d2c6b71535bc817844cb33b2520e48a391f1105ffe7a8824bbb2a876569d9a",
+  "modules": {
+    "store.js": "2f8891f57fcad64f95d7ded33d23278716bdcb8d77212737bb90bbee373ab1dd",
+    "sim.js": "b568f405f58533c3b5c33d3bf82f1e1eed1299aa2528a366a8752ea0d5e819c8",
+    "expand.js": "b1647439cc5c5a34d75096fbcbb1d83efb6dd6f5c2f086a80275c111f9872fcc",
+    "talent.js": "a232a6e502281b49dbb75fcb16dd5c1473d645cd8ff3fc6db228dbf991a0072d",
+    "life.js": "71a6bb42f68cc081a26ca70d94b9896b9bbba1d3ccbece471f8997148936e345",
+    "hq.js": "c7fcab430927100bf6e0164d1b13ebbb4efbd0083dde5235a808b26edce758f6",
+    "wb.js": "0f712092cefff21c459d9c82a1d7bdf6b9ac027aef2986b25c895332596dfef4",
+    "cross.js": "32a7bc4256dcb71f9b024f9f39504cb628ac7135ca963783f68d7027f6727204",
+    "proj.js": "6259eb4480ba8fbf069b3adf054acd8b527dd013250ee0192fd0de8680403b45",
+    "appr.js": "bcdf3cc8a2994ed52ec87cff8599e7e2bc7cbd264fdac0097419ffed624616b6"
+  },
+  "bridge": "spliced (bridge.js 43583B, sha 65d2c6b71535)",
+  "output": {
+    "path": "build-out/v24-index.html",
+    "bytes": 6156097,
+    "sha256": "a850dcb44b10459e4eb7067ae8218a440df3a42f26d4876e6b72c28498c6db23"
+  },
+  "hooks": [
+    "H1 saveGame sync",
+    "H2 buildSavePayload sync",
+    "H3 saveGame compact",
+    "H4 writeSaveSlot compact",
+    "H5 loadGame read",
+    "H6 IDB mirror read",
+    "H7 btnTitleContinue read",
+    "H8 _safeRestoreFromData read",
+    "H9 btnLaunchStartup seed",
+    "H10 stepMinute onGameMinutes"
+  ],
+  "cssScoped": {
+    "kept": 112,
+    "prefixed": 229,
+    "dropped": 1,
+    "media": 2
+  },
+  "notes": [
+    "hq/wb/cross/proj/appr kept as twin spans (twin-side integration fixes newer than sandbox sources); store/expand/talent/life spliced fresh (0-diff); sim.js spliced fresh (sandbox newer, see driftNotes).",
+    "sim.js: spliced fresh despite drift (sandbox newer than twin; 6 added / 2 removed lines)",
+    "Bridge installed: Bridge.install(GAME, SIM, ctx) once after G.started; SIM.v24 observer mode (settleDay/addCash disabled, time by game clock); onGameMinutes hooked in stepMinute; P&L/cost-center read Bridge.plSummary (fallback: prototype constants).",
+    "P8 bridge patch (smoke-found A/C shape mismatch): twinsave stores G.twin.employees as {list, flows} but bindTwin treated it as the array and overwrote state.employees.list with the object (EMP.filter broke); build-time patch unwraps .list in the set callback. twinsave format untouched.",
+    "P9 V23 latent bug (smoke-found): simulateOneDay referenced undefined hasHqFin (typo of hasHqFinance defined in the same function); when >25% of open stores lost money, day advance threw ReferenceError and the day never advanced. Build-time one-identifier fix; game source untouched.",
+    "P10 top cash card (smoke-found): updateTopCounters() only ran on GAME money/stores events, which never fire in V24 observer mode, so #stCash stayed at the static prototype ¥265,700; the 500ms interval now also calls updateTopCounters() (pure UI read; GAME_CASH proxy already points at G.cash).",
+    "Brand sweep: 21 xinghuo occurrences in game source rewritten to 行无疆 (defaults, fallbacks, sub names, placeholders); companyName default left empty (not founded + empty, per Bridge rule); output residual xinghuo = 18, all inside bridge/twinsave code (migration logic + comments).",
+    "Adapter window.G bug fixed: game G is top-level let (window.G undefined); adapter reads bare G via gameG() (typeof guard).",
+    "skyline.jpg: twin body 2 × assets/skyline.jpg rewritten to map-assets/skyline.jpg (same as vendor refs -> map-assets/vendor/); file copied from prototype assets/ into game repo map-assets/skyline.jpg; build-out/assets/ scaffold copy no longer needed.",
+    "F-line v24-3 (B1): #crFull z-index cascade fixed — game body <style> #crFull{z-index:99990!important} beat twin head CSS #crFull{z-index:1!important} (same specificity, later wins); tail override body.v24-desktop #crFull{z-index:1!important} (higher specificity, after all game styles) demotes the map under #twin (z 600). Twin top bar gains #btnTwinMap toggle (close via safe closeTwinMap, reopen via __v24BootMap); #crBar stays hidden on desktop (under #top anyway) but is restored on mobile (body.v24-mobile #crBar{display:flex!important}) so the game map keeps its exit button. (F3/B5: the v24-3 #center{pointer-events:auto} override that made the center hit-test twin is REMOVED in v24-5 — E2 real-mouse verdict: it disabled map drag/pin-click on desktop; prototype #center{pointer-events:none} restored, center hit-test now expects the map canvas.)",
+    "F-line v24-3 (B2): #crFull added to the mobile hide rule, conditioned on body.v24-twinmap (set in __v24BootMap after CITYREAL.open, removed by closeTwinMap) — an unconditional hide would also hide the game's own map on mobile, which §3 requires to work. closeTwinMap rewritten from tick counting (tries>=40 × 250ms, ~49s headless) to wall clock (Date.now(), 10s cap); loaded() is only an early-exit, never a precondition (false for a long time under PMTiles streaming). Immediate visual hide via body.v24-maphidden + MODE_CSS rule; actual CITYREAL.close() waits for loaded() or 10s so cityreal's 5s fallback setup() never runs on a null map (would throw addSource pageerror). Generation guard cancels the close if the user reopened a new map. Moveend quiet-wait (added after a real pageerror in re-verification: cityreal's moveend listener schedules an unguarded 1200ms callback that calls map.getCenter(), and close() never clears it — closing inside that window throws on the null map; the adapter now records the last moveend via __v24TrackMapMoves and only closes after 1300ms of stillness, 15s absolute cap).",
+    "F-line v24-3 (B3): removed 指挥中心 from secSettings version + framework lines (V24 · 城市经营版 / 城市总览 · 桌面版) and from the game settings mode row (桌面版为城市总览); removed the pipeline flow-list subtitle, keeping only the in-world impact sentence. Architecture terms remain only in code comments (exempt).",
+    "F-line v24-3 (B4): root cause — game ui-v3-modern body <style> sets input/select{ background:#ffffff !important }, beating twin .formGrid dark rules (no !important); twin light text #EAF2FB on white bg was unreadable. Tail override forces dark bg + light text + color-scheme:dark on all twin form controls (#twin/#sheetWrap/#evPanel, higher specificity + !important, after all game styles).",
+    "F-line v24-3 (N1): V23 pre-existing game copy rewritten per ban — ops/finance center titles drop 独立工作台, onboarding subtitle drops the arrow-chain (rewritten as one in-world sentence). The finance-center name in a code comment and in the CHANGELOG <li> (history) is intentionally untouched.",
+    "F2-line v24-4 (map home city): __v24BootMap no longer defaults to myCities() first key (seed first store is in Shanghai, shell city panel/chips/trade card are all Guangzhou) — home city is now fixed 广州市 (contract §2 revised: twin home city Guangzhou); CITYREAL.open receives ALL real store names (flattened from __v24MyCities, deduped) so cityreal cityStores() filters the current city pins and the city switcher reusing the same cfg.stores shows the other cities' markers when switched; rev keeps the game openCity algorithm (stores.length × 25, per-store monthly revenue stays ¥25万).",
+    "F2-line v24-4 (bottom bar): refreshBottom()'s three hardcoded \"实时累计 · 广州 8 家\" labels now read live GAME_GZ_STORES (same proxy as the top bar \"本市 N 家\", Bridge-computed from G.stores; seed has 2 Guangzhou stores, so it now reads 广州 2 家).",
+    "F2-line v24-4 (undefined toast): root cause — EVSTORE was a load-time snapshot of window.MOCK.stores, but at bundle parse time G.stores is still [] (defaultState stores: [], the 8 seed stores are only created at startup), so EVSTORE was permanently []; EVSTORE[0] is undefined and the first pushEvent (+20s) had a 1-in-5 chance of pushing \"undefined 评分波动，差评关键词：出餐慢…\" to the toast. Fix: EV_TPL's store template now calls live evStoreNames() (reads window.MOCK.stores each time — adapter getter reads G.stores, post-wireBIZ proxied to GAME.state.stores.list) and returns null when there are no stores; pushEvent() skips null events, so undefined can never reach the UI. storeDetail() also gained an empty-store guard (same class of risk: setTabs could call it with undefined when BIZ.storesX is empty). Checked and left unchanged (F2 time; homepage top3 snapshot later fixed by F3 P15, see below) and all firePlanToast callers (values defined or ternary-guarded); the 456 \"undefined\" literals in the output are all typeof guards/comments, not UI splices.",
+    "F3-line v24-5 (B5, E2 verdict): removed the v24-3 tail override body.v24-desktop #center{pointer-events:auto} from V24_OVERRIDES_CSS (build script only; P9 hasHqFin fix untouched). Prototype #center{pointer-events:none} (twin.css, scoped verbatim) is now the effective rule, so desktop map drag and store-pin click work again; #districts/#tradeCard keep their own pointer-events:auto. Hit-test expectation changed with it: the center point (720,450) must now hit the map canvas (.maplibregl-canvas inside #crFull/#crMap); the other four points must still hit twin elements. v24-smoke.mjs and v24-accept.mjs updated to that expectation (elAt now also reports the canvas class).",
+    "F3-line v24-5 (B6): #rankList was rendered exactly once at bundle parse time (twin 938), when MOCK.stores was still empty, so innerHTML stayed \"\" forever even after Bridge mapping and real revenue appeared. Fix (P15, build-time patch in refreshBottom, which runs every 500ms): re-render Top3 from live window.MOCK.stores sorted by revenue (real store names + real lastDay revenue via fmt). Verified: the twin.html:344 rule #rankList .rankRow:nth-child(n+2){display:none} lives ONLY inside @media (max-width:960px) and (orientation:landscape) — a deliberate narrow-landscape single-row compaction (kpi3/todoRow do the same); desktop 1440px shows all 3 rows in the prototype, so the CSS is intentional and untouched.",
+    "F4-line v24-6 (title): <title> was still V23 · 地图优化版 while the in-game settings page already showed V24 · 城市经营版; build-time replaceOnce (exactly 1×) to V24 · 城市经营版. The 2 \"V23，HEAD df896aa\" provenance comments are untouched history.",
+    "F4-line v24-6 (skyline 404 — PRESCRIBED FIX PROVEN INFEASIBLE, reverted per task fallback): the 2 <img src=\"map-assets/skyline.jpg\"> (twin city panel) resolve to /versions/v24/map-assets/skyline.jpg from the archive copy. The prescribed parse-time tail rewrite was implemented and tested: it DID fix display (archive DOM src rewritten to /map-assets/skyline.jpg, both naturalWidth 2022) but did NOT eliminate the failed request — the browser issues the image request while parsing, before any script placed after the img tags executes (preload scanner / parser-initiated fetch), so the 404 for /versions/v24/map-assets/skyline.jpg still logged once and the extended final check still failed on failed-requests. Per the task fallback instruction the rewrite was reverted (no script injected, no second file; one build output still serves both locations) and the archive 404 remained as-is in v24-6. Superseded in v24-7 (F5): candidate (a) adopted — data-src + parse-time src assignment (see next note). No script placement after the img tags can prevent the scanner request.",
+    "F5-line v24-7 (skyline 404 — FIXED via data-src): build rewrites the 2 <img src=\"assets/skyline.jpg\"> to data-src=\"map-assets/skyline.jpg\" (raw HTML has no src, so the preload scanner fetches nothing — F4 proved post-hoc src rewriting cannot prevent the parser-initiated request). A small parse-time script (id v24-skyline-src, injected immediately after the twin body, before the bundle) sets src per image: at the repo root the data-src value is used as-is; under /versions/<dir>/ the /versions/<dir>/ segment is stripped via location.pathname.replace(/\\/versions\\/[^/]+\\/[^/]*$/, '/') and prepended, giving the repo-root absolute path (including a Pages subpath prefix). One build output serves both locations; no data URI (would bloat the 6.1MB file and duplicate the image) and no second file. Build asserts: data-src skyline exactly 2, injected script exactly 1, no residual src=\"map-assets/skyline.jpg\" in the output.",
+    "F3-line v24-5 (.coords probe): E2 probe 1 saw one \"Cannot read properties of undefined (reading 'coords')\" pageerror, probe 2 + full suites (40/40 + 44/44) zero repro. Audit: every .coords read in game-repo/map-assets/cityreal.js is guarded or structurally safe — hiBus/hiMetro longest guarded by ternary, buildGraph/makeRoute/congestionSegs read segLen objects only, makeRoute guards empty segments, station-click lines entries always carry coords, stepRiders routes are null-checked at push. The only other .coords reads in the output are inside the V23-vendored Leaflet copy (tile/geolocation internals, untouched). No reachable unguarded read found; NOT hard-patched, left for E-line re-verification."
+  ]
+}

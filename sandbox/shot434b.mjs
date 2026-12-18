@@ -1,0 +1,16 @@
+import { chromium } from 'playwright';
+const b=await chromium.launch();
+const p=await b.newPage({viewport:{width:1440,height:900}});
+const errs=[]; p.on('pageerror',e=>errs.push(String(e)));
+await p.goto('http://127.0.0.1:8899/twin.html');
+await p.waitForTimeout(3000);
+await p.getByText('开始经营').first().click().catch(e=>console.log('click',String(e).slice(0,100)));
+await p.waitForTimeout(45000);
+console.log(await p.evaluate(()=>document.body.innerText.slice(0,300).replace(/\n/g,' | ')),'errs',errs.slice(0,3));
+await p.screenshot({path:'/home/hatch/workspace/v434-1440-main.png'});
+console.log('hq',await p.evaluate(()=>{try{hq434Open();return 'opened'}catch(e){return 'ERR '+e}}));
+await p.waitForTimeout(1500);
+await p.keyboard.down('w'); await p.waitForTimeout(800); await p.keyboard.up('w');
+await p.screenshot({path:'/home/hatch/workspace/v434-1440-hqwalk.png'});
+console.log('errs',errs.slice(0,3));
+await b.close();

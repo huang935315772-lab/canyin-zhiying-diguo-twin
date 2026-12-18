@@ -1,0 +1,20 @@
+import { chromium } from 'playwright';
+import fs from 'node:fs';
+const browser = await chromium.launch({args:['--disable-frame-rate-limit','--use-gl=swiftshader']});
+const page = await browser.newPage({viewport:{width:1440,height:900}});
+const errs=[],fails=[],cons=[];
+page.on('pageerror',e=>errs.push(e.message.slice(0,160)));
+page.on('requestfailed',r=>fails.push(r.url().slice(-90)+' '+(r.failure()||{}).errorText));
+page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')cons.push(m.type()+': '+m.text().slice(0,160));});
+await page.goto('http://127.0.0.1:8897/twin.html',{waitUntil:'load',timeout:90000});
+await page.waitForTimeout(6000); await page.keyboard.press('Escape');
+for(let i=0;i<9;i++){ await page.waitForTimeout(10000);
+  const info=await page.evaluate(()=>({ver:TWIN_GAME_VERSION,cs:[...document.querySelectorAll('canvas')].map(c=>[c.width,c.height]).slice(0,7)}));
+  console.log(i,JSON.stringify(info));
+}
+console.log('errs',errs.slice(0,5)); console.log('fails',fails.slice(0,10)); console.log('console',cons.slice(0,10));
+const cdp=await page.context().newCDPSession(page);
+const r=await cdp.send('Page.captureScreenshot',{format:'png'});
+fs.writeFileSync('/home/hatch/workspace/v396-live-main.png',Buffer.from(r.data,'base64'));
+fs.copyFileSync('/home/hatch/workspace/v396-live-main.png','/home/hatch/workspace/v396-main-1440.png');
+await browser.close();
