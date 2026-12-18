@@ -77,12 +77,9 @@ function deptWorkbench(B, d, navIx, targetSp) {
   if (typeof fix430DeptLive === 'function') fix430DeptLive(d);
   if (typeof fix431DeptLive === 'function') fix431DeptLive(d);
   if (typeof fix432DeptLive === 'function') fix432DeptLive(d);
+  if (typeof fix434DeptLive === 'function') fix434DeptLive(d);
   const kpisShow = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d)
     : (d.id === 'aud' && typeof auditOpsKpis === 'function') ? auditOpsKpis() : d.kpis;
-  if (d.id === 'mkt') { try { // 会员总数与储值余额读 member 台账现算（MEMBER-SPLICE 第 6 条）
-    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberTotal === 'function') d.kpis.forEach(function (k) { if (k[0] === '会员总数') k[1] = GAME.sel.memberTotal().toLocaleString('zh-CN'); });
-    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storedLiability === 'function') (d.mods || []).forEach(function (m) { (m.rows || []).forEach(function (r) { if (r[0] === '储值余额') r[1] = '¥' + Math.round(GAME.sel.storedLiability()).toLocaleString('zh-CN'); }); });
-  } catch (e) {} }
   /* RUN-6（v1.8）：工作台页眉显示本部门名，不再沿用总部总览标题；
    * 面包屑同步为「行无疆总部 › 部门名」；副标题用部门使命（一句游戏世界里的话）。 */
   $('#sheetTitle').textContent = d.name;
