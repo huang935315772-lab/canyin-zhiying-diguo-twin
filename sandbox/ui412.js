@@ -331,7 +331,8 @@ function _ui412Paint() {
   if (empty) {
     var showing = unsched.filter(function (chip) {
       return (!chip.style || chip.style.display !== 'none') &&
-        !_ui412HasClass(chip, 'ui410Hidden');
+        !_ui412HasClass(chip, 'ui410Hidden') &&
+        !_ui412HasClass(chip, 'ui414Hidden');
     }).length;
     var showEmpty = _ui412Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
@@ -343,7 +344,8 @@ function _ui412Paint() {
   if (!btn) return;
   var visChips = chips.filter(function (chip) {
     return (!chip.style || chip.style.display !== 'none') &&
-      !_ui412HasClass(chip, 'ui410Hidden');
+      !_ui412HasClass(chip, 'ui410Hidden') &&
+      !_ui412HasClass(chip, 'ui414Hidden');
   });
   var visUnsched = visChips.filter(_ui412ChipUnscheduled).length;
   var showingNow = _ui412Only ? visUnsched : m;

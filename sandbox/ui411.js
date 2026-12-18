@@ -313,7 +313,8 @@ function _ui411Paint() {
     return (!chip.style || chip.style.display !== 'none') &&
       !(chip.classList && chip.classList.contains &&
         (chip.classList.contains('ui410Hidden') ||
-         chip.classList.contains('ui412Hidden')));
+         chip.classList.contains('ui412Hidden') ||
+         chip.classList.contains('ui414Hidden')));
   }).length;
   if (_ui411SortOn && total < 2) _ui411SortOn = false;
   if (_ui411SortOn) {
