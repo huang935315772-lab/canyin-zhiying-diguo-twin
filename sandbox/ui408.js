@@ -257,7 +257,7 @@ function _ui408Paint() {
   if (!btn) return;
   var marks = _ui408Marks();
   btn.textContent = marks > 0
-    ? '清掉看过标记，重看一遍 · 看过 ' + marks + ' 张'
+    ? '清掉看过标记，重看一遍 · 本回看过 ' + marks + ' 张（含其他摊）'
     : '还没看过哪张，不用清';
   btn.disabled = marks === 0;
   if (btn.setAttribute) {
@@ -265,10 +265,11 @@ function _ui408Paint() {
     if (marks === 0) btn.setAttribute('disabled', '');
     else if (btn.removeAttribute) btn.removeAttribute('disabled');
     btn.setAttribute('aria-label', marks > 0
-      ? '把看过标记都清掉，从头再看一遍，眼下看过 ' + marks + ' 张'
+      ? '把看过标记都清掉，从头再看一遍，本回看过 ' + marks +
+        ' 张（含其他摊）'
       : '眼下还没看过哪张，没有标记要清');
     btn.setAttribute('title', marks > 0
-      ? '看过的标记全清掉，名单从头再挑一遍'
+      ? '本回看过的标记全清掉（含其他摊），名单从头再挑一遍'
       : '还没看过哪张，不用清');
   }
 }
@@ -309,7 +310,10 @@ function ui408ClearSeen() {
       ? 'ui407UnseenBtn' : 'ui407AllBtn') ||
       _ui408ById('ui407AllBtn') || _ui408ById('ui407UnseenBtn');
     if (target && target.focus) {
-      try { target.focus(); } catch (e) {}
+      try { target.focus({ preventScroll: true }); }
+      catch (e) {
+        try { target.focus(); } catch (e2) {}
+      }
     }
   }
   return marks;

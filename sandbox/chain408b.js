@@ -32,7 +32,7 @@
  *   ③ 同店隔三十天再办下一回（两件合算冷却）；账暂
  *      缺、现金不够整笔不动明说为什么；大额另过既
  *      有重大事项核对，没确认一分不动。两步确认记
- *      金额，变价拒绝重确认不扣款；办前预检快照越
+ *      金额、日子与当时样子，变价、隔日或样子变了拒绝重确认不扣款；办前预检快照越
  *      界钳制。
  *   ④ 一个月回看只读现账对照，只看变化不归因。
  * 状态挂 GAME.state.cross.chain408b（格式仍为 1），懒
@@ -64,7 +64,7 @@ var _ch408bPhaseNames = { heavy: '餐具破损更换花费偏厚', paying: '餐�
   calm: '没记餐具破损更换花费', closed: '没开门', missing: '餐具破损更换账暂缺' };
 var _ch408bSelId = '';    /* 卡上点选的店，只存页面变量 */
 var _ch408bMsg = '';
-var _ch408bConfirm = '';  /* 先问一句时记下种类与店，只记在眼前 */
+var _ch408bConfirm = '';  /* 先问一句时记下种类、店、金额、日子与当时样子，只记在眼前 */
 var _ch408bShowAll = false; /* 排行展开全部店，只存页面变量 */
 
 /* ---------- 小工具 ---------- */
@@ -539,12 +539,17 @@ function _ch408bJournalBook(today) {
     var amtC = _ch408bReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
-    /* 跨链摘要去重：别条链的流水不进餐具破损更换账 */
-    if (/打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|工服|洗涤/.test(memo)) return;
     var isTableware = /(餐具|碗碟|破损更换)/.test(memo);
-    var isRefund = amtC > 0 && isTableware &&
-      /(退款|退回|退货|赔付)/.test(memo);
-    var isFoodCost = amtC < 0 && !isTableware && !isRefund &&
+    /* 本链词优先：摘要写了餐具/碗碟/破损更换就不因顺带写了别条链的词整笔丢掉；
+     * 餐具洗消、消毒归餐具洗消那条，餐具洗涤归工服洗涤那条，这边让开免双计；
+     * 没写本链、只写别条链（含油烟/净化器/烟道清洗）的才去重。 */
+    if (/(洗消|消毒|洗涤)/.test(memo) ||
+        (!isTableware && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|工服|洗涤|油烟|净化器|烟道清洗/.test(memo))) return;
+    /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
+     * 挂营收科目进账也不当堂食营收。 */
+    var isRefundWord = /(退款|退回|退货|赔付)/.test(memo);
+    var isRefund = amtC > 0 && isTableware && isRefundWord;
+    var isFoodCost = amtC < 0 && !isTableware && !isRefundWord &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
     var key = String(e.bizRef.id);
     var rec = byStore[key] || (byStore[key] = {
@@ -555,7 +560,7 @@ function _ch408bJournalBook(today) {
       rec.lastRefundDay = Math.floor(e.day);
     }
     if (_ch408bYm(e.day) !== ym) return;
-    if (amtC < 0 && isTableware && !isRefund) {
+    if (amtC < 0 && isTableware && !isRefundWord) {
       rec.deductYuan += Math.round(-amtC / 100);
       rec.deductCount++;
     }
@@ -563,7 +568,7 @@ function _ch408bJournalBook(today) {
       rec.foodYuan += Math.round(-amtC / 100);
       rec.foodCount++;
     }
-    if (amtC > 0 && e.acct === 'rev_store') {
+    if (amtC > 0 && e.acct === 'rev_store' && !isRefundWord) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
@@ -1150,12 +1155,16 @@ function chain408bHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  var askedAmt = _ch408bConfirm.indexOf(askedKey) === 0
-    ? +_ch408bConfirm.slice(askedKey.length) : null;
-  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
-  if (confirmed !== true || askedAmt == null) {
-    _ch408bConfirm = kind + ':' + row.id + ':' + step.totalYuan;
+  /* 先问时把种类、店、金额、日子与当时样子记成一串，
+   * 确认时整串对得上才办；变价、隔日、样子变了或拿
+   * 旧串来，都重新问一遍，钱一分不动。 */
+  var confirmKey = kind + ':' + row.id + ':' + step.totalYuan +
+    ':' + today + ':' + row.phase;
+  var askedKey = _ch408bConfirm;
+  var yesKey = typeof confirmed === 'string' ? confirmed
+    : confirmed === true ? askedKey : '';
+  if (!yesKey || !askedKey) {
+    _ch408bConfirm = confirmKey;
     _ch408bSelId = row.id;
     return _ch408bReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？' + _ch408bSnapTxt(row) + '，日营收约 ' + _ch408bMoney(row.dailyRevYuan) +
@@ -1170,23 +1179,26 @@ function chain408bHelp(storeId, kindName, confirmed, opts) {
       '同一笔钱不算两遍。一个月后回看当时与眼下对照。' +
       '想好了再确认，什么都还没变。',
       { needConfirm: true, storeId: row.id, kind: kind,
+        confirmed: confirmKey, confirmKey: confirmKey,
         phase: row.phase, orders: row.orders,
         deductYuan: row.deductYuan, ratePct: row.ratePct,
         monthRevYuan: row.monthRevYuan,
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  if (askedAmt !== step.totalYuan) {
-    var askedYuan = askedAmt;
-    _ch408bConfirm = askedKey + step.totalYuan;
+  if (yesKey !== askedKey || yesKey !== confirmKey) {
+    var askedYuan = +String(askedKey).split(':')[2];
+    _ch408bConfirm = confirmKey;
     _ch408bSelId = row.id;
     return _ch408bReject('confirm',
-      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
-      _ch408bMoney(askedYuan) + '，眼下一共 ' +
+      '这一回和刚才问你时对不上了：刚才一共 ' +
+      _ch408bMoney(isFinite(askedYuan) ? askedYuan : 0) + '，眼下一共 ' +
       _ch408bMoney(step.totalYuan) +
-      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      '，日子或这家店眼下的样子也可能变了，钱一分没动。照眼下再确认一遍，确认了才办。',
       { needConfirm: true, storeId: row.id, kind: kind,
-        askedYuan: askedYuan, totalYuan: step.totalYuan });
+        confirmed: confirmKey, confirmKey: confirmKey,
+        askedYuan: isFinite(askedYuan) ? askedYuan : null,
+        totalYuan: step.totalYuan });
   }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
@@ -1313,7 +1325,9 @@ function chain408bAct(act, arg, confirmed) {
   var kind = _ch408bKindId(act);
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
-    return chain408bHelp(storeId, kind, confirmed === true,
+    return chain408bHelp(storeId, kind,
+      confirmed === true || typeof confirmed === 'string'
+        ? confirmed : false,
       { founderConfirmed: !!(arg && typeof arg === 'object' &&
           arg.founderConfirmed === true) });
   }
@@ -1510,7 +1524,7 @@ function chain408bBind(root, rerender) {
         r = chain408bHelp(decode(parts[2]), parts[1]);
         if (!r || !r.needConfirm) _ch408bConfirm = '';
       } else if (parts[0] === 'yes') {
-        r = chain408bHelp(decode(parts[2]), parts[1], true,
+        r = chain408bHelp(decode(parts[2]), parts[1], _ch408bConfirm,
           { founderConfirmed: true });
         if (!r || !r.needConfirm) _ch408bConfirm = '';
       } else if (act === 'no') {

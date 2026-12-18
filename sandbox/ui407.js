@@ -286,12 +286,44 @@ function _ui407ListOpen() {
   var list = _ui407ById('ui406BusyList');
   return !!(list && !list.hidden);
 }
-/* 从名单点了一张直达：记成看过了，计数与名单随即
- * 对齐。弹层开着时不记（那一下本来就没滚过去）。 */
-function _ui407NoteChip(chip) {
+/* 从名单点了一张直达：真跳过去了才记成看过了，计
+ * 数与名单随即对齐；跳卡没跳成（卡被收走、名单里
+ * 认不着、弹层开着）不记看过，免得没看过的被划
+ * 掉。跳成没成照 ui406 上一下跳卡的结果认，认的须
+ * 是同一张，认完把那一下用掉，免得旧的一下给后来
+ * 的点冒充。名单兜底认到卡名钮、而那枚钮自己的信
+ * 还没补上时，这边先真跳一回，跳成了才记。 */
+function _ui407NoteChip(chip, fromList) {
   if (_ui407DialogOpen()) return false;
   var k = _ui407KeyOf(chip);
   if (!k) return false;
+  var go = null;
+  try {
+    if (typeof _ui406LastGo !== 'undefined') go = _ui406LastGo;
+  } catch (e) {}
+  try {
+    if (typeof _ui406LastGo !== 'undefined') _ui406LastGo = null;
+  } catch (e) {}
+  if (_ui407Seen[k]) return false;
+  var d = (chip && chip.dataset) || {};
+  var same = !!go && ((d.ui406CardId &&
+      String(go.id || '') === String(d.ui406CardId)) ||
+    (!d.ui406CardId && d.ui406CardTitle &&
+      String(go.title || '') === String(d.ui406CardTitle)));
+  if (!go || !go.ok || !same) {
+    if (!fromList) return false;
+    var jumped = false;
+    try {
+      if (typeof ui406GoBusy === 'function') {
+        jumped = !!ui406GoBusy(d.ui406CardId || '',
+          d.ui406CardTitle || '');
+      }
+    } catch (e) {}
+    try {
+      if (typeof _ui406LastGo !== 'undefined') _ui406LastGo = null;
+    } catch (e) {}
+    if (!jumped) return false;
+  }
   _ui407Seen[k] = true;
   _ui407Paint();
   return true;
@@ -303,12 +335,14 @@ function ui407SetMode(mode) {
   _ui407Paint();
   return _ui407Mode;
 }
-/* 切换钮上的话写清全部几张、没看过几张，眼下哪档
- * 标出来；没看过那档里看过的卡名钮藏起来（卡本身
- * 一张不动），全部那档里看过的淡一档；没看过的全
- * 看完了直说。名单没点开或没哪张有事时切换行跟着
- * 名单一起收着。正落在要藏起来的卡名钮上的落点顺
- * 到下一张没看过的，没有就落回切换钮，不丢落点。 */
+/* 切换钮上的话写清眼前名单全部几张、没看过几张，
+ * 眼下哪档标出来；没看过那档里看过的卡名钮藏起来
+ * （卡本身一张不动），全部那档里看过的淡一档、读
+ * 屏名里写明已看过、停上去看全名；没看过的全看完
+ * 了直说。名单没点开或没哪张有事时切换行跟着名单
+ * 一起收着。正落在要藏起来的卡名钮上的落点顺到它
+ * 后面下一张还摆着的卡名钮，没有就落回切换钮，落
+ * 点挪过去时不把页再滚一截，不丢落点。 */
 function _ui407Paint() {
   var row = _ui407ById('ui407SeenRow');
   var allBtn = _ui407ById('ui407AllBtn');
@@ -317,8 +351,8 @@ function _ui407Paint() {
   var chips = _ui407Chips();
   var counts = _ui407Counts();
   var open = _ui407ListOpen() && counts.total > 0;
-  var rescue = false;
-  chips.forEach(function (chip) {
+  var rescueFrom = -1;
+  chips.forEach(function (chip, chipIdx) {
     var k = _ui407KeyOf(chip);
     var seen = !!(k && _ui407Seen[k]);
     _ui407SetClass(chip, 'ui407Seen', seen);
@@ -329,12 +363,27 @@ function _ui407Paint() {
       else if (chip.removeAttribute) {
         chip.removeAttribute('aria-hidden');
       }
+      var fullTitle = chip.dataset
+        ? String(chip.dataset.ui406CardTitle || '') : '';
+      if (fullTitle) chip.setAttribute('title', fullTitle);
+      var label = chip.getAttribute
+        ? String(chip.getAttribute('aria-label') || '') : '';
+      if (label) {
+        label = label.replace('，已看过', '');
+        if (seen) {
+          label = label.indexOf('，你正看的就是这张') >= 0
+            ? label.replace('，你正看的就是这张',
+                '，已看过，你正看的就是这张')
+            : label + '，已看过';
+        }
+        chip.setAttribute('aria-label', label);
+      }
     }
     if (hide) {
       var ae = null;
       try { ae = document.activeElement; } catch (e) {}
       if (ae === chip || chip.focused) {
-        rescue = true;
+        rescueFrom = chipIdx;
         chip.focused = false;
       }
     }
@@ -350,15 +399,21 @@ function _ui407Paint() {
       })(chip);
     }
   });
-  if (rescue) {
+  if (rescueFrom >= 0) {
     var next = null;
-    chips.forEach(function (chip) {
-      if (next) return;
-      if (!chip.style || chip.style.display !== 'none') next = chip;
-    });
+    for (var ci = rescueFrom + 1; ci < chips.length; ci++) {
+      if (!chips[ci].style ||
+          chips[ci].style.display !== 'none') {
+        next = chips[ci];
+        break;
+      }
+    }
     var target = next || unseenBtn;
     if (target && target.focus) {
-      try { target.focus(); } catch (e) {}
+      try { target.focus({ preventScroll: true }); }
+      catch (e) {
+        try { target.focus(); } catch (e2) {}
+      }
     }
   }
   if (!row) return;
@@ -372,9 +427,9 @@ function _ui407Paint() {
       allBtn.setAttribute('aria-pressed',
         _ui407Mode === 'all' ? 'true' : 'false');
       allBtn.setAttribute('aria-label',
-        '名单里全部有事的卡都摆出来，共 ' + counts.total + ' 张' +
+        '眼前名单里全部有事的卡都摆出来，共 ' + counts.total + ' 张' +
         (_ui407Mode === 'all' ? '，眼下看的就是这一档' : ''));
-      allBtn.setAttribute('title', '有事的卡全摆出来');
+      allBtn.setAttribute('title', '眼前名单里有事的卡全摆出来');
     }
   }
   if (unseenBtn) {
@@ -384,7 +439,7 @@ function _ui407Paint() {
       unseenBtn.setAttribute('aria-pressed',
         _ui407Mode === 'unseen' ? 'true' : 'false');
       unseenBtn.setAttribute('aria-label',
-        '只看还没从名单点开看过的有事卡，共 ' +
+        '眼前名单里只看还没从名单点开看过的有事卡，共 ' +
         counts.unseen + ' 张' +
         (_ui407Mode === 'unseen' ? '，眼下看的就是这一档' : ''));
       unseenBtn.setAttribute('title', '看过的先收走，剩下的接着办');
@@ -452,7 +507,7 @@ function _ui407EnsureRow() {
         while (node && node.parentNode !== list) {
           node = node.parentNode;
         }
-        if (node) _ui407NoteChip(node);
+        if (node) _ui407NoteChip(node, true);
       });
     }
     var row = _ui407ById('ui407SeenRow');

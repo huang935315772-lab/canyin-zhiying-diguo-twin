@@ -8,7 +8,7 @@
  * ui406Install()），也可显式调 ui406Init() /
  * ui406Mount()（同一入口），重复调不会摆出第二份。
  * 只动摆法与标签，不改一笔经营数值、不落存档键：
- * 一、本版可见改进：本摊有事几张一眼看清、点开看哪
+ * 一、本版可见改进：眼前有事几张一眼看清、点开看哪
  *     几张——分组条现成的那一行里、紧挨「跳到本摊有
  *     事的最后一张」那枚钮前面多一枚常摆着的徽标钮
  *     （不进「更多工具」折叠行，急事几张要一眼看得
@@ -49,7 +49,7 @@
  *     卡；「回到刚才看的卡」的金边与记着的那张不
  *     碰，从名单跳过去落点留在名单那枚卡名钮上；紧
  *     凑宽松两档空当照旧；「标出本摊新卡」的题头一
- *     句与描金不碰。本摊眼下没哪张有事时钮上直说、
+ *     句与描金不碰。眼前没哪张有事时钮上直说、
  *     点了不展开。钮与名单里的卡名钮都不算一张卡、
  *     分组张数不变，钮至少 44px 高、长卡名截短、读
  *     屏听全名，长话折行不切半截；滚到时卡头让开粘
@@ -72,7 +72,7 @@ var UI406_CARDS = {
   chain406abox: 'ops', chain406bbox: 'ops', asset406box: 'ops'
 };
 var UI406_CSS = [
-  /* —— 一、本摊有事几张徽标钮：摆在分组条现成一行里，44px —— */
+  /* —— 一、眼前有事几张徽标钮：摆在分组条现成一行里，44px —— */
   '#hqsplit370Bar>div{flex-wrap:wrap;max-width:100%;' +
     'box-sizing:border-box}',
   '#ui406BusyBadgeBtn{flex:0 1 auto;min-width:44px;' +
@@ -217,6 +217,7 @@ function ui406Classify(id, title) {
  * 就够了。 */
 var _ui406Current = null;
 var _ui406Open = false;
+var _ui406LastGo = null; /* 上一下从名单跳卡成没成，记看过那边照这个认 */
 var _ui406Seen404 = null;
 var _ui406Seen403 = null;
 var _ui406Seen402 = null;
@@ -534,14 +535,23 @@ function _ui406NoteEvent(ev) {
  * 们共用当前卡）、不换空当与标记。弹层开着时不摆
  * 弄底下的页；名单里认不着这张时不动。 */
 function ui406GoBusy(id, title) {
-  if (_ui406DialogOpen()) return false;
+  if (_ui406DialogOpen()) {
+    _ui406LastGo = { id: String(id || ''), title: String(title || ''),
+      ok: false };
+    return false;
+  }
   var hit = null;
   _ui406BusyCards().forEach(function (it) {
     if (hit) return;
     if (id && it.id === String(id)) hit = it;
     else if (!id && title && it.title === String(title)) hit = it;
   });
-  if (!hit) { _ui406Paint(); return false; }
+  if (!hit) {
+    _ui406LastGo = { id: String(id || ''), title: String(title || ''),
+      ok: false };
+    _ui406Paint();
+    return false;
+  }
   var done = false;
   try {
     var calm = false;
@@ -563,26 +573,49 @@ function ui406GoBusy(id, title) {
       }
     }
   } catch (e) {}
+  _ui406LastGo = { id: hit.id, title: hit.title, ok: !!done };
   if (done) _ui406Remember(hit.card);
   return done;
 }
 /* 点徽标钮：名单展开或收回。没哪张有事时不展开；
- * 弹层开着时不摆弄底下的页。 */
+ * 弹层开着时不摆弄底下的页。刚展开时把分组条里
+ * 名单头那一行（切换行摆出来了就它、还没摆出来就
+ * 名单本身）滚到眼前，免得名单展开在看不见的地方。 */
 function ui406ToggleList(force) {
   if (_ui406DialogOpen()) return _ui406Open;
+  var wasOpen = _ui406Open;
   var busy = _ui406BusyCards();
   _ui406Open = (typeof force === 'boolean')
     ? force : !_ui406Open;
   if (!busy.length) _ui406Open = false;
   _ui406Paint();
+  if (_ui406Open && !wasOpen) {
+    var target = _ui406ById('ui407SeenRow');
+    if (!target || target.hidden) target = _ui406ById('ui406BusyList');
+    if (target && target.scrollIntoView) {
+      var calm = false;
+      try {
+        calm = typeof matchMedia === 'function' &&
+          matchMedia('(prefers-reduced-motion: reduce)').matches;
+      } catch (e) {}
+      try {
+        target.scrollIntoView({ block: 'nearest',
+          behavior: calm ? 'auto' : 'smooth' });
+      } catch (e) {
+        try { target.scrollIntoView(); } catch (e2) {}
+      }
+    }
+  }
   return _ui406Open;
 }
 function ui406ListOpen() { return _ui406Open; }
-/* 徽标钮上的话写清本摊有事几张、点开看哪几张；名
- * 单展开时逐张摆卡名钮，长卡名截短、读屏听全名，
- * 正看着的那张标出来。名单没变时不重摆卡名钮，免
- * 得正落在卡名钮上的键盘落点被冲掉；只把正看着的
- * 标原地换过去。没哪张有事时直说、名单收回。 */
+/* 徽标钮上的话写清眼前有事几张、点开看哪几张（数
+ * 的是眼前摆着的卡，被分组收走的不在这个数里）；名
+ * 单展开时逐张摆卡名钮，长卡名截短、读屏听全名、
+ * 停上去也看全名，看过的读屏名里写明已看过，正看
+ * 着的那张标出来。名单没变时不重摆卡名钮，免得正
+ * 落在卡名钮上的键盘落点被冲掉；只把正看着的标原
+ * 地换过去。眼前没哪张有事时直说、名单收回。 */
 function _ui406Paint() {
   var btn = _ui406ById('ui406BusyBadgeBtn');
   var list = _ui406ById('ui406BusyList');
@@ -591,9 +624,9 @@ function _ui406Paint() {
   if (!busy.length) _ui406Open = false;
   if (btn) {
     btn.textContent = busy.length
-      ? '本摊有事 ' + busy.length + ' 张 · ' +
+      ? '眼前有事 ' + busy.length + ' 张 · ' +
         (_ui406Open ? '收起名单' : '点开看哪几张')
-      : '本摊眼下没哪张有事';
+      : '眼前没哪张有事';
     if (btn.setAttribute) {
       btn.setAttribute('aria-disabled',
         busy.length ? 'false' : 'true');
@@ -607,14 +640,14 @@ function _ui406Paint() {
         _ui406Open ? 'true' : 'false');
       btn.setAttribute('aria-controls', 'ui406BusyList');
       btn.setAttribute('aria-label', busy.length
-        ? '本摊有事 ' + busy.length + ' 张，' +
+        ? '眼前有事 ' + busy.length + ' 张，' +
           (_ui406Open
             ? '名单正展开着，点这里收回'
             : '点开看哪几张有事')
-        : '本摊眼下没哪张有事');
+        : '眼前没哪张有事');
       btn.setAttribute('title', busy.length
-        ? '先看清哪几张有事，再挑着办'
-        : '本摊眼下没哪张有事');
+        ? '眼前摆着的卡里先看清哪几张有事，再挑着办'
+        : '眼前没哪张有事');
     }
   }
   if (!list) return;
@@ -659,10 +692,19 @@ function _ui406Paint() {
       chip.textContent = '《' + _ui406Short(it.title) + '》' +
         (it.isCurrent ? ' · 正看着' : '');
       _ui406SetClass(chip, 'ui406Here', it.isCurrent);
+      var seen406 = false;
+      try {
+        if (typeof _ui407Seen !== 'undefined' && _ui407Seen) {
+          seen406 = !!_ui407Seen[it.id ? 'id:' + it.id
+            : 'title:' + it.title];
+        }
+      } catch (e) {}
       if (chip.setAttribute) {
+        chip.setAttribute('title', it.title);
         chip.setAttribute('aria-label',
-          '去看有事的卡《' + it.title + '》，本摊有事的第 ' +
+          '去看有事的卡《' + it.title + '》，眼前有事的第 ' +
           (idx + 1) + ' 张，共 ' + busy.length + ' 张' +
+          (seen406 ? '，已看过' : '') +
           (it.isCurrent ? '，你正看的就是这张' : ''));
         if (it.isCurrent) {
           chip.setAttribute('aria-current', 'true');

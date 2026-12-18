@@ -578,7 +578,9 @@ function _a407CollectFresh() {
       (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null),
       (typeof ASSET402_SAMPLE !== 'undefined' ? ASSET402_SAMPLE : null),
       (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null),
-      (typeof ASSET406_SAMPLE !== 'undefined' ? ASSET406_SAMPLE : null)
+      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null),
+      (typeof ASSET406_SAMPLE !== 'undefined' ? ASSET406_SAMPLE : null),
+      (typeof ASSET408_SAMPLE !== 'undefined' ? ASSET408_SAMPLE : null)
   ];
   otherSamples.forEach(function (list) {
     if (!Array.isArray(list)) return;
@@ -1143,6 +1145,35 @@ function _a407AuditOf(col) {
       }
     });
   }
+  /* 赛道写的是册上没有的、或压根没写赛道的抽样件，
+   * 进不了任何一格：也计入这一层对不上的清单，不
+   * 能因为没进格就报格内赛道清单都对得上。 */
+  var _orphanTrack407 = Object.create(null);
+  pool.forEach(function (e) {
+    if (e.bookKey !== 'food' || !e.sample) return;
+    var hasKnown = e.tracks.some(function (tn) {
+      return _trackNames407.indexOf(tn) >= 0;
+    });
+    if (hasKnown) return;
+    cellTrackChecked++;
+    var trackTxt = e.tracks.length
+      ? e.tracks.join('、') : '（没写赛道）';
+    var oKey = (e.batch || 0) + '|' + trackTxt;
+    var oRow = _orphanTrack407[oKey] ||
+      (_orphanTrack407[oKey] = { batch: e.batch || 0,
+        track: trackTxt, count: 0, badTrackNames: [] });
+    oRow.count++;
+    if (oRow.badTrackNames.indexOf(e.name) < 0) {
+      oRow.badTrackNames.push(e.name);
+    }
+  });
+  Object.keys(_orphanTrack407)
+    .map(function (k) { return _orphanTrack407[k]; })
+    .sort(function (a, b) {
+      return a.batch - b.batch ||
+        (a.track < b.track ? -1 : a.track > b.track ? 1 : 0);
+    })
+    .forEach(function (r) { cellTrackIssues.push(r); });
   /* 第十九步再深一层：十六批乘十二赛道一百九十二格
    * 逐格复核格内名称写法——册上名字带规格或包装后缀
    * （括号规格、重量、整箱散装这类）、照本名对不上
