@@ -21,7 +21,7 @@ const load = (g, f) => runInContext(fs.readFileSync(path.join(SB, f), 'utf8'), g
 function J(g, code) { return JSON.parse(ev(g, `JSON.stringify(${code})`)); }
 
 /* 游戏日 214 = 2026年12月3日。天河店本月堂食营收流
- * 水 ¥200,000、消防器材维保花费 ¥16,000（消防器材维保/灭火器更换/维保巡检费/消防器材检修费 4 笔）、占比 8% 消防器材维保花费偏厚，食材花费对照
+ * 水 ¥200,000、消防器材维保花费 ¥16,000（消防器材维保/灭火器更换/消防维保巡检费/消防器材检修费 4 笔）、占比 8% 消防器材维保花费偏厚，食材花费对照
  * ¥80,000（食材科目 ¥64,000+食材进货 ¥16,000），本月消防器材退款 ¥3,000，日营收 ¥8,600/240 单，消防器材集中检修
  * ¥1,900、维保巡检加派 ¥1,200；北京1店堂食 ¥100,000、
  * 灭火器年检费 ¥2,000、占比 2% 消防器材维保花费在记；深圳店没记消防器材；广州旧店没开门；上海店记着消防器材但堂食营收流
@@ -65,7 +65,7 @@ function fresh() {
     { day: 213, acct: 'misc', amountC: -500000,
       memo: '灭火器更换 行无疆·天河店', bizRef: { type: 'store', id: 1 } },
     { day: 213, acct: 'food', amountC: -250000,
-      memo: '维保巡检费 行无疆·天河店', bizRef: { type: 'store', id: 1 } },
+      memo: '消防维保巡检费 行无疆·天河店', bizRef: { type: 'store', id: 1 } },
     { day: 213, acct: 'misc', amountC: -150000,
       memo: '消防器材检修费 行无疆·天河店', bizRef: { type: 'store', id: 1 } },
     { day: 212, acct: 'rev_store', amountC: 20000000,
@@ -89,7 +89,7 @@ function fresh() {
     { day: 212, acct: 'misc', amountC: -800000,
       memo: '消防器材维保 行无疆·上海店', bizRef: { type: 'store', id: 5 } },
     { day: 212, acct: 'misc', amountC: -400000,
-      memo: '维保巡检费 行无疆·无账店', bizRef: { type: 'store', id: 6 } },
+      memo: '消防维保巡检费 行无疆·无账店', bizRef: { type: 'store', id: 6 } },
     { day: 212, acct: 'rev_store', amountC: 5000000,
       memo: '门店营收 行无疆·无账店', bizRef: { type: 'store', id: 6 } }
   ];`);

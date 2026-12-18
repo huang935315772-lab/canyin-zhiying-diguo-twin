@@ -32,7 +32,7 @@
  *   ③ 同店隔三十天再办下一回（两件合算冷却）；账暂
  *      缺、现金不够整笔不动明说为什么；大额另过既
  *      有重大事项核对，没确认一分不动。两步确认记
- *      金额，变价拒绝重确认不扣款；办前预检快照越
+ *      金额、日子与当时样子，变价、隔日或样子变了拒绝重确认不扣款；办前预检快照越
  *      界钳制。
  *   ④ 一个月回看只读现账对照，只看变化不归因。
  * 状态挂 GAME.state.cross.chain406a（格式仍为 1），懒
@@ -64,7 +64,7 @@ var _ch406aPhaseNames = { heavy: '保温箱损耗花费偏厚', paying: '保温�
   calm: '没记保温箱损耗花费', closed: '没开门', missing: '保温箱损耗账暂缺' };
 var _ch406aSelId = '';    /* 卡上点选的店，只存页面变量 */
 var _ch406aMsg = '';
-var _ch406aConfirm = '';  /* 先问一句时记下种类与店，只记在眼前 */
+var _ch406aConfirm = '';  /* 先问一句时记下种类、店、金额、日子与当时样子，只记在眼前 */
 var _ch406aShowAll = false; /* 排行展开全部店，只存页面变量 */
 
 /* ---------- 小工具 ---------- */
@@ -539,12 +539,15 @@ function _ch406aJournalBook(today) {
     var amtC = _ch406aReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
-    /* 跨链摘要去重：别条链的流水不进保温箱损耗账 */
-    if (/打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|工服|洗涤|油烟|净化器|烟道清洗|餐具|碗碟|破损更换/.test(memo)) return;
     var isBox = /(保温箱|送餐箱|保温袋)/.test(memo);
-    var isRefund = amtC > 0 && isBox &&
-      /(退款|退回|退货|赔付)/.test(memo);
-    var isFoodCost = amtC < 0 && !isBox && !isRefund &&
+    /* 本链词优先：摘要写了本链的事就不因顺带写了别条链的词整笔丢掉；
+     * 没写本链、只写别条链的才去重。 */
+    if (!isBox && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|工服|洗涤|油烟|净化器|烟道清洗|餐具|碗碟|破损更换/.test(memo)) return;
+    /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
+     * 挂营收科目进账也不当堂食营收。 */
+    var isRefundWord = /(退款|退回|退货|赔付)/.test(memo);
+    var isRefund = amtC > 0 && isBox && isRefundWord;
+    var isFoodCost = amtC < 0 && !isBox && !isRefundWord &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
     var key = String(e.bizRef.id);
     var rec = byStore[key] || (byStore[key] = {
@@ -555,7 +558,7 @@ function _ch406aJournalBook(today) {
       rec.lastRefundDay = Math.floor(e.day);
     }
     if (_ch406aYm(e.day) !== ym) return;
-    if (amtC < 0 && isBox && !isRefund) {
+    if (amtC < 0 && isBox && !isRefundWord) {
       rec.deductYuan += Math.round(-amtC / 100);
       rec.deductCount++;
     }
@@ -563,7 +566,7 @@ function _ch406aJournalBook(today) {
       rec.foodYuan += Math.round(-amtC / 100);
       rec.foodCount++;
     }
-    if (amtC > 0 && e.acct === 'rev_store') {
+    if (amtC > 0 && e.acct === 'rev_store' && !isRefundWord) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
@@ -1150,12 +1153,16 @@ function chain406aHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  var askedAmt = _ch406aConfirm.indexOf(askedKey) === 0
-    ? +_ch406aConfirm.slice(askedKey.length) : null;
-  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
-  if (confirmed !== true || askedAmt == null) {
-    _ch406aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
+  /* 先问时把种类、店、金额、日子与当时样子记成一串，
+   * 确认时整串对得上才办；变价、隔日、样子变了或拿
+   * 旧串来，都重新问一遍，钱一分不动。 */
+  var confirmKey = kind + ':' + row.id + ':' + step.totalYuan +
+    ':' + today + ':' + row.phase;
+  var askedKey = _ch406aConfirm;
+  var yesKey = typeof confirmed === 'string' ? confirmed
+    : confirmed === true ? askedKey : '';
+  if (!yesKey || !askedKey) {
+    _ch406aConfirm = confirmKey;
     _ch406aSelId = row.id;
     return _ch406aReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？' + _ch406aSnapTxt(row) + '，日营收约 ' + _ch406aMoney(row.dailyRevYuan) +
@@ -1170,23 +1177,26 @@ function chain406aHelp(storeId, kindName, confirmed, opts) {
       '同一笔钱不算两遍。一个月后回看当时与眼下对照。' +
       '想好了再确认，什么都还没变。',
       { needConfirm: true, storeId: row.id, kind: kind,
+        confirmed: confirmKey, confirmKey: confirmKey,
         phase: row.phase, orders: row.orders,
         deductYuan: row.deductYuan, ratePct: row.ratePct,
         monthRevYuan: row.monthRevYuan,
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  if (askedAmt !== step.totalYuan) {
-    var askedYuan = askedAmt;
-    _ch406aConfirm = askedKey + step.totalYuan;
+  if (yesKey !== askedKey || yesKey !== confirmKey) {
+    var askedYuan = +String(askedKey).split(':')[2];
+    _ch406aConfirm = confirmKey;
     _ch406aSelId = row.id;
     return _ch406aReject('confirm',
-      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
-      _ch406aMoney(askedYuan) + '，眼下一共 ' +
+      '这一回和刚才问你时对不上了：刚才一共 ' +
+      _ch406aMoney(isFinite(askedYuan) ? askedYuan : 0) + '，眼下一共 ' +
       _ch406aMoney(step.totalYuan) +
-      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      '，日子或这家店眼下的样子也可能变了，钱一分没动。照眼下再确认一遍，确认了才办。',
       { needConfirm: true, storeId: row.id, kind: kind,
-        askedYuan: askedYuan, totalYuan: step.totalYuan });
+        confirmed: confirmKey, confirmKey: confirmKey,
+        askedYuan: isFinite(askedYuan) ? askedYuan : null,
+        totalYuan: step.totalYuan });
   }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
@@ -1313,7 +1323,9 @@ function chain406aAct(act, arg, confirmed) {
   var kind = _ch406aKindId(act);
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
-    return chain406aHelp(storeId, kind, confirmed === true,
+    return chain406aHelp(storeId, kind,
+      confirmed === true || typeof confirmed === 'string'
+        ? confirmed : false,
       { founderConfirmed: !!(arg && typeof arg === 'object' &&
           arg.founderConfirmed === true) });
   }
@@ -1510,7 +1522,7 @@ function chain406aBind(root, rerender) {
         r = chain406aHelp(decode(parts[2]), parts[1]);
         if (!r || !r.needConfirm) _ch406aConfirm = '';
       } else if (parts[0] === 'yes') {
-        r = chain406aHelp(decode(parts[2]), parts[1], true,
+        r = chain406aHelp(decode(parts[2]), parts[1], _ch406aConfirm,
           { founderConfirmed: true });
         if (!r || !r.needConfirm) _ch406aConfirm = '';
       } else if (act === 'no') {

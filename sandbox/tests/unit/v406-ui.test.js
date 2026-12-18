@@ -155,21 +155,21 @@ test('徽标写清有事几张，点开名单逐张列卡名，点哪张到哪�
   expect(inner.querySelectorAll('#ui406BusyList')).toHaveLength(1);
   const btn = badge(inner);
   expect(ev(ctx, 'ui406Current()')).toBeNull();
-  expect(btn.textContent).toBe('本摊有事 3 张 · 点开看哪几张');
+  expect(btn.textContent).toBe('眼前有事 3 张 · 点开看哪几张');
   expect(btn.attrs['aria-disabled']).toBe('false');
   expect(btn.attrs['aria-expanded']).toBe('false');
   expect(btn.attrs['aria-controls']).toBe('ui406BusyList');
-  expect(btn.attrs['aria-label']).toContain('本摊有事 3 张');
+  expect(btn.attrs['aria-label']).toContain('眼前有事 3 张');
   expect(list(inner).hidden).toBe(true); // 没点开名单不占地方
   btn.click();
   expect(ev(ctx, 'ui406ListOpen()')).toBe(true);
-  expect(btn.textContent).toBe('本摊有事 3 张 · 收起名单');
+  expect(btn.textContent).toBe('眼前有事 3 张 · 收起名单');
   expect(btn.attrs['aria-expanded']).toBe('true');
   const chips = list(inner).children;
   expect(chips.map(c => c.textContent)).toEqual(
     ['《门店急事》', '《供货告急》', '《冷柜故障》']);
   expect(chips[1].attrs['aria-label'])
-    .toContain('去看有事的卡《供货告急》，本摊有事的第 2 张，共 3 张');
+    .toContain('去看有事的卡《供货告急》，眼前有事的第 2 张，共 3 张');
   // 挑中间那张办：滚到它题头、成当前卡、名单还展开
   // 着、正看着的标落在它身上，落点留在卡名钮上
   chips[1].click();
@@ -189,7 +189,7 @@ test('徽标写清有事几张，点开名单逐张列卡名，点哪张到哪�
   btn.click();
   expect(ev(ctx, 'ui406ListOpen()')).toBe(false);
   expect(list(inner).hidden).toBe(true);
-  expect(btn.textContent).toBe('本摊有事 3 张 · 点开看哪几张');
+  expect(btn.textContent).toBe('眼前有事 3 张 · 点开看哪几张');
   ev(ctx, 'ui406Mount()'); ev(ctx, 'ui406Guard()');
   expect(inner.querySelectorAll('#ui406BusyBadgeBtn')).toHaveLength(1);
   expect(inner.querySelectorAll('#ui406BusyList')).toHaveLength(1);
@@ -211,7 +211,7 @@ test('点开或键盘落进哪张记成当前卡，名单里标出正看着的�
   sheetBody.fire('click', { target: calm.children[0] });
   expect(ev(ctx, 'ui406Current()').id).toBe('lifeBox');
   expect(chips.every(c => !c.className.includes('ui406Here'))).toBe(true);
-  expect(btn.textContent).toBe('本摊有事 2 张 · 收起名单');
+  expect(btn.textContent).toBe('眼前有事 2 张 · 收起名单');
   // 键盘落进头一张有事的：标跟着换
   sheetBody.fire('focusin', { target: busy1.children[0] });
   expect(ev(ctx, 'ui406Current()').id).toBe('opsBox');
@@ -222,7 +222,7 @@ test('点开或键盘落进哪张记成当前卡，名单里标出正看着的�
   // 一张有事的被换摊收走：张数与名单照眼下摆着的现算
   busy2.style.display = 'none';
   ev(ctx, '_ui406Sync()');
-  expect(btn.textContent).toBe('本摊有事 1 张 · 收起名单');
+  expect(btn.textContent).toBe('眼前有事 1 张 · 收起名单');
   expect(list(inner).children.map(c => c.textContent))
     .toEqual(['《门店急事》 · 正看着']);
 });
@@ -237,7 +237,7 @@ test('长卡名截短、读屏听全名；提醒色标也算有事；少动效�
   sheetBody.appendChild(marked);
   ev(ctx, 'ui406Mount()');
   const btn = badge(inner);
-  expect(btn.textContent).toBe('本摊有事 1 张 · 点开看哪几张');
+  expect(btn.textContent).toBe('眼前有事 1 张 · 点开看哪几张');
   btn.click();
   const chip = list(inner).children[0];
   expect(chip.textContent).toBe('《' + long.slice(0, 18) + '…》');
@@ -259,7 +259,7 @@ test('被只看有事、分组与只看本摊新卡收走的卡不进名单，�
   [shown, shown2, quiet, grouped].forEach(c => sheetBody.appendChild(c));
   ev(ctx, 'ui406Mount()');
   const btn = badge(inner);
-  expect(btn.textContent).toBe('本摊有事 2 张 · 点开看哪几张');
+  expect(btn.textContent).toBe('眼前有事 2 张 · 点开看哪几张');
   btn.click();
   expect(list(inner).children.map(c => c.textContent))
     .toEqual(['《钱账一屏》', '《门店急事》']);
@@ -273,7 +273,7 @@ test('被只看有事、分组与只看本摊新卡收走的卡不进名单，�
   sheetBody.appendChild(fresh406);
   sheetBody.className = 'ui396OnlyNew';
   ev(ctx, '_ui406Sync()');
-  expect(btn.textContent).toBe('本摊有事 1 张 · 收起名单');
+  expect(btn.textContent).toBe('眼前有事 1 张 · 收起名单');
   expect(list(inner).children.map(c => c.textContent))
     .toEqual(['《上一摊新卡》']);
   expect(sheetBody.className).toContain('ui396OnlyNew');
@@ -293,7 +293,7 @@ test('展开名单不碰全收题头、跳首尾与有事各钮、回到刚才�
   const nextBtn = mk('ui402NextBusyBtn',
     '跳到本摊下一张有事的卡 · 《收好的卡》');
   const busyFirstBtn = mk('ui400BusyBtn',
-    '跳到本摊有事的第一张 · 《收好的卡》');
+    '跳到眼前有事的第一张 · 《收好的卡》');
   const onlyBusyBtn = mk('v390BusyBtn', '只看有事的卡 · 1 张有事');
   const here = card('hereBox', '刚才看的卡', '照常过日子');
   here.className = 'ui392Here';
@@ -309,7 +309,7 @@ test('展开名单不碰全收题头、跳首尾与有事各钮、回到刚才�
     .toBeLessThan(inner.children.indexOf(lastBusyBtn));
   expect(inner.children.indexOf(list(inner)))
     .toBe(inner.children.indexOf(btn) + 1);
-  expect(btn.textContent).toBe('本摊有事 1 张 · 点开看哪几张');
+  expect(btn.textContent).toBe('眼前有事 1 张 · 点开看哪几张');
   btn.click();
   list(inner).children[0].click();
   expect(folded.scrolled).toBeTruthy();
@@ -324,7 +324,7 @@ test('展开名单不碰全收题头、跳首尾与有事各钮、回到刚才�
   expect(nextBtn.textContent)
     .toBe('跳到本摊下一张有事的卡 · 《收好的卡》');
   expect(busyFirstBtn.textContent)
-    .toBe('跳到本摊有事的第一张 · 《收好的卡》');
+    .toBe('跳到眼前有事的第一张 · 《收好的卡》');
   expect(onlyBusyBtn.textContent).toBe('只看有事的卡 · 1 张有事');
   expect(sheetBody.className).toContain('ui394Compact');
   expect(sheetBody.className).toContain('ui395MarkNew');
@@ -336,7 +336,7 @@ test('没哪张有事时直说、点了不展开；摆上有事的卡后一拍�
   sheetBody.appendChild(calm);
   ev(ctx, 'ui406Mount()');
   const btn = badge(inner);
-  expect(btn.textContent).toBe('本摊眼下没哪张有事');
+  expect(btn.textContent).toBe('眼前没哪张有事');
   expect(btn.attrs['aria-disabled']).toBe('true');
   expect(ev(ctx, 'ui406ToggleList()')).toBe(false);
   btn.click();
@@ -346,7 +346,7 @@ test('没哪张有事时直说、点了不展开；摆上有事的卡后一拍�
   const busy = card('opsBox', '门店急事', '冷柜故障，赶紧修');
   sheetBody.appendChild(busy);
   ev(ctx, 'ui406Guard()');
-  expect(btn.textContent).toBe('本摊有事 1 张 · 点开看哪几张');
+  expect(btn.textContent).toBe('眼前有事 1 张 · 点开看哪几张');
   expect(btn.attrs['aria-disabled']).toBe('false');
   // 名单展开着时有事的卡全被收走：名单自己收回
   btn.click();
@@ -354,7 +354,7 @@ test('没哪张有事时直说、点了不展开；摆上有事的卡后一拍�
   busy.style.display = 'none';
   ev(ctx, '_ui406Sync()');
   expect(ev(ctx, 'ui406ListOpen()')).toBe(false);
-  expect(btn.textContent).toBe('本摊眼下没哪张有事');
+  expect(btn.textContent).toBe('眼前没哪张有事');
   sheetBody.children.splice(sheetBody.children.indexOf(bar), 1);
   expect(ev(ctx, '_ui406EnsureBtn()')).toBe(false);
 });
@@ -484,7 +484,7 @@ test('init 与 mount 同一入口；借只看有事那把尺认急事，分组�
   expect(ev(ctx, 'ui406Mount()')).toBe(true);
   expect(inner.querySelectorAll('#ui406BusyBadgeBtn')).toHaveLength(1);
   const btn = badge(inner);
-  expect(btn.textContent).toBe('本摊有事 1 张 · 点开看哪几张');
+  expect(btn.textContent).toBe('眼前有事 1 张 · 点开看哪几张');
   ctx.v390CardBusy = c => c.id === 'lifeBox';
   ev(ctx, '_ui406Sync()');
   btn.click();
@@ -495,7 +495,7 @@ test('init 与 mount 同一入口；借只看有事那把尺认急事，分组�
   bar.fire('click', { target: inner });
   const btns = inner.querySelectorAll('#ui406BusyBadgeBtn');
   expect(btns).toHaveLength(1);
-  expect(btns[0].textContent).toBe('本摊有事 1 张 · 收起名单');
+  expect(btns[0].textContent).toBe('眼前有事 1 张 · 收起名单');
   expect(list(inner).children.map(c => c.textContent))
     .toEqual(['《钱账一屏》']);
 });
@@ -532,7 +532,7 @@ test('与有事的最后一张、下一张、上一张共用当前卡：它们�
   ctx._ui402PaintBtn = b => { painted.push(b.id); };
   ev(ctx, 'ui406Mount()');
   const btn = badge(inner);
-  expect(btn.textContent).toBe('本摊有事 3 张 · 点开看哪几张');
+  expect(btn.textContent).toBe('眼前有事 3 张 · 点开看哪几张');
   btn.click();
   const chips = list(inner).children;
   expect(ev(ctx, 'ui406Current()')).toBeNull();
@@ -566,5 +566,5 @@ test('与有事的最后一张、下一张、上一张共用当前卡：它们�
   expect(ctx._ui404Current.id).toBe('supplyBox');
   expect(ctx._ui403Current.id).toBe('supplyBox');
   expect(chips[1].textContent).toBe('《供货告急》 · 正看着');
-  expect(btn.textContent).toBe('本摊有事 3 张 · 收起名单');
+  expect(btn.textContent).toBe('眼前有事 3 张 · 收起名单');
 });

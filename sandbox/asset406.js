@@ -575,7 +575,10 @@ function _a406CollectFresh() {
       (typeof ASSET399_SAMPLE !== 'undefined' ? ASSET399_SAMPLE : null),
       (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null),
       (typeof ASSET402_SAMPLE !== 'undefined' ? ASSET402_SAMPLE : null),
-      (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null)
+      (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null),
+      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null),
+      (typeof ASSET407_SAMPLE !== 'undefined' ? ASSET407_SAMPLE : null),
+      (typeof ASSET408_SAMPLE !== 'undefined' ? ASSET408_SAMPLE : null)
   ];
   otherSamples.forEach(function (list) {
     if (!Array.isArray(list)) return;
@@ -1139,6 +1142,35 @@ function _a406AuditOf(col) {
       }
     });
   }
+  /* 赛道写的是册上没有的、或压根没写赛道的抽样件，
+   * 进不了任何一格：也计入这一层对不上的清单，不
+   * 能因为没进格就报格内赛道清单都对得上。 */
+  var _orphanTrack406 = Object.create(null);
+  pool.forEach(function (e) {
+    if (e.bookKey !== 'food' || !e.sample) return;
+    var hasKnown = e.tracks.some(function (tn) {
+      return _trackNames406.indexOf(tn) >= 0;
+    });
+    if (hasKnown) return;
+    cellTrackChecked++;
+    var trackTxt = e.tracks.length
+      ? e.tracks.join('、') : '（没写赛道）';
+    var oKey = (e.batch || 0) + '|' + trackTxt;
+    var oRow = _orphanTrack406[oKey] ||
+      (_orphanTrack406[oKey] = { batch: e.batch || 0,
+        track: trackTxt, count: 0, badTrackNames: [] });
+    oRow.count++;
+    if (oRow.badTrackNames.indexOf(e.name) < 0) {
+      oRow.badTrackNames.push(e.name);
+    }
+  });
+  Object.keys(_orphanTrack406)
+    .map(function (k) { return _orphanTrack406[k]; })
+    .sort(function (a, b) {
+      return a.batch - b.batch ||
+        (a.track < b.track ? -1 : a.track > b.track ? 1 : 0);
+    })
+    .forEach(function (r) { cellTrackIssues.push(r); });
   /* 样子细致程度缺口按册列清单：哪册缺几件、缺的是哪几件 */
   var tierGapsByBook = ASSET406_BOOKS.map(function (book) {
     var gaps = tierMissing.filter(function (r) {

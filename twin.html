@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v4.08）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v4.09）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -206687,7 +206687,10 @@ function _a402CollectFresh() {
       (typeof ASSET399_SAMPLE !== 'undefined' ? ASSET399_SAMPLE : null),
       (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null),
       (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null),
-      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null)
+      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null),
+      (typeof ASSET406_SAMPLE !== 'undefined' ? ASSET406_SAMPLE : null),
+      (typeof ASSET407_SAMPLE !== 'undefined' ? ASSET407_SAMPLE : null),
+      (typeof ASSET408_SAMPLE !== 'undefined' ? ASSET408_SAMPLE : null)
   ];
   otherSamples.forEach(function (list) {
     if (!Array.isArray(list)) return;
@@ -211644,7 +211647,10 @@ function _a403CollectFresh() {
       (typeof ASSET399_SAMPLE !== 'undefined' ? ASSET399_SAMPLE : null),
       (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null),
       (typeof ASSET402_SAMPLE !== 'undefined' ? ASSET402_SAMPLE : null),
-      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null)
+      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null),
+      (typeof ASSET406_SAMPLE !== 'undefined' ? ASSET406_SAMPLE : null),
+      (typeof ASSET407_SAMPLE !== 'undefined' ? ASSET407_SAMPLE : null),
+      (typeof ASSET408_SAMPLE !== 'undefined' ? ASSET408_SAMPLE : null)
   ];
   otherSamples.forEach(function (list) {
     if (!Array.isArray(list)) return;
@@ -216654,7 +216660,10 @@ function _a404CollectFresh() {
       (typeof ASSET399_SAMPLE !== 'undefined' ? ASSET399_SAMPLE : null),
       (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null),
       (typeof ASSET402_SAMPLE !== 'undefined' ? ASSET402_SAMPLE : null),
-      (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null)
+      (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null),
+      (typeof ASSET406_SAMPLE !== 'undefined' ? ASSET406_SAMPLE : null),
+      (typeof ASSET407_SAMPLE !== 'undefined' ? ASSET407_SAMPLE : null),
+      (typeof ASSET408_SAMPLE !== 'undefined' ? ASSET408_SAMPLE : null)
   ];
   otherSamples.forEach(function (list) {
     if (!Array.isArray(list)) return;
@@ -218088,7 +218097,7 @@ function asset404Mount(el, rerender) {
  *   ③ 同店隔三十天再办下一回（两件合算冷却）；账暂
  *      缺、现金不够整笔不动明说为什么；大额另过既
  *      有重大事项核对，没确认一分不动。两步确认记
- *      金额，变价拒绝重确认不扣款；办前预检快照越
+ *      金额、日子与当时样子，变价、隔日或样子变了拒绝重确认不扣款；办前预检快照越
  *      界钳制。
  *   ④ 一个月回看只读现账对照，只看变化不归因。
  * 状态挂 GAME.state.cross.chain406a（格式仍为 1），懒
@@ -218120,7 +218129,7 @@ var _ch406aPhaseNames = { heavy: '保温箱损耗花费偏厚', paying: '保温�
   calm: '没记保温箱损耗花费', closed: '没开门', missing: '保温箱损耗账暂缺' };
 var _ch406aSelId = '';    /* 卡上点选的店，只存页面变量 */
 var _ch406aMsg = '';
-var _ch406aConfirm = '';  /* 先问一句时记下种类与店，只记在眼前 */
+var _ch406aConfirm = '';  /* 先问一句时记下种类、店、金额、日子与当时样子，只记在眼前 */
 var _ch406aShowAll = false; /* 排行展开全部店，只存页面变量 */
 
 /* ---------- 小工具 ---------- */
@@ -218595,12 +218604,15 @@ function _ch406aJournalBook(today) {
     var amtC = _ch406aReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
-    /* 跨链摘要去重：别条链的流水不进保温箱损耗账 */
-    if (/打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|工服|洗涤|油烟|净化器|烟道清洗|餐具|碗碟|破损更换/.test(memo)) return;
     var isBox = /(保温箱|送餐箱|保温袋)/.test(memo);
-    var isRefund = amtC > 0 && isBox &&
-      /(退款|退回|退货|赔付)/.test(memo);
-    var isFoodCost = amtC < 0 && !isBox && !isRefund &&
+    /* 本链词优先：摘要写了本链的事就不因顺带写了别条链的词整笔丢掉；
+     * 没写本链、只写别条链的才去重。 */
+    if (!isBox && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|工服|洗涤|油烟|净化器|烟道清洗|餐具|碗碟|破损更换/.test(memo)) return;
+    /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
+     * 挂营收科目进账也不当堂食营收。 */
+    var isRefundWord = /(退款|退回|退货|赔付)/.test(memo);
+    var isRefund = amtC > 0 && isBox && isRefundWord;
+    var isFoodCost = amtC < 0 && !isBox && !isRefundWord &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
     var key = String(e.bizRef.id);
     var rec = byStore[key] || (byStore[key] = {
@@ -218611,7 +218623,7 @@ function _ch406aJournalBook(today) {
       rec.lastRefundDay = Math.floor(e.day);
     }
     if (_ch406aYm(e.day) !== ym) return;
-    if (amtC < 0 && isBox && !isRefund) {
+    if (amtC < 0 && isBox && !isRefundWord) {
       rec.deductYuan += Math.round(-amtC / 100);
       rec.deductCount++;
     }
@@ -218619,7 +218631,7 @@ function _ch406aJournalBook(today) {
       rec.foodYuan += Math.round(-amtC / 100);
       rec.foodCount++;
     }
-    if (amtC > 0 && e.acct === 'rev_store') {
+    if (amtC > 0 && e.acct === 'rev_store' && !isRefundWord) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
@@ -219206,12 +219218,16 @@ function chain406aHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  var askedAmt = _ch406aConfirm.indexOf(askedKey) === 0
-    ? +_ch406aConfirm.slice(askedKey.length) : null;
-  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
-  if (confirmed !== true || askedAmt == null) {
-    _ch406aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
+  /* 先问时把种类、店、金额、日子与当时样子记成一串，
+   * 确认时整串对得上才办；变价、隔日、样子变了或拿
+   * 旧串来，都重新问一遍，钱一分不动。 */
+  var confirmKey = kind + ':' + row.id + ':' + step.totalYuan +
+    ':' + today + ':' + row.phase;
+  var askedKey = _ch406aConfirm;
+  var yesKey = typeof confirmed === 'string' ? confirmed
+    : confirmed === true ? askedKey : '';
+  if (!yesKey || !askedKey) {
+    _ch406aConfirm = confirmKey;
     _ch406aSelId = row.id;
     return _ch406aReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？' + _ch406aSnapTxt(row) + '，日营收约 ' + _ch406aMoney(row.dailyRevYuan) +
@@ -219226,23 +219242,26 @@ function chain406aHelp(storeId, kindName, confirmed, opts) {
       '同一笔钱不算两遍。一个月后回看当时与眼下对照。' +
       '想好了再确认，什么都还没变。',
       { needConfirm: true, storeId: row.id, kind: kind,
+        confirmed: confirmKey, confirmKey: confirmKey,
         phase: row.phase, orders: row.orders,
         deductYuan: row.deductYuan, ratePct: row.ratePct,
         monthRevYuan: row.monthRevYuan,
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  if (askedAmt !== step.totalYuan) {
-    var askedYuan = askedAmt;
-    _ch406aConfirm = askedKey + step.totalYuan;
+  if (yesKey !== askedKey || yesKey !== confirmKey) {
+    var askedYuan = +String(askedKey).split(':')[2];
+    _ch406aConfirm = confirmKey;
     _ch406aSelId = row.id;
     return _ch406aReject('confirm',
-      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
-      _ch406aMoney(askedYuan) + '，眼下一共 ' +
+      '这一回和刚才问你时对不上了：刚才一共 ' +
+      _ch406aMoney(isFinite(askedYuan) ? askedYuan : 0) + '，眼下一共 ' +
       _ch406aMoney(step.totalYuan) +
-      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      '，日子或这家店眼下的样子也可能变了，钱一分没动。照眼下再确认一遍，确认了才办。',
       { needConfirm: true, storeId: row.id, kind: kind,
-        askedYuan: askedYuan, totalYuan: step.totalYuan });
+        confirmed: confirmKey, confirmKey: confirmKey,
+        askedYuan: isFinite(askedYuan) ? askedYuan : null,
+        totalYuan: step.totalYuan });
   }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
@@ -219369,7 +219388,9 @@ function chain406aAct(act, arg, confirmed) {
   var kind = _ch406aKindId(act);
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
-    return chain406aHelp(storeId, kind, confirmed === true,
+    return chain406aHelp(storeId, kind,
+      confirmed === true || typeof confirmed === 'string'
+        ? confirmed : false,
       { founderConfirmed: !!(arg && typeof arg === 'object' &&
           arg.founderConfirmed === true) });
   }
@@ -219566,7 +219587,7 @@ function chain406aBind(root, rerender) {
         r = chain406aHelp(decode(parts[2]), parts[1]);
         if (!r || !r.needConfirm) _ch406aConfirm = '';
       } else if (parts[0] === 'yes') {
-        r = chain406aHelp(decode(parts[2]), parts[1], true,
+        r = chain406aHelp(decode(parts[2]), parts[1], _ch406aConfirm,
           { founderConfirmed: true });
         if (!r || !r.needConfirm) _ch406aConfirm = '';
       } else if (act === 'no') {
@@ -219611,7 +219632,7 @@ function chain406aMount(el, rerender) {
  *      （rev_store）进账，食材对照认食材科目
  *      （food）与摘要写食材/进货的花费
  *      （绿植养护本身不进对照、免双计），绿植退款类
- *      （摘要写绿植/盆栽又写退款/退回/
+ *      （摘要写绿植/盆栽又写退款/退回/退货/
  *      赔付）单列、不进绿植养护花费。现账无绿植养护
  *      专用科目。账上没单独记绿植几盆、枯了几盆与单盆养护钱：占
  *      比只拿本月真记绿植养护花费除堂食营收流水现算，
@@ -219631,7 +219652,7 @@ function chain406aMount(el, rerender) {
  *   ③ 同店隔三十天再办下一回（两件合算冷却）；账暂
  *      缺、现金不够整笔不动明说为什么；大额另过既
  *      有重大事项核对，没确认一分不动。两步确认记
- *      金额，变价拒绝重确认不扣款；办前预检快照越
+ *      金额、日子与当时样子，变价、隔日或样子变了拒绝重确认不扣款；办前预检快照越
  *      界钳制。
  *   ④ 一个月回看只读现账对照，只看变化不归因。
  * 状态挂 GAME.state.cross.chain406b（格式仍为 1），懒
@@ -219663,7 +219684,7 @@ var _ch406bPhaseNames = { heavy: '绿植养护花费偏厚', paying: '绿植养�
   calm: '没记绿植养护花费', closed: '没开门', missing: '绿植养护账暂缺' };
 var _ch406bSelId = '';    /* 卡上点选的店，只存页面变量 */
 var _ch406bMsg = '';
-var _ch406bConfirm = '';  /* 先问一句时记下种类与店，只记在眼前 */
+var _ch406bConfirm = '';  /* 先问一句时记下种类、店、金额、日子与当时样子，只记在眼前 */
 var _ch406bShowAll = false; /* 排行展开全部店，只存页面变量 */
 
 /* ---------- 小工具 ---------- */
@@ -220138,12 +220159,15 @@ function _ch406bJournalBook(today) {
     var amtC = _ch406bReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
-    /* 跨链摘要去重：别条链的流水不进绿植养护账 */
-    if (/打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|工服|洗涤|油烟|净化器|烟道清洗|餐具|碗碟|破损更换/.test(memo)) return;
     var isPlant = /(绿植|盆栽)/.test(memo);
-    var isRefund = amtC > 0 && isPlant &&
-      /(退款|退回|赔付)/.test(memo);
-    var isFoodCost = amtC < 0 && !isPlant && !isRefund &&
+    /* 本链词优先：摘要写了本链的事就不因顺带写了别条链的词整笔丢掉；
+     * 没写本链、只写别条链的才去重。 */
+    if (!isPlant && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|工服|洗涤|油烟|净化器|烟道清洗|餐具|碗碟|破损更换/.test(memo)) return;
+    /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
+     * 挂营收科目进账也不当堂食营收。 */
+    var isRefundWord = /(退款|退回|退货|赔付)/.test(memo);
+    var isRefund = amtC > 0 && isPlant && isRefundWord;
+    var isFoodCost = amtC < 0 && !isPlant && !isRefundWord &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
     var key = String(e.bizRef.id);
     var rec = byStore[key] || (byStore[key] = {
@@ -220154,7 +220178,7 @@ function _ch406bJournalBook(today) {
       rec.lastRefundDay = Math.floor(e.day);
     }
     if (_ch406bYm(e.day) !== ym) return;
-    if (amtC < 0 && isPlant && !isRefund) {
+    if (amtC < 0 && isPlant && !isRefundWord) {
       rec.deductYuan += Math.round(-amtC / 100);
       rec.deductCount++;
     }
@@ -220162,7 +220186,7 @@ function _ch406bJournalBook(today) {
       rec.foodYuan += Math.round(-amtC / 100);
       rec.foodCount++;
     }
-    if (amtC > 0 && e.acct === 'rev_store') {
+    if (amtC > 0 && e.acct === 'rev_store' && !isRefundWord) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
@@ -220749,12 +220773,16 @@ function chain406bHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  var askedAmt = _ch406bConfirm.indexOf(askedKey) === 0
-    ? +_ch406bConfirm.slice(askedKey.length) : null;
-  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
-  if (confirmed !== true || askedAmt == null) {
-    _ch406bConfirm = kind + ':' + row.id + ':' + step.totalYuan;
+  /* 先问时把种类、店、金额、日子与当时样子记成一串，
+   * 确认时整串对得上才办；变价、隔日、样子变了或拿
+   * 旧串来，都重新问一遍，钱一分不动。 */
+  var confirmKey = kind + ':' + row.id + ':' + step.totalYuan +
+    ':' + today + ':' + row.phase;
+  var askedKey = _ch406bConfirm;
+  var yesKey = typeof confirmed === 'string' ? confirmed
+    : confirmed === true ? askedKey : '';
+  if (!yesKey || !askedKey) {
+    _ch406bConfirm = confirmKey;
     _ch406bSelId = row.id;
     return _ch406bReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？' + _ch406bSnapTxt(row) + '，日营收约 ' + _ch406bMoney(row.dailyRevYuan) +
@@ -220769,23 +220797,26 @@ function chain406bHelp(storeId, kindName, confirmed, opts) {
       '同一笔钱不算两遍。一个月后回看当时与眼下对照。' +
       '想好了再确认，什么都还没变。',
       { needConfirm: true, storeId: row.id, kind: kind,
+        confirmed: confirmKey, confirmKey: confirmKey,
         phase: row.phase, orders: row.orders,
         deductYuan: row.deductYuan, ratePct: row.ratePct,
         monthRevYuan: row.monthRevYuan,
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  if (askedAmt !== step.totalYuan) {
-    var askedYuan = askedAmt;
-    _ch406bConfirm = askedKey + step.totalYuan;
+  if (yesKey !== askedKey || yesKey !== confirmKey) {
+    var askedYuan = +String(askedKey).split(':')[2];
+    _ch406bConfirm = confirmKey;
     _ch406bSelId = row.id;
     return _ch406bReject('confirm',
-      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
-      _ch406bMoney(askedYuan) + '，眼下一共 ' +
+      '这一回和刚才问你时对不上了：刚才一共 ' +
+      _ch406bMoney(isFinite(askedYuan) ? askedYuan : 0) + '，眼下一共 ' +
       _ch406bMoney(step.totalYuan) +
-      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      '，日子或这家店眼下的样子也可能变了，钱一分没动。照眼下再确认一遍，确认了才办。',
       { needConfirm: true, storeId: row.id, kind: kind,
-        askedYuan: askedYuan, totalYuan: step.totalYuan });
+        confirmed: confirmKey, confirmKey: confirmKey,
+        askedYuan: isFinite(askedYuan) ? askedYuan : null,
+        totalYuan: step.totalYuan });
   }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
@@ -220912,7 +220943,9 @@ function chain406bAct(act, arg, confirmed) {
   var kind = _ch406bKindId(act);
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
-    return chain406bHelp(storeId, kind, confirmed === true,
+    return chain406bHelp(storeId, kind,
+      confirmed === true || typeof confirmed === 'string'
+        ? confirmed : false,
       { founderConfirmed: !!(arg && typeof arg === 'object' &&
           arg.founderConfirmed === true) });
   }
@@ -221109,7 +221142,7 @@ function chain406bBind(root, rerender) {
         r = chain406bHelp(decode(parts[2]), parts[1]);
         if (!r || !r.needConfirm) _ch406bConfirm = '';
       } else if (parts[0] === 'yes') {
-        r = chain406bHelp(decode(parts[2]), parts[1], true,
+        r = chain406bHelp(decode(parts[2]), parts[1], _ch406bConfirm,
           { founderConfirmed: true });
         if (!r || !r.needConfirm) _ch406bConfirm = '';
       } else if (act === 'no') {
@@ -221716,7 +221749,10 @@ function _a406CollectFresh() {
       (typeof ASSET399_SAMPLE !== 'undefined' ? ASSET399_SAMPLE : null),
       (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null),
       (typeof ASSET402_SAMPLE !== 'undefined' ? ASSET402_SAMPLE : null),
-      (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null)
+      (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null),
+      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null),
+      (typeof ASSET407_SAMPLE !== 'undefined' ? ASSET407_SAMPLE : null),
+      (typeof ASSET408_SAMPLE !== 'undefined' ? ASSET408_SAMPLE : null)
   ];
   otherSamples.forEach(function (list) {
     if (!Array.isArray(list)) return;
@@ -222280,6 +222316,35 @@ function _a406AuditOf(col) {
       }
     });
   }
+  /* 赛道写的是册上没有的、或压根没写赛道的抽样件，
+   * 进不了任何一格：也计入这一层对不上的清单，不
+   * 能因为没进格就报格内赛道清单都对得上。 */
+  var _orphanTrack406 = Object.create(null);
+  pool.forEach(function (e) {
+    if (e.bookKey !== 'food' || !e.sample) return;
+    var hasKnown = e.tracks.some(function (tn) {
+      return _trackNames406.indexOf(tn) >= 0;
+    });
+    if (hasKnown) return;
+    cellTrackChecked++;
+    var trackTxt = e.tracks.length
+      ? e.tracks.join('、') : '（没写赛道）';
+    var oKey = (e.batch || 0) + '|' + trackTxt;
+    var oRow = _orphanTrack406[oKey] ||
+      (_orphanTrack406[oKey] = { batch: e.batch || 0,
+        track: trackTxt, count: 0, badTrackNames: [] });
+    oRow.count++;
+    if (oRow.badTrackNames.indexOf(e.name) < 0) {
+      oRow.badTrackNames.push(e.name);
+    }
+  });
+  Object.keys(_orphanTrack406)
+    .map(function (k) { return _orphanTrack406[k]; })
+    .sort(function (a, b) {
+      return a.batch - b.batch ||
+        (a.track < b.track ? -1 : a.track > b.track ? 1 : 0);
+    })
+    .forEach(function (r) { cellTrackIssues.push(r); });
   /* 样子细致程度缺口按册列清单：哪册缺几件、缺的是哪几件 */
   var tierGapsByBook = ASSET406_BOOKS.map(function (book) {
     var gaps = tierMissing.filter(function (r) {
@@ -223180,12 +223245,12 @@ function asset406Mount(el, rerender) {
  * 个月后回看当时与眼下对照。
  *   ① 只读现账（现账没单独记消防器材维保花费时明说暂缺、
  *      不编不办）：门店名单与总账流水原格守卫读取，
- *      消防器材维保花费认摘要写消防/灭火器/维保
+ *      消防器材维保花费认摘要写消防/灭火器/消防维保/灭火器维保
  *      的花费，堂食营收认门店营收科目
  *      （rev_store）进账，食材花费对照认食材科目
  *      （food）与摘要写食材/进货的花费
  *      （消防器材维保本身不进对照、免双计），消防器材退款类
- *      （摘要写消防/灭火器/维保又写
+ *      （摘要写消防/灭火器/消防维保/灭火器维保又写
  *      退款/退回/退货/赔付）单列、不进消防器材维保花费。现账无消防器材维保
  *      专用科目。账上没单独记消防器材几件、到期几件与单件维保钱：占
  *      比只拿本月真记消防器材维保花费除堂食营收流水现算，
@@ -223205,7 +223270,7 @@ function asset406Mount(el, rerender) {
  *   ③ 同店隔三十天再办下一回（两件合算冷却）；账暂
  *      缺、现金不够整笔不动明说为什么；大额另过既
  *      有重大事项核对，没确认一分不动。两步确认记
- *      金额，变价拒绝重确认不扣款；办前预检快照越
+ *      金额、日子与当时样子，变价、隔日或样子变了拒绝重确认不扣款；办前预检快照越
  *      界钳制。
  *   ④ 一个月回看只读现账对照，只看变化不归因。
  * 状态挂 GAME.state.cross.chain407a（格式仍为 1），懒
@@ -223237,7 +223302,7 @@ var _ch407aPhaseNames = { heavy: '消防器材维保花费偏厚', paying: '消�
   calm: '没记消防器材维保花费', closed: '没开门', missing: '消防器材维保账暂缺' };
 var _ch407aSelId = '';    /* 卡上点选的店，只存页面变量 */
 var _ch407aMsg = '';
-var _ch407aConfirm = '';  /* 先问一句时记下种类与店，只记在眼前 */
+var _ch407aConfirm = '';  /* 先问一句时记下种类、店、金额、日子与当时样子，只记在眼前 */
 var _ch407aShowAll = false; /* 排行展开全部店，只存页面变量 */
 
 /* ---------- 小工具 ---------- */
@@ -223690,7 +223755,7 @@ function _ch407aCompanyProfit() {
 }
 /* 本月消防器材维保花费、堂食营收、食材花费对照与消防器材退款流
  * 水：只窥视总账原格里挂店号的流水。消防器材维保花费认摘
- * 要写消防/灭火器/维保的花费，堂食营收认门店营收科目进账，食
+ * 要写消防/灭火器/消防维保/灭火器维保的花费，堂食营收认门店营收科目进账，食
  * 材花费对照认食材科目（food）与摘要写食材/进货
  * 的花费（消防器材维保本身不进对照、免双计，只作对
  * 照），消防器材退款类单列、不进消防器材维保花费（最近一笔日
@@ -223712,12 +223777,15 @@ function _ch407aJournalBook(today) {
     var amtC = _ch407aReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
-    /* 跨链摘要去重：别条链的流水不进消防器材维保账 */
-    if (/打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|工服|洗涤|油烟|净化器|烟道清洗|餐具|碗碟|破损更换/.test(memo)) return;
-    var isFire = /(消防|灭火器|维保)/.test(memo);
-    var isRefund = amtC > 0 && isFire &&
-      /(退款|退回|退货|赔付)/.test(memo);
-    var isFoodCost = amtC < 0 && !isFire && !isRefund &&
+    var isFire = /(消防|灭火器|消防维保|灭火器维保)/.test(memo);
+    /* 本链词优先：摘要写了本链的事就不因顺带写了别条链的词整笔丢掉；
+     * 没写本链、只写别条链的才去重。 */
+    if (!isFire && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|工服|洗涤|油烟|净化器|烟道清洗|餐具|碗碟|破损更换/.test(memo)) return;
+    /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
+     * 挂营收科目进账也不当堂食营收。 */
+    var isRefundWord = /(退款|退回|退货|赔付)/.test(memo);
+    var isRefund = amtC > 0 && isFire && isRefundWord;
+    var isFoodCost = amtC < 0 && !isFire && !isRefundWord &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
     var key = String(e.bizRef.id);
     var rec = byStore[key] || (byStore[key] = {
@@ -223728,7 +223796,7 @@ function _ch407aJournalBook(today) {
       rec.lastRefundDay = Math.floor(e.day);
     }
     if (_ch407aYm(e.day) !== ym) return;
-    if (amtC < 0 && isFire && !isRefund) {
+    if (amtC < 0 && isFire && !isRefundWord) {
       rec.deductYuan += Math.round(-amtC / 100);
       rec.deductCount++;
     }
@@ -223736,7 +223804,7 @@ function _ch407aJournalBook(today) {
       rec.foodYuan += Math.round(-amtC / 100);
       rec.foodCount++;
     }
-    if (amtC > 0 && e.acct === 'rev_store') {
+    if (amtC > 0 && e.acct === 'rev_store' && !isRefundWord) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
@@ -224323,12 +224391,16 @@ function chain407aHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  var askedAmt = _ch407aConfirm.indexOf(askedKey) === 0
-    ? +_ch407aConfirm.slice(askedKey.length) : null;
-  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
-  if (confirmed !== true || askedAmt == null) {
-    _ch407aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
+  /* 先问时把种类、店、金额、日子与当时样子记成一串，
+   * 确认时整串对得上才办；变价、隔日、样子变了或拿
+   * 旧串来，都重新问一遍，钱一分不动。 */
+  var confirmKey = kind + ':' + row.id + ':' + step.totalYuan +
+    ':' + today + ':' + row.phase;
+  var askedKey = _ch407aConfirm;
+  var yesKey = typeof confirmed === 'string' ? confirmed
+    : confirmed === true ? askedKey : '';
+  if (!yesKey || !askedKey) {
+    _ch407aConfirm = confirmKey;
     _ch407aSelId = row.id;
     return _ch407aReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？' + _ch407aSnapTxt(row) + '，日营收约 ' + _ch407aMoney(row.dailyRevYuan) +
@@ -224343,23 +224415,26 @@ function chain407aHelp(storeId, kindName, confirmed, opts) {
       '同一笔钱不算两遍。一个月后回看当时与眼下对照。' +
       '想好了再确认，什么都还没变。',
       { needConfirm: true, storeId: row.id, kind: kind,
+        confirmed: confirmKey, confirmKey: confirmKey,
         phase: row.phase, orders: row.orders,
         deductYuan: row.deductYuan, ratePct: row.ratePct,
         monthRevYuan: row.monthRevYuan,
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  if (askedAmt !== step.totalYuan) {
-    var askedYuan = askedAmt;
-    _ch407aConfirm = askedKey + step.totalYuan;
+  if (yesKey !== askedKey || yesKey !== confirmKey) {
+    var askedYuan = +String(askedKey).split(':')[2];
+    _ch407aConfirm = confirmKey;
     _ch407aSelId = row.id;
     return _ch407aReject('confirm',
-      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
-      _ch407aMoney(askedYuan) + '，眼下一共 ' +
+      '这一回和刚才问你时对不上了：刚才一共 ' +
+      _ch407aMoney(isFinite(askedYuan) ? askedYuan : 0) + '，眼下一共 ' +
       _ch407aMoney(step.totalYuan) +
-      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      '，日子或这家店眼下的样子也可能变了，钱一分没动。照眼下再确认一遍，确认了才办。',
       { needConfirm: true, storeId: row.id, kind: kind,
-        askedYuan: askedYuan, totalYuan: step.totalYuan });
+        confirmed: confirmKey, confirmKey: confirmKey,
+        askedYuan: isFinite(askedYuan) ? askedYuan : null,
+        totalYuan: step.totalYuan });
   }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
@@ -224486,7 +224561,9 @@ function chain407aAct(act, arg, confirmed) {
   var kind = _ch407aKindId(act);
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
-    return chain407aHelp(storeId, kind, confirmed === true,
+    return chain407aHelp(storeId, kind,
+      confirmed === true || typeof confirmed === 'string'
+        ? confirmed : false,
       { founderConfirmed: !!(arg && typeof arg === 'object' &&
           arg.founderConfirmed === true) });
   }
@@ -224683,7 +224760,7 @@ function chain407aBind(root, rerender) {
         r = chain407aHelp(decode(parts[2]), parts[1]);
         if (!r || !r.needConfirm) _ch407aConfirm = '';
       } else if (parts[0] === 'yes') {
-        r = chain407aHelp(decode(parts[2]), parts[1], true,
+        r = chain407aHelp(decode(parts[2]), parts[1], _ch407aConfirm,
           { founderConfirmed: true });
         if (!r || !r.needConfirm) _ch407aConfirm = '';
       } else if (act === 'no') {
@@ -224747,7 +224824,7 @@ function chain407aMount(el, rerender) {
  *   ③ 同店隔三十天再办下一回（两件合算冷却）；账暂
  *      缺、现金不够整笔不动明说为什么；大额另过既
  *      有重大事项核对，没确认一分不动。两步确认记
- *      金额，变价拒绝重确认不扣款；办前预检快照越
+ *      金额、日子与当时样子，变价、隔日或样子变了拒绝重确认不扣款；办前预检快照越
  *      界钳制。
  *   ④ 一个月回看只读现账对照，只看变化不归因。
  * 状态挂 GAME.state.cross.chain407b（格式仍为 1），懒
@@ -224779,7 +224856,7 @@ var _ch407bPhaseNames = { heavy: '员工工服洗涤花费偏厚', paying: '员�
   calm: '没记员工工服洗涤花费', closed: '没开门', missing: '员工工服洗涤账暂缺' };
 var _ch407bSelId = '';    /* 卡上点选的店，只存页面变量 */
 var _ch407bMsg = '';
-var _ch407bConfirm = '';  /* 先问一句时记下种类与店，只记在眼前 */
+var _ch407bConfirm = '';  /* 先问一句时记下种类、店、金额、日子与当时样子，只记在眼前 */
 var _ch407bShowAll = false; /* 排行展开全部店，只存页面变量 */
 
 /* ---------- 小工具 ---------- */
@@ -225254,12 +225331,15 @@ function _ch407bJournalBook(today) {
     var amtC = _ch407bReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
-    /* 跨链摘要去重：别条链的流水不进员工工服洗涤账 */
-    if (/打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|油烟|净化器|烟道清洗|餐具|碗碟|破损更换/.test(memo)) return;
     var isUniform = /(工服|洗涤)/.test(memo);
-    var isRefund = amtC > 0 && isUniform &&
-      /(退款|退回|退货|赔付)/.test(memo);
-    var isFoodCost = amtC < 0 && !isUniform && !isRefund &&
+    /* 本链词优先：摘要写了本链的事就不因顺带写了别条链的词整笔丢掉；
+     * 没写本链、只写别条链的才去重。 */
+    if (!isUniform && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|油烟|净化器|烟道清洗|餐具|碗碟|破损更换/.test(memo)) return;
+    /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
+     * 挂营收科目进账也不当堂食营收。 */
+    var isRefundWord = /(退款|退回|退货|赔付)/.test(memo);
+    var isRefund = amtC > 0 && isUniform && isRefundWord;
+    var isFoodCost = amtC < 0 && !isUniform && !isRefundWord &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
     var key = String(e.bizRef.id);
     var rec = byStore[key] || (byStore[key] = {
@@ -225270,7 +225350,7 @@ function _ch407bJournalBook(today) {
       rec.lastRefundDay = Math.floor(e.day);
     }
     if (_ch407bYm(e.day) !== ym) return;
-    if (amtC < 0 && isUniform && !isRefund) {
+    if (amtC < 0 && isUniform && !isRefundWord) {
       rec.deductYuan += Math.round(-amtC / 100);
       rec.deductCount++;
     }
@@ -225278,7 +225358,7 @@ function _ch407bJournalBook(today) {
       rec.foodYuan += Math.round(-amtC / 100);
       rec.foodCount++;
     }
-    if (amtC > 0 && e.acct === 'rev_store') {
+    if (amtC > 0 && e.acct === 'rev_store' && !isRefundWord) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
@@ -225865,12 +225945,16 @@ function chain407bHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  var askedAmt = _ch407bConfirm.indexOf(askedKey) === 0
-    ? +_ch407bConfirm.slice(askedKey.length) : null;
-  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
-  if (confirmed !== true || askedAmt == null) {
-    _ch407bConfirm = kind + ':' + row.id + ':' + step.totalYuan;
+  /* 先问时把种类、店、金额、日子与当时样子记成一串，
+   * 确认时整串对得上才办；变价、隔日、样子变了或拿
+   * 旧串来，都重新问一遍，钱一分不动。 */
+  var confirmKey = kind + ':' + row.id + ':' + step.totalYuan +
+    ':' + today + ':' + row.phase;
+  var askedKey = _ch407bConfirm;
+  var yesKey = typeof confirmed === 'string' ? confirmed
+    : confirmed === true ? askedKey : '';
+  if (!yesKey || !askedKey) {
+    _ch407bConfirm = confirmKey;
     _ch407bSelId = row.id;
     return _ch407bReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？' + _ch407bSnapTxt(row) + '，日营收约 ' + _ch407bMoney(row.dailyRevYuan) +
@@ -225885,23 +225969,26 @@ function chain407bHelp(storeId, kindName, confirmed, opts) {
       '同一笔钱不算两遍。一个月后回看当时与眼下对照。' +
       '想好了再确认，什么都还没变。',
       { needConfirm: true, storeId: row.id, kind: kind,
+        confirmed: confirmKey, confirmKey: confirmKey,
         phase: row.phase, orders: row.orders,
         deductYuan: row.deductYuan, ratePct: row.ratePct,
         monthRevYuan: row.monthRevYuan,
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  if (askedAmt !== step.totalYuan) {
-    var askedYuan = askedAmt;
-    _ch407bConfirm = askedKey + step.totalYuan;
+  if (yesKey !== askedKey || yesKey !== confirmKey) {
+    var askedYuan = +String(askedKey).split(':')[2];
+    _ch407bConfirm = confirmKey;
     _ch407bSelId = row.id;
     return _ch407bReject('confirm',
-      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
-      _ch407bMoney(askedYuan) + '，眼下一共 ' +
+      '这一回和刚才问你时对不上了：刚才一共 ' +
+      _ch407bMoney(isFinite(askedYuan) ? askedYuan : 0) + '，眼下一共 ' +
       _ch407bMoney(step.totalYuan) +
-      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      '，日子或这家店眼下的样子也可能变了，钱一分没动。照眼下再确认一遍，确认了才办。',
       { needConfirm: true, storeId: row.id, kind: kind,
-        askedYuan: askedYuan, totalYuan: step.totalYuan });
+        confirmed: confirmKey, confirmKey: confirmKey,
+        askedYuan: isFinite(askedYuan) ? askedYuan : null,
+        totalYuan: step.totalYuan });
   }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
@@ -226028,7 +226115,9 @@ function chain407bAct(act, arg, confirmed) {
   var kind = _ch407bKindId(act);
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
-    return chain407bHelp(storeId, kind, confirmed === true,
+    return chain407bHelp(storeId, kind,
+      confirmed === true || typeof confirmed === 'string'
+        ? confirmed : false,
       { founderConfirmed: !!(arg && typeof arg === 'object' &&
           arg.founderConfirmed === true) });
   }
@@ -226225,7 +226314,7 @@ function chain407bBind(root, rerender) {
         r = chain407bHelp(decode(parts[2]), parts[1]);
         if (!r || !r.needConfirm) _ch407bConfirm = '';
       } else if (parts[0] === 'yes') {
-        r = chain407bHelp(decode(parts[2]), parts[1], true,
+        r = chain407bHelp(decode(parts[2]), parts[1], _ch407bConfirm,
           { founderConfirmed: true });
         if (!r || !r.needConfirm) _ch407bConfirm = '';
       } else if (act === 'no') {
@@ -226835,7 +226924,9 @@ function _a407CollectFresh() {
       (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null),
       (typeof ASSET402_SAMPLE !== 'undefined' ? ASSET402_SAMPLE : null),
       (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null),
-      (typeof ASSET406_SAMPLE !== 'undefined' ? ASSET406_SAMPLE : null)
+      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null),
+      (typeof ASSET406_SAMPLE !== 'undefined' ? ASSET406_SAMPLE : null),
+      (typeof ASSET408_SAMPLE !== 'undefined' ? ASSET408_SAMPLE : null)
   ];
   otherSamples.forEach(function (list) {
     if (!Array.isArray(list)) return;
@@ -227400,6 +227491,35 @@ function _a407AuditOf(col) {
       }
     });
   }
+  /* 赛道写的是册上没有的、或压根没写赛道的抽样件，
+   * 进不了任何一格：也计入这一层对不上的清单，不
+   * 能因为没进格就报格内赛道清单都对得上。 */
+  var _orphanTrack407 = Object.create(null);
+  pool.forEach(function (e) {
+    if (e.bookKey !== 'food' || !e.sample) return;
+    var hasKnown = e.tracks.some(function (tn) {
+      return _trackNames407.indexOf(tn) >= 0;
+    });
+    if (hasKnown) return;
+    cellTrackChecked++;
+    var trackTxt = e.tracks.length
+      ? e.tracks.join('、') : '（没写赛道）';
+    var oKey = (e.batch || 0) + '|' + trackTxt;
+    var oRow = _orphanTrack407[oKey] ||
+      (_orphanTrack407[oKey] = { batch: e.batch || 0,
+        track: trackTxt, count: 0, badTrackNames: [] });
+    oRow.count++;
+    if (oRow.badTrackNames.indexOf(e.name) < 0) {
+      oRow.badTrackNames.push(e.name);
+    }
+  });
+  Object.keys(_orphanTrack407)
+    .map(function (k) { return _orphanTrack407[k]; })
+    .sort(function (a, b) {
+      return a.batch - b.batch ||
+        (a.track < b.track ? -1 : a.track > b.track ? 1 : 0);
+    })
+    .forEach(function (r) { cellTrackIssues.push(r); });
   /* 第十九步再深一层：十六批乘十二赛道一百九十二格
    * 逐格复核格内名称写法——册上名字带规格或包装后缀
    * （括号规格、重量、整箱散装这类）、照本名对不上
@@ -228377,7 +228497,7 @@ function asset407Mount(el, rerender) {
  *   ③ 同店隔三十天再办下一回（两件合算冷却）；账暂
  *      缺、现金不够整笔不动明说为什么；大额另过既
  *      有重大事项核对，没确认一分不动。两步确认记
- *      金额，变价拒绝重确认不扣款；办前预检快照越
+ *      金额、日子与当时样子，变价、隔日或样子变了拒绝重确认不扣款；办前预检快照越
  *      界钳制。
  *   ④ 一个月回看只读现账对照，只看变化不归因。
  * 状态挂 GAME.state.cross.chain408a（格式仍为 1），懒
@@ -228409,7 +228529,7 @@ var _ch408aPhaseNames = { heavy: '油烟净化维保花费偏厚', paying: '油�
   calm: '没记油烟净化维保花费', closed: '没开门', missing: '油烟净化维保账暂缺' };
 var _ch408aSelId = '';    /* 卡上点选的店，只存页面变量 */
 var _ch408aMsg = '';
-var _ch408aConfirm = '';  /* 先问一句时记下种类与店，只记在眼前 */
+var _ch408aConfirm = '';  /* 先问一句时记下种类、店、金额、日子与当时样子，只记在眼前 */
 var _ch408aShowAll = false; /* 排行展开全部店，只存页面变量 */
 
 /* ---------- 小工具 ---------- */
@@ -228862,7 +228982,7 @@ function _ch408aCompanyProfit() {
 }
 /* 本月油烟净化维保花费、堂食营收、食材花费对照与油烟净化退款流
  * 水：只窥视总账原格里挂店号的流水。油烟净化维保花费认摘
- * 要写油烟/净化器/维保的花费，堂食营收认门店营收科目进账，食
+ * 要写油烟/净化器/烟道清洗的花费，堂食营收认门店营收科目进账，食
  * 材花费对照认食材科目（food）与摘要写食材/进货
  * 的花费（油烟净化维保本身不进对照、免双计，只作对
  * 照），油烟净化退款类单列、不进油烟净化维保花费（最近一笔日
@@ -228884,12 +229004,15 @@ function _ch408aJournalBook(today) {
     var amtC = _ch408aReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
-    /* 跨链摘要去重：别条链的流水不进油烟净化维保账（维保二字本链也用，靠油烟/净化器/烟道清洗认账，纯维保流水不误认） */
-    if (/打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤/.test(memo)) return;
-    var isOil = /(油烟|净化器|烟道清洗|餐具|碗碟|破损更换)/.test(memo);
-    var isRefund = amtC > 0 && isOil &&
-      /(退款|退回|退货|赔付)/.test(memo);
-    var isFoodCost = amtC < 0 && !isOil && !isRefund &&
+    var isOil = /(油烟|净化器|烟道清洗)/.test(memo);
+    /* 本链词优先：摘要写了本链的事就不因顺带写了别条链的词整笔丢掉；
+     * 没写本链、只写别条链的才去重。 */
+    if (!isOil && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|餐具|碗碟|破损更换/.test(memo)) return;
+    /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
+     * 挂营收科目进账也不当堂食营收。 */
+    var isRefundWord = /(退款|退回|退货|赔付)/.test(memo);
+    var isRefund = amtC > 0 && isOil && isRefundWord;
+    var isFoodCost = amtC < 0 && !isOil && !isRefundWord &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
     var key = String(e.bizRef.id);
     var rec = byStore[key] || (byStore[key] = {
@@ -228900,7 +229023,7 @@ function _ch408aJournalBook(today) {
       rec.lastRefundDay = Math.floor(e.day);
     }
     if (_ch408aYm(e.day) !== ym) return;
-    if (amtC < 0 && isOil && !isRefund) {
+    if (amtC < 0 && isOil && !isRefundWord) {
       rec.deductYuan += Math.round(-amtC / 100);
       rec.deductCount++;
     }
@@ -228908,7 +229031,7 @@ function _ch408aJournalBook(today) {
       rec.foodYuan += Math.round(-amtC / 100);
       rec.foodCount++;
     }
-    if (amtC > 0 && e.acct === 'rev_store') {
+    if (amtC > 0 && e.acct === 'rev_store' && !isRefundWord) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
@@ -229495,12 +229618,16 @@ function chain408aHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  var askedAmt = _ch408aConfirm.indexOf(askedKey) === 0
-    ? +_ch408aConfirm.slice(askedKey.length) : null;
-  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
-  if (confirmed !== true || askedAmt == null) {
-    _ch408aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
+  /* 先问时把种类、店、金额、日子与当时样子记成一串，
+   * 确认时整串对得上才办；变价、隔日、样子变了或拿
+   * 旧串来，都重新问一遍，钱一分不动。 */
+  var confirmKey = kind + ':' + row.id + ':' + step.totalYuan +
+    ':' + today + ':' + row.phase;
+  var askedKey = _ch408aConfirm;
+  var yesKey = typeof confirmed === 'string' ? confirmed
+    : confirmed === true ? askedKey : '';
+  if (!yesKey || !askedKey) {
+    _ch408aConfirm = confirmKey;
     _ch408aSelId = row.id;
     return _ch408aReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？' + _ch408aSnapTxt(row) + '，日营收约 ' + _ch408aMoney(row.dailyRevYuan) +
@@ -229515,23 +229642,26 @@ function chain408aHelp(storeId, kindName, confirmed, opts) {
       '同一笔钱不算两遍。一个月后回看当时与眼下对照。' +
       '想好了再确认，什么都还没变。',
       { needConfirm: true, storeId: row.id, kind: kind,
+        confirmed: confirmKey, confirmKey: confirmKey,
         phase: row.phase, orders: row.orders,
         deductYuan: row.deductYuan, ratePct: row.ratePct,
         monthRevYuan: row.monthRevYuan,
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  if (askedAmt !== step.totalYuan) {
-    var askedYuan = askedAmt;
-    _ch408aConfirm = askedKey + step.totalYuan;
+  if (yesKey !== askedKey || yesKey !== confirmKey) {
+    var askedYuan = +String(askedKey).split(':')[2];
+    _ch408aConfirm = confirmKey;
     _ch408aSelId = row.id;
     return _ch408aReject('confirm',
-      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
-      _ch408aMoney(askedYuan) + '，眼下一共 ' +
+      '这一回和刚才问你时对不上了：刚才一共 ' +
+      _ch408aMoney(isFinite(askedYuan) ? askedYuan : 0) + '，眼下一共 ' +
       _ch408aMoney(step.totalYuan) +
-      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      '，日子或这家店眼下的样子也可能变了，钱一分没动。照眼下再确认一遍，确认了才办。',
       { needConfirm: true, storeId: row.id, kind: kind,
-        askedYuan: askedYuan, totalYuan: step.totalYuan });
+        confirmed: confirmKey, confirmKey: confirmKey,
+        askedYuan: isFinite(askedYuan) ? askedYuan : null,
+        totalYuan: step.totalYuan });
   }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
@@ -229658,7 +229788,9 @@ function chain408aAct(act, arg, confirmed) {
   var kind = _ch408aKindId(act);
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
-    return chain408aHelp(storeId, kind, confirmed === true,
+    return chain408aHelp(storeId, kind,
+      confirmed === true || typeof confirmed === 'string'
+        ? confirmed : false,
       { founderConfirmed: !!(arg && typeof arg === 'object' &&
           arg.founderConfirmed === true) });
   }
@@ -229855,7 +229987,7 @@ function chain408aBind(root, rerender) {
         r = chain408aHelp(decode(parts[2]), parts[1]);
         if (!r || !r.needConfirm) _ch408aConfirm = '';
       } else if (parts[0] === 'yes') {
-        r = chain408aHelp(decode(parts[2]), parts[1], true,
+        r = chain408aHelp(decode(parts[2]), parts[1], _ch408aConfirm,
           { founderConfirmed: true });
         if (!r || !r.needConfirm) _ch408aConfirm = '';
       } else if (act === 'no') {
@@ -229919,7 +230051,7 @@ function chain408aMount(el, rerender) {
  *   ③ 同店隔三十天再办下一回（两件合算冷却）；账暂
  *      缺、现金不够整笔不动明说为什么；大额另过既
  *      有重大事项核对，没确认一分不动。两步确认记
- *      金额，变价拒绝重确认不扣款；办前预检快照越
+ *      金额、日子与当时样子，变价、隔日或样子变了拒绝重确认不扣款；办前预检快照越
  *      界钳制。
  *   ④ 一个月回看只读现账对照，只看变化不归因。
  * 状态挂 GAME.state.cross.chain408b（格式仍为 1），懒
@@ -229951,7 +230083,7 @@ var _ch408bPhaseNames = { heavy: '餐具破损更换花费偏厚', paying: '餐�
   calm: '没记餐具破损更换花费', closed: '没开门', missing: '餐具破损更换账暂缺' };
 var _ch408bSelId = '';    /* 卡上点选的店，只存页面变量 */
 var _ch408bMsg = '';
-var _ch408bConfirm = '';  /* 先问一句时记下种类与店，只记在眼前 */
+var _ch408bConfirm = '';  /* 先问一句时记下种类、店、金额、日子与当时样子，只记在眼前 */
 var _ch408bShowAll = false; /* 排行展开全部店，只存页面变量 */
 
 /* ---------- 小工具 ---------- */
@@ -230426,12 +230558,17 @@ function _ch408bJournalBook(today) {
     var amtC = _ch408bReadNum(e.amountC, -1000000000, 1000000000);
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
-    /* 跨链摘要去重：别条链的流水不进餐具破损更换账 */
-    if (/打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|工服|洗涤/.test(memo)) return;
     var isTableware = /(餐具|碗碟|破损更换)/.test(memo);
-    var isRefund = amtC > 0 && isTableware &&
-      /(退款|退回|退货|赔付)/.test(memo);
-    var isFoodCost = amtC < 0 && !isTableware && !isRefund &&
+    /* 本链词优先：摘要写了餐具/碗碟/破损更换就不因顺带写了别条链的词整笔丢掉；
+     * 餐具洗消、消毒归餐具洗消那条，餐具洗涤归工服洗涤那条，这边让开免双计；
+     * 没写本链、只写别条链（含油烟/净化器/烟道清洗）的才去重。 */
+    if (/(洗消|消毒|洗涤)/.test(memo) ||
+        (!isTableware && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|维保|工服|洗涤|油烟|净化器|烟道清洗/.test(memo))) return;
+    /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
+     * 挂营收科目进账也不当堂食营收。 */
+    var isRefundWord = /(退款|退回|退货|赔付)/.test(memo);
+    var isRefund = amtC > 0 && isTableware && isRefundWord;
+    var isFoodCost = amtC < 0 && !isTableware && !isRefundWord &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
     var key = String(e.bizRef.id);
     var rec = byStore[key] || (byStore[key] = {
@@ -230442,7 +230579,7 @@ function _ch408bJournalBook(today) {
       rec.lastRefundDay = Math.floor(e.day);
     }
     if (_ch408bYm(e.day) !== ym) return;
-    if (amtC < 0 && isTableware && !isRefund) {
+    if (amtC < 0 && isTableware && !isRefundWord) {
       rec.deductYuan += Math.round(-amtC / 100);
       rec.deductCount++;
     }
@@ -230450,7 +230587,7 @@ function _ch408bJournalBook(today) {
       rec.foodYuan += Math.round(-amtC / 100);
       rec.foodCount++;
     }
-    if (amtC > 0 && e.acct === 'rev_store') {
+    if (amtC > 0 && e.acct === 'rev_store' && !isRefundWord) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
@@ -231037,12 +231174,16 @@ function chain408bHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  var askedAmt = _ch408bConfirm.indexOf(askedKey) === 0
-    ? +_ch408bConfirm.slice(askedKey.length) : null;
-  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
-  if (confirmed !== true || askedAmt == null) {
-    _ch408bConfirm = kind + ':' + row.id + ':' + step.totalYuan;
+  /* 先问时把种类、店、金额、日子与当时样子记成一串，
+   * 确认时整串对得上才办；变价、隔日、样子变了或拿
+   * 旧串来，都重新问一遍，钱一分不动。 */
+  var confirmKey = kind + ':' + row.id + ':' + step.totalYuan +
+    ':' + today + ':' + row.phase;
+  var askedKey = _ch408bConfirm;
+  var yesKey = typeof confirmed === 'string' ? confirmed
+    : confirmed === true ? askedKey : '';
+  if (!yesKey || !askedKey) {
+    _ch408bConfirm = confirmKey;
     _ch408bSelId = row.id;
     return _ch408bReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？' + _ch408bSnapTxt(row) + '，日营收约 ' + _ch408bMoney(row.dailyRevYuan) +
@@ -231057,23 +231198,26 @@ function chain408bHelp(storeId, kindName, confirmed, opts) {
       '同一笔钱不算两遍。一个月后回看当时与眼下对照。' +
       '想好了再确认，什么都还没变。',
       { needConfirm: true, storeId: row.id, kind: kind,
+        confirmed: confirmKey, confirmKey: confirmKey,
         phase: row.phase, orders: row.orders,
         deductYuan: row.deductYuan, ratePct: row.ratePct,
         monthRevYuan: row.monthRevYuan,
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  if (askedAmt !== step.totalYuan) {
-    var askedYuan = askedAmt;
-    _ch408bConfirm = askedKey + step.totalYuan;
+  if (yesKey !== askedKey || yesKey !== confirmKey) {
+    var askedYuan = +String(askedKey).split(':')[2];
+    _ch408bConfirm = confirmKey;
     _ch408bSelId = row.id;
     return _ch408bReject('confirm',
-      '这一回的花费和刚才问你时对不上了：刚才一共 ' +
-      _ch408bMoney(askedYuan) + '，眼下一共 ' +
+      '这一回和刚才问你时对不上了：刚才一共 ' +
+      _ch408bMoney(isFinite(askedYuan) ? askedYuan : 0) + '，眼下一共 ' +
       _ch408bMoney(step.totalYuan) +
-      '，钱一分没动。照眼下这个数再确认一遍，确认了才办。',
+      '，日子或这家店眼下的样子也可能变了，钱一分没动。照眼下再确认一遍，确认了才办。',
       { needConfirm: true, storeId: row.id, kind: kind,
-        askedYuan: askedYuan, totalYuan: step.totalYuan });
+        confirmed: confirmKey, confirmKey: confirmKey,
+        askedYuan: isFinite(askedYuan) ? askedYuan : null,
+        totalYuan: step.totalYuan });
   }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
@@ -231200,7 +231344,9 @@ function chain408bAct(act, arg, confirmed) {
   var kind = _ch408bKindId(act);
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
-    return chain408bHelp(storeId, kind, confirmed === true,
+    return chain408bHelp(storeId, kind,
+      confirmed === true || typeof confirmed === 'string'
+        ? confirmed : false,
       { founderConfirmed: !!(arg && typeof arg === 'object' &&
           arg.founderConfirmed === true) });
   }
@@ -231397,7 +231543,7 @@ function chain408bBind(root, rerender) {
         r = chain408bHelp(decode(parts[2]), parts[1]);
         if (!r || !r.needConfirm) _ch408bConfirm = '';
       } else if (parts[0] === 'yes') {
-        r = chain408bHelp(decode(parts[2]), parts[1], true,
+        r = chain408bHelp(decode(parts[2]), parts[1], _ch408bConfirm,
           { founderConfirmed: true });
         if (!r || !r.needConfirm) _ch408bConfirm = '';
       } else if (act === 'no') {
@@ -231469,13 +231615,13 @@ function chain408bMount(el, rerender) {
  *      眼下多少不相加成经营结论，总览只报登记了多少
  *      件样子、几册核对齐了；
  *   ② 食材抽样第十七批：照十二个赛道各自的食材方向，每
- *      条赛道再抽三味典型食材登记进食材册，与前十七批
+ *      条赛道再抽三味典型食材登记进食材册，与前十六批
  *      五百八十七味不重名。同一味多条赛道共用（烤鸡翅、宫保鸡丁、
  *      鸡腿饭这些）只登记一件、一个统一编号，册上
  *      写清哪几条赛道共用，不按赛道重复建、不简单相
  *      加。现账里已经登记过这一味的（仓里建了档或菜
  *      单真用到），就是同一件、沿用原编号，不再新编
- *      一个号重复登记；前十七批已登记的更不重复登记。
+ *      一个号重复登记；前十六批已登记的更不重复登记。
  *   ③ 抽样只是抽样：主库一千五百到三千种、单店八十到
  *      一百二十种都是规划参考，明说不是现账已经建好的
  *      数，十七批抽样加起来也不冒充整库建好，门店照自家
@@ -231888,7 +232034,7 @@ function _a408Gather() {
       };
     });
   };
-  /* 先收上一轮核对齐的九册（含前十七批食材），哪册没对
+  /* 先收上一轮核对齐的九册（含前十六批食材），哪册没对
    * 上再往前几册补，补不到的明说暂缺。 */
   try { if (typeof asset407Books === 'function') take(asset407Books); } catch (e) {}
   if (Object.keys(got).length >= ASSET408_BOOKS.length) return got;
@@ -231928,7 +232074,7 @@ function _a408Gather() {
   if (Object.keys(got).length >= ASSET408_BOOKS.length) return got;
   return got;
 }
-/* 前十七批抽样合计几味：上一轮的抽样页在场时照它数，
+/* 前十六批抽样合计几味：上一轮的抽样页在场时照它数，
  * 不在明说暂缺，不凭记忆报五百八十七。 */
 function _a408PrevBatchCount() {
   try {
@@ -232009,6 +232155,7 @@ function _a408CollectFresh() {
       (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null),
       (typeof ASSET402_SAMPLE !== 'undefined' ? ASSET402_SAMPLE : null),
       (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null),
+      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null),
       (typeof ASSET406_SAMPLE !== 'undefined' ? ASSET406_SAMPLE : null),
       (typeof ASSET407_SAMPLE !== 'undefined' ? ASSET407_SAMPLE : null)
   ];
@@ -232053,7 +232200,7 @@ function _a408CollectFresh() {
     var stt = statusText(s.name);
     var old = foodByName[_a408NormName(s.name)] || null;
     if (old) {
-      /* 现账或前十七批已经登记过这一味：同一件、沿用原编
+      /* 现账或前十六批已经登记过这一味：同一件、沿用原编
        * 号，第十七批只把赛道共用写清，不重复登记一件。 */
       mergedCount++;
       var wasPrev = !!(old.sample && (old.batch === 1 || old.batch === 2 || old.batch === 3 || old.batch === 4 || old.batch === 5 || old.batch === 6 || old.batch === 7 || old.batch === 8 || old.batch === 9 || old.batch === 10 || old.batch === 11 || old.batch === 12 || old.batch === 13 || old.batch === 14 || old.batch === 15 || old.batch === 16));
@@ -232063,7 +232210,7 @@ function _a408CollectFresh() {
       });
       /* 抽样编号照 slug 恒定，优先于现账照名字算的短号：
        * 合并后册上那件同步成第十七批抽样，类名与说法照
-       * 抽样那味，不留现账旧样子。前十七批已登记的沿用
+       * 抽样那味，不留现账旧样子。前十六批已登记的沿用
        * 原编号与原批次。 */
       if (!wasPrev) {
         var canon = 'xw-' + foodBook.code + '-' + s.cat + '-' +
@@ -232576,6 +232723,35 @@ function _a408AuditOf(col) {
       }
     });
   }
+  /* 赛道写的是册上没有的、或压根没写赛道的抽样件，
+   * 进不了任何一格：也计入这一层对不上的清单，不
+   * 能因为没进格就报格内赛道清单都对得上。 */
+  var _orphanTrack408 = Object.create(null);
+  pool.forEach(function (e) {
+    if (e.bookKey !== 'food' || !e.sample) return;
+    var hasKnown = e.tracks.some(function (tn) {
+      return _trackNames408.indexOf(tn) >= 0;
+    });
+    if (hasKnown) return;
+    cellTrackChecked++;
+    var trackTxt = e.tracks.length
+      ? e.tracks.join('、') : '（没写赛道）';
+    var oKey = (e.batch || 0) + '|' + trackTxt;
+    var oRow = _orphanTrack408[oKey] ||
+      (_orphanTrack408[oKey] = { batch: e.batch || 0,
+        track: trackTxt, count: 0, badTrackNames: [] });
+    oRow.count++;
+    if (oRow.badTrackNames.indexOf(e.name) < 0) {
+      oRow.badTrackNames.push(e.name);
+    }
+  });
+  Object.keys(_orphanTrack408)
+    .map(function (k) { return _orphanTrack408[k]; })
+    .sort(function (a, b) {
+      return a.batch - b.batch ||
+        (a.track < b.track ? -1 : a.track > b.track ? 1 : 0);
+    })
+    .forEach(function (r) { cellTrackIssues.push(r); });
   /* 第十九步再深一层：十七批乘十二赛道二百零四格
    * 逐格复核格内名称写法——册上名字带规格或包装后缀
    * （括号规格、重量、整箱散装这类）、照本名对不上
@@ -232610,6 +232786,7 @@ function _a408AuditOf(col) {
    * 编号不重用。没对上的册格内序号连续性数不到，明
    * 说暂缺。只数登记，不带经营数值。 */
   var cellSeqGapIssues = [], cellSeqGapChecked = 0, cellSeqGapTotal = 0;
+  var cellSeqBadIdTotal = 0;
   for (var _qc = 1; _qc <= 17; _qc++) {
     ASSET408_TRACKS.forEach(function (tr) {
       var cellQ = pool.filter(function (e) {
@@ -232618,9 +232795,16 @@ function _a408AuditOf(col) {
       });
       cellSeqGapChecked += cellQ.length;
       var byQPrefix = Object.create(null);
+      var badSeqId = [];
       cellQ.forEach(function (e) {
         var ppQ = e.id ? asset408IdCheck(e.id, 'food') : null;
-        if (!ppQ) return;
+        if (!ppQ) {
+          /* 没编号或编号对不上的，序号无从对起，也计入
+           * 这一层对不上的清单，不报无缺号。 */
+          cellSeqBadIdTotal++;
+          if (badSeqId.indexOf(e.name) < 0) badSeqId.push(e.name);
+          return;
+        }
         var preQ = 'xw-' + ppQ.code + '-' + ppQ.cat + '-' + ppQ.name;
         var rowQ = byQPrefix[preQ] ||
           (byQPrefix[preQ] = { name: e.name, seqs: [] });
@@ -232638,14 +232822,14 @@ function _a408AuditOf(col) {
             missing: missingQ };
         })
         .filter(function (r) { return r.missing.length; });
-      if (gapRowsQ.length) {
+      if (gapRowsQ.length || badSeqId.length) {
         cellSeqGapTotal += gapRowsQ.reduce(function (nQ, r) {
           return nQ + r.missing.length;
         }, 0);
         cellSeqGapIssues.push({ batch: _qc, track: tr.name,
           count: cellQ.length,
           gapNames: gapRowsQ.map(function (r) { return r.name; }),
-          gaps: gapRowsQ });
+          gaps: gapRowsQ, badIdNames: badSeqId });
       }
     });
   }
@@ -232767,9 +232951,17 @@ function _a408AuditOf(col) {
           ? '（没对上的册引用数不到，先不算全册核对过）' : '') + '。'
       : '') +
     (pool.length
-      ? (seqGapTotal
-          ? '编号连续性缺口共' + seqGapTotal + '个序号、' +
-            seqGaps.length + '组，按册列在下面清单里，缺号可能是退下的件，不擅自补号。'
+      ? (seqGapTotal || bad.length
+          ? '编号连续性对不上的：' +
+            (seqGapTotal
+              ? '缺口共' + seqGapTotal + '个序号、' +
+                seqGaps.length + '组，按册列在下面清单里'
+              : '') +
+            (bad.length
+              ? (seqGapTotal ? '，' : '') + '编号暂缺或对不上的' +
+                bad.length + '件，序号无从对起'
+              : '') +
+            '，缺号可能是退下的件，不擅自补号。'
           : '编号连续性：已摆出的件同一编号前段下序号从001起无缺号' +
             (missingBooks.length || partialBooks.length
               ? '，没对上的册缺号数不到、暂缺' : '') + '。')
@@ -232862,8 +233054,13 @@ function _a408AuditOf(col) {
       '格内编号序号连续性复核：二百零四格里共复核' + cellSeqGapChecked + '味次' +
       (cellSeqGapIssues.length
         ? '，' + cellSeqGapIssues.length +
-          '格有编号序号缺号的、共缺' + cellSeqGapTotal +
-          '个序号，列在下面清单里，只摆出来核对、不擅自补号'
+          (cellSeqGapTotal
+            ? '格有编号序号缺号的、共缺' + cellSeqGapTotal + '个序号' +
+              (cellSeqBadIdTotal
+                ? '，另有编号暂缺或对不上的' + cellSeqBadIdTotal + '味次'
+                : '')
+            : '格有编号暂缺或对不上的' + cellSeqBadIdTotal + '味次') +
+          '，列在下面清单里，只摆出来核对、不擅自补号'
         : '，格内同一编号前段下序号从001起无缺号') +
       (missingBooks.length || partialBooks.length
         ? '（没对上的册格内序号连续性数不到、暂缺）' : '') + '。';
@@ -232921,7 +233118,7 @@ function _a408AuditOf(col) {
       (cellNameFormIssues.length
         ? '；' + cellNameFormIssues.length + '格格内名称带规格或包装后缀摆出来核对，不擅自改名' : '') +
       (cellSeqGapIssues.length
-        ? '；' + cellSeqGapIssues.length + '格格内编号序号缺号摆出来核对，不擅自补号' : '') +
+        ? '；' + cellSeqGapIssues.length + '格格内编号序号对不上摆出来核对，不擅自补号' : '') +
       (clean ? '。册子都对齐了。'
         : (missingBooks.length || partialBooks.length)
           ? '。没对上的那几册还不能算核对齐。'
@@ -232990,6 +233187,7 @@ function _a408AuditOf(col) {
     cellSeqGapIssueCount: cellSeqGapIssues.length,
     cellSeqGapChecked: cellSeqGapChecked,
     cellSeqGapTotal: cellSeqGapTotal,
+    cellSeqBadIdTotal: cellSeqBadIdTotal,
     tierGapsByBook: tierGapsByBook, tierGapTotal: tierGapTotal,
     pointedByBook: pointedByBook, descGapsByBook: descGapsByBook,
     reuseTrackCount: reuseTrackCount, reusePlaceCount: reusePlaceCount,
@@ -233070,7 +233268,7 @@ function _a408SampleOf(col) {
     ASSET408_PLAN.storeHigh + '种，都是规划参考，不是现账已经建好的数；' +
     (cumulative !== null
       ? '十七批抽样加起来登记了' + cumulative + '味典型食材，'
-      : '前十七批抽样几味还没对上，十七批合计先不报数，') +
+      : '前十六批抽样几味还没对上，十七批合计先不报数，') +
     '仍只是抽样，不冒充整库建好，门店照自家菜单按需调用。';
   return {
     key: 'sample17', name: '食材册添新味 · 第十七批',
@@ -233234,22 +233432,28 @@ function asset408CardHTML(selKey) {
       '；编号末段跨册同名的引用组' + a.refCrossBookCount + '组' +
       ((a.missingBooks.length || a.partialBooks.length)
         ? '（没对上的册引用数不到，先不算全册核对过）' : '') + '。</div>';
-    if (a.seqGapTotal) {
+    if (a.seqGapTotal || a.badCount) {
       html += '<div style="opacity:.85;font-size:12px;margin-top:6px">' +
-        '编号连续性缺口清单共' + a.seqGapTotal + '个序号、' +
-        a.seqGapGroupCount + '组，按册列：' +
-        a.seqGapsByBook.map(function (r) {
-          return _a408Esc(r.name) + '缺' + r.gapCount + '个（' +
-            r.names.map(_a408Esc).join('、') +
-            (r.groupCount > r.names.length ? '等' : '') + '）';
-        }).join('；') + '；逐组摆：' +
-        a.seqGaps.map(function (r) {
-          return _a408Esc(r.name) + '（' + _a408Esc(r.prefix) +
-            ' 在册' + r.present.join('、') + '，缺' +
-            r.missing.join('、') + '）';
-        }).join('；') +
-        (a.seqGapGroupCount > a.seqGaps.length ? '等' : '') +
-        '。缺号可能是退下的件、编号不重用，不擅自补号。</div>';
+        (a.seqGapTotal
+          ? '编号连续性缺口清单共' + a.seqGapTotal + '个序号、' +
+            a.seqGapGroupCount + '组，按册列：' +
+            a.seqGapsByBook.map(function (r) {
+              return _a408Esc(r.name) + '缺' + r.gapCount + '个（' +
+                r.names.map(_a408Esc).join('、') +
+                (r.groupCount > r.names.length ? '等' : '') + '）';
+            }).join('；') + '；逐组摆：' +
+            a.seqGaps.map(function (r) {
+              return _a408Esc(r.name) + '（' + _a408Esc(r.prefix) +
+                ' 在册' + r.present.join('、') + '，缺' +
+                r.missing.join('、') + '）';
+            }).join('；') +
+            (a.seqGapGroupCount > a.seqGaps.length ? '等' : '') + '。'
+          : '') +
+        (a.badCount
+          ? '编号暂缺或对不上的' + a.badCount +
+            '件，序号无从对起，摆出来核对。'
+          : '') +
+        '缺号可能是退下的件、编号不重用，不擅自补号。</div>';
     } else {
       html += '<div style="opacity:.85;font-size:12px;margin-top:6px">' +
         '编号连续性：已摆出的件同一编号前段下序号从001起无缺号' +
@@ -233415,12 +233619,19 @@ function asset408CardHTML(selKey) {
     html += '<div style="opacity:.85;font-size:12px;margin-top:6px">' +
       '格内编号序号连续性复核：二百零四格里共复核' + a.cellSeqGapChecked + '味次' +
       (a.cellSeqGapIssueCount
-        ? '，' + a.cellSeqGapIssueCount + '格有编号序号缺号的：' +
+        ? '，' + a.cellSeqGapIssueCount + '格有编号序号对不上的：' +
           a.cellSeqGapIssues.map(function (r) {
-            return '第' + r.batch + '批' + _a408Esc(r.track) + '赛道序号缺号（' +
-              r.gaps.map(function (g) {
-                return _a408Esc(g.name) + '缺' + g.missing.join('、');
-              }).join('；') + '）';
+            return '第' + r.batch + '批' + _a408Esc(r.track) + '赛道' +
+              (r.gaps.length
+                ? '序号缺号（' + r.gaps.map(function (g) {
+                    return _a408Esc(g.name) + '缺' + g.missing.join('、');
+                  }).join('；') + '）'
+                : '') +
+              (r.badIdNames && r.badIdNames.length
+                ? (r.gaps.length ? '；' : '') +
+                  '编号暂缺或对不上（' +
+                  r.badIdNames.map(_a408Esc).join('、') + '）'
+                : '');
           }).join('；') +
           (a.cellSeqGapIssueCount > a.cellSeqGapIssues.length ? '等' : '') +
           '。只摆出来核对、不擅自补号'
@@ -279327,7 +279538,7 @@ ui404Install();
  * ui406Install()），也可显式调 ui406Init() /
  * ui406Mount()（同一入口），重复调不会摆出第二份。
  * 只动摆法与标签，不改一笔经营数值、不落存档键：
- * 一、本版可见改进：本摊有事几张一眼看清、点开看哪
+ * 一、本版可见改进：眼前有事几张一眼看清、点开看哪
  *     几张——分组条现成的那一行里、紧挨「跳到本摊有
  *     事的最后一张」那枚钮前面多一枚常摆着的徽标钮
  *     （不进「更多工具」折叠行，急事几张要一眼看得
@@ -279368,7 +279579,7 @@ ui404Install();
  *     卡；「回到刚才看的卡」的金边与记着的那张不
  *     碰，从名单跳过去落点留在名单那枚卡名钮上；紧
  *     凑宽松两档空当照旧；「标出本摊新卡」的题头一
- *     句与描金不碰。本摊眼下没哪张有事时钮上直说、
+ *     句与描金不碰。眼前没哪张有事时钮上直说、
  *     点了不展开。钮与名单里的卡名钮都不算一张卡、
  *     分组张数不变，钮至少 44px 高、长卡名截短、读
  *     屏听全名，长话折行不切半截；滚到时卡头让开粘
@@ -279391,7 +279602,7 @@ var UI406_CARDS = {
   chain406abox: 'ops', chain406bbox: 'ops', asset406box: 'ops'
 };
 var UI406_CSS = [
-  /* —— 一、本摊有事几张徽标钮：摆在分组条现成一行里，44px —— */
+  /* —— 一、眼前有事几张徽标钮：摆在分组条现成一行里，44px —— */
   '#hqsplit370Bar>div{flex-wrap:wrap;max-width:100%;' +
     'box-sizing:border-box}',
   '#ui406BusyBadgeBtn{flex:0 1 auto;min-width:44px;' +
@@ -279536,6 +279747,7 @@ function ui406Classify(id, title) {
  * 就够了。 */
 var _ui406Current = null;
 var _ui406Open = false;
+var _ui406LastGo = null; /* 上一下从名单跳卡成没成，记看过那边照这个认 */
 var _ui406Seen404 = null;
 var _ui406Seen403 = null;
 var _ui406Seen402 = null;
@@ -279853,14 +280065,23 @@ function _ui406NoteEvent(ev) {
  * 们共用当前卡）、不换空当与标记。弹层开着时不摆
  * 弄底下的页；名单里认不着这张时不动。 */
 function ui406GoBusy(id, title) {
-  if (_ui406DialogOpen()) return false;
+  if (_ui406DialogOpen()) {
+    _ui406LastGo = { id: String(id || ''), title: String(title || ''),
+      ok: false };
+    return false;
+  }
   var hit = null;
   _ui406BusyCards().forEach(function (it) {
     if (hit) return;
     if (id && it.id === String(id)) hit = it;
     else if (!id && title && it.title === String(title)) hit = it;
   });
-  if (!hit) { _ui406Paint(); return false; }
+  if (!hit) {
+    _ui406LastGo = { id: String(id || ''), title: String(title || ''),
+      ok: false };
+    _ui406Paint();
+    return false;
+  }
   var done = false;
   try {
     var calm = false;
@@ -279882,26 +280103,49 @@ function ui406GoBusy(id, title) {
       }
     }
   } catch (e) {}
+  _ui406LastGo = { id: hit.id, title: hit.title, ok: !!done };
   if (done) _ui406Remember(hit.card);
   return done;
 }
 /* 点徽标钮：名单展开或收回。没哪张有事时不展开；
- * 弹层开着时不摆弄底下的页。 */
+ * 弹层开着时不摆弄底下的页。刚展开时把分组条里
+ * 名单头那一行（切换行摆出来了就它、还没摆出来就
+ * 名单本身）滚到眼前，免得名单展开在看不见的地方。 */
 function ui406ToggleList(force) {
   if (_ui406DialogOpen()) return _ui406Open;
+  var wasOpen = _ui406Open;
   var busy = _ui406BusyCards();
   _ui406Open = (typeof force === 'boolean')
     ? force : !_ui406Open;
   if (!busy.length) _ui406Open = false;
   _ui406Paint();
+  if (_ui406Open && !wasOpen) {
+    var target = _ui406ById('ui407SeenRow');
+    if (!target || target.hidden) target = _ui406ById('ui406BusyList');
+    if (target && target.scrollIntoView) {
+      var calm = false;
+      try {
+        calm = typeof matchMedia === 'function' &&
+          matchMedia('(prefers-reduced-motion: reduce)').matches;
+      } catch (e) {}
+      try {
+        target.scrollIntoView({ block: 'nearest',
+          behavior: calm ? 'auto' : 'smooth' });
+      } catch (e) {
+        try { target.scrollIntoView(); } catch (e2) {}
+      }
+    }
+  }
   return _ui406Open;
 }
 function ui406ListOpen() { return _ui406Open; }
-/* 徽标钮上的话写清本摊有事几张、点开看哪几张；名
- * 单展开时逐张摆卡名钮，长卡名截短、读屏听全名，
- * 正看着的那张标出来。名单没变时不重摆卡名钮，免
- * 得正落在卡名钮上的键盘落点被冲掉；只把正看着的
- * 标原地换过去。没哪张有事时直说、名单收回。 */
+/* 徽标钮上的话写清眼前有事几张、点开看哪几张（数
+ * 的是眼前摆着的卡，被分组收走的不在这个数里）；名
+ * 单展开时逐张摆卡名钮，长卡名截短、读屏听全名、
+ * 停上去也看全名，看过的读屏名里写明已看过，正看
+ * 着的那张标出来。名单没变时不重摆卡名钮，免得正
+ * 落在卡名钮上的键盘落点被冲掉；只把正看着的标原
+ * 地换过去。眼前没哪张有事时直说、名单收回。 */
 function _ui406Paint() {
   var btn = _ui406ById('ui406BusyBadgeBtn');
   var list = _ui406ById('ui406BusyList');
@@ -279910,9 +280154,9 @@ function _ui406Paint() {
   if (!busy.length) _ui406Open = false;
   if (btn) {
     btn.textContent = busy.length
-      ? '本摊有事 ' + busy.length + ' 张 · ' +
+      ? '眼前有事 ' + busy.length + ' 张 · ' +
         (_ui406Open ? '收起名单' : '点开看哪几张')
-      : '本摊眼下没哪张有事';
+      : '眼前没哪张有事';
     if (btn.setAttribute) {
       btn.setAttribute('aria-disabled',
         busy.length ? 'false' : 'true');
@@ -279926,14 +280170,14 @@ function _ui406Paint() {
         _ui406Open ? 'true' : 'false');
       btn.setAttribute('aria-controls', 'ui406BusyList');
       btn.setAttribute('aria-label', busy.length
-        ? '本摊有事 ' + busy.length + ' 张，' +
+        ? '眼前有事 ' + busy.length + ' 张，' +
           (_ui406Open
             ? '名单正展开着，点这里收回'
             : '点开看哪几张有事')
-        : '本摊眼下没哪张有事');
+        : '眼前没哪张有事');
       btn.setAttribute('title', busy.length
-        ? '先看清哪几张有事，再挑着办'
-        : '本摊眼下没哪张有事');
+        ? '眼前摆着的卡里先看清哪几张有事，再挑着办'
+        : '眼前没哪张有事');
     }
   }
   if (!list) return;
@@ -279978,10 +280222,19 @@ function _ui406Paint() {
       chip.textContent = '《' + _ui406Short(it.title) + '》' +
         (it.isCurrent ? ' · 正看着' : '');
       _ui406SetClass(chip, 'ui406Here', it.isCurrent);
+      var seen406 = false;
+      try {
+        if (typeof _ui407Seen !== 'undefined' && _ui407Seen) {
+          seen406 = !!_ui407Seen[it.id ? 'id:' + it.id
+            : 'title:' + it.title];
+        }
+      } catch (e) {}
       if (chip.setAttribute) {
+        chip.setAttribute('title', it.title);
         chip.setAttribute('aria-label',
-          '去看有事的卡《' + it.title + '》，本摊有事的第 ' +
+          '去看有事的卡《' + it.title + '》，眼前有事的第 ' +
           (idx + 1) + ' 张，共 ' + busy.length + ' 张' +
+          (seen406 ? '，已看过' : '') +
           (it.isCurrent ? '，你正看的就是这张' : ''));
         if (it.isCurrent) {
           chip.setAttribute('aria-current', 'true');
@@ -280469,12 +280722,44 @@ function _ui407ListOpen() {
   var list = _ui407ById('ui406BusyList');
   return !!(list && !list.hidden);
 }
-/* 从名单点了一张直达：记成看过了，计数与名单随即
- * 对齐。弹层开着时不记（那一下本来就没滚过去）。 */
-function _ui407NoteChip(chip) {
+/* 从名单点了一张直达：真跳过去了才记成看过了，计
+ * 数与名单随即对齐；跳卡没跳成（卡被收走、名单里
+ * 认不着、弹层开着）不记看过，免得没看过的被划
+ * 掉。跳成没成照 ui406 上一下跳卡的结果认，认的须
+ * 是同一张，认完把那一下用掉，免得旧的一下给后来
+ * 的点冒充。名单兜底认到卡名钮、而那枚钮自己的信
+ * 还没补上时，这边先真跳一回，跳成了才记。 */
+function _ui407NoteChip(chip, fromList) {
   if (_ui407DialogOpen()) return false;
   var k = _ui407KeyOf(chip);
   if (!k) return false;
+  var go = null;
+  try {
+    if (typeof _ui406LastGo !== 'undefined') go = _ui406LastGo;
+  } catch (e) {}
+  try {
+    if (typeof _ui406LastGo !== 'undefined') _ui406LastGo = null;
+  } catch (e) {}
+  if (_ui407Seen[k]) return false;
+  var d = (chip && chip.dataset) || {};
+  var same = !!go && ((d.ui406CardId &&
+      String(go.id || '') === String(d.ui406CardId)) ||
+    (!d.ui406CardId && d.ui406CardTitle &&
+      String(go.title || '') === String(d.ui406CardTitle)));
+  if (!go || !go.ok || !same) {
+    if (!fromList) return false;
+    var jumped = false;
+    try {
+      if (typeof ui406GoBusy === 'function') {
+        jumped = !!ui406GoBusy(d.ui406CardId || '',
+          d.ui406CardTitle || '');
+      }
+    } catch (e) {}
+    try {
+      if (typeof _ui406LastGo !== 'undefined') _ui406LastGo = null;
+    } catch (e) {}
+    if (!jumped) return false;
+  }
   _ui407Seen[k] = true;
   _ui407Paint();
   return true;
@@ -280486,12 +280771,14 @@ function ui407SetMode(mode) {
   _ui407Paint();
   return _ui407Mode;
 }
-/* 切换钮上的话写清全部几张、没看过几张，眼下哪档
- * 标出来；没看过那档里看过的卡名钮藏起来（卡本身
- * 一张不动），全部那档里看过的淡一档；没看过的全
- * 看完了直说。名单没点开或没哪张有事时切换行跟着
- * 名单一起收着。正落在要藏起来的卡名钮上的落点顺
- * 到下一张没看过的，没有就落回切换钮，不丢落点。 */
+/* 切换钮上的话写清眼前名单全部几张、没看过几张，
+ * 眼下哪档标出来；没看过那档里看过的卡名钮藏起来
+ * （卡本身一张不动），全部那档里看过的淡一档、读
+ * 屏名里写明已看过、停上去看全名；没看过的全看完
+ * 了直说。名单没点开或没哪张有事时切换行跟着名单
+ * 一起收着。正落在要藏起来的卡名钮上的落点顺到它
+ * 后面下一张还摆着的卡名钮，没有就落回切换钮，落
+ * 点挪过去时不把页再滚一截，不丢落点。 */
 function _ui407Paint() {
   var row = _ui407ById('ui407SeenRow');
   var allBtn = _ui407ById('ui407AllBtn');
@@ -280500,8 +280787,8 @@ function _ui407Paint() {
   var chips = _ui407Chips();
   var counts = _ui407Counts();
   var open = _ui407ListOpen() && counts.total > 0;
-  var rescue = false;
-  chips.forEach(function (chip) {
+  var rescueFrom = -1;
+  chips.forEach(function (chip, chipIdx) {
     var k = _ui407KeyOf(chip);
     var seen = !!(k && _ui407Seen[k]);
     _ui407SetClass(chip, 'ui407Seen', seen);
@@ -280512,12 +280799,27 @@ function _ui407Paint() {
       else if (chip.removeAttribute) {
         chip.removeAttribute('aria-hidden');
       }
+      var fullTitle = chip.dataset
+        ? String(chip.dataset.ui406CardTitle || '') : '';
+      if (fullTitle) chip.setAttribute('title', fullTitle);
+      var label = chip.getAttribute
+        ? String(chip.getAttribute('aria-label') || '') : '';
+      if (label) {
+        label = label.replace('，已看过', '');
+        if (seen) {
+          label = label.indexOf('，你正看的就是这张') >= 0
+            ? label.replace('，你正看的就是这张',
+                '，已看过，你正看的就是这张')
+            : label + '，已看过';
+        }
+        chip.setAttribute('aria-label', label);
+      }
     }
     if (hide) {
       var ae = null;
       try { ae = document.activeElement; } catch (e) {}
       if (ae === chip || chip.focused) {
-        rescue = true;
+        rescueFrom = chipIdx;
         chip.focused = false;
       }
     }
@@ -280533,15 +280835,21 @@ function _ui407Paint() {
       })(chip);
     }
   });
-  if (rescue) {
+  if (rescueFrom >= 0) {
     var next = null;
-    chips.forEach(function (chip) {
-      if (next) return;
-      if (!chip.style || chip.style.display !== 'none') next = chip;
-    });
+    for (var ci = rescueFrom + 1; ci < chips.length; ci++) {
+      if (!chips[ci].style ||
+          chips[ci].style.display !== 'none') {
+        next = chips[ci];
+        break;
+      }
+    }
     var target = next || unseenBtn;
     if (target && target.focus) {
-      try { target.focus(); } catch (e) {}
+      try { target.focus({ preventScroll: true }); }
+      catch (e) {
+        try { target.focus(); } catch (e2) {}
+      }
     }
   }
   if (!row) return;
@@ -280555,9 +280863,9 @@ function _ui407Paint() {
       allBtn.setAttribute('aria-pressed',
         _ui407Mode === 'all' ? 'true' : 'false');
       allBtn.setAttribute('aria-label',
-        '名单里全部有事的卡都摆出来，共 ' + counts.total + ' 张' +
+        '眼前名单里全部有事的卡都摆出来，共 ' + counts.total + ' 张' +
         (_ui407Mode === 'all' ? '，眼下看的就是这一档' : ''));
-      allBtn.setAttribute('title', '有事的卡全摆出来');
+      allBtn.setAttribute('title', '眼前名单里有事的卡全摆出来');
     }
   }
   if (unseenBtn) {
@@ -280567,7 +280875,7 @@ function _ui407Paint() {
       unseenBtn.setAttribute('aria-pressed',
         _ui407Mode === 'unseen' ? 'true' : 'false');
       unseenBtn.setAttribute('aria-label',
-        '只看还没从名单点开看过的有事卡，共 ' +
+        '眼前名单里只看还没从名单点开看过的有事卡，共 ' +
         counts.unseen + ' 张' +
         (_ui407Mode === 'unseen' ? '，眼下看的就是这一档' : ''));
       unseenBtn.setAttribute('title', '看过的先收走，剩下的接着办');
@@ -280635,7 +280943,7 @@ function _ui407EnsureRow() {
         while (node && node.parentNode !== list) {
           node = node.parentNode;
         }
-        if (node) _ui407NoteChip(node);
+        if (node) _ui407NoteChip(node, true);
       });
     }
     var row = _ui407ById('ui407SeenRow');
@@ -281053,7 +281361,7 @@ function _ui408Paint() {
   if (!btn) return;
   var marks = _ui408Marks();
   btn.textContent = marks > 0
-    ? '清掉看过标记，重看一遍 · 看过 ' + marks + ' 张'
+    ? '清掉看过标记，重看一遍 · 本回看过 ' + marks + ' 张（含其他摊）'
     : '还没看过哪张，不用清';
   btn.disabled = marks === 0;
   if (btn.setAttribute) {
@@ -281061,10 +281369,11 @@ function _ui408Paint() {
     if (marks === 0) btn.setAttribute('disabled', '');
     else if (btn.removeAttribute) btn.removeAttribute('disabled');
     btn.setAttribute('aria-label', marks > 0
-      ? '把看过标记都清掉，从头再看一遍，眼下看过 ' + marks + ' 张'
+      ? '把看过标记都清掉，从头再看一遍，本回看过 ' + marks +
+        ' 张（含其他摊）'
       : '眼下还没看过哪张，没有标记要清');
     btn.setAttribute('title', marks > 0
-      ? '看过的标记全清掉，名单从头再挑一遍'
+      ? '本回看过的标记全清掉（含其他摊），名单从头再挑一遍'
       : '还没看过哪张，不用清');
   }
 }
@@ -281105,7 +281414,10 @@ function ui408ClearSeen() {
       ? 'ui407UnseenBtn' : 'ui407AllBtn') ||
       _ui408ById('ui407AllBtn') || _ui408ById('ui407UnseenBtn');
     if (target && target.focus) {
-      try { target.focus(); } catch (e) {}
+      try { target.focus({ preventScroll: true }); }
+      catch (e) {
+        try { target.focus(); } catch (e2) {}
+      }
     }
   }
   return marks;
@@ -292838,7 +293150,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v4.08';
+var TWIN_GAME_VERSION = 'v4.09';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。

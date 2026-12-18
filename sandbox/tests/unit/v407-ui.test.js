@@ -177,7 +177,7 @@ test('点开名单头上切换全部/没看过：直达过的消失、计数同�
     .toEqual({ total: 3, seen: 1, unseen: 2 });
   expect(unseenBtn(inner).textContent).toBe('只看没看过的 2 张');
   expect(allBtn(inner).textContent).toBe('全部 3 张');
-  expect(badge(inner).textContent).toBe('本摊有事 3 张 · 收起名单');
+  expect(badge(inner).textContent).toBe('眼前有事 3 张 · 收起名单');
   expect(chips[0].style.display).toBe('');
   expect(chips[0].className).toContain('ui407Seen');
   // 切到没看过：看过的那张从名单里消失，卡本身不动
@@ -241,7 +241,7 @@ test('没看过的全看完了直说，落点落回切换钮，切回全部还�
   expect(emptyNote(inner).textContent)
     .toBe('没看过的都看完了 · 切回全部还能再看');
   expect(unseenBtn(inner).focused).toBe(true);
-  expect(badge(inner).textContent).toBe('本摊有事 1 张 · 收起名单');
+  expect(badge(inner).textContent).toBe('眼前有事 1 张 · 收起名单');
   allBtn(inner).click();
   expect(chip.style.display).toBe('');
   expect(emptyNote(inner).hidden).toBe(true);
@@ -303,7 +303,7 @@ test('被收走的卡计数现算、摆回来还记着看过；没哪张有事�
   busy1.style.display = 'none';
   busy2.style.display = 'none';
   ev(ctx, '_ui406Sync()'); ev(ctx, '_ui407Sync()');
-  expect(badge(inner).textContent).toBe('本摊眼下没哪张有事');
+  expect(badge(inner).textContent).toBe('眼前没哪张有事');
   expect(row(inner).hidden).toBe(true);
 });
 

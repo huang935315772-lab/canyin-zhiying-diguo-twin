@@ -5,7 +5,7 @@
  * 赛道共用与多处取用两类、册间引用完整性（赛道引用
  * 对不上/抽样没写赛道/跨册引用组）、编号连续性缺口
  * 按册列清单、没对上的册明说暂缺不拿零
- * 冒充）、食材赛道专属抽样第十七批（与前十七批五百八十七
+ * 冒充）、食材赛道专属抽样第十七批（与前十六批五百八十七
  * 味不重名、统一
  * 编号去重、现账已登记的沿用原编号、规划口径明说非
  * 现账、菜单调用缺口只读）、纯看样子不带经营数值、
@@ -254,7 +254,7 @@ test('复用实证点名：墙面、灶台、多赛道共用的味', () => {
     .toEqual(['茶饮', '甜品']);
 });
 
-test('抽样第十七批：36味、每赛道至少三味、与前十七批587味不重名、共用去重', () => {
+test('抽样第十七批：36味、每赛道至少三味、与前十六批587味不重名、共用去重', () => {
   const ctx = load(fullFixtures(), true);
   const s = ctx.asset408TrackSample17();
   expect(s.tracks.length).toBe(12);
@@ -268,7 +268,7 @@ test('抽样第十七批：36味、每赛道至少三味、与前十七批587味
   expect(s.sharedNames).toContain('宫保鸡丁');
   expect(s.sharedCount).toBe(33);
   expect(s.packingCount).toBe(0); // 第十七批无包装消耗
-  // 与前十七批五百八十七味不重名、不重号
+  // 与前十六批五百八十七味不重名、不重号
   const prevNames = ctx.ASSET387_SAMPLE.concat(
     ctx.ASSET388_SAMPLE, ctx.ASSET390_SAMPLE, ctx.ASSET391_SAMPLE,
     ctx.ASSET392_SAMPLE, ctx.ASSET394_SAMPLE, ctx.ASSET395_SAMPLE, ctx.ASSET396_SAMPLE, ctx.ASSET398_SAMPLE, ctx.ASSET399_SAMPLE, ctx.ASSET400_SAMPLE, ctx.ASSET402_SAMPLE, ctx.ASSET403_SAMPLE, ctx.ASSET404_SAMPLE, ctx.ASSET406_SAMPLE, ctx.ASSET407_SAMPLE)
@@ -293,10 +293,10 @@ test('抽样第十七批：36味、每赛道至少三味、与前十七批587味
   expect(s.text).toContain('只登记一件、一个编号');
 });
 
-test('第十七批新登记照统一编号：食材册共623件，前十七批沿用原编号', () => {
+test('第十七批新登记照统一编号：食材册共623件，前十六批沿用原编号', () => {
   const ctx = load(fullFixtures(), true);
   const s = ctx.asset408TrackSample17();
-  // 第十七批36味现账与前十七批都没登记过，全部新登记
+  // 第十七批36味现账与前十六批都没登记过，全部新登记
   expect(s.mergedCount).toBe(0);
   expect(s.newCount).toBe(36);
   const food = bookOf(ctx, 'food');

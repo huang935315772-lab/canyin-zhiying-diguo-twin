@@ -184,16 +184,16 @@ test('清标记钮添进名单头那一行：没标记按不动直说，看过�
   expect(clearBtn(inner).disabled).toBe(false);
   expect(clearBtn(inner).attrs.disabled).toBeUndefined();
   expect(clearBtn(inner).textContent)
-    .toBe('清掉看过标记，重看一遍 · 看过 1 张');
+    .toBe('清掉看过标记，重看一遍 · 本回看过 1 张（含其他摊）');
   expect(clearBtn(inner).attrs['aria-label'])
-    .toBe('把看过标记都清掉，从头再看一遍，眼下看过 1 张');
+    .toBe('把看过标记都清掉，从头再看一遍，本回看过 1 张（含其他摊）');
   // 切到没看过再直达一张：标记 2 张，名单只剩一张
   unseenBtn(inner).click();
   chips = list(inner).children;
   chips[1].click();
   expect(busy2.scrolled).toBeTruthy();
   expect(clearBtn(inner).textContent)
-    .toBe('清掉看过标记，重看一遍 · 看过 2 张');
+    .toBe('清掉看过标记，重看一遍 · 本回看过 2 张（含其他摊）');
   expect(unseenBtn(inner).textContent).toBe('只看没看过的 1 张');
   expect(visibleChips(inner).map(c => c.textContent))
     .toEqual(['《冷柜故障》']);
@@ -213,7 +213,7 @@ test('清标记钮添进名单头那一行：没标记按不动直说，看过�
   expect(list(inner).children
     .every(c => !String(c.className).includes('ui407Seen'))).toBe(true);
   expect(emptyNote(inner).hidden).toBe(true);
-  expect(badge(inner).textContent).toBe('本摊有事 3 张 · 收起名单');
+  expect(badge(inner).textContent).toBe('眼前有事 3 张 · 收起名单');
   expect(busy1.style.display).toBeUndefined();
   expect(clearBtn(inner).disabled).toBe(true);
   expect(clearBtn(inner).textContent).toBe('还没看过哪张，不用清');
@@ -223,7 +223,7 @@ test('清标记钮添进名单头那一行：没标记按不动直说，看过�
   list(inner).children[2].click();
   expect(busy3.scrolled).toBeTruthy();
   expect(clearBtn(inner).textContent)
-    .toBe('清掉看过标记，重看一遍 · 看过 1 张');
+    .toBe('清掉看过标记，重看一遍 · 本回看过 1 张（含其他摊）');
   ev(ctx, 'ui408Mount()'); ev(ctx, 'ui408Guard()');
   expect(inner.querySelectorAll('#ui408ClearBtn')).toHaveLength(1);
   expect(SRC).not.toMatch(/localStorage|sessionStorage/);
@@ -243,7 +243,7 @@ test('全部那档淡下去的清完亮回来；都看完了也能从清标记�
     .every(c => String(c.className).includes('ui407Seen'))).toBe(true);
   expect(unseenBtn(inner).textContent).toBe('只看没看过的 0 张');
   expect(clearBtn(inner).textContent)
-    .toBe('清掉看过标记，重看一遍 · 看过 2 张');
+    .toBe('清掉看过标记，重看一遍 · 本回看过 2 张（含其他摊）');
   // 切到没看过：名单空着直说，清标记钮还在那一行
   unseenBtn(inner).click();
   expect(visibleChips(inner)).toHaveLength(0);
@@ -272,7 +272,7 @@ test('被收走的卡标记也算在内一并清，摆回来是没看过的；�
   list(inner).children[0].click(); // 门店急事看过了
   list(inner).children[1].click(); // 供货告急也看过了
   expect(clearBtn(inner).textContent)
-    .toBe('清掉看过标记，重看一遍 · 看过 2 张');
+    .toBe('清掉看过标记，重看一遍 · 本回看过 2 张（含其他摊）');
   // 供货告急被分组收走：名单只剩一张，标记还算 2 张
   busy2.style.display = 'none';
   ev(ctx, '_ui406Sync()'); ev(ctx, '_ui407Sync()');
@@ -280,7 +280,7 @@ test('被收走的卡标记也算在内一并清，摆回来是没看过的；�
   expect(allBtn(inner).textContent).toBe('全部 1 张');
   expect(clearBtn(inner).disabled).toBe(false);
   expect(clearBtn(inner).textContent)
-    .toBe('清掉看过标记，重看一遍 · 看过 2 张');
+    .toBe('清掉看过标记，重看一遍 · 本回看过 2 张（含其他摊）');
   // 清掉：收走那张的标记一并没了
   expect(ev(ctx, 'ui408ClearSeen()')).toBe(2);
   expect(ev(ctx, 'ui408Marks()')).toBe(0);
@@ -297,7 +297,7 @@ test('被收走的卡标记也算在内一并清，摆回来是没看过的；�
   busy2.style.display = 'none';
   ev(ctx, '_ui406Sync()'); ev(ctx, '_ui407Sync()');
   ev(ctx, '_ui408Sync()');
-  expect(badge(inner).textContent).toBe('本摊眼下没哪张有事');
+  expect(badge(inner).textContent).toBe('眼前没哪张有事');
   expect(row(inner).hidden).toBe(true);
 });
 
@@ -309,7 +309,7 @@ test('弹层开着先让开：不添钮不清标记，关了再摆再清', () =>
   badge(inner).click();
   list(inner).children[0].click();
   expect(clearBtn(inner).textContent)
-    .toBe('清掉看过标记，重看一遍 · 看过 1 张');
+    .toBe('清掉看过标记，重看一遍 · 本回看过 1 张（含其他摊）');
   const dlg = fakeEl('div'); dlg.className = 'modal';
   dlg.textContent = '确认一下'; dlg.offsetHeight = 200;
   dlg.offsetWidth = 320; extra.appendChild(dlg);
@@ -338,7 +338,7 @@ test('分组条重摆后清标记钮跟着补上只摆一份，标记不丢、�
   list(inner).children[0].click();
   unseenBtn(inner).click();
   expect(clearBtn(inner).textContent)
-    .toBe('清掉看过标记，重看一遍 · 看过 1 张');
+    .toBe('清掉看过标记，重看一遍 · 本回看过 1 张（含其他摊）');
   // 分组条那一行被重摆：徽标、名单、切换行、清标记
   // 钮都没了，点条上一拍几边先后对齐，只摆一份
   inner.children.length = 0;
@@ -348,14 +348,14 @@ test('分组条重摆后清标记钮跟着补上只摆一份，标记不丢、�
   expect(inner.querySelectorAll('#ui408ClearBtn')).toHaveLength(1);
   expect(row(inner).hidden).toBe(false);
   expect(clearBtn(inner).textContent)
-    .toBe('清掉看过标记，重看一遍 · 看过 1 张');
+    .toBe('清掉看过标记，重看一遍 · 本回看过 1 张（含其他摊）');
   expect(visibleChips(inner).map(c => c.textContent))
     .toEqual(['《供货告急》']);
   // 重摆出的新卡名钮点直达，标记张数随即跟上
   visibleChips(inner)[0].click();
   expect(busy2.scrolled).toBeTruthy();
   expect(clearBtn(inner).textContent)
-    .toBe('清掉看过标记，重看一遍 · 看过 2 张');
+    .toBe('清掉看过标记，重看一遍 · 本回看过 2 张（含其他摊）');
   clearBtn(inner).click();
   expect(ev(ctx, 'ui408Marks()')).toBe(0);
   expect(visibleChips(inner)).toHaveLength(2);

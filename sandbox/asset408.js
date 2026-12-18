@@ -40,13 +40,13 @@
  *      眼下多少不相加成经营结论，总览只报登记了多少
  *      件样子、几册核对齐了；
  *   ② 食材抽样第十七批：照十二个赛道各自的食材方向，每
- *      条赛道再抽三味典型食材登记进食材册，与前十七批
+ *      条赛道再抽三味典型食材登记进食材册，与前十六批
  *      五百八十七味不重名。同一味多条赛道共用（烤鸡翅、宫保鸡丁、
  *      鸡腿饭这些）只登记一件、一个统一编号，册上
  *      写清哪几条赛道共用，不按赛道重复建、不简单相
  *      加。现账里已经登记过这一味的（仓里建了档或菜
  *      单真用到），就是同一件、沿用原编号，不再新编
- *      一个号重复登记；前十七批已登记的更不重复登记。
+ *      一个号重复登记；前十六批已登记的更不重复登记。
  *   ③ 抽样只是抽样：主库一千五百到三千种、单店八十到
  *      一百二十种都是规划参考，明说不是现账已经建好的
  *      数，十七批抽样加起来也不冒充整库建好，门店照自家
@@ -459,7 +459,7 @@ function _a408Gather() {
       };
     });
   };
-  /* 先收上一轮核对齐的九册（含前十七批食材），哪册没对
+  /* 先收上一轮核对齐的九册（含前十六批食材），哪册没对
    * 上再往前几册补，补不到的明说暂缺。 */
   try { if (typeof asset407Books === 'function') take(asset407Books); } catch (e) {}
   if (Object.keys(got).length >= ASSET408_BOOKS.length) return got;
@@ -499,7 +499,7 @@ function _a408Gather() {
   if (Object.keys(got).length >= ASSET408_BOOKS.length) return got;
   return got;
 }
-/* 前十七批抽样合计几味：上一轮的抽样页在场时照它数，
+/* 前十六批抽样合计几味：上一轮的抽样页在场时照它数，
  * 不在明说暂缺，不凭记忆报五百八十七。 */
 function _a408PrevBatchCount() {
   try {
@@ -580,6 +580,7 @@ function _a408CollectFresh() {
       (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null),
       (typeof ASSET402_SAMPLE !== 'undefined' ? ASSET402_SAMPLE : null),
       (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null),
+      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null),
       (typeof ASSET406_SAMPLE !== 'undefined' ? ASSET406_SAMPLE : null),
       (typeof ASSET407_SAMPLE !== 'undefined' ? ASSET407_SAMPLE : null)
   ];
@@ -624,7 +625,7 @@ function _a408CollectFresh() {
     var stt = statusText(s.name);
     var old = foodByName[_a408NormName(s.name)] || null;
     if (old) {
-      /* 现账或前十七批已经登记过这一味：同一件、沿用原编
+      /* 现账或前十六批已经登记过这一味：同一件、沿用原编
        * 号，第十七批只把赛道共用写清，不重复登记一件。 */
       mergedCount++;
       var wasPrev = !!(old.sample && (old.batch === 1 || old.batch === 2 || old.batch === 3 || old.batch === 4 || old.batch === 5 || old.batch === 6 || old.batch === 7 || old.batch === 8 || old.batch === 9 || old.batch === 10 || old.batch === 11 || old.batch === 12 || old.batch === 13 || old.batch === 14 || old.batch === 15 || old.batch === 16));
@@ -634,7 +635,7 @@ function _a408CollectFresh() {
       });
       /* 抽样编号照 slug 恒定，优先于现账照名字算的短号：
        * 合并后册上那件同步成第十七批抽样，类名与说法照
-       * 抽样那味，不留现账旧样子。前十七批已登记的沿用
+       * 抽样那味，不留现账旧样子。前十六批已登记的沿用
        * 原编号与原批次。 */
       if (!wasPrev) {
         var canon = 'xw-' + foodBook.code + '-' + s.cat + '-' +
@@ -1147,6 +1148,35 @@ function _a408AuditOf(col) {
       }
     });
   }
+  /* 赛道写的是册上没有的、或压根没写赛道的抽样件，
+   * 进不了任何一格：也计入这一层对不上的清单，不
+   * 能因为没进格就报格内赛道清单都对得上。 */
+  var _orphanTrack408 = Object.create(null);
+  pool.forEach(function (e) {
+    if (e.bookKey !== 'food' || !e.sample) return;
+    var hasKnown = e.tracks.some(function (tn) {
+      return _trackNames408.indexOf(tn) >= 0;
+    });
+    if (hasKnown) return;
+    cellTrackChecked++;
+    var trackTxt = e.tracks.length
+      ? e.tracks.join('、') : '（没写赛道）';
+    var oKey = (e.batch || 0) + '|' + trackTxt;
+    var oRow = _orphanTrack408[oKey] ||
+      (_orphanTrack408[oKey] = { batch: e.batch || 0,
+        track: trackTxt, count: 0, badTrackNames: [] });
+    oRow.count++;
+    if (oRow.badTrackNames.indexOf(e.name) < 0) {
+      oRow.badTrackNames.push(e.name);
+    }
+  });
+  Object.keys(_orphanTrack408)
+    .map(function (k) { return _orphanTrack408[k]; })
+    .sort(function (a, b) {
+      return a.batch - b.batch ||
+        (a.track < b.track ? -1 : a.track > b.track ? 1 : 0);
+    })
+    .forEach(function (r) { cellTrackIssues.push(r); });
   /* 第十九步再深一层：十七批乘十二赛道二百零四格
    * 逐格复核格内名称写法——册上名字带规格或包装后缀
    * （括号规格、重量、整箱散装这类）、照本名对不上
@@ -1181,6 +1211,7 @@ function _a408AuditOf(col) {
    * 编号不重用。没对上的册格内序号连续性数不到，明
    * 说暂缺。只数登记，不带经营数值。 */
   var cellSeqGapIssues = [], cellSeqGapChecked = 0, cellSeqGapTotal = 0;
+  var cellSeqBadIdTotal = 0;
   for (var _qc = 1; _qc <= 17; _qc++) {
     ASSET408_TRACKS.forEach(function (tr) {
       var cellQ = pool.filter(function (e) {
@@ -1189,9 +1220,16 @@ function _a408AuditOf(col) {
       });
       cellSeqGapChecked += cellQ.length;
       var byQPrefix = Object.create(null);
+      var badSeqId = [];
       cellQ.forEach(function (e) {
         var ppQ = e.id ? asset408IdCheck(e.id, 'food') : null;
-        if (!ppQ) return;
+        if (!ppQ) {
+          /* 没编号或编号对不上的，序号无从对起，也计入
+           * 这一层对不上的清单，不报无缺号。 */
+          cellSeqBadIdTotal++;
+          if (badSeqId.indexOf(e.name) < 0) badSeqId.push(e.name);
+          return;
+        }
         var preQ = 'xw-' + ppQ.code + '-' + ppQ.cat + '-' + ppQ.name;
         var rowQ = byQPrefix[preQ] ||
           (byQPrefix[preQ] = { name: e.name, seqs: [] });
@@ -1209,14 +1247,14 @@ function _a408AuditOf(col) {
             missing: missingQ };
         })
         .filter(function (r) { return r.missing.length; });
-      if (gapRowsQ.length) {
+      if (gapRowsQ.length || badSeqId.length) {
         cellSeqGapTotal += gapRowsQ.reduce(function (nQ, r) {
           return nQ + r.missing.length;
         }, 0);
         cellSeqGapIssues.push({ batch: _qc, track: tr.name,
           count: cellQ.length,
           gapNames: gapRowsQ.map(function (r) { return r.name; }),
-          gaps: gapRowsQ });
+          gaps: gapRowsQ, badIdNames: badSeqId });
       }
     });
   }
@@ -1338,9 +1376,17 @@ function _a408AuditOf(col) {
           ? '（没对上的册引用数不到，先不算全册核对过）' : '') + '。'
       : '') +
     (pool.length
-      ? (seqGapTotal
-          ? '编号连续性缺口共' + seqGapTotal + '个序号、' +
-            seqGaps.length + '组，按册列在下面清单里，缺号可能是退下的件，不擅自补号。'
+      ? (seqGapTotal || bad.length
+          ? '编号连续性对不上的：' +
+            (seqGapTotal
+              ? '缺口共' + seqGapTotal + '个序号、' +
+                seqGaps.length + '组，按册列在下面清单里'
+              : '') +
+            (bad.length
+              ? (seqGapTotal ? '，' : '') + '编号暂缺或对不上的' +
+                bad.length + '件，序号无从对起'
+              : '') +
+            '，缺号可能是退下的件，不擅自补号。'
           : '编号连续性：已摆出的件同一编号前段下序号从001起无缺号' +
             (missingBooks.length || partialBooks.length
               ? '，没对上的册缺号数不到、暂缺' : '') + '。')
@@ -1433,8 +1479,13 @@ function _a408AuditOf(col) {
       '格内编号序号连续性复核：二百零四格里共复核' + cellSeqGapChecked + '味次' +
       (cellSeqGapIssues.length
         ? '，' + cellSeqGapIssues.length +
-          '格有编号序号缺号的、共缺' + cellSeqGapTotal +
-          '个序号，列在下面清单里，只摆出来核对、不擅自补号'
+          (cellSeqGapTotal
+            ? '格有编号序号缺号的、共缺' + cellSeqGapTotal + '个序号' +
+              (cellSeqBadIdTotal
+                ? '，另有编号暂缺或对不上的' + cellSeqBadIdTotal + '味次'
+                : '')
+            : '格有编号暂缺或对不上的' + cellSeqBadIdTotal + '味次') +
+          '，列在下面清单里，只摆出来核对、不擅自补号'
         : '，格内同一编号前段下序号从001起无缺号') +
       (missingBooks.length || partialBooks.length
         ? '（没对上的册格内序号连续性数不到、暂缺）' : '') + '。';
@@ -1492,7 +1543,7 @@ function _a408AuditOf(col) {
       (cellNameFormIssues.length
         ? '；' + cellNameFormIssues.length + '格格内名称带规格或包装后缀摆出来核对，不擅自改名' : '') +
       (cellSeqGapIssues.length
-        ? '；' + cellSeqGapIssues.length + '格格内编号序号缺号摆出来核对，不擅自补号' : '') +
+        ? '；' + cellSeqGapIssues.length + '格格内编号序号对不上摆出来核对，不擅自补号' : '') +
       (clean ? '。册子都对齐了。'
         : (missingBooks.length || partialBooks.length)
           ? '。没对上的那几册还不能算核对齐。'
@@ -1561,6 +1612,7 @@ function _a408AuditOf(col) {
     cellSeqGapIssueCount: cellSeqGapIssues.length,
     cellSeqGapChecked: cellSeqGapChecked,
     cellSeqGapTotal: cellSeqGapTotal,
+    cellSeqBadIdTotal: cellSeqBadIdTotal,
     tierGapsByBook: tierGapsByBook, tierGapTotal: tierGapTotal,
     pointedByBook: pointedByBook, descGapsByBook: descGapsByBook,
     reuseTrackCount: reuseTrackCount, reusePlaceCount: reusePlaceCount,
@@ -1641,7 +1693,7 @@ function _a408SampleOf(col) {
     ASSET408_PLAN.storeHigh + '种，都是规划参考，不是现账已经建好的数；' +
     (cumulative !== null
       ? '十七批抽样加起来登记了' + cumulative + '味典型食材，'
-      : '前十七批抽样几味还没对上，十七批合计先不报数，') +
+      : '前十六批抽样几味还没对上，十七批合计先不报数，') +
     '仍只是抽样，不冒充整库建好，门店照自家菜单按需调用。';
   return {
     key: 'sample17', name: '食材册添新味 · 第十七批',
@@ -1805,22 +1857,28 @@ function asset408CardHTML(selKey) {
       '；编号末段跨册同名的引用组' + a.refCrossBookCount + '组' +
       ((a.missingBooks.length || a.partialBooks.length)
         ? '（没对上的册引用数不到，先不算全册核对过）' : '') + '。</div>';
-    if (a.seqGapTotal) {
+    if (a.seqGapTotal || a.badCount) {
       html += '<div style="opacity:.85;font-size:12px;margin-top:6px">' +
-        '编号连续性缺口清单共' + a.seqGapTotal + '个序号、' +
-        a.seqGapGroupCount + '组，按册列：' +
-        a.seqGapsByBook.map(function (r) {
-          return _a408Esc(r.name) + '缺' + r.gapCount + '个（' +
-            r.names.map(_a408Esc).join('、') +
-            (r.groupCount > r.names.length ? '等' : '') + '）';
-        }).join('；') + '；逐组摆：' +
-        a.seqGaps.map(function (r) {
-          return _a408Esc(r.name) + '（' + _a408Esc(r.prefix) +
-            ' 在册' + r.present.join('、') + '，缺' +
-            r.missing.join('、') + '）';
-        }).join('；') +
-        (a.seqGapGroupCount > a.seqGaps.length ? '等' : '') +
-        '。缺号可能是退下的件、编号不重用，不擅自补号。</div>';
+        (a.seqGapTotal
+          ? '编号连续性缺口清单共' + a.seqGapTotal + '个序号、' +
+            a.seqGapGroupCount + '组，按册列：' +
+            a.seqGapsByBook.map(function (r) {
+              return _a408Esc(r.name) + '缺' + r.gapCount + '个（' +
+                r.names.map(_a408Esc).join('、') +
+                (r.groupCount > r.names.length ? '等' : '') + '）';
+            }).join('；') + '；逐组摆：' +
+            a.seqGaps.map(function (r) {
+              return _a408Esc(r.name) + '（' + _a408Esc(r.prefix) +
+                ' 在册' + r.present.join('、') + '，缺' +
+                r.missing.join('、') + '）';
+            }).join('；') +
+            (a.seqGapGroupCount > a.seqGaps.length ? '等' : '') + '。'
+          : '') +
+        (a.badCount
+          ? '编号暂缺或对不上的' + a.badCount +
+            '件，序号无从对起，摆出来核对。'
+          : '') +
+        '缺号可能是退下的件、编号不重用，不擅自补号。</div>';
     } else {
       html += '<div style="opacity:.85;font-size:12px;margin-top:6px">' +
         '编号连续性：已摆出的件同一编号前段下序号从001起无缺号' +
@@ -1986,12 +2044,19 @@ function asset408CardHTML(selKey) {
     html += '<div style="opacity:.85;font-size:12px;margin-top:6px">' +
       '格内编号序号连续性复核：二百零四格里共复核' + a.cellSeqGapChecked + '味次' +
       (a.cellSeqGapIssueCount
-        ? '，' + a.cellSeqGapIssueCount + '格有编号序号缺号的：' +
+        ? '，' + a.cellSeqGapIssueCount + '格有编号序号对不上的：' +
           a.cellSeqGapIssues.map(function (r) {
-            return '第' + r.batch + '批' + _a408Esc(r.track) + '赛道序号缺号（' +
-              r.gaps.map(function (g) {
-                return _a408Esc(g.name) + '缺' + g.missing.join('、');
-              }).join('；') + '）';
+            return '第' + r.batch + '批' + _a408Esc(r.track) + '赛道' +
+              (r.gaps.length
+                ? '序号缺号（' + r.gaps.map(function (g) {
+                    return _a408Esc(g.name) + '缺' + g.missing.join('、');
+                  }).join('；') + '）'
+                : '') +
+              (r.badIdNames && r.badIdNames.length
+                ? (r.gaps.length ? '；' : '') +
+                  '编号暂缺或对不上（' +
+                  r.badIdNames.map(_a408Esc).join('、') + '）'
+                : '');
           }).join('；') +
           (a.cellSeqGapIssueCount > a.cellSeqGapIssues.length ? '等' : '') +
           '。只摆出来核对、不擅自补号'
