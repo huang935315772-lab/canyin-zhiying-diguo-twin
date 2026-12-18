@@ -245,14 +245,14 @@ function _ui442Paint() {
         !_ui442HasClass(chip, 'ui436Hidden') &&
         !_ui442HasClass(chip, 'ui438Hidden') &&
         !_ui442HasClass(chip, 'ui439Hidden') &&
-        !_ui442HasClass(chip, 'ui440Hidden');
+        !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden');
     }).length;
     var showEmpty = _ui442Only && m > 0 && showing === 0;
     /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
      * 只由排最前那档说一句话，写明哪几档叠着、怎么
      * 摆回来，其余档的空态收起，不再同亮几句近义话
      * 把行撑高。亮起那一拍重写文案，读屏才播报。 */
-    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期'], [426, '后年到期'], [427, '大后年到期'], [428, '四年后到期'], [430, '五年后到期'], [431, '六年后到期'], [432, '七年后到期'], [434, '七到八年内到期'], [435, '八到九年内到期'], [436, '九到十年内到期'], [438, '十一年后到期'], [439, '十二年后到期'], [440, '十三年后到期'], [442, '十四年后到期']];
+    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期'], [426, '后年到期'], [427, '大后年到期'], [428, '四年后到期'], [430, '五年后到期'], [431, '六年后到期'], [432, '七年后到期'], [434, '七到八年内到期'], [435, '八到九年内到期'], [436, '九到十年内到期'], [438, '十一年后到期'], [439, '十二年后到期'], [440, '十三年后到期'], [442, '十四年后到期'], [443, '十五年后到期']];
     var _activeNames = [], _firstActive = 0;
     _emptyOrder.forEach(function (pair) {
       var b = _ui442ById('ui' + pair[0] + 'OnlyBtn');
@@ -306,7 +306,7 @@ function _ui442Paint() {
         !_ui442HasClass(chip, 'ui436Hidden') &&
         !_ui442HasClass(chip, 'ui438Hidden') &&
         !_ui442HasClass(chip, 'ui439Hidden') &&
-        !_ui442HasClass(chip, 'ui440Hidden');
+        !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden');
   });
   var visFourteenYear = visChips.filter(_ui442ChipFourteenYear).length;
   var showingNow = visFourteenYear; /* 未挑也报交集眼前数，点下去对得上 */
@@ -386,7 +386,7 @@ function ui442ToggleOnly() {
         !_ui442HasClass(chip, 'ui436Hidden') &&
         !_ui442HasClass(chip, 'ui438Hidden') &&
         !_ui442HasClass(chip, 'ui439Hidden') &&
-        !_ui442HasClass(chip, 'ui440Hidden');
+        !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden');
     });
     var _visMine = _visNow.filter(_ui442ChipFourteenYear).length;
     if (_visNow.length === 0 || _visMine === 0 ||
@@ -426,7 +426,7 @@ function ui442ToggleOnly() {
         !_ui442HasClass(chip, 'ui436Hidden') &&
         !_ui442HasClass(chip, 'ui438Hidden') &&
         !_ui442HasClass(chip, 'ui439Hidden') &&
-            !_ui442HasClass(chip, 'ui440Hidden') &&
+            !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden') &&
             !_ui442HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
           target = chip;
@@ -545,7 +545,7 @@ function _ui442EnsureBtn() {
         'ui436OnlyBtn', 'ui436Empty',
         'ui438OnlyBtn', 'ui438Empty',
         'ui439OnlyBtn', 'ui439Empty',
-        'ui440OnlyBtn', 'ui440Empty'].some(function (id) {
+        'ui440OnlyBtn', 'ui440Empty', 'ui443OnlyBtn', 'ui443Empty'].some(function (id) {
           var other = _ui442ById(id);
           return other && other.parentNode === row &&
             kids.indexOf(other) > mine;
