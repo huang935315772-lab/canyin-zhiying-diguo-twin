@@ -21,10 +21,10 @@ var V382_CSS = [
   '#crMap canvas,#crStage canvas{background:#C7C0A6}',
   '#crAtmo{opacity:.18!important}',
   '#crFog{max-height:100%}',
-  '#mapTools button[data-ml="d3"]{min-width:92px;min-height:40px;' +
+  '#mapTools button[data-ml="d3"]{min-width:92px;min-height:44px;' +
     'white-space:nowrap;box-sizing:border-box}',
   /* —— 一、粘性条瘦身：压行距与内边距，内容全露 —— */
-  '#hqsplit370Bar{max-height:none!important;overflow:visible!important;' +
+  '#hqsplit370Bar{max-height:168px;overflow-y:auto;overflow-x:hidden;' +
     'position:sticky;top:-10px;z-index:9;max-width:100%;' +
     'box-sizing:border-box;padding:6px 8px!important;' +
     'line-height:1.3;font-size:12.5px}',
@@ -129,7 +129,7 @@ var V382_CSS = [
     'font-variant-numeric:tabular-nums}',
   '#sheetBody [id$="382Box"] td,#sheetBody [id$="382Box"] th{' +
     'overflow-wrap:anywhere}',
-  '#sheetBody [id$="382Box"] button{min-height:42px;max-width:100%;' +
+  '#sheetBody [id$="382Box"] button{min-height:44px;max-width:100%;' +
     'white-space:normal;overflow-wrap:anywhere;line-height:1.3}',
   '#sheetBody [id$="382Box"] input,#sheetBody [id$="382Box"] select,' +
     '#sheetBody [id$="382Box"] textarea{max-width:100%;min-width:0}',

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v4.00）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v4.01）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -188487,6 +188487,7 @@ function chain396bMount(el, rerender) {
 }
 /* ================= 写字楼午市怎么传到账上结束 v3.96 ================= */
 /* ================= 储值卡怎么传到账上（sandbox/chain398a.js）v3.98 =================
+ * v4.01 深查修复：开着门、本月营收流水真记着就能亲手办，特定花费没单独记明说暂缺不编比例。
  * 五链新一条：老客进门充值、卡里的钱沉着等回头花，
  * 一路摆到账上——本月储值充值约占全店营收几成、储
  * 值赠送让利照真记多少、每单到手摊算估算明说、门
@@ -188650,6 +188651,16 @@ function _ch398aPhaseOf(ratePct) {
   if (ratePct > 0) return 'paying';
   return 'calm';
 }
+/* 办时快照一句话：特定花费真记着就照真记摆，没单独
+ * 记就明说暂缺、不编比例，只摆本月全店营收流水。 */
+function _ch398aSnapTxt(row) {
+  if (row && row.deductYuan != null && row.ratePct != null) {
+    return '本月储值充值 ' + _ch398aMoney(row.deductYuan) +
+      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+  }
+  return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
+    _ch398aMoney(row ? row.monthRevYuan : null);
+}
 function _ch398aHasState() {
   try {
     return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
@@ -188694,20 +188705,23 @@ function _ch398aJournalVerified() {
     var hM = new RegExp('^' + _ch398aKindNames[kind] +
       ' ([\\s\\S]+) 储值占比(\\d+(?:\\.\\d+)?)% 本月储值充值(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
       m[0] + '）$').exec(memo);
+    var hM2 = hM ? null : new RegExp('^' + _ch398aKindNames[kind] +
+      ' ([\\s\\S]+) 本月营收(\\d+)元 日营收(\\d+)元 (\\d+)单（单号 ' +
+      m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
     if (!biz || biz.type !== 'chain398a' || biz.id == null) return;
     hits.push({
       docNo: m[0], kind: kind,
-      storeName: hM ? hM[1] : null,
+      storeName: hM ? hM[1] : hM2 ? hM2[1] : null,
       day: Math.floor(_ch398aNum(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_ch398aNum(e.amountC, -10000000000000, 0, 0) / 100),
       ratePct: hM ? +hM[2] : null,
       deductYuan: hM ? +hM[3] : null,
-      monthRevYuan: hM && hM[4] ? +hM[4] : null,
+      monthRevYuan: hM && hM[4] ? +hM[4] : hM2 ? +hM2[2] : null,
       deductCount: hM && hM[5] ? +hM[5] : null,
-      dailyRevYuan: hM && hM[6] ? +hM[6] : null,
-      orders: hM && hM[7] ? +hM[7] : null,
+      dailyRevYuan: hM && hM[6] ? +hM[6] : hM2 ? +hM2[3] : null,
+      orders: hM && hM[7] ? +hM[7] : hM2 ? +hM2[4] : null,
       bizId: String(biz.id),
     });
   });
@@ -188748,7 +188762,7 @@ function _ch398aClean(st) {
       var storeName = String(o.storeName || '').trim();
       if (!storeName || storeName.length > 60 || /[<>]/.test(storeName)) return;
       var phase = String(o.phaseBefore || '');
-      if (['heavy', 'paying'].indexOf(phase) < 0) return;
+      if (['heavy', 'paying', 'calm'].indexOf(phase) < 0) return;
       var intOf = function (v, hi) {
         var n = _ch398aReadNum(v, 0, hi);
         return n == null ? null : Math.round(n);
@@ -188758,10 +188772,17 @@ function _ch398aClean(st) {
       var monthRev = intOf(o.monthRevYuanBefore, 100000000);
       var rateRaw = _ch398aReadNum(o.ratePctBefore, 0, 100);
       var rate = rateRaw == null ? null : _ch398aRound1(rateRaw);
-      if (!(deduct > 0) || !(deductCount > 0) || !(monthRev > 0) ||
-          rate == null || !(rate > 0)) return;
-      if (rate !== _ch398aRound1(deduct / monthRev * 100)) return;
-      if (_ch398aPhaseOf(rate) !== phase) return;
+      if (!(monthRev > 0)) return;
+      if (phase === 'calm') {
+        /* 没单独记特定花费就办的：三格须同为暂缺，
+         * 塞了数冒充 calm 的假记录不留。 */
+        if (deduct != null || deductCount != null || rate != null) return;
+      } else {
+        if (!(deduct > 0) || !(deductCount > 0) ||
+            rate == null || !(rate > 0)) return;
+        if (rate !== _ch398aRound1(deduct / monthRev * 100)) return;
+        if (_ch398aPhaseOf(rate) !== phase) return;
+      }
       var opt = function (v, lo, hi, round1) {
         if (v == null) return null;
         var n = _ch398aReadNum(v, lo, hi);
@@ -189096,14 +189117,27 @@ function _ch398aRow(s, today, jb) {
   if (ratePct != null && !(ratePct > 0 && ratePct <= 100)) ratePct = null;
   var phase = !open ? 'closed'
     : !jb ? 'missing'
+    : !(monthRevYuan > 0) ? 'missing'
     : deductYuan != null && ratePct == null ? 'missing'
-    : deductYuan == null ? 'missing'
+    : deductYuan == null ? 'calm'
     : _ch398aPhaseOf(ratePct);
   if (open && jb && jb.incomplete) phase = 'missing';
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch398aReadNum(s.rating, 0, 5);
   var health0 = _ch398aReadNum(s.health, 0, 100);
   var seats0 = _ch398aReadNum(s.seats, 0, 10000);
+  /* 日营收没单独记、但本月营收流水真记着：照本月
+   * 营收摊到每天估算明说，办事花费照这个数算，
+   * 不因日营收一格暂缺把干预挡死。 */
+  if (dailyRev == null && open && monthRevYuan > 0) {
+    var _dt401 = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+    try {
+      if (typeof gameDate === 'function') _dt401 = gameDate(today);
+    } catch (e) {}
+    dailyRev = Math.max(1,
+      Math.round(monthRevYuan / Math.max(1, _dt401.getDate())));
+    dailyRevSrc = '本月营收摊算';
+  }
   var ticketYuan = dailyRev != null && orders > 0
     ? Math.round(dailyRev / orders) : null;
   var perOrderDeduct = ticketYuan != null && ratePct != null
@@ -189120,6 +189154,7 @@ function _ch398aRow(s, today, jb) {
     open: open,
     phase: phase, phaseName: _ch398aPhaseNames[phase],
     eligible: phase === 'heavy' || phase === 'paying',
+    canHelp: phase === 'heavy' || phase === 'paying' || phase === 'calm',
     seats: seats0 > 0 ? Math.floor(seats0) : null,
     deductYuan: open ? deductYuan : null,
     deductCount: open ? deductCount : null,
@@ -189217,7 +189252,7 @@ function _ch398aBook(today, st) {
   });
   if (!book.storeCount) book.missing.push('门店名单');
   else if (!book.heavyCount && !book.payingCount) {
-    book.missing.push('记着储值的店');
+    book.missing.push('记着这一项的店');
   }
   return book;
 }
@@ -189234,19 +189269,20 @@ function _ch398aStep(row, kind, today, cash) {
   } else if (row.phase === 'missing') {
     why = row.name + '的' + row.missing.join('、') +
       '有一格暂缺，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (row.phase === 'calm') {
-    why = row.name + '本月没记储值，账上没单独记储值卡张数、不估比例，眼下' + _ch398aKindNames[kind] +
-      '是白花钱，日常安排就够了';
   } else if (row.dailyRevYuan == null) {
     why = row.name + '的日营收暂缺，先把账记细了再办，免得闭着眼睛花钱';
   } else if (row.dailyRevYuan != null && !(row.dailyRevYuan > 0)) {
     why = row.name + '的日营收还没记清，先把账记细了再办，免得闭着眼睛花钱';
   } else if (!(cost.totalYuan > 0)) {
     why = row.name + '这一回的办事花费还没算清，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
-      row.deductCount > 100000 || !(row.monthRevYuan > 0) ||
-      row.monthRevYuan > 100000000 || !(row.ratePct > 0) ||
-      row.ratePct > 100) {
+  } else if (!(row.monthRevYuan > 0) ||
+      row.monthRevYuan > 100000000 ||
+      (row.deductYuan != null &&
+        (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
+         !(row.deductCount > 0) || row.deductCount > 100000 ||
+         !(row.ratePct > 0) || row.ratePct > 100)) ||
+      (row.deductYuan == null &&
+        (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月储值充值多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
   } else if (row.nextDay > today) {
     why = '上回' + row.lastTxt + '刚给这家店办过，' +
@@ -189351,9 +189387,11 @@ function _ch398aChain(row, group) {
   var c1 = row.dailyRevYuan > 0 ? _ch398aCost('prep', row.dailyRevYuan).totalYuan : null;
   var c2 = row.dailyRevYuan > 0 ? _ch398aCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
-  if (c1 == null || !row.eligible) {
-    t6 = row.phase === 'calm' ? '没记储值，储值活动筹备与老客储值回访眼下都是白花钱；现金留着，等哪家店储值记起来再比。'
-      : '日营收暂缺或这家店储值账暂缺，储值活动筹备与老客储值回访哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
+  if (row.phase === 'calm' && c1 != null) {
+    t6 = _ch398aKindNames.prep + '眼下要花 ' + _ch398aMoney(c1) + '，' + _ch398aKindNames.care + '花 ' + _ch398aMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月全店营收流水 ' + _ch398aMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+  } else if (c1 == null || row.phase === 'missing' ||
+      row.phase === 'closed') {
+    t6 = '日营收暂缺或这家店储值账暂缺，储值活动筹备与老客储值回访哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
   } else {
     t6 = '储值活动筹备眼下要花 ' + _ch398aMoney(c1) + '，现金先出去这一截，换的是老客扎堆来充时赠品与人手跟得上、不用久等；老客储值回访花 ' +
       _ch398aMoney(c2) + '，便宜些，给卡里还有钱的老客打个招呼、提醒余额，老客留得住、回来把卡里的钱花掉。什么都不办，储值照原样充，约 ' +
@@ -189361,7 +189399,7 @@ function _ch398aChain(row, group) {
       _ch398aRound1(c1 / Math.max(1, row.dailyRevYuan) * 100) +
       '%。哪头划算，看是储值赠品怕接不住、该筹备，还是卡里的钱沉着没人花、该回访，现金眼下紧不紧。真办储值活动、真记赠送仍走门店那条路，这一笔不重复算。';
   }
-  steps.push({ key: 'opportunity', label: '六、筹备还是老客储值回访', known: c1 != null && row.eligible,
+  steps.push({ key: 'opportunity', label: '六、筹备还是老客储值回访', known: c1 != null && row.canHelp,
     value: row.ratePct != null && row.eligible ? '储值约 ' + row.ratePct + '%' : '暂缺', text: t6 });
   steps.push({ key: 'people', label: '七、谁和谁连着', known: true, value: row.name,
     text: '持卡老客多是认店的老客，来不来充、一次充多少，先决定这家店储值充值厚不厚；收银与会员岗的伙计招呼老客、核对卡里余额，招呼得过来招呼不过来、老客认不认这家店，先决定这串接不接得住；' + mgrTxt +
@@ -189373,17 +189411,19 @@ function _ch398aEntryView(e, rowById, today) {
   var row = rowById[e.storeId] || null;
   var dueDay = e.day + _ch398aParams.windowDays;
   var cmp = function (label, before, now) {
-    if (before == null && now == null) return '';
+    if (before == null && now == null) {
+      return label + '办时暂缺、眼下暂缺';
+    }
     return label + '办时' + (before == null ? '暂缺' : before) +
       '、眼下' + (now == null ? '暂缺' : now);
   };
   var parts = [
     cmp('储值样子', _ch398aPhaseNames[e.phaseBefore],
       row ? row.phaseName : null),
-    cmp('储值占比', e.ratePctBefore + '%',
+    cmp('储值占比', e.ratePctBefore == null ? null : e.ratePctBefore + '%',
       row && row.ratePct != null && row.eligible
         ? row.ratePct + '%' : null),
-    cmp('本月储值充值', _ch398aMoney(e.deductYuanBefore),
+    cmp('本月储值充值', e.deductYuanBefore == null ? null : _ch398aMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch398aMoney(row.deductYuan) : null),
     cmp('本月全店营收流水', _ch398aMoney(e.monthRevYuanBefore),
       row && row.monthRevYuan != null
@@ -189479,7 +189519,7 @@ function chain398aView(selId) {
   if (!book.storeCount) {
     missing.push('门店名单暂缺，哪家店储值厚先看不了，不编储值充值。');
   } else if (!book.heavyCount && !book.payingCount) {
-    missing.push('眼下没有记着储值的店，账上没单独记储值卡张数、不估比例，这串先摆没记储值的店。');
+    missing.push('眼下没有哪家店把这一项单独记着，暂缺不估比例；开着门、本月营收流水真记着的店照样能亲手办。');
   }
   if (cash == null) {
     missing.push('公司现金的账还没对上，干预要花多少、够不够付先看不了。');
@@ -189499,7 +189539,7 @@ function chain398aView(selId) {
         ? '，这几家本月储值充值一共 ' + _ch398aMoney(book.deductTotal) +
           '、本月全店营收流水一共 ' + _ch398aMoney(book.monthRevTotal) : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
-      (sel.eligible
+      (sel.eligible && sel.ratePct != null
         ? '，本月储值充值 ' + _ch398aMoney(sel.deductYuan) +
           '、约占本月全店营收流水的 ' + sel.ratePct + '%'
         : '') +
@@ -189616,9 +189656,7 @@ function chain398aHelp(storeId, kindName, confirmed, opts) {
     _ch398aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch398aSelId = row.id;
     return _ch398aReject('confirm',
-      '真要给' + row.name + '办' + step.kindName + '吗？本月储值充值 ' +
-      _ch398aMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-      row.ratePct + '%，日营收约 ' + _ch398aMoney(row.dailyRevYuan) +
+      '真要给' + row.name + '办' + step.kindName + '吗？' + _ch398aSnapTxt(row) + '，日营收约 ' + _ch398aMoney(row.dailyRevYuan) +
       '。' + (kind === 'prep'
         ? '把储值赠品与人手排好，办事底钱 '
         : '给卡里还有钱的老客打个招呼、提醒余额，办事底钱 ') +
@@ -189691,18 +189729,20 @@ function chain398aHelp(storeId, kindName, confirmed, opts) {
   var seq = _ch398aNextSeq(st);
   var docNo = _ch398aDocPrefix[kind] + '-' + _ch398aYmd(today) + '-' +
     String(seq).padStart(3, '0');
-  var basis = row.name + '本月储值充值 ' +
-    _ch398aMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-    row.ratePct + '%，日营收约 ' + _ch398aMoney(row.dailyRevYuan) +
+  var basis = row.name + _ch398aSnapTxt(row) + '，日营收约 ' + _ch398aMoney(row.dailyRevYuan) +
     '；亲手办' + step.kindName + '，底钱 ' +
     _ch398aMoney(step.baseYuan) + '、跑动花费 ' +
     _ch398aMoney(step.subYuan) +
     '，钱从公司现金出，不改总账流水与会员活动安排，真办储值活动真记赠送仍走门店那条路。';
-  var why = step.kindName + ' ' + row.name +
-    ' 储值占比' + row.ratePct + '% 本月储值充值' + row.deductYuan + '元' +
-    ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
-    '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
-    '（单号 ' + docNo + '）';
+  var why = row.deductYuan != null
+    ? step.kindName + ' ' + row.name +
+      ' 储值占比' + row.ratePct + '% 本月储值充值' + row.deductYuan + '元' +
+      ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
+      '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
+      '（单号 ' + docNo + '）'
+    : step.kindName + ' ' + row.name +
+      ' 本月营收' + row.monthRevYuan + '元 日营收' + row.dailyRevYuan +
+      '元 ' + (row.orders || 0) + '单（单号 ' + docNo + '）';
   if (!_ch398aPayCompany(step.totalYuan, why, row.rawId)) {
     undoKey();
     _ch398aGateRollback(gateOpts);
@@ -189747,8 +189787,7 @@ function chain398aHelp(storeId, kindName, confirmed, opts) {
       feedAdd('运营管理中心', '储值卡',
         '亲手给' + row.name + '办了' + step.kindName + '，花了 ' +
         _ch398aMoney(step.totalYuan) + '（单号 ' + docNo +
-        '）；当时本月储值充值 ' + _ch398aMoney(row.deductYuan) +
-        '、约占全店营收流水的 ' + row.ratePct + '%，一个月后回看对照。',
+        '）；当时' + _ch398aSnapTxt(row) + '，一个月后回看对照。',
         '经营');
     }
   } catch (e) {}
@@ -189756,9 +189795,7 @@ function chain398aHelp(storeId, kindName, confirmed, opts) {
     '办了' + step.kindName + '（单号 ' + docNo + '），花了 ' +
     _ch398aMoney(step.totalYuan) + '（底钱 ' +
     _ch398aMoney(step.baseYuan) + '、跑动花费 ' +
-    _ch398aMoney(step.subYuan) + '）；当时本月储值充值 ' +
-    _ch398aMoney(row.deductYuan) + '、约占全店营收流水的 ' +
-    row.ratePct + '%，' +
+    _ch398aMoney(step.subYuan) + '）；当时' + _ch398aSnapTxt(row) + '，' +
     _ch398aDate(today + _ch398aParams.coolDays) +
     '回看当时与眼下对照。同一家店隔三十天再办下一回。';
   return {
@@ -189858,7 +189895,7 @@ function chain398aCardHTML() {
     html += '<div style="box-sizing:border-box;min-width:0;padding:5px 0;' +
       'border-top:1px solid rgba(216,178,106,.28)">';
     html += _ch398aRowHtml(
-      (r.eligible ? '▲ ' : '● ') + r.name,
+      (r.canHelp ? '▲ ' : '● ') + r.name,
       r.phaseName + (r.eligible && r.ratePct != null
         ? ' · 储值约 ' + r.ratePct + '%' : ''),
       [[[r.city, r.zone].filter(Boolean).join(' · '),
@@ -190172,6 +190209,16 @@ function _ch398bPhaseOf(ratePct) {
   if (ratePct > 0) return 'paying';
   return 'calm';
 }
+/* 办时快照一句话：特定花费真记着就照真记摆，没单独
+ * 记就明说暂缺、不编比例，只摆本月全店营收流水。 */
+function _ch398bSnapTxt(row) {
+  if (row && row.deductYuan != null && row.ratePct != null) {
+    return '本月员工餐花费 ' + _ch398bMoney(row.deductYuan) +
+      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+  }
+  return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
+    _ch398bMoney(row ? row.monthRevYuan : null);
+}
 function _ch398bHasState() {
   try {
     return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
@@ -190216,20 +190263,23 @@ function _ch398bJournalVerified() {
     var hM = new RegExp('^' + _ch398bKindNames[kind] +
       ' ([\\s\\S]+) 员工餐占比(\\d+(?:\\.\\d+)?)% 本月员工餐花费(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
       m[0] + '）$').exec(memo);
+    var hM2 = hM ? null : new RegExp('^' + _ch398bKindNames[kind] +
+      ' ([\\s\\S]+) 本月营收(\\d+)元 日营收(\\d+)元 (\\d+)单（单号 ' +
+      m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
     if (!biz || biz.type !== 'chain398b' || biz.id == null) return;
     hits.push({
       docNo: m[0], kind: kind,
-      storeName: hM ? hM[1] : null,
+      storeName: hM ? hM[1] : hM2 ? hM2[1] : null,
       day: Math.floor(_ch398bNum(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_ch398bNum(e.amountC, -10000000000000, 0, 0) / 100),
       ratePct: hM ? +hM[2] : null,
       deductYuan: hM ? +hM[3] : null,
-      monthRevYuan: hM && hM[4] ? +hM[4] : null,
+      monthRevYuan: hM && hM[4] ? +hM[4] : hM2 ? +hM2[2] : null,
       deductCount: hM && hM[5] ? +hM[5] : null,
-      dailyRevYuan: hM && hM[6] ? +hM[6] : null,
-      orders: hM && hM[7] ? +hM[7] : null,
+      dailyRevYuan: hM && hM[6] ? +hM[6] : hM2 ? +hM2[3] : null,
+      orders: hM && hM[7] ? +hM[7] : hM2 ? +hM2[4] : null,
       bizId: String(biz.id),
     });
   });
@@ -190270,7 +190320,7 @@ function _ch398bClean(st) {
       var storeName = String(o.storeName || '').trim();
       if (!storeName || storeName.length > 60 || /[<>]/.test(storeName)) return;
       var phase = String(o.phaseBefore || '');
-      if (['heavy', 'paying'].indexOf(phase) < 0) return;
+      if (['heavy', 'paying', 'calm'].indexOf(phase) < 0) return;
       var intOf = function (v, hi) {
         var n = _ch398bReadNum(v, 0, hi);
         return n == null ? null : Math.round(n);
@@ -190280,10 +190330,17 @@ function _ch398bClean(st) {
       var monthRev = intOf(o.monthRevYuanBefore, 100000000);
       var rateRaw = _ch398bReadNum(o.ratePctBefore, 0, 100);
       var rate = rateRaw == null ? null : _ch398bRound1(rateRaw);
-      if (!(deduct > 0) || !(deductCount > 0) || !(monthRev > 0) ||
-          rate == null || !(rate > 0)) return;
-      if (rate !== _ch398bRound1(deduct / monthRev * 100)) return;
-      if (_ch398bPhaseOf(rate) !== phase) return;
+      if (!(monthRev > 0)) return;
+      if (phase === 'calm') {
+        /* 没单独记特定花费就办的：三格须同为暂缺，
+         * 塞了数冒充 calm 的假记录不留。 */
+        if (deduct != null || deductCount != null || rate != null) return;
+      } else {
+        if (!(deduct > 0) || !(deductCount > 0) ||
+            rate == null || !(rate > 0)) return;
+        if (rate !== _ch398bRound1(deduct / monthRev * 100)) return;
+        if (_ch398bPhaseOf(rate) !== phase) return;
+      }
       var opt = function (v, lo, hi, round1) {
         if (v == null) return null;
         var n = _ch398bReadNum(v, lo, hi);
@@ -190604,14 +190661,27 @@ function _ch398bRow(s, today, jb) {
   if (ratePct != null && !(ratePct > 0 && ratePct <= 100)) ratePct = null;
   var phase = !open ? 'closed'
     : !jb ? 'missing'
+    : !(monthRevYuan > 0) ? 'missing'
     : deductYuan != null && ratePct == null ? 'missing'
-    : deductYuan == null ? 'missing'
+    : deductYuan == null ? 'calm'
     : _ch398bPhaseOf(ratePct);
   if (open && jb && jb.incomplete) phase = 'missing';
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch398bReadNum(s.rating, 0, 5);
   var health0 = _ch398bReadNum(s.health, 0, 100);
   var seats0 = _ch398bReadNum(s.seats, 0, 10000);
+  /* 日营收没单独记、但本月营收流水真记着：照本月
+   * 营收摊到每天估算明说，办事花费照这个数算，
+   * 不因日营收一格暂缺把干预挡死。 */
+  if (dailyRev == null && open && monthRevYuan > 0) {
+    var _dt401 = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+    try {
+      if (typeof gameDate === 'function') _dt401 = gameDate(today);
+    } catch (e) {}
+    dailyRev = Math.max(1,
+      Math.round(monthRevYuan / Math.max(1, _dt401.getDate())));
+    dailyRevSrc = '本月营收摊算';
+  }
   var ticketYuan = dailyRev != null && orders > 0
     ? Math.round(dailyRev / orders) : null;
   var perOrderDeduct = ticketYuan != null && ratePct != null
@@ -190628,6 +190698,7 @@ function _ch398bRow(s, today, jb) {
     open: open,
     phase: phase, phaseName: _ch398bPhaseNames[phase],
     eligible: phase === 'heavy' || phase === 'paying',
+    canHelp: phase === 'heavy' || phase === 'paying' || phase === 'calm',
     seats: seats0 > 0 ? Math.floor(seats0) : null,
     staff: (function () { var n = _ch398bReadNum(s.staff, 0, 100000); return n > 0 ? Math.round(n) : null; })(),
     deductYuan: open ? deductYuan : null,
@@ -190726,7 +190797,7 @@ function _ch398bBook(today, st) {
   });
   if (!book.storeCount) book.missing.push('门店名单');
   else if (!book.heavyCount && !book.payingCount) {
-    book.missing.push('记着员工餐的店');
+    book.missing.push('记着这一项的店');
   }
   return book;
 }
@@ -190743,19 +190814,20 @@ function _ch398bStep(row, kind, today, cash) {
   } else if (row.phase === 'missing') {
     why = row.name + '的' + row.missing.join('、') +
       '有一格暂缺，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (row.phase === 'calm') {
-    why = row.name + '本月没记员工餐，账上没单独记吃员工餐人数、不估比例，眼下' + _ch398bKindNames[kind] +
-      '是白花钱，日常安排就够了';
   } else if (row.dailyRevYuan == null) {
     why = row.name + '的日营收暂缺，先把账记细了再办，免得闭着眼睛花钱';
   } else if (row.dailyRevYuan != null && !(row.dailyRevYuan > 0)) {
     why = row.name + '的日营收还没记清，先把账记细了再办，免得闭着眼睛花钱';
   } else if (!(cost.totalYuan > 0)) {
     why = row.name + '这一回的办事花费还没算清，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
-      row.deductCount > 100000 || !(row.monthRevYuan > 0) ||
-      row.monthRevYuan > 100000000 || !(row.ratePct > 0) ||
-      row.ratePct > 100) {
+  } else if (!(row.monthRevYuan > 0) ||
+      row.monthRevYuan > 100000000 ||
+      (row.deductYuan != null &&
+        (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
+         !(row.deductCount > 0) || row.deductCount > 100000 ||
+         !(row.ratePct > 0) || row.ratePct > 100)) ||
+      (row.deductYuan == null &&
+        (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月员工餐花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
   } else if (row.nextDay > today) {
     why = '上回' + row.lastTxt + '刚给这家店办过，' +
@@ -190860,9 +190932,11 @@ function _ch398bChain(row, group) {
   var c1 = row.dailyRevYuan > 0 ? _ch398bCost('prep', row.dailyRevYuan).totalYuan : null;
   var c2 = row.dailyRevYuan > 0 ? _ch398bCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
-  if (c1 == null || !row.eligible) {
-    t6 = row.phase === 'calm' ? '没记员工餐，员工餐加菜与餐补加一档眼下都是白花钱；现金留着，等哪家店员工餐记起来再比。'
-      : '日营收暂缺或这家店员工餐账暂缺，员工餐加菜与餐补加一档哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
+  if (row.phase === 'calm' && c1 != null) {
+    t6 = _ch398bKindNames.prep + '眼下要花 ' + _ch398bMoney(c1) + '，' + _ch398bKindNames.care + '花 ' + _ch398bMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月全店营收流水 ' + _ch398bMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+  } else if (c1 == null || row.phase === 'missing' ||
+      row.phase === 'closed') {
+    t6 = '日营收暂缺或这家店员工餐账暂缺，员工餐加菜与餐补加一档哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
   } else {
     t6 = '员工餐加菜眼下要花 ' + _ch398bMoney(c1) + '，现金先出去这一截，换的是伙计吃得好、加一道菜，上工有精神；餐补加一档花 ' +
       _ch398bMoney(c2) + '，便宜些，给伙计餐补往上加一档，自己想吃什么买什么，伙计留得住、招人也好招。什么都不办，员工餐照原样供，约 ' +
@@ -190870,7 +190944,7 @@ function _ch398bChain(row, group) {
       _ch398bRound1(c1 / Math.max(1, row.dailyRevYuan) * 100) +
       '%。哪头划算，看是后厨加菜接得住、伙计就想吃口热乎的，还是排班散、餐补更实在，现金眼下紧不紧。真供员工餐、真记食材配送仍走门店那条路，这一笔不重复算。';
   }
-  steps.push({ key: 'opportunity', label: '六、加菜还是餐补加一档', known: c1 != null && row.eligible,
+  steps.push({ key: 'opportunity', label: '六、加菜还是餐补加一档', known: c1 != null && row.canHelp,
     value: row.ratePct != null && row.eligible ? '员工餐约 ' + row.ratePct + '%' : '暂缺', text: t6 });
   steps.push({ key: 'people', label: '七、谁和谁连着', known: true, value: row.name,
     text: '吃员工餐的员工多是排班紧、饭点赶不上的伙计，吃不吃得上、吃得好不好，先决定这家店员工餐花费厚不厚；吃员工餐的员工上工下工吃一顿热乎的，留不留得下，先决定这串接不接得住；' + mgrTxt +
@@ -190882,17 +190956,19 @@ function _ch398bEntryView(e, rowById, today) {
   var row = rowById[e.storeId] || null;
   var dueDay = e.day + _ch398bParams.windowDays;
   var cmp = function (label, before, now) {
-    if (before == null && now == null) return '';
+    if (before == null && now == null) {
+      return label + '办时暂缺、眼下暂缺';
+    }
     return label + '办时' + (before == null ? '暂缺' : before) +
       '、眼下' + (now == null ? '暂缺' : now);
   };
   var parts = [
     cmp('员工餐样子', _ch398bPhaseNames[e.phaseBefore],
       row ? row.phaseName : null),
-    cmp('员工餐占比', e.ratePctBefore + '%',
+    cmp('员工餐占比', e.ratePctBefore == null ? null : e.ratePctBefore + '%',
       row && row.ratePct != null && row.eligible
         ? row.ratePct + '%' : null),
-    cmp('本月员工餐花费', _ch398bMoney(e.deductYuanBefore),
+    cmp('本月员工餐花费', e.deductYuanBefore == null ? null : _ch398bMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch398bMoney(row.deductYuan) : null),
     cmp('本月全店营收流水', _ch398bMoney(e.monthRevYuanBefore),
       row && row.monthRevYuan != null
@@ -190987,7 +191063,7 @@ function chain398bView(selId) {
   if (!book.storeCount) {
     missing.push('门店名单暂缺，哪家店员工餐偏厚先看不了，不编员工餐花费。');
   } else if (!book.heavyCount && !book.payingCount) {
-    missing.push('眼下没有记着员工餐的店，账上没单独记吃员工餐人数、不估比例，这串先摆没记员工餐的店。');
+    missing.push('眼下没有哪家店把这一项单独记着，暂缺不估比例；开着门、本月营收流水真记着的店照样能亲手办。');
   }
   if (cash == null) {
     missing.push('公司现金的账还没对上，干预要花多少、够不够付先看不了。');
@@ -191007,7 +191083,7 @@ function chain398bView(selId) {
         ? '，这几家本月员工餐花费一共 ' + _ch398bMoney(book.deductTotal) +
           '、本月全店营收流水一共 ' + _ch398bMoney(book.monthRevTotal) : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
-      (sel.eligible
+      (sel.eligible && sel.ratePct != null
         ? '，本月员工餐花费 ' + _ch398bMoney(sel.deductYuan) +
           '、约占本月全店营收流水的 ' + sel.ratePct + '%'
         : '') +
@@ -191124,9 +191200,7 @@ function chain398bHelp(storeId, kindName, confirmed, opts) {
     _ch398bConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch398bSelId = row.id;
     return _ch398bReject('confirm',
-      '真要给' + row.name + '办' + step.kindName + '吗？本月员工餐花费 ' +
-      _ch398bMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-      row.ratePct + '%，日营收约 ' + _ch398bMoney(row.dailyRevYuan) +
+      '真要给' + row.name + '办' + step.kindName + '吗？' + _ch398bSnapTxt(row) + '，日营收约 ' + _ch398bMoney(row.dailyRevYuan) +
       '。' + (kind === 'prep'
         ? '给员工餐加一道菜、后厨人手排好，办事底钱 '
         : '给伙计餐补往上加一档，办事底钱 ') +
@@ -191199,18 +191273,20 @@ function chain398bHelp(storeId, kindName, confirmed, opts) {
   var seq = _ch398bNextSeq(st);
   var docNo = _ch398bDocPrefix[kind] + '-' + _ch398bYmd(today) + '-' +
     String(seq).padStart(3, '0');
-  var basis = row.name + '本月员工餐花费 ' +
-    _ch398bMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-    row.ratePct + '%，日营收约 ' + _ch398bMoney(row.dailyRevYuan) +
+  var basis = row.name + _ch398bSnapTxt(row) + '，日营收约 ' + _ch398bMoney(row.dailyRevYuan) +
     '；亲手办' + step.kindName + '，底钱 ' +
     _ch398bMoney(step.baseYuan) + '、跑动花费 ' +
     _ch398bMoney(step.subYuan) +
     '，钱从公司现金出，不改总账流水与员工餐安排，真供员工餐真记食材配送仍走门店那条路。';
-  var why = step.kindName + ' ' + row.name +
-    ' 员工餐占比' + row.ratePct + '% 本月员工餐花费' + row.deductYuan + '元' +
-    ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
-    '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
-    '（单号 ' + docNo + '）';
+  var why = row.deductYuan != null
+    ? step.kindName + ' ' + row.name +
+      ' 员工餐占比' + row.ratePct + '% 本月员工餐花费' + row.deductYuan + '元' +
+      ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
+      '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
+      '（单号 ' + docNo + '）'
+    : step.kindName + ' ' + row.name +
+      ' 本月营收' + row.monthRevYuan + '元 日营收' + row.dailyRevYuan +
+      '元 ' + (row.orders || 0) + '单（单号 ' + docNo + '）';
   if (!_ch398bPayCompany(step.totalYuan, why, row.rawId)) {
     undoKey();
     _ch398bGateRollback(gateOpts);
@@ -191255,8 +191331,7 @@ function chain398bHelp(storeId, kindName, confirmed, opts) {
       feedAdd('运营管理中心', '员工餐',
         '亲手给' + row.name + '办了' + step.kindName + '，花了 ' +
         _ch398bMoney(step.totalYuan) + '（单号 ' + docNo +
-        '）；当时本月员工餐花费 ' + _ch398bMoney(row.deductYuan) +
-        '、约占全店营收流水的 ' + row.ratePct + '%，一个月后回看对照。',
+        '）；当时' + _ch398bSnapTxt(row) + '，一个月后回看对照。',
         '经营');
     }
   } catch (e) {}
@@ -191264,9 +191339,7 @@ function chain398bHelp(storeId, kindName, confirmed, opts) {
     '办了' + step.kindName + '（单号 ' + docNo + '），花了 ' +
     _ch398bMoney(step.totalYuan) + '（底钱 ' +
     _ch398bMoney(step.baseYuan) + '、跑动花费 ' +
-    _ch398bMoney(step.subYuan) + '）；当时本月员工餐花费 ' +
-    _ch398bMoney(row.deductYuan) + '、约占全店营收流水的 ' +
-    row.ratePct + '%，' +
+    _ch398bMoney(step.subYuan) + '）；当时' + _ch398bSnapTxt(row) + '，' +
     _ch398bDate(today + _ch398bParams.coolDays) +
     '回看当时与眼下对照。同一家店隔三十天再办下一回。';
   return {
@@ -191366,7 +191439,7 @@ function chain398bCardHTML() {
     html += '<div style="box-sizing:border-box;min-width:0;padding:5px 0;' +
       'border-top:1px solid rgba(216,178,106,.28)">';
     html += _ch398bRowHtml(
-      (r.eligible ? '▲ ' : '● ') + r.name,
+      (r.canHelp ? '▲ ' : '● ') + r.name,
       r.phaseName + (r.eligible && r.ratePct != null
         ? ' · 员工餐约 ' + r.ratePct + '%' : ''),
       [[[r.city, r.zone].filter(Boolean).join(' · '),
@@ -191569,8 +191642,7 @@ function chain398bMount(el, rerender) {
  *      看，不在这册里补账、不改仓里量。
  * 只看不落键，选哪一页细看只记在眼前这一屏，关掉就
  * 忘，所以没有存档键、也不用读档接线。文案只写游戏
- * 世界里的事，界面上叫「九册复用核对与十二赛道食材抽
- * 样第九批」，日子一律写年月日。
+ * 世界里的事，界面上叫「食材册添新味 · 第九批」，日子一律写年月日。
  * 集成（集成组）：
  *   - 拼入顺序：排在 asset396.js 之后即可（前面几册的
  *     登记在场时收齐核对，不在也不报错，缺的那几册明
@@ -191601,7 +191673,7 @@ var ASSET398_BOOKS = [
     desc: '店里干活的人、总部办公的人、店门口的街坊、跑单的骑手和进店的客人。',
     reuse: '同一副样子多处摆只登记一件：换围裙颜色、换外套还是同一编号。' },
   { key: 'food', code: 'fod', name: '食材册', tierName: '近看细致',
-    desc: '仓里建了档的、菜单真用到的，还有十二个赛道九批抽样登记的典型食材。',
+    desc: '仓里建了档的、菜单真用到的，还有十二个赛道逐批添进来的典型食材。',
     reuse: '同一味食材多条赛道共用、多家店调用只登记一件：换包装、换供货家还是同一编号。' },
   { key: 'equipment', code: 'eqp', name: '设备册', tierName: '近看细致',
     desc: '后厨的灶台冷柜烤箱、收银吧台展示柜，各家店照编号取同一件。',
@@ -192671,13 +192743,13 @@ function _a398AuditOf(col) {
         ? '；' + cellIdIssues.length + '格格内编号有对不上的，摆出来核对' : '') +
       (cellNameIssues.length
         ? '；' + cellNameIssues.length + '格格内同名多件摆出来核对，不擅自合并' : '') +
-      (clean ? '。九册复用核对齐了。'
+      (clean ? '。册子都对齐了。'
         : (missingBooks.length || partialBooks.length)
           ? '。没对上的那几册还不能算核对齐。'
           : '。上面没写明的补齐前还不能算核对齐。');
   }
   return {
-    key: 'audit', name: '九册复用核对',
+    key: 'audit', name: '册子对一对',
     books: col.books.map(function (b) {
       return { key: b.key, name: b.name, status: b.status,
         registered: b.registered, knownCount: b.knownCount,
@@ -192797,7 +192869,7 @@ function _a398SampleOf(col) {
       : '前八批抽样几味还没对上，九批合计先不报数，') +
     '仍只是抽样，不冒充整库建好，门店照自家菜单按需调用。';
   return {
-    key: 'sample9', name: '十二赛道食材抽样第九批',
+    key: 'sample9', name: '食材册添新味 · 第九批',
     tracks: tracks, entries: col.batch9,
     sampleCount: ASSET398_SAMPLE.length,
     newCount: ASSET398_SAMPLE.length - col.mergedCount,
@@ -192811,7 +192883,7 @@ function _a398SampleOf(col) {
     sharedNames: shared.map(function (s) { return s.name; }),
     batch9GapNames: batch9Gap.map(function (e) { return e.name; }),
     planText: planText, gap: gap,
-    text: '十二个赛道第九批各抽几味典型食材登记进食材册，共' +
+    text: '十二个赛道第九批各添几味新食材进食材册，共' +
       ASSET398_SAMPLE.length + '件，其中包装消耗' +
       ASSET398_SAMPLE.filter(function (x) {
         return x.cat === 'packing';
@@ -192863,10 +192935,10 @@ function asset398CardHTML(selKey) {
   var html = '<div class="asset398-card">';
   html += '<div style="opacity:.85;font-size:12px">' +
     ((v.missingBooks.length || v.partialBooks.length)
-      ? '九册摆到一处核对复用，' +
+      ? '册子摆到一处对一对，' +
         v.missingBooks.concat(v.partialBooks).join('、') +
-        '还没对上、件数暂缺；十二个赛道的典型食材再抽样登记第九批，菜单调用的缺口只摆出来看。'
-      : '九册登记齐了，这回摆到一处核对复用；十二个赛道的典型食材再抽样登记第九批，菜单调用的缺口只摆出来看。') +
+        '还没对上、件数暂缺；十二个赛道的典型食材再添第九批新味，菜单还缺哪味只摆出来看。'
+      : '店里常用的家伙什与食材都记在册子上，这回摆到一处对一对；十二个赛道的典型食材再添第九批新味，菜单还缺哪味只摆出来看。') +
     (v.dateText ? _a398Esc(v.dateText) : '') + '</div>';
   html += '<div style="margin:6px 0">' + _a398Esc(v.text) + '</div>';
   html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">';
@@ -192886,7 +192958,7 @@ function asset398CardHTML(selKey) {
   if (v.selectedAudit) {
     var a = v.audit;
     html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">';
-    html += '<div style="font-weight:600">九册复用核对</div>';
+    html += '<div style="font-weight:600">册子对一对</div>';
     a.books.forEach(function (b) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a398Esc(b.name) +
@@ -193103,13 +193175,13 @@ function asset398CardHTML(selKey) {
   } else if (v.selectedSample) {
     var sample = v.sample;
     html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">';
-    html += '<div style="font-weight:600">十二赛道食材抽样第九批</div>';
+    html += '<div style="font-weight:600">食材册添新味 · 第九批</div>';
     html += '<div style="opacity:.85;font-size:12px;margin:4px 0">' +
       _a398Esc(sample.text) + '</div>';
     sample.tracks.forEach(function (t) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a398Esc(t.name) +
-        '赛道</span> <span style="opacity:.75;font-size:12px">第九批抽样登记' +
+        '赛道</span> <span style="opacity:.75;font-size:12px">第九批新味' +
         t.sampleCount + '味</span></div>';
       html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
         t.names.map(_a398Esc).join(' · ') + '</div>';
@@ -193199,7 +193271,7 @@ function asset398Mount(el, rerender) {
   var card = document.createElement('div');
   card.className = 'miniCard glass';
   card.style.marginBottom = '12px';
-  card.innerHTML = '<h4>九册复用核对与十二赛道食材抽样第九批</h4>' +
+  card.innerHTML = '<h4>食材册添新味 · 第九批</h4>' +
     '<div id="asset398CardBox"></div>';
   el.appendChild(card);
   var box = card.querySelector ? card.querySelector('#asset398CardBox') : null;
@@ -193376,6 +193448,16 @@ function _ch399aPhaseOf(ratePct) {
   if (ratePct > 0) return 'paying';
   return 'calm';
 }
+/* 办时快照一句话：特定花费真记着就照真记摆，没单独
+ * 记就明说暂缺、不编比例，只摆本月全店营收流水。 */
+function _ch399aSnapTxt(row) {
+  if (row && row.deductYuan != null && row.ratePct != null) {
+    return '本月退菜重做花费 ' + _ch399aMoney(row.deductYuan) +
+      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+  }
+  return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
+    _ch399aMoney(row ? row.monthRevYuan : null);
+}
 function _ch399aHasState() {
   try {
     return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
@@ -193420,20 +193502,23 @@ function _ch399aJournalVerified() {
     var hM = new RegExp('^' + _ch399aKindNames[kind] +
       ' ([\\s\\S]+) 退菜重做占比(\\d+(?:\\.\\d+)?)% 本月退菜重做花费(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
       m[0] + '）$').exec(memo);
+    var hM2 = hM ? null : new RegExp('^' + _ch399aKindNames[kind] +
+      ' ([\\s\\S]+) 本月营收(\\d+)元 日营收(\\d+)元 (\\d+)单（单号 ' +
+      m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
     if (!biz || biz.type !== 'chain399a' || biz.id == null) return;
     hits.push({
       docNo: m[0], kind: kind,
-      storeName: hM ? hM[1] : null,
+      storeName: hM ? hM[1] : hM2 ? hM2[1] : null,
       day: Math.floor(_ch399aNum(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_ch399aNum(e.amountC, -10000000000000, 0, 0) / 100),
       ratePct: hM ? +hM[2] : null,
       deductYuan: hM ? +hM[3] : null,
-      monthRevYuan: hM && hM[4] ? +hM[4] : null,
+      monthRevYuan: hM && hM[4] ? +hM[4] : hM2 ? +hM2[2] : null,
       deductCount: hM && hM[5] ? +hM[5] : null,
-      dailyRevYuan: hM && hM[6] ? +hM[6] : null,
-      orders: hM && hM[7] ? +hM[7] : null,
+      dailyRevYuan: hM && hM[6] ? +hM[6] : hM2 ? +hM2[3] : null,
+      orders: hM && hM[7] ? +hM[7] : hM2 ? +hM2[4] : null,
       bizId: String(biz.id),
     });
   });
@@ -193474,7 +193559,7 @@ function _ch399aClean(st) {
       var storeName = String(o.storeName || '').trim();
       if (!storeName || storeName.length > 60 || /[<>]/.test(storeName)) return;
       var phase = String(o.phaseBefore || '');
-      if (['heavy', 'paying'].indexOf(phase) < 0) return;
+      if (['heavy', 'paying', 'calm'].indexOf(phase) < 0) return;
       var intOf = function (v, hi) {
         var n = _ch399aReadNum(v, 0, hi);
         return n == null ? null : Math.round(n);
@@ -193484,10 +193569,17 @@ function _ch399aClean(st) {
       var monthRev = intOf(o.monthRevYuanBefore, 100000000);
       var rateRaw = _ch399aReadNum(o.ratePctBefore, 0, 100);
       var rate = rateRaw == null ? null : _ch399aRound1(rateRaw);
-      if (!(deduct > 0) || !(deductCount > 0) || !(monthRev > 0) ||
-          rate == null || !(rate > 0)) return;
-      if (rate !== _ch399aRound1(deduct / monthRev * 100)) return;
-      if (_ch399aPhaseOf(rate) !== phase) return;
+      if (!(monthRev > 0)) return;
+      if (phase === 'calm') {
+        /* 没单独记特定花费就办的：三格须同为暂缺，
+         * 塞了数冒充 calm 的假记录不留。 */
+        if (deduct != null || deductCount != null || rate != null) return;
+      } else {
+        if (!(deduct > 0) || !(deductCount > 0) ||
+            rate == null || !(rate > 0)) return;
+        if (rate !== _ch399aRound1(deduct / monthRev * 100)) return;
+        if (_ch399aPhaseOf(rate) !== phase) return;
+      }
       var opt = function (v, lo, hi, round1) {
         if (v == null) return null;
         var n = _ch399aReadNum(v, lo, hi);
@@ -193808,14 +193900,27 @@ function _ch399aRow(s, today, jb) {
   if (ratePct != null && !(ratePct > 0 && ratePct <= 100)) ratePct = null;
   var phase = !open ? 'closed'
     : !jb ? 'missing'
+    : !(monthRevYuan > 0) ? 'missing'
     : deductYuan != null && ratePct == null ? 'missing'
-    : deductYuan == null ? 'missing'
+    : deductYuan == null ? 'calm'
     : _ch399aPhaseOf(ratePct);
   if (open && jb && jb.incomplete) phase = 'missing';
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch399aReadNum(s.rating, 0, 5);
   var health0 = _ch399aReadNum(s.health, 0, 100);
   var seats0 = _ch399aReadNum(s.seats, 0, 10000);
+  /* 日营收没单独记、但本月营收流水真记着：照本月
+   * 营收摊到每天估算明说，办事花费照这个数算，
+   * 不因日营收一格暂缺把干预挡死。 */
+  if (dailyRev == null && open && monthRevYuan > 0) {
+    var _dt401 = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+    try {
+      if (typeof gameDate === 'function') _dt401 = gameDate(today);
+    } catch (e) {}
+    dailyRev = Math.max(1,
+      Math.round(monthRevYuan / Math.max(1, _dt401.getDate())));
+    dailyRevSrc = '本月营收摊算';
+  }
   var ticketYuan = dailyRev != null && orders > 0
     ? Math.round(dailyRev / orders) : null;
   var perOrderDeduct = ticketYuan != null && ratePct != null
@@ -193832,6 +193937,7 @@ function _ch399aRow(s, today, jb) {
     open: open,
     phase: phase, phaseName: _ch399aPhaseNames[phase],
     eligible: phase === 'heavy' || phase === 'paying',
+    canHelp: phase === 'heavy' || phase === 'paying' || phase === 'calm',
     seats: seats0 > 0 ? Math.floor(seats0) : null,
     staff: (function () { var n = _ch399aReadNum(s.staff, 0, 100000); return n > 0 ? Math.round(n) : null; })(),
     deductYuan: open ? deductYuan : null,
@@ -193930,7 +194036,7 @@ function _ch399aBook(today, st) {
   });
   if (!book.storeCount) book.missing.push('门店名单');
   else if (!book.heavyCount && !book.payingCount) {
-    book.missing.push('记着退菜重做的店');
+    book.missing.push('记着这一项的店');
   }
   return book;
 }
@@ -193947,19 +194053,20 @@ function _ch399aStep(row, kind, today, cash) {
   } else if (row.phase === 'missing') {
     why = row.name + '的' + row.missing.join('、') +
       '有一格暂缺，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (row.phase === 'calm') {
-    why = row.name + '本月没记退菜重做，账上没单独记退菜份数、不估比例，眼下' + _ch399aKindNames[kind] +
-      '是白花钱，日常安排就够了';
   } else if (row.dailyRevYuan == null) {
     why = row.name + '的日营收暂缺，先把账记细了再办，免得闭着眼睛花钱';
   } else if (row.dailyRevYuan != null && !(row.dailyRevYuan > 0)) {
     why = row.name + '的日营收还没记清，先把账记细了再办，免得闭着眼睛花钱';
   } else if (!(cost.totalYuan > 0)) {
     why = row.name + '这一回的办事花费还没算清，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
-      row.deductCount > 100000 || !(row.monthRevYuan > 0) ||
-      row.monthRevYuan > 100000000 || !(row.ratePct > 0) ||
-      row.ratePct > 100) {
+  } else if (!(row.monthRevYuan > 0) ||
+      row.monthRevYuan > 100000000 ||
+      (row.deductYuan != null &&
+        (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
+         !(row.deductCount > 0) || row.deductCount > 100000 ||
+         !(row.ratePct > 0) || row.ratePct > 100)) ||
+      (row.deductYuan == null &&
+        (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月退菜重做花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
   } else if (row.nextDay > today) {
     why = '上回' + row.lastTxt + '刚给这家店办过，' +
@@ -194064,9 +194171,11 @@ function _ch399aChain(row, group) {
   var c1 = row.dailyRevYuan > 0 ? _ch399aCost('prep', row.dailyRevYuan).totalYuan : null;
   var c2 = row.dailyRevYuan > 0 ? _ch399aCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
-  if (c1 == null || !row.eligible) {
-    t6 = row.phase === 'calm' ? '没记退菜重做，出餐复核加派与退菜客人回访眼下都是白花钱；现金留着，等哪家店退菜重做记起来再比。'
-      : '日营收暂缺或这家店退菜重做账暂缺，出餐复核加派与退菜客人回访哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
+  if (row.phase === 'calm' && c1 != null) {
+    t6 = _ch399aKindNames.prep + '眼下要花 ' + _ch399aMoney(c1) + '，' + _ch399aKindNames.care + '花 ' + _ch399aMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月全店营收流水 ' + _ch399aMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+  } else if (c1 == null || row.phase === 'missing' ||
+      row.phase === 'closed') {
+    t6 = '日营收暂缺或这家店退菜重做账暂缺，出餐复核加派与退菜客人回访哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
   } else {
     t6 = '出餐复核加派眼下要花 ' + _ch399aMoney(c1) + '，现金先出去这一截，换的是出餐前多一双眼睛复核，少退几道菜；退菜客人回访花 ' +
       _ch399aMoney(c2) + '，便宜些，挨个回访退菜的客人、把话说开，客人愿意再来。什么都不办，退菜重做照原样接，约 ' +
@@ -194074,7 +194183,7 @@ function _ch399aChain(row, group) {
       _ch399aRound1(c1 / Math.max(1, row.dailyRevYuan) * 100) +
       '%。哪头划算，看是出餐口复核接得住、退菜多在上桌前，还是客人已经生气、回访更实在，现金眼下紧不紧。真退菜重做、真记食材配送仍走门店那条路，这一笔不重复算。';
   }
-  steps.push({ key: 'opportunity', label: '六、复核还是回访', known: c1 != null && row.eligible,
+  steps.push({ key: 'opportunity', label: '六、复核还是回访', known: c1 != null && row.canHelp,
     value: row.ratePct != null && row.eligible ? '退菜重做约 ' + row.ratePct + '%' : '暂缺', text: t6 });
   steps.push({ key: 'people', label: '七、谁和谁连着', known: true, value: row.name,
     text: '退菜的客人多是吃着不对、等得太久的客人，菜对不对、等得久不久，先决定这家店退菜重做花费厚不厚；退菜的客人等重做的一道菜上桌，还愿不愿意再来，先决定这串接不接得住；' + mgrTxt +
@@ -194086,17 +194195,19 @@ function _ch399aEntryView(e, rowById, today) {
   var row = rowById[e.storeId] || null;
   var dueDay = e.day + _ch399aParams.windowDays;
   var cmp = function (label, before, now) {
-    if (before == null && now == null) return '';
+    if (before == null && now == null) {
+      return label + '办时暂缺、眼下暂缺';
+    }
     return label + '办时' + (before == null ? '暂缺' : before) +
       '、眼下' + (now == null ? '暂缺' : now);
   };
   var parts = [
     cmp('退菜重做样子', _ch399aPhaseNames[e.phaseBefore],
       row ? row.phaseName : null),
-    cmp('退菜重做占比', e.ratePctBefore + '%',
+    cmp('退菜重做占比', e.ratePctBefore == null ? null : e.ratePctBefore + '%',
       row && row.ratePct != null && row.eligible
         ? row.ratePct + '%' : null),
-    cmp('本月退菜重做花费', _ch399aMoney(e.deductYuanBefore),
+    cmp('本月退菜重做花费', e.deductYuanBefore == null ? null : _ch399aMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch399aMoney(row.deductYuan) : null),
     cmp('本月全店营收流水', _ch399aMoney(e.monthRevYuanBefore),
       row && row.monthRevYuan != null
@@ -194191,7 +194302,7 @@ function chain399aView(selId) {
   if (!book.storeCount) {
     missing.push('门店名单暂缺，哪家店退菜重做偏厚先看不了，不编退菜重做花费。');
   } else if (!book.heavyCount && !book.payingCount) {
-    missing.push('眼下没有记着退菜重做的店，账上没单独记退菜份数、不估比例，这串先摆没记退菜重做的店。');
+    missing.push('眼下没有哪家店把这一项单独记着，暂缺不估比例；开着门、本月营收流水真记着的店照样能亲手办。');
   }
   if (cash == null) {
     missing.push('公司现金的账还没对上，干预要花多少、够不够付先看不了。');
@@ -194211,7 +194322,7 @@ function chain399aView(selId) {
         ? '，这几家本月退菜重做花费一共 ' + _ch399aMoney(book.deductTotal) +
           '、本月全店营收流水一共 ' + _ch399aMoney(book.monthRevTotal) : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
-      (sel.eligible
+      (sel.eligible && sel.ratePct != null
         ? '，本月退菜重做花费 ' + _ch399aMoney(sel.deductYuan) +
           '、约占本月全店营收流水的 ' + sel.ratePct + '%'
         : '') +
@@ -194328,9 +194439,7 @@ function chain399aHelp(storeId, kindName, confirmed, opts) {
     _ch399aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch399aSelId = row.id;
     return _ch399aReject('confirm',
-      '真要给' + row.name + '办' + step.kindName + '吗？本月退菜重做花费 ' +
-      _ch399aMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-      row.ratePct + '%，日营收约 ' + _ch399aMoney(row.dailyRevYuan) +
+      '真要给' + row.name + '办' + step.kindName + '吗？' + _ch399aSnapTxt(row) + '，日营收约 ' + _ch399aMoney(row.dailyRevYuan) +
       '。' + (kind === 'prep'
         ? '给退菜重做加一道菜、后厨人手排好，办事底钱 '
         : '给退菜的客人回访安抚，办事底钱 ') +
@@ -194403,18 +194512,20 @@ function chain399aHelp(storeId, kindName, confirmed, opts) {
   var seq = _ch399aNextSeq(st);
   var docNo = _ch399aDocPrefix[kind] + '-' + _ch399aYmd(today) + '-' +
     String(seq).padStart(3, '0');
-  var basis = row.name + '本月退菜重做花费 ' +
-    _ch399aMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-    row.ratePct + '%，日营收约 ' + _ch399aMoney(row.dailyRevYuan) +
+  var basis = row.name + _ch399aSnapTxt(row) + '，日营收约 ' + _ch399aMoney(row.dailyRevYuan) +
     '；亲手办' + step.kindName + '，底钱 ' +
     _ch399aMoney(step.baseYuan) + '、跑动花费 ' +
     _ch399aMoney(step.subYuan) +
     '，钱从公司现金出，不改总账流水与退菜重做安排，真退菜重做真记食材配送仍走门店那条路。';
-  var why = step.kindName + ' ' + row.name +
-    ' 退菜重做占比' + row.ratePct + '% 本月退菜重做花费' + row.deductYuan + '元' +
-    ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
-    '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
-    '（单号 ' + docNo + '）';
+  var why = row.deductYuan != null
+    ? step.kindName + ' ' + row.name +
+      ' 退菜重做占比' + row.ratePct + '% 本月退菜重做花费' + row.deductYuan + '元' +
+      ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
+      '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
+      '（单号 ' + docNo + '）'
+    : step.kindName + ' ' + row.name +
+      ' 本月营收' + row.monthRevYuan + '元 日营收' + row.dailyRevYuan +
+      '元 ' + (row.orders || 0) + '单（单号 ' + docNo + '）';
   if (!_ch399aPayCompany(step.totalYuan, why, row.rawId)) {
     undoKey();
     _ch399aGateRollback(gateOpts);
@@ -194459,8 +194570,7 @@ function chain399aHelp(storeId, kindName, confirmed, opts) {
       feedAdd('运营管理中心', '退菜重做',
         '亲手给' + row.name + '办了' + step.kindName + '，花了 ' +
         _ch399aMoney(step.totalYuan) + '（单号 ' + docNo +
-        '）；当时本月退菜重做花费 ' + _ch399aMoney(row.deductYuan) +
-        '、约占全店营收流水的 ' + row.ratePct + '%，一个月后回看对照。',
+        '）；当时' + _ch399aSnapTxt(row) + '，一个月后回看对照。',
         '经营');
     }
   } catch (e) {}
@@ -194468,9 +194578,7 @@ function chain399aHelp(storeId, kindName, confirmed, opts) {
     '办了' + step.kindName + '（单号 ' + docNo + '），花了 ' +
     _ch399aMoney(step.totalYuan) + '（底钱 ' +
     _ch399aMoney(step.baseYuan) + '、跑动花费 ' +
-    _ch399aMoney(step.subYuan) + '）；当时本月退菜重做花费 ' +
-    _ch399aMoney(row.deductYuan) + '、约占全店营收流水的 ' +
-    row.ratePct + '%，' +
+    _ch399aMoney(step.subYuan) + '）；当时' + _ch399aSnapTxt(row) + '，' +
     _ch399aDate(today + _ch399aParams.coolDays) +
     '回看当时与眼下对照。同一家店隔三十天再办下一回。';
   return {
@@ -194570,7 +194678,7 @@ function chain399aCardHTML() {
     html += '<div style="box-sizing:border-box;min-width:0;padding:5px 0;' +
       'border-top:1px solid rgba(216,178,106,.28)">';
     html += _ch399aRowHtml(
-      (r.eligible ? '▲ ' : '● ') + r.name,
+      (r.canHelp ? '▲ ' : '● ') + r.name,
       r.phaseName + (r.eligible && r.ratePct != null
         ? ' · 退菜重做约 ' + r.ratePct + '%' : ''),
       [[[r.city, r.zone].filter(Boolean).join(' · '),
@@ -194881,6 +194989,16 @@ function _ch399bPhaseOf(ratePct) {
   if (ratePct > 0) return 'paying';
   return 'calm';
 }
+/* 办时快照一句话：特定花费真记着就照真记摆，没单独
+ * 记就明说暂缺、不编比例，只摆本月全店营收流水。 */
+function _ch399bSnapTxt(row) {
+  if (row && row.deductYuan != null && row.ratePct != null) {
+    return '本月餐具洗消花费 ' + _ch399bMoney(row.deductYuan) +
+      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+  }
+  return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
+    _ch399bMoney(row ? row.monthRevYuan : null);
+}
 function _ch399bHasState() {
   try {
     return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
@@ -194925,20 +195043,23 @@ function _ch399bJournalVerified() {
     var hM = new RegExp('^' + _ch399bKindNames[kind] +
       ' ([\\s\\S]+) 餐具洗消占比(\\d+(?:\\.\\d+)?)% 本月餐具洗消花费(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
       m[0] + '）$').exec(memo);
+    var hM2 = hM ? null : new RegExp('^' + _ch399bKindNames[kind] +
+      ' ([\\s\\S]+) 本月营收(\\d+)元 日营收(\\d+)元 (\\d+)单（单号 ' +
+      m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
     if (!biz || biz.type !== 'chain399b' || biz.id == null) return;
     hits.push({
       docNo: m[0], kind: kind,
-      storeName: hM ? hM[1] : null,
+      storeName: hM ? hM[1] : hM2 ? hM2[1] : null,
       day: Math.floor(_ch399bNum(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_ch399bNum(e.amountC, -10000000000000, 0, 0) / 100),
       ratePct: hM ? +hM[2] : null,
       deductYuan: hM ? +hM[3] : null,
-      monthRevYuan: hM && hM[4] ? +hM[4] : null,
+      monthRevYuan: hM && hM[4] ? +hM[4] : hM2 ? +hM2[2] : null,
       deductCount: hM && hM[5] ? +hM[5] : null,
-      dailyRevYuan: hM && hM[6] ? +hM[6] : null,
-      orders: hM && hM[7] ? +hM[7] : null,
+      dailyRevYuan: hM && hM[6] ? +hM[6] : hM2 ? +hM2[3] : null,
+      orders: hM && hM[7] ? +hM[7] : hM2 ? +hM2[4] : null,
       bizId: String(biz.id),
     });
   });
@@ -194979,7 +195100,7 @@ function _ch399bClean(st) {
       var storeName = String(o.storeName || '').trim();
       if (!storeName || storeName.length > 60 || /[<>]/.test(storeName)) return;
       var phase = String(o.phaseBefore || '');
-      if (['heavy', 'paying'].indexOf(phase) < 0) return;
+      if (['heavy', 'paying', 'calm'].indexOf(phase) < 0) return;
       var intOf = function (v, hi) {
         var n = _ch399bReadNum(v, 0, hi);
         return n == null ? null : Math.round(n);
@@ -194989,10 +195110,17 @@ function _ch399bClean(st) {
       var monthRev = intOf(o.monthRevYuanBefore, 100000000);
       var rateRaw = _ch399bReadNum(o.ratePctBefore, 0, 100);
       var rate = rateRaw == null ? null : _ch399bRound1(rateRaw);
-      if (!(deduct > 0) || !(deductCount > 0) || !(monthRev > 0) ||
-          rate == null || !(rate > 0)) return;
-      if (rate !== _ch399bRound1(deduct / monthRev * 100)) return;
-      if (_ch399bPhaseOf(rate) !== phase) return;
+      if (!(monthRev > 0)) return;
+      if (phase === 'calm') {
+        /* 没单独记特定花费就办的：三格须同为暂缺，
+         * 塞了数冒充 calm 的假记录不留。 */
+        if (deduct != null || deductCount != null || rate != null) return;
+      } else {
+        if (!(deduct > 0) || !(deductCount > 0) ||
+            rate == null || !(rate > 0)) return;
+        if (rate !== _ch399bRound1(deduct / monthRev * 100)) return;
+        if (_ch399bPhaseOf(rate) !== phase) return;
+      }
       var opt = function (v, lo, hi, round1) {
         if (v == null) return null;
         var n = _ch399bReadNum(v, lo, hi);
@@ -195313,14 +195441,27 @@ function _ch399bRow(s, today, jb) {
   if (ratePct != null && !(ratePct > 0 && ratePct <= 100)) ratePct = null;
   var phase = !open ? 'closed'
     : !jb ? 'missing'
+    : !(monthRevYuan > 0) ? 'missing'
     : deductYuan != null && ratePct == null ? 'missing'
-    : deductYuan == null ? 'missing'
+    : deductYuan == null ? 'calm'
     : _ch399bPhaseOf(ratePct);
   if (open && jb && jb.incomplete) phase = 'missing';
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch399bReadNum(s.rating, 0, 5);
   var health0 = _ch399bReadNum(s.health, 0, 100);
   var seats0 = _ch399bReadNum(s.seats, 0, 10000);
+  /* 日营收没单独记、但本月营收流水真记着：照本月
+   * 营收摊到每天估算明说，办事花费照这个数算，
+   * 不因日营收一格暂缺把干预挡死。 */
+  if (dailyRev == null && open && monthRevYuan > 0) {
+    var _dt401 = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+    try {
+      if (typeof gameDate === 'function') _dt401 = gameDate(today);
+    } catch (e) {}
+    dailyRev = Math.max(1,
+      Math.round(monthRevYuan / Math.max(1, _dt401.getDate())));
+    dailyRevSrc = '本月营收摊算';
+  }
   var ticketYuan = dailyRev != null && orders > 0
     ? Math.round(dailyRev / orders) : null;
   var perOrderDeduct = ticketYuan != null && ratePct != null
@@ -195337,6 +195478,7 @@ function _ch399bRow(s, today, jb) {
     open: open,
     phase: phase, phaseName: _ch399bPhaseNames[phase],
     eligible: phase === 'heavy' || phase === 'paying',
+    canHelp: phase === 'heavy' || phase === 'paying' || phase === 'calm',
     seats: seats0 > 0 ? Math.floor(seats0) : null,
     staff: (function () { var n = _ch399bReadNum(s.staff, 0, 100000); return n > 0 ? Math.round(n) : null; })(),
     deductYuan: open ? deductYuan : null,
@@ -195435,7 +195577,7 @@ function _ch399bBook(today, st) {
   });
   if (!book.storeCount) book.missing.push('门店名单');
   else if (!book.heavyCount && !book.payingCount) {
-    book.missing.push('记着餐具洗消的店');
+    book.missing.push('记着这一项的店');
   }
   return book;
 }
@@ -195452,19 +195594,20 @@ function _ch399bStep(row, kind, today, cash) {
   } else if (row.phase === 'missing') {
     why = row.name + '的' + row.missing.join('、') +
       '有一格暂缺，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (row.phase === 'calm') {
-    why = row.name + '本月没记餐具洗消，账上没单独记餐具损耗件数、不估比例，眼下' + _ch399bKindNames[kind] +
-      '是白花钱，日常安排就够了';
   } else if (row.dailyRevYuan == null) {
     why = row.name + '的日营收暂缺，先把账记细了再办，免得闭着眼睛花钱';
   } else if (row.dailyRevYuan != null && !(row.dailyRevYuan > 0)) {
     why = row.name + '的日营收还没记清，先把账记细了再办，免得闭着眼睛花钱';
   } else if (!(cost.totalYuan > 0)) {
     why = row.name + '这一回的办事花费还没算清，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
-      row.deductCount > 100000 || !(row.monthRevYuan > 0) ||
-      row.monthRevYuan > 100000000 || !(row.ratePct > 0) ||
-      row.ratePct > 100) {
+  } else if (!(row.monthRevYuan > 0) ||
+      row.monthRevYuan > 100000000 ||
+      (row.deductYuan != null &&
+        (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
+         !(row.deductCount > 0) || row.deductCount > 100000 ||
+         !(row.ratePct > 0) || row.ratePct > 100)) ||
+      (row.deductYuan == null &&
+        (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月餐具洗消花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
   } else if (row.nextDay > today) {
     why = '上回' + row.lastTxt + '刚给这家店办过，' +
@@ -195569,9 +195712,11 @@ function _ch399bChain(row, group) {
   var c1 = row.dailyRevYuan > 0 ? _ch399bCost('prep', row.dailyRevYuan).totalYuan : null;
   var c2 = row.dailyRevYuan > 0 ? _ch399bCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
-  if (c1 == null || !row.eligible) {
-    t6 = row.phase === 'calm' ? '没记餐具洗消，洗消加派人手与餐具盘点补货眼下都是白花钱；现金留着，等哪家店餐具洗消记起来再比。'
-      : '日营收暂缺或这家店餐具洗消账暂缺，洗消加派人手与餐具盘点补货哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
+  if (row.phase === 'calm' && c1 != null) {
+    t6 = _ch399bKindNames.prep + '眼下要花 ' + _ch399bMoney(c1) + '，' + _ch399bKindNames.care + '花 ' + _ch399bMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月全店营收流水 ' + _ch399bMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+  } else if (c1 == null || row.phase === 'missing' ||
+      row.phase === 'closed') {
+    t6 = '日营收暂缺或这家店餐具洗消账暂缺，洗消加派人手与餐具盘点补货哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
   } else {
     t6 = '洗消加派人手眼下要花 ' + _ch399bMoney(c1) + '，现金先出去这一截，换的是洗消多一双手，干净餐具跟得上饭点；餐具盘点补货花 ' +
       _ch399bMoney(c2) + '，便宜些，把缺的餐具盘清补齐，饭点不缺碗筷。什么都不办，餐具洗消照原样走，约 ' +
@@ -195579,7 +195724,7 @@ function _ch399bChain(row, group) {
       _ch399bRound1(c1 / Math.max(1, row.dailyRevYuan) * 100) +
       '%。哪头划算，看是洗消人手接得住、干净餐具跟不上，还是餐具本身缺件、盘点补货更实在，现金眼下紧不紧。真洗消餐具、真记食材配送仍走门店那条路，这一笔不重复算。';
   }
-  steps.push({ key: 'opportunity', label: '六、加派还是盘点', known: c1 != null && row.eligible,
+  steps.push({ key: 'opportunity', label: '六、加派还是盘点', known: c1 != null && row.canHelp,
     value: row.ratePct != null && row.eligible ? '餐具洗消约 ' + row.ratePct + '%' : '暂缺', text: t6 });
   steps.push({ key: 'people', label: '七、谁和谁连着', known: true, value: row.name,
     text: '用餐具的客人先看碗筷干不干净、齐不齐，餐具干不干净、跟不跟得上，先决定这家店餐具洗消花费厚不厚；用餐具的客人等一副干净碗筷上桌，还愿不愿意再来，先决定这串接不接得住；' + mgrTxt +
@@ -195591,17 +195736,19 @@ function _ch399bEntryView(e, rowById, today) {
   var row = rowById[e.storeId] || null;
   var dueDay = e.day + _ch399bParams.windowDays;
   var cmp = function (label, before, now) {
-    if (before == null && now == null) return '';
+    if (before == null && now == null) {
+      return label + '办时暂缺、眼下暂缺';
+    }
     return label + '办时' + (before == null ? '暂缺' : before) +
       '、眼下' + (now == null ? '暂缺' : now);
   };
   var parts = [
     cmp('餐具洗消样子', _ch399bPhaseNames[e.phaseBefore],
       row ? row.phaseName : null),
-    cmp('餐具洗消占比', e.ratePctBefore + '%',
+    cmp('餐具洗消占比', e.ratePctBefore == null ? null : e.ratePctBefore + '%',
       row && row.ratePct != null && row.eligible
         ? row.ratePct + '%' : null),
-    cmp('本月餐具洗消花费', _ch399bMoney(e.deductYuanBefore),
+    cmp('本月餐具洗消花费', e.deductYuanBefore == null ? null : _ch399bMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch399bMoney(row.deductYuan) : null),
     cmp('本月全店营收流水', _ch399bMoney(e.monthRevYuanBefore),
       row && row.monthRevYuan != null
@@ -195696,7 +195843,7 @@ function chain399bView(selId) {
   if (!book.storeCount) {
     missing.push('门店名单暂缺，哪家店餐具洗消偏厚先看不了，不编餐具洗消花费。');
   } else if (!book.heavyCount && !book.payingCount) {
-    missing.push('眼下没有记着餐具洗消的店，账上没单独记餐具损耗件数、不估比例，这串先摆没记餐具洗消的店。');
+    missing.push('眼下没有哪家店把这一项单独记着，暂缺不估比例；开着门、本月营收流水真记着的店照样能亲手办。');
   }
   if (cash == null) {
     missing.push('公司现金的账还没对上，干预要花多少、够不够付先看不了。');
@@ -195716,7 +195863,7 @@ function chain399bView(selId) {
         ? '，这几家本月餐具洗消花费一共 ' + _ch399bMoney(book.deductTotal) +
           '、本月全店营收流水一共 ' + _ch399bMoney(book.monthRevTotal) : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
-      (sel.eligible
+      (sel.eligible && sel.ratePct != null
         ? '，本月餐具洗消花费 ' + _ch399bMoney(sel.deductYuan) +
           '、约占本月全店营收流水的 ' + sel.ratePct + '%'
         : '') +
@@ -195833,9 +195980,7 @@ function chain399bHelp(storeId, kindName, confirmed, opts) {
     _ch399bConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch399bSelId = row.id;
     return _ch399bReject('confirm',
-      '真要给' + row.name + '办' + step.kindName + '吗？本月餐具洗消花费 ' +
-      _ch399bMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-      row.ratePct + '%，日营收约 ' + _ch399bMoney(row.dailyRevYuan) +
+      '真要给' + row.name + '办' + step.kindName + '吗？' + _ch399bSnapTxt(row) + '，日营收约 ' + _ch399bMoney(row.dailyRevYuan) +
       '。' + (kind === 'prep'
         ? '给餐具洗消加一道菜、后厨人手排好，办事底钱 '
         : '把餐具盘点补货做一遍，办事底钱 ') +
@@ -195908,18 +196053,20 @@ function chain399bHelp(storeId, kindName, confirmed, opts) {
   var seq = _ch399bNextSeq(st);
   var docNo = _ch399bDocPrefix[kind] + '-' + _ch399bYmd(today) + '-' +
     String(seq).padStart(3, '0');
-  var basis = row.name + '本月餐具洗消花费 ' +
-    _ch399bMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-    row.ratePct + '%，日营收约 ' + _ch399bMoney(row.dailyRevYuan) +
+  var basis = row.name + _ch399bSnapTxt(row) + '，日营收约 ' + _ch399bMoney(row.dailyRevYuan) +
     '；亲手办' + step.kindName + '，底钱 ' +
     _ch399bMoney(step.baseYuan) + '、跑动花费 ' +
     _ch399bMoney(step.subYuan) +
     '，钱从公司现金出，不改总账流水与餐具洗消安排，真洗消餐具真记食材配送仍走门店那条路。';
-  var why = step.kindName + ' ' + row.name +
-    ' 餐具洗消占比' + row.ratePct + '% 本月餐具洗消花费' + row.deductYuan + '元' +
-    ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
-    '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
-    '（单号 ' + docNo + '）';
+  var why = row.deductYuan != null
+    ? step.kindName + ' ' + row.name +
+      ' 餐具洗消占比' + row.ratePct + '% 本月餐具洗消花费' + row.deductYuan + '元' +
+      ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
+      '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
+      '（单号 ' + docNo + '）'
+    : step.kindName + ' ' + row.name +
+      ' 本月营收' + row.monthRevYuan + '元 日营收' + row.dailyRevYuan +
+      '元 ' + (row.orders || 0) + '单（单号 ' + docNo + '）';
   if (!_ch399bPayCompany(step.totalYuan, why, row.rawId)) {
     undoKey();
     _ch399bGateRollback(gateOpts);
@@ -195964,8 +196111,7 @@ function chain399bHelp(storeId, kindName, confirmed, opts) {
       feedAdd('运营管理中心', '餐具洗消',
         '亲手给' + row.name + '办了' + step.kindName + '，花了 ' +
         _ch399bMoney(step.totalYuan) + '（单号 ' + docNo +
-        '）；当时本月餐具洗消花费 ' + _ch399bMoney(row.deductYuan) +
-        '、约占全店营收流水的 ' + row.ratePct + '%，一个月后回看对照。',
+        '）；当时' + _ch399bSnapTxt(row) + '，一个月后回看对照。',
         '经营');
     }
   } catch (e) {}
@@ -195973,9 +196119,7 @@ function chain399bHelp(storeId, kindName, confirmed, opts) {
     '办了' + step.kindName + '（单号 ' + docNo + '），花了 ' +
     _ch399bMoney(step.totalYuan) + '（底钱 ' +
     _ch399bMoney(step.baseYuan) + '、跑动花费 ' +
-    _ch399bMoney(step.subYuan) + '）；当时本月餐具洗消花费 ' +
-    _ch399bMoney(row.deductYuan) + '、约占全店营收流水的 ' +
-    row.ratePct + '%，' +
+    _ch399bMoney(step.subYuan) + '）；当时' + _ch399bSnapTxt(row) + '，' +
     _ch399bDate(today + _ch399bParams.coolDays) +
     '回看当时与眼下对照。同一家店隔三十天再办下一回。';
   return {
@@ -196075,7 +196219,7 @@ function chain399bCardHTML() {
     html += '<div style="box-sizing:border-box;min-width:0;padding:5px 0;' +
       'border-top:1px solid rgba(216,178,106,.28)">';
     html += _ch399bRowHtml(
-      (r.eligible ? '▲ ' : '● ') + r.name,
+      (r.canHelp ? '▲ ' : '● ') + r.name,
       r.phaseName + (r.eligible && r.ratePct != null
         ? ' · 餐具洗消约 ' + r.ratePct + '%' : ''),
       [[[r.city, r.zone].filter(Boolean).join(' · '),
@@ -196278,8 +196422,7 @@ function chain399bMount(el, rerender) {
  *      看，不在这册里补账、不改仓里量。
  * 只看不落键，选哪一页细看只记在眼前这一屏，关掉就
  * 忘，所以没有存档键、也不用读档接线。文案只写游戏
- * 世界里的事，界面上叫「九册复用核对与十二赛道食材抽
- * 样第十批」，日子一律写年月日。
+ * 世界里的事，界面上叫「食材册添新味 · 第十批」，日子一律写年月日。
  * 集成（集成组）：
  *   - 拼入顺序：排在 asset399.js 之后即可（前面几册的
  *     登记在场时收齐核对，不在也不报错，缺的那几册明
@@ -196310,7 +196453,7 @@ var ASSET399_BOOKS = [
     desc: '店里干活的人、总部办公的人、店门口的街坊、跑单的骑手和进店的客人。',
     reuse: '同一副样子多处摆只登记一件：换围裙颜色、换外套还是同一编号。' },
   { key: 'food', code: 'fod', name: '食材册', tierName: '近看细致',
-    desc: '仓里建了档的、菜单真用到的，还有十二个赛道十批抽样登记的典型食材。',
+    desc: '仓里建了档的、菜单真用到的，还有十二个赛道逐批添进来的典型食材。',
     reuse: '同一味食材多条赛道共用、多家店调用只登记一件：换包装、换供货家还是同一编号。' },
   { key: 'equipment', code: 'eqp', name: '设备册', tierName: '近看细致',
     desc: '后厨的灶台冷柜烤箱、收银吧台展示柜，各家店照编号取同一件。',
@@ -197418,13 +197561,13 @@ function _a399AuditOf(col) {
         ? '；' + cellNameIssues.length + '格格内同名多件摆出来核对，不擅自合并' : '') +
       (cellTailIssues.length
         ? '；' + cellTailIssues.length + '格格内编号末段同名多件摆出来核对，不擅自合并' : '') +
-      (clean ? '。九册复用核对齐了。'
+      (clean ? '。册子都对齐了。'
         : (missingBooks.length || partialBooks.length)
           ? '。没对上的那几册还不能算核对齐。'
           : '。上面没写明的补齐前还不能算核对齐。');
   }
   return {
-    key: 'audit', name: '九册复用核对',
+    key: 'audit', name: '册子对一对',
     books: col.books.map(function (b) {
       return { key: b.key, name: b.name, status: b.status,
         registered: b.registered, knownCount: b.knownCount,
@@ -197547,7 +197690,7 @@ function _a399SampleOf(col) {
       : '前九批抽样几味还没对上，十批合计先不报数，') +
     '仍只是抽样，不冒充整库建好，门店照自家菜单按需调用。';
   return {
-    key: 'sample10', name: '十二赛道食材抽样第十批',
+    key: 'sample10', name: '食材册添新味 · 第十批',
     tracks: tracks, entries: col.batch10,
     sampleCount: ASSET399_SAMPLE.length,
     newCount: ASSET399_SAMPLE.length - col.mergedCount,
@@ -197561,7 +197704,7 @@ function _a399SampleOf(col) {
     sharedNames: shared.map(function (s) { return s.name; }),
     batch10GapNames: batch10Gap.map(function (e) { return e.name; }),
     planText: planText, gap: gap,
-    text: '十二个赛道第十批各抽几味典型食材登记进食材册，共' +
+    text: '十二个赛道第十批各添几味新食材进食材册，共' +
       ASSET399_SAMPLE.length + '件，其中包装消耗' +
       ASSET399_SAMPLE.filter(function (x) {
         return x.cat === 'packing';
@@ -197613,10 +197756,10 @@ function asset399CardHTML(selKey) {
   var html = '<div class="asset399-card">';
   html += '<div style="opacity:.85;font-size:12px">' +
     ((v.missingBooks.length || v.partialBooks.length)
-      ? '九册摆到一处核对复用，' +
+      ? '册子摆到一处对一对，' +
         v.missingBooks.concat(v.partialBooks).join('、') +
-        '还没对上、件数暂缺；十二个赛道的典型食材再抽样登记第十批，菜单调用的缺口只摆出来看。'
-      : '九册登记齐了，这回摆到一处核对复用；十二个赛道的典型食材再抽样登记第十批，菜单调用的缺口只摆出来看。') +
+        '还没对上、件数暂缺；十二个赛道的典型食材再添第十批新味，菜单还缺哪味只摆出来看。'
+      : '店里常用的家伙什与食材都记在册子上，这回摆到一处对一对；十二个赛道的典型食材再添第十批新味，菜单还缺哪味只摆出来看。') +
     (v.dateText ? _a399Esc(v.dateText) : '') + '</div>';
   html += '<div style="margin:6px 0">' + _a399Esc(v.text) + '</div>';
   html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">';
@@ -197636,7 +197779,7 @@ function asset399CardHTML(selKey) {
   if (v.selectedAudit) {
     var a = v.audit;
     html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">';
-    html += '<div style="font-weight:600">九册复用核对</div>';
+    html += '<div style="font-weight:600">册子对一对</div>';
     a.books.forEach(function (b) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a399Esc(b.name) +
@@ -197853,13 +197996,13 @@ function asset399CardHTML(selKey) {
   } else if (v.selectedSample) {
     var sample = v.sample;
     html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">';
-    html += '<div style="font-weight:600">十二赛道食材抽样第十批</div>';
+    html += '<div style="font-weight:600">食材册添新味 · 第十批</div>';
     html += '<div style="opacity:.85;font-size:12px;margin:4px 0">' +
       _a399Esc(sample.text) + '</div>';
     sample.tracks.forEach(function (t) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a399Esc(t.name) +
-        '赛道</span> <span style="opacity:.75;font-size:12px">第十批抽样登记' +
+        '赛道</span> <span style="opacity:.75;font-size:12px">第十批新味' +
         t.sampleCount + '味</span></div>';
       html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
         t.names.map(_a399Esc).join(' · ') + '</div>';
@@ -197949,7 +198092,7 @@ function asset399Mount(el, rerender) {
   var card = document.createElement('div');
   card.className = 'miniCard glass';
   card.style.marginBottom = '12px';
-  card.innerHTML = '<h4>九册复用核对与十二赛道食材抽样第十批</h4>' +
+  card.innerHTML = '<h4>食材册添新味 · 第十批</h4>' +
     '<div id="asset399CardBox"></div>';
   el.appendChild(card);
   var box = card.querySelector ? card.querySelector('#asset399CardBox') : null;
@@ -198126,6 +198269,16 @@ function _ch400aPhaseOf(ratePct) {
   if (ratePct > 0) return 'paying';
   return 'calm';
 }
+/* 办时快照一句话：特定花费真记着就照真记摆，没单独
+ * 记就明说暂缺、不编比例，只摆本月全店营收流水。 */
+function _ch400aSnapTxt(row) {
+  if (row && row.deductYuan != null && row.ratePct != null) {
+    return '本月等位花费 ' + _ch400aMoney(row.deductYuan) +
+      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+  }
+  return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
+    _ch400aMoney(row ? row.monthRevYuan : null);
+}
 function _ch400aHasState() {
   try {
     return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
@@ -198170,20 +198323,23 @@ function _ch400aJournalVerified() {
     var hM = new RegExp('^' + _ch400aKindNames[kind] +
       ' ([\\s\\S]+) 等位占比(\\d+(?:\\.\\d+)?)% 本月等位花费(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
       m[0] + '）$').exec(memo);
+    var hM2 = hM ? null : new RegExp('^' + _ch400aKindNames[kind] +
+      ' ([\\s\\S]+) 本月营收(\\d+)元 日营收(\\d+)元 (\\d+)单（单号 ' +
+      m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
     if (!biz || biz.type !== 'chain400a' || biz.id == null) return;
     hits.push({
       docNo: m[0], kind: kind,
-      storeName: hM ? hM[1] : null,
+      storeName: hM ? hM[1] : hM2 ? hM2[1] : null,
       day: Math.floor(_ch400aNum(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_ch400aNum(e.amountC, -10000000000000, 0, 0) / 100),
       ratePct: hM ? +hM[2] : null,
       deductYuan: hM ? +hM[3] : null,
-      monthRevYuan: hM && hM[4] ? +hM[4] : null,
+      monthRevYuan: hM && hM[4] ? +hM[4] : hM2 ? +hM2[2] : null,
       deductCount: hM && hM[5] ? +hM[5] : null,
-      dailyRevYuan: hM && hM[6] ? +hM[6] : null,
-      orders: hM && hM[7] ? +hM[7] : null,
+      dailyRevYuan: hM && hM[6] ? +hM[6] : hM2 ? +hM2[3] : null,
+      orders: hM && hM[7] ? +hM[7] : hM2 ? +hM2[4] : null,
       bizId: String(biz.id),
     });
   });
@@ -198224,7 +198380,7 @@ function _ch400aClean(st) {
       var storeName = String(o.storeName || '').trim();
       if (!storeName || storeName.length > 60 || /[<>]/.test(storeName)) return;
       var phase = String(o.phaseBefore || '');
-      if (['heavy', 'paying'].indexOf(phase) < 0) return;
+      if (['heavy', 'paying', 'calm'].indexOf(phase) < 0) return;
       var intOf = function (v, hi) {
         var n = _ch400aReadNum(v, 0, hi);
         return n == null ? null : Math.round(n);
@@ -198234,10 +198390,17 @@ function _ch400aClean(st) {
       var monthRev = intOf(o.monthRevYuanBefore, 100000000);
       var rateRaw = _ch400aReadNum(o.ratePctBefore, 0, 100);
       var rate = rateRaw == null ? null : _ch400aRound1(rateRaw);
-      if (!(deduct > 0) || !(deductCount > 0) || !(monthRev > 0) ||
-          rate == null || !(rate > 0)) return;
-      if (rate !== _ch400aRound1(deduct / monthRev * 100)) return;
-      if (_ch400aPhaseOf(rate) !== phase) return;
+      if (!(monthRev > 0)) return;
+      if (phase === 'calm') {
+        /* 没单独记特定花费就办的：三格须同为暂缺，
+         * 塞了数冒充 calm 的假记录不留。 */
+        if (deduct != null || deductCount != null || rate != null) return;
+      } else {
+        if (!(deduct > 0) || !(deductCount > 0) ||
+            rate == null || !(rate > 0)) return;
+        if (rate !== _ch400aRound1(deduct / monthRev * 100)) return;
+        if (_ch400aPhaseOf(rate) !== phase) return;
+      }
       var opt = function (v, lo, hi, round1) {
         if (v == null) return null;
         var n = _ch400aReadNum(v, lo, hi);
@@ -198557,14 +198720,27 @@ function _ch400aRow(s, today, jb) {
   if (ratePct != null && !(ratePct > 0 && ratePct <= 100)) ratePct = null;
   var phase = !open ? 'closed'
     : !jb ? 'missing'
+    : !(monthRevYuan > 0) ? 'missing'
     : deductYuan != null && ratePct == null ? 'missing'
-    : deductYuan == null ? 'missing'
+    : deductYuan == null ? 'calm'
     : _ch400aPhaseOf(ratePct);
   if (open && jb && jb.incomplete) phase = 'missing';
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch400aReadNum(s.rating, 0, 5);
   var health0 = _ch400aReadNum(s.health, 0, 100);
   var seats0 = _ch400aReadNum(s.seats, 0, 10000);
+  /* 日营收没单独记、但本月营收流水真记着：照本月
+   * 营收摊到每天估算明说，办事花费照这个数算，
+   * 不因日营收一格暂缺把干预挡死。 */
+  if (dailyRev == null && open && monthRevYuan > 0) {
+    var _dt401 = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+    try {
+      if (typeof gameDate === 'function') _dt401 = gameDate(today);
+    } catch (e) {}
+    dailyRev = Math.max(1,
+      Math.round(monthRevYuan / Math.max(1, _dt401.getDate())));
+    dailyRevSrc = '本月营收摊算';
+  }
   var ticketYuan = dailyRev != null && orders > 0
     ? Math.round(dailyRev / orders) : null;
   var perOrderDeduct = ticketYuan != null && ratePct != null
@@ -198581,6 +198757,7 @@ function _ch400aRow(s, today, jb) {
     open: open,
     phase: phase, phaseName: _ch400aPhaseNames[phase],
     eligible: phase === 'heavy' || phase === 'paying',
+    canHelp: phase === 'heavy' || phase === 'paying' || phase === 'calm',
     seats: seats0 > 0 ? Math.floor(seats0) : null,
     staff: (function () { var n = _ch400aReadNum(s.staff, 0, 100000); return n > 0 ? Math.round(n) : null; })(),
     deductYuan: open ? deductYuan : null,
@@ -198679,7 +198856,7 @@ function _ch400aBook(today, st) {
   });
   if (!book.storeCount) book.missing.push('门店名单');
   else if (!book.heavyCount && !book.payingCount) {
-    book.missing.push('记着等位的店');
+    book.missing.push('记着这一项的店');
   }
   return book;
 }
@@ -198696,19 +198873,20 @@ function _ch400aStep(row, kind, today, cash) {
   } else if (row.phase === 'missing') {
     why = row.name + '的' + row.missing.join('、') +
       '有一格暂缺，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (row.phase === 'calm') {
-    why = row.name + '本月没记等位花费，账上没单独记等位桌数、不估比例，眼下' + _ch400aKindNames[kind] +
-      '是白花钱，日常安排就够了';
   } else if (row.dailyRevYuan == null) {
     why = row.name + '的日营收暂缺，先把账记细了再办，免得闭着眼睛花钱';
   } else if (row.dailyRevYuan != null && !(row.dailyRevYuan > 0)) {
     why = row.name + '的日营收还没记清，先把账记细了再办，免得闭着眼睛花钱';
   } else if (!(cost.totalYuan > 0)) {
     why = row.name + '这一回的办事花费还没算清，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
-      row.deductCount > 100000 || !(row.monthRevYuan > 0) ||
-      row.monthRevYuan > 100000000 || !(row.ratePct > 0) ||
-      row.ratePct > 100) {
+  } else if (!(row.monthRevYuan > 0) ||
+      row.monthRevYuan > 100000000 ||
+      (row.deductYuan != null &&
+        (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
+         !(row.deductCount > 0) || row.deductCount > 100000 ||
+         !(row.ratePct > 0) || row.ratePct > 100)) ||
+      (row.deductYuan == null &&
+        (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月等位花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
   } else if (row.nextDay > today) {
     why = '上回' + row.lastTxt + '刚给这家店办过，' +
@@ -198813,9 +198991,11 @@ function _ch400aChain(row, group) {
   var c1 = row.dailyRevYuan > 0 ? _ch400aCost('prep', row.dailyRevYuan).totalYuan : null;
   var c2 = row.dailyRevYuan > 0 ? _ch400aCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
-  if (c1 == null || !row.eligible) {
-    t6 = row.phase === 'calm' ? '没记等位花费，等位区加派与叫号回访眼下都是白花钱；现金留着，等哪家店等位记起来再比。'
-      : '日营收暂缺或这家店等位账暂缺，等位区加派与叫号回访哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
+  if (row.phase === 'calm' && c1 != null) {
+    t6 = _ch400aKindNames.prep + '眼下要花 ' + _ch400aMoney(c1) + '，' + _ch400aKindNames.care + '花 ' + _ch400aMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月全店营收流水 ' + _ch400aMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+  } else if (c1 == null || row.phase === 'missing' ||
+      row.phase === 'closed') {
+    t6 = '日营收暂缺或这家店等位账暂缺，等位区加派与叫号回访哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
   } else {
     t6 = '等位区加派眼下要花 ' + _ch400aMoney(c1) + '，现金先出去这一截，换的是等位区多一双手招呼、叫号不乱套，少走几桌客人；叫号回访花 ' +
       _ch400aMoney(c2) + '，便宜些，挨个回访排过队的客人、把话说开，客人愿意再来。什么都不办，等位照原样接，约 ' +
@@ -198823,7 +199003,7 @@ function _ch400aChain(row, group) {
       _ch400aRound1(c1 / Math.max(1, row.dailyRevYuan) * 100) +
       '%。哪头划算，看是等位区人手接得住、客人多在门口等，还是客人已经等烦了走掉、回访更实在，现金眼下紧不紧。真等位、真记前厅人工仍走门店那条路，这一笔不重复算。';
   }
-  steps.push({ key: 'opportunity', label: '六、加派还是回访', known: c1 != null && row.eligible,
+  steps.push({ key: 'opportunity', label: '六、加派还是回访', known: c1 != null && row.canHelp,
     value: row.ratePct != null && row.eligible ? '等位约 ' + row.ratePct + '%' : '暂缺', text: t6 });
   steps.push({ key: 'people', label: '七、谁和谁连着', known: true, value: row.name,
     text: '排队的客人多是饭点赶来、愿意等一等的客人，等得久不久、叫号顺不顺，先决定这家店等位花费厚不厚；排队的客人等到叫号进店，还愿不愿意再来，先决定这串接不接得住；' + mgrTxt +
@@ -198835,17 +199015,19 @@ function _ch400aEntryView(e, rowById, today) {
   var row = rowById[e.storeId] || null;
   var dueDay = e.day + _ch400aParams.windowDays;
   var cmp = function (label, before, now) {
-    if (before == null && now == null) return '';
+    if (before == null && now == null) {
+      return label + '办时暂缺、眼下暂缺';
+    }
     return label + '办时' + (before == null ? '暂缺' : before) +
       '、眼下' + (now == null ? '暂缺' : now);
   };
   var parts = [
     cmp('等位样子', _ch400aPhaseNames[e.phaseBefore],
       row ? row.phaseName : null),
-    cmp('等位占比', e.ratePctBefore + '%',
+    cmp('等位占比', e.ratePctBefore == null ? null : e.ratePctBefore + '%',
       row && row.ratePct != null && row.eligible
         ? row.ratePct + '%' : null),
-    cmp('本月等位花费', _ch400aMoney(e.deductYuanBefore),
+    cmp('本月等位花费', e.deductYuanBefore == null ? null : _ch400aMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch400aMoney(row.deductYuan) : null),
     cmp('本月全店营收流水', _ch400aMoney(e.monthRevYuanBefore),
       row && row.monthRevYuan != null
@@ -198940,7 +199122,7 @@ function chain400aView(selId) {
   if (!book.storeCount) {
     missing.push('门店名单暂缺，哪家店等位花费偏厚先看不了，不编等位花费。');
   } else if (!book.heavyCount && !book.payingCount) {
-    missing.push('眼下没有记着等位的店，账上没单独记等位桌数、不估比例，这串先摆没记等位花费的店。');
+    missing.push('眼下没有哪家店把这一项单独记着，暂缺不估比例；开着门、本月营收流水真记着的店照样能亲手办。');
   }
   if (cash == null) {
     missing.push('公司现金的账还没对上，干预要花多少、够不够付先看不了。');
@@ -198960,7 +199142,7 @@ function chain400aView(selId) {
         ? '，这几家本月等位花费一共 ' + _ch400aMoney(book.deductTotal) +
           '、本月全店营收流水一共 ' + _ch400aMoney(book.monthRevTotal) : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
-      (sel.eligible
+      (sel.eligible && sel.ratePct != null
         ? '，本月等位花费 ' + _ch400aMoney(sel.deductYuan) +
           '、约占本月全店营收流水的 ' + sel.ratePct + '%'
         : '') +
@@ -199077,9 +199259,7 @@ function chain400aHelp(storeId, kindName, confirmed, opts) {
     _ch400aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch400aSelId = row.id;
     return _ch400aReject('confirm',
-      '真要给' + row.name + '办' + step.kindName + '吗？本月等位花费 ' +
-      _ch400aMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-      row.ratePct + '%，日营收约 ' + _ch400aMoney(row.dailyRevYuan) +
+      '真要给' + row.name + '办' + step.kindName + '吗？' + _ch400aSnapTxt(row) + '，日营收约 ' + _ch400aMoney(row.dailyRevYuan) +
       '。' + (kind === 'prep'
         ? '给等位区加派人手、叫号排顺，办事底钱 '
         : '给排过队的客人回访安抚，办事底钱 ') +
@@ -199152,18 +199332,20 @@ function chain400aHelp(storeId, kindName, confirmed, opts) {
   var seq = _ch400aNextSeq(st);
   var docNo = _ch400aDocPrefix[kind] + '-' + _ch400aYmd(today) + '-' +
     String(seq).padStart(3, '0');
-  var basis = row.name + '本月等位花费 ' +
-    _ch400aMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-    row.ratePct + '%，日营收约 ' + _ch400aMoney(row.dailyRevYuan) +
+  var basis = row.name + _ch400aSnapTxt(row) + '，日营收约 ' + _ch400aMoney(row.dailyRevYuan) +
     '；亲手办' + step.kindName + '，底钱 ' +
     _ch400aMoney(step.baseYuan) + '、跑动花费 ' +
     _ch400aMoney(step.subYuan) +
     '，钱从公司现金出，不改总账流水与等位安排，真等位真记前厅人工仍走门店那条路。';
-  var why = step.kindName + ' ' + row.name +
-    ' 等位占比' + row.ratePct + '% 本月等位花费' + row.deductYuan + '元' +
-    ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
-    '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
-    '（单号 ' + docNo + '）';
+  var why = row.deductYuan != null
+    ? step.kindName + ' ' + row.name +
+      ' 等位占比' + row.ratePct + '% 本月等位花费' + row.deductYuan + '元' +
+      ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
+      '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
+      '（单号 ' + docNo + '）'
+    : step.kindName + ' ' + row.name +
+      ' 本月营收' + row.monthRevYuan + '元 日营收' + row.dailyRevYuan +
+      '元 ' + (row.orders || 0) + '单（单号 ' + docNo + '）';
   if (!_ch400aPayCompany(step.totalYuan, why, row.rawId)) {
     undoKey();
     _ch400aGateRollback(gateOpts);
@@ -199208,8 +199390,7 @@ function chain400aHelp(storeId, kindName, confirmed, opts) {
       feedAdd('运营管理中心', '等位',
         '亲手给' + row.name + '办了' + step.kindName + '，花了 ' +
         _ch400aMoney(step.totalYuan) + '（单号 ' + docNo +
-        '）；当时本月等位花费 ' + _ch400aMoney(row.deductYuan) +
-        '、约占全店营收流水的 ' + row.ratePct + '%，一个月后回看对照。',
+        '）；当时' + _ch400aSnapTxt(row) + '，一个月后回看对照。',
         '经营');
     }
   } catch (e) {}
@@ -199217,9 +199398,7 @@ function chain400aHelp(storeId, kindName, confirmed, opts) {
     '办了' + step.kindName + '（单号 ' + docNo + '），花了 ' +
     _ch400aMoney(step.totalYuan) + '（底钱 ' +
     _ch400aMoney(step.baseYuan) + '、跑动花费 ' +
-    _ch400aMoney(step.subYuan) + '）；当时本月等位花费 ' +
-    _ch400aMoney(row.deductYuan) + '、约占全店营收流水的 ' +
-    row.ratePct + '%，' +
+    _ch400aMoney(step.subYuan) + '）；当时' + _ch400aSnapTxt(row) + '，' +
     _ch400aDate(today + _ch400aParams.coolDays) +
     '回看当时与眼下对照。同一家店隔三十天再办下一回。';
   return {
@@ -199319,7 +199498,7 @@ function chain400aCardHTML() {
     html += '<div style="box-sizing:border-box;min-width:0;padding:5px 0;' +
       'border-top:1px solid rgba(216,178,106,.28)">';
     html += _ch400aRowHtml(
-      (r.eligible ? '▲ ' : '● ') + r.name,
+      (r.canHelp ? '▲ ' : '● ') + r.name,
       r.phaseName + (r.eligible && r.ratePct != null
         ? ' · 等位约 ' + r.ratePct + '%' : ''),
       [[[r.city, r.zone].filter(Boolean).join(' · '),
@@ -199629,6 +199808,16 @@ function _ch400bPhaseOf(ratePct) {
   if (ratePct > 0) return 'paying';
   return 'calm';
 }
+/* 办时快照一句话：特定花费真记着就照真记摆，没单独
+ * 记就明说暂缺、不编比例，只摆本月全店营收流水。 */
+function _ch400bSnapTxt(row) {
+  if (row && row.deductYuan != null && row.ratePct != null) {
+    return '本月骑手等餐花费 ' + _ch400bMoney(row.deductYuan) +
+      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+  }
+  return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
+    _ch400bMoney(row ? row.monthRevYuan : null);
+}
 function _ch400bHasState() {
   try {
     return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross &&
@@ -199673,20 +199862,23 @@ function _ch400bJournalVerified() {
     var hM = new RegExp('^' + _ch400bKindNames[kind] +
       ' ([\\s\\S]+) 骑手等餐占比(\\d+(?:\\.\\d+)?)% 本月骑手等餐花费(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
       m[0] + '）$').exec(memo);
+    var hM2 = hM ? null : new RegExp('^' + _ch400bKindNames[kind] +
+      ' ([\\s\\S]+) 本月营收(\\d+)元 日营收(\\d+)元 (\\d+)单（单号 ' +
+      m[0] + '）$').exec(memo);
     var biz = (e.bizRef && typeof e.bizRef === 'object' &&
       !Array.isArray(e.bizRef)) ? e.bizRef : null;
     if (!biz || biz.type !== 'chain400b' || biz.id == null) return;
     hits.push({
       docNo: m[0], kind: kind,
-      storeName: hM ? hM[1] : null,
+      storeName: hM ? hM[1] : hM2 ? hM2[1] : null,
       day: Math.floor(_ch400bNum(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_ch400bNum(e.amountC, -10000000000000, 0, 0) / 100),
       ratePct: hM ? +hM[2] : null,
       deductYuan: hM ? +hM[3] : null,
-      monthRevYuan: hM && hM[4] ? +hM[4] : null,
+      monthRevYuan: hM && hM[4] ? +hM[4] : hM2 ? +hM2[2] : null,
       deductCount: hM && hM[5] ? +hM[5] : null,
-      dailyRevYuan: hM && hM[6] ? +hM[6] : null,
-      orders: hM && hM[7] ? +hM[7] : null,
+      dailyRevYuan: hM && hM[6] ? +hM[6] : hM2 ? +hM2[3] : null,
+      orders: hM && hM[7] ? +hM[7] : hM2 ? +hM2[4] : null,
       bizId: String(biz.id),
     });
   });
@@ -199727,7 +199919,7 @@ function _ch400bClean(st) {
       var storeName = String(o.storeName || '').trim();
       if (!storeName || storeName.length > 60 || /[<>]/.test(storeName)) return;
       var phase = String(o.phaseBefore || '');
-      if (['heavy', 'paying'].indexOf(phase) < 0) return;
+      if (['heavy', 'paying', 'calm'].indexOf(phase) < 0) return;
       var intOf = function (v, hi) {
         var n = _ch400bReadNum(v, 0, hi);
         return n == null ? null : Math.round(n);
@@ -199737,10 +199929,17 @@ function _ch400bClean(st) {
       var monthRev = intOf(o.monthRevYuanBefore, 100000000);
       var rateRaw = _ch400bReadNum(o.ratePctBefore, 0, 100);
       var rate = rateRaw == null ? null : _ch400bRound1(rateRaw);
-      if (!(deduct > 0) || !(deductCount > 0) || !(monthRev > 0) ||
-          rate == null || !(rate > 0)) return;
-      if (rate !== _ch400bRound1(deduct / monthRev * 100)) return;
-      if (_ch400bPhaseOf(rate) !== phase) return;
+      if (!(monthRev > 0)) return;
+      if (phase === 'calm') {
+        /* 没单独记特定花费就办的：三格须同为暂缺，
+         * 塞了数冒充 calm 的假记录不留。 */
+        if (deduct != null || deductCount != null || rate != null) return;
+      } else {
+        if (!(deduct > 0) || !(deductCount > 0) ||
+            rate == null || !(rate > 0)) return;
+        if (rate !== _ch400bRound1(deduct / monthRev * 100)) return;
+        if (_ch400bPhaseOf(rate) !== phase) return;
+      }
       var opt = function (v, lo, hi, round1) {
         if (v == null) return null;
         var n = _ch400bReadNum(v, lo, hi);
@@ -200060,14 +200259,27 @@ function _ch400bRow(s, today, jb) {
   if (ratePct != null && !(ratePct > 0 && ratePct <= 100)) ratePct = null;
   var phase = !open ? 'closed'
     : !jb ? 'missing'
+    : !(monthRevYuan > 0) ? 'missing'
     : deductYuan != null && ratePct == null ? 'missing'
-    : deductYuan == null ? 'missing'
+    : deductYuan == null ? 'calm'
     : _ch400bPhaseOf(ratePct);
   if (open && jb && jb.incomplete) phase = 'missing';
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch400bReadNum(s.rating, 0, 5);
   var health0 = _ch400bReadNum(s.health, 0, 100);
   var seats0 = _ch400bReadNum(s.seats, 0, 10000);
+  /* 日营收没单独记、但本月营收流水真记着：照本月
+   * 营收摊到每天估算明说，办事花费照这个数算，
+   * 不因日营收一格暂缺把干预挡死。 */
+  if (dailyRev == null && open && monthRevYuan > 0) {
+    var _dt401 = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+    try {
+      if (typeof gameDate === 'function') _dt401 = gameDate(today);
+    } catch (e) {}
+    dailyRev = Math.max(1,
+      Math.round(monthRevYuan / Math.max(1, _dt401.getDate())));
+    dailyRevSrc = '本月营收摊算';
+  }
   var ticketYuan = dailyRev != null && orders > 0
     ? Math.round(dailyRev / orders) : null;
   var perOrderDeduct = ticketYuan != null && ratePct != null
@@ -200084,6 +200296,7 @@ function _ch400bRow(s, today, jb) {
     open: open,
     phase: phase, phaseName: _ch400bPhaseNames[phase],
     eligible: phase === 'heavy' || phase === 'paying',
+    canHelp: phase === 'heavy' || phase === 'paying' || phase === 'calm',
     seats: seats0 > 0 ? Math.floor(seats0) : null,
     staff: (function () { var n = _ch400bReadNum(s.staff, 0, 100000); return n > 0 ? Math.round(n) : null; })(),
     deductYuan: open ? deductYuan : null,
@@ -200182,7 +200395,7 @@ function _ch400bBook(today, st) {
   });
   if (!book.storeCount) book.missing.push('门店名单');
   else if (!book.heavyCount && !book.payingCount) {
-    book.missing.push('记着骑手等餐的店');
+    book.missing.push('记着这一项的店');
   }
   return book;
 }
@@ -200199,19 +200412,20 @@ function _ch400bStep(row, kind, today, cash) {
   } else if (row.phase === 'missing') {
     why = row.name + '的' + row.missing.join('、') +
       '有一格暂缺，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (row.phase === 'calm') {
-    why = row.name + '本月没记等餐花费，账上没单独记等餐分钟、不估比例，眼下' + _ch400bKindNames[kind] +
-      '是白花钱，日常安排就够了';
   } else if (row.dailyRevYuan == null) {
     why = row.name + '的日营收暂缺，先把账记细了再办，免得闭着眼睛花钱';
   } else if (row.dailyRevYuan != null && !(row.dailyRevYuan > 0)) {
     why = row.name + '的日营收还没记清，先把账记细了再办，免得闭着眼睛花钱';
   } else if (!(cost.totalYuan > 0)) {
     why = row.name + '这一回的办事花费还没算清，先把账记细了再办，免得闭着眼睛花钱';
-  } else if (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
-      row.deductCount > 100000 || !(row.monthRevYuan > 0) ||
-      row.monthRevYuan > 100000000 || !(row.ratePct > 0) ||
-      row.ratePct > 100) {
+  } else if (!(row.monthRevYuan > 0) ||
+      row.monthRevYuan > 100000000 ||
+      (row.deductYuan != null &&
+        (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
+         !(row.deductCount > 0) || row.deductCount > 100000 ||
+         !(row.ratePct > 0) || row.ratePct > 100)) ||
+      (row.deductYuan == null &&
+        (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月骑手等餐花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
   } else if (row.nextDay > today) {
     why = '上回' + row.lastTxt + '刚给这家店办过，' +
@@ -200316,9 +200530,11 @@ function _ch400bChain(row, group) {
   var c1 = row.dailyRevYuan > 0 ? _ch400bCost('prep', row.dailyRevYuan).totalYuan : null;
   var c2 = row.dailyRevYuan > 0 ? _ch400bCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
-  if (c1 == null || !row.eligible) {
-    t6 = row.phase === 'calm' ? '没记等餐花费，出餐口加派与骑手休息补给眼下都是白花钱；现金留着，等哪家店骑手等餐记起来再比。'
-      : '日营收暂缺或这家店骑手等餐账暂缺，出餐口加派与骑手休息补给哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
+  if (row.phase === 'calm' && c1 != null) {
+    t6 = _ch400bKindNames.prep + '眼下要花 ' + _ch400bMoney(c1) + '，' + _ch400bKindNames.care + '花 ' + _ch400bMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月全店营收流水 ' + _ch400bMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+  } else if (c1 == null || row.phase === 'missing' ||
+      row.phase === 'closed') {
+    t6 = '日营收暂缺或这家店骑手等餐账暂缺，出餐口加派与骑手休息补给哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
   } else {
     t6 = '出餐口加派眼下要花 ' + _ch400bMoney(c1) + '，现金先出去这一截，换的是出餐口多一双手，餐品跟得上骑手到店的节奏；骑手休息补给花 ' +
       _ch400bMoney(c2) + '，便宜些，让等餐的骑手有地方歇、有口水喝，愿意多等一会儿。什么都不办，骑手等餐照原样走，约 ' +
@@ -200326,7 +200542,7 @@ function _ch400bChain(row, group) {
       _ch400bRound1(c1 / Math.max(1, row.dailyRevYuan) * 100) +
       '%。哪头划算，看是出餐口人手接不住、餐出不来，还是骑手等得太久、休息补给更实在，现金眼下紧不紧。真出餐、真记食材配送仍走门店那条路，这一笔不重复算。';
   }
-  steps.push({ key: 'opportunity', label: '六、加派还是补给', known: c1 != null && row.eligible,
+  steps.push({ key: 'opportunity', label: '六、加派还是补给', known: c1 != null && row.canHelp,
     value: row.ratePct != null && row.eligible ? '骑手等餐约 ' + row.ratePct + '%' : '暂缺', text: t6 });
   steps.push({ key: 'people', label: '七、谁和谁连着', known: true, value: row.name,
     text: '等餐的骑手先看餐出得快不快、等得久不久，等餐催单与超时赔付厚不厚，先决定这家店骑手等餐花费厚不厚；骑手等得太久还愿不愿意接这家店的单，先决定这串接不接得住；' + mgrTxt +
@@ -200338,17 +200554,19 @@ function _ch400bEntryView(e, rowById, today) {
   var row = rowById[e.storeId] || null;
   var dueDay = e.day + _ch400bParams.windowDays;
   var cmp = function (label, before, now) {
-    if (before == null && now == null) return '';
+    if (before == null && now == null) {
+      return label + '办时暂缺、眼下暂缺';
+    }
     return label + '办时' + (before == null ? '暂缺' : before) +
       '、眼下' + (now == null ? '暂缺' : now);
   };
   var parts = [
     cmp('等餐花费样子', _ch400bPhaseNames[e.phaseBefore],
       row ? row.phaseName : null),
-    cmp('骑手等餐占比', e.ratePctBefore + '%',
+    cmp('骑手等餐占比', e.ratePctBefore == null ? null : e.ratePctBefore + '%',
       row && row.ratePct != null && row.eligible
         ? row.ratePct + '%' : null),
-    cmp('本月骑手等餐花费', _ch400bMoney(e.deductYuanBefore),
+    cmp('本月骑手等餐花费', e.deductYuanBefore == null ? null : _ch400bMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch400bMoney(row.deductYuan) : null),
     cmp('本月全店营收流水', _ch400bMoney(e.monthRevYuanBefore),
       row && row.monthRevYuan != null
@@ -200443,7 +200661,7 @@ function chain400bView(selId) {
   if (!book.storeCount) {
     missing.push('门店名单暂缺，哪家店等餐花费偏厚先看不了，不编骑手等餐花费。');
   } else if (!book.heavyCount && !book.payingCount) {
-    missing.push('眼下没有记着骑手等餐的店，账上没单独记等餐分钟、不估比例，这串先摆没记等餐花费的店。');
+    missing.push('眼下没有哪家店把这一项单独记着，暂缺不估比例；开着门、本月营收流水真记着的店照样能亲手办。');
   }
   if (cash == null) {
     missing.push('公司现金的账还没对上，干预要花多少、够不够付先看不了。');
@@ -200463,7 +200681,7 @@ function chain400bView(selId) {
         ? '，这几家本月骑手等餐花费一共 ' + _ch400bMoney(book.deductTotal) +
           '、本月全店营收流水一共 ' + _ch400bMoney(book.monthRevTotal) : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
-      (sel.eligible
+      (sel.eligible && sel.ratePct != null
         ? '，本月骑手等餐花费 ' + _ch400bMoney(sel.deductYuan) +
           '、约占本月全店营收流水的 ' + sel.ratePct + '%'
         : '') +
@@ -200580,9 +200798,7 @@ function chain400bHelp(storeId, kindName, confirmed, opts) {
     _ch400bConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch400bSelId = row.id;
     return _ch400bReject('confirm',
-      '真要给' + row.name + '办' + step.kindName + '吗？本月骑手等餐花费 ' +
-      _ch400bMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-      row.ratePct + '%，日营收约 ' + _ch400bMoney(row.dailyRevYuan) +
+      '真要给' + row.name + '办' + step.kindName + '吗？' + _ch400bSnapTxt(row) + '，日营收约 ' + _ch400bMoney(row.dailyRevYuan) +
       '。' + (kind === 'prep'
         ? '给出餐口加派人手、把出餐顺序排顺，办事底钱 '
         : '把骑手休息补给备好，办事底钱 ') +
@@ -200655,18 +200871,20 @@ function chain400bHelp(storeId, kindName, confirmed, opts) {
   var seq = _ch400bNextSeq(st);
   var docNo = _ch400bDocPrefix[kind] + '-' + _ch400bYmd(today) + '-' +
     String(seq).padStart(3, '0');
-  var basis = row.name + '本月骑手等餐花费 ' +
-    _ch400bMoney(row.deductYuan) + '、约占本月全店营收流水的 ' +
-    row.ratePct + '%，日营收约 ' + _ch400bMoney(row.dailyRevYuan) +
+  var basis = row.name + _ch400bSnapTxt(row) + '，日营收约 ' + _ch400bMoney(row.dailyRevYuan) +
     '；亲手办' + step.kindName + '，底钱 ' +
     _ch400bMoney(step.baseYuan) + '、跑动花费 ' +
     _ch400bMoney(step.subYuan) +
     '，钱从公司现金出，不改总账流水与骑手等餐安排，真出餐真记食材配送仍走门店那条路。';
-  var why = step.kindName + ' ' + row.name +
-    ' 骑手等餐占比' + row.ratePct + '% 本月骑手等餐花费' + row.deductYuan + '元' +
-    ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
-    '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
-    '（单号 ' + docNo + '）';
+  var why = row.deductYuan != null
+    ? step.kindName + ' ' + row.name +
+      ' 骑手等餐占比' + row.ratePct + '% 本月骑手等餐花费' + row.deductYuan + '元' +
+      ' 本月营收' + row.monthRevYuan + '元 ' + row.deductCount +
+      '笔 日营收' + row.dailyRevYuan + '元 ' + (row.orders || 0) + '单' +
+      '（单号 ' + docNo + '）'
+    : step.kindName + ' ' + row.name +
+      ' 本月营收' + row.monthRevYuan + '元 日营收' + row.dailyRevYuan +
+      '元 ' + (row.orders || 0) + '单（单号 ' + docNo + '）';
   if (!_ch400bPayCompany(step.totalYuan, why, row.rawId)) {
     undoKey();
     _ch400bGateRollback(gateOpts);
@@ -200711,8 +200929,7 @@ function chain400bHelp(storeId, kindName, confirmed, opts) {
       feedAdd('运营管理中心', '骑手等餐',
         '亲手给' + row.name + '办了' + step.kindName + '，花了 ' +
         _ch400bMoney(step.totalYuan) + '（单号 ' + docNo +
-        '）；当时本月骑手等餐花费 ' + _ch400bMoney(row.deductYuan) +
-        '、约占全店营收流水的 ' + row.ratePct + '%，一个月后回看对照。',
+        '）；当时' + _ch400bSnapTxt(row) + '，一个月后回看对照。',
         '经营');
     }
   } catch (e) {}
@@ -200720,9 +200937,7 @@ function chain400bHelp(storeId, kindName, confirmed, opts) {
     '办了' + step.kindName + '（单号 ' + docNo + '），花了 ' +
     _ch400bMoney(step.totalYuan) + '（底钱 ' +
     _ch400bMoney(step.baseYuan) + '、跑动花费 ' +
-    _ch400bMoney(step.subYuan) + '）；当时本月骑手等餐花费 ' +
-    _ch400bMoney(row.deductYuan) + '、约占全店营收流水的 ' +
-    row.ratePct + '%，' +
+    _ch400bMoney(step.subYuan) + '）；当时' + _ch400bSnapTxt(row) + '，' +
     _ch400bDate(today + _ch400bParams.coolDays) +
     '回看当时与眼下对照。同一家店隔三十天再办下一回。';
   return {
@@ -200822,7 +201037,7 @@ function chain400bCardHTML() {
     html += '<div style="box-sizing:border-box;min-width:0;padding:5px 0;' +
       'border-top:1px solid rgba(216,178,106,.28)">';
     html += _ch400bRowHtml(
-      (r.eligible ? '▲ ' : '● ') + r.name,
+      (r.canHelp ? '▲ ' : '● ') + r.name,
       r.phaseName + (r.eligible && r.ratePct != null
         ? ' · 骑手等餐约 ' + r.ratePct + '%' : ''),
       [[[r.city, r.zone].filter(Boolean).join(' · '),
@@ -201025,8 +201240,7 @@ function chain400bMount(el, rerender) {
  *      看，不在这册里补账、不改仓里量。
  * 只看不落键，选哪一页细看只记在眼前这一屏，关掉就
  * 忘，所以没有存档键、也不用读档接线。文案只写游戏
- * 世界里的事，界面上叫「九册复用核对与十二赛道食材抽
- * 样第十一批」，日子一律写年月日。
+ * 世界里的事，界面上叫「食材册添新味 · 第十一批」，日子一律写年月日。
  * 集成（集成组）：
  *   - 拼入顺序：排在 asset399.js 之后即可（前面几册的
  *     登记在场时收齐核对，不在也不报错，缺的那几册明
@@ -201057,7 +201271,7 @@ var ASSET400_BOOKS = [
     desc: '店里干活的人、总部办公的人、店门口的街坊、跑单的骑手和进店的客人。',
     reuse: '同一副样子多处摆只登记一件：换围裙颜色、换外套还是同一编号。' },
   { key: 'food', code: 'fod', name: '食材册', tierName: '近看细致',
-    desc: '仓里建了档的、菜单真用到的，还有十二个赛道十一批抽样登记的典型食材。',
+    desc: '仓里建了档的、菜单真用到的，还有十二个赛道逐批添进来的典型食材。',
     reuse: '同一味食材多条赛道共用、多家店调用只登记一件：换包装、换供货家还是同一编号。' },
   { key: 'equipment', code: 'eqp', name: '设备册', tierName: '近看细致',
     desc: '后厨的灶台冷柜烤箱、收银吧台展示柜，各家店照编号取同一件。',
@@ -202208,13 +202422,13 @@ function _a400AuditOf(col) {
         ? '；' + cellTailIssues.length + '格格内编号末段同名多件摆出来核对，不擅自合并' : '') +
       (cellCatIssues.length
         ? '；' + cellCatIssues.length + '格格内类名与编号对不上摆出来核对，不擅自改名改号' : '') +
-      (clean ? '。九册复用核对齐了。'
+      (clean ? '。册子都对齐了。'
         : (missingBooks.length || partialBooks.length)
           ? '。没对上的那几册还不能算核对齐。'
           : '。上面没写明的补齐前还不能算核对齐。');
   }
   return {
-    key: 'audit', name: '九册复用核对',
+    key: 'audit', name: '册子对一对',
     books: col.books.map(function (b) {
       return { key: b.key, name: b.name, status: b.status,
         registered: b.registered, knownCount: b.knownCount,
@@ -202340,7 +202554,7 @@ function _a400SampleOf(col) {
       : '前十批抽样几味还没对上，十一批合计先不报数，') +
     '仍只是抽样，不冒充整库建好，门店照自家菜单按需调用。';
   return {
-    key: 'sample11', name: '十二赛道食材抽样第十一批',
+    key: 'sample11', name: '食材册添新味 · 第十一批',
     tracks: tracks, entries: col.batch11,
     sampleCount: ASSET400_SAMPLE.length,
     newCount: ASSET400_SAMPLE.length - col.mergedCount,
@@ -202354,7 +202568,7 @@ function _a400SampleOf(col) {
     sharedNames: shared.map(function (s) { return s.name; }),
     batch11GapNames: batch11Gap.map(function (e) { return e.name; }),
     planText: planText, gap: gap,
-    text: '十二个赛道第十一批各抽几味典型食材登记进食材册，共' +
+    text: '十二个赛道第十一批各添几味新食材进食材册，共' +
       ASSET400_SAMPLE.length + '件，其中包装消耗' +
       ASSET400_SAMPLE.filter(function (x) {
         return x.cat === 'packing';
@@ -202406,10 +202620,10 @@ function asset400CardHTML(selKey) {
   var html = '<div class="asset400-card">';
   html += '<div style="opacity:.85;font-size:12px">' +
     ((v.missingBooks.length || v.partialBooks.length)
-      ? '九册摆到一处核对复用，' +
+      ? '册子摆到一处对一对，' +
         v.missingBooks.concat(v.partialBooks).join('、') +
-        '还没对上、件数暂缺；十二个赛道的典型食材再抽样登记第十一批，菜单调用的缺口只摆出来看。'
-      : '九册登记齐了，这回摆到一处核对复用；十二个赛道的典型食材再抽样登记第十一批，菜单调用的缺口只摆出来看。') +
+        '还没对上、件数暂缺；十二个赛道的典型食材再添第十一批新味，菜单还缺哪味只摆出来看。'
+      : '店里常用的家伙什与食材都记在册子上，这回摆到一处对一对；十二个赛道的典型食材再添第十一批新味，菜单还缺哪味只摆出来看。') +
     (v.dateText ? _a400Esc(v.dateText) : '') + '</div>';
   html += '<div style="margin:6px 0">' + _a400Esc(v.text) + '</div>';
   html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">';
@@ -202429,7 +202643,7 @@ function asset400CardHTML(selKey) {
   if (v.selectedAudit) {
     var a = v.audit;
     html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">';
-    html += '<div style="font-weight:600">九册复用核对</div>';
+    html += '<div style="font-weight:600">册子对一对</div>';
     a.books.forEach(function (b) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a400Esc(b.name) +
@@ -202672,13 +202886,13 @@ function asset400CardHTML(selKey) {
   } else if (v.selectedSample) {
     var sample = v.sample;
     html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">';
-    html += '<div style="font-weight:600">十二赛道食材抽样第十一批</div>';
+    html += '<div style="font-weight:600">食材册添新味 · 第十一批</div>';
     html += '<div style="opacity:.85;font-size:12px;margin:4px 0">' +
       _a400Esc(sample.text) + '</div>';
     sample.tracks.forEach(function (t) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a400Esc(t.name) +
-        '赛道</span> <span style="opacity:.75;font-size:12px">第十一批抽样登记' +
+        '赛道</span> <span style="opacity:.75;font-size:12px">第十一批新味' +
         t.sampleCount + '味</span></div>';
       html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
         t.names.map(_a400Esc).join(' · ') + '</div>';
@@ -202768,7 +202982,7 @@ function asset400Mount(el, rerender) {
   var card = document.createElement('div');
   card.className = 'miniCard glass';
   card.style.marginBottom = '12px';
-  card.innerHTML = '<h4>九册复用核对与十二赛道食材抽样第十一批</h4>' +
+  card.innerHTML = '<h4>食材册添新味 · 第十一批</h4>' +
     '<div id="asset400CardBox"></div>';
   el.appendChild(card);
   var box = card.querySelector ? card.querySelector('#asset400CardBox') : null;
@@ -239081,10 +239295,10 @@ var V382_CSS = [
   '#crMap canvas,#crStage canvas{background:#C7C0A6}',
   '#crAtmo{opacity:.18!important}',
   '#crFog{max-height:100%}',
-  '#mapTools button[data-ml="d3"]{min-width:92px;min-height:40px;' +
+  '#mapTools button[data-ml="d3"]{min-width:92px;min-height:44px;' +
     'white-space:nowrap;box-sizing:border-box}',
   /* —— 一、粘性条瘦身：压行距与内边距，内容全露 —— */
-  '#hqsplit370Bar{max-height:none!important;overflow:visible!important;' +
+  '#hqsplit370Bar{max-height:168px;overflow-y:auto;overflow-x:hidden;' +
     'position:sticky;top:-10px;z-index:9;max-width:100%;' +
     'box-sizing:border-box;padding:6px 8px!important;' +
     'line-height:1.3;font-size:12.5px}',
@@ -239189,7 +239403,7 @@ var V382_CSS = [
     'font-variant-numeric:tabular-nums}',
   '#sheetBody [id$="382Box"] td,#sheetBody [id$="382Box"] th{' +
     'overflow-wrap:anywhere}',
-  '#sheetBody [id$="382Box"] button{min-height:42px;max-width:100%;' +
+  '#sheetBody [id$="382Box"] button{min-height:44px;max-width:100%;' +
     'white-space:normal;overflow-wrap:anywhere;line-height:1.3}',
   '#sheetBody [id$="382Box"] input,#sheetBody [id$="382Box"] select,' +
     '#sheetBody [id$="382Box"] textarea{max-width:100%;min-width:0}',
@@ -239546,7 +239760,7 @@ var V383_CSS = [
     '#sheetBody [id$="383Box"] [class*="Row"]{height:auto!important;' +
     'min-height:40px;line-height:1.45}',
   '#sheetBody [id$="383Box"]>*:last-child{margin-bottom:12px}',
-  '#sheetBody [id$="383Box"] button{min-height:42px;max-width:100%;' +
+  '#sheetBody [id$="383Box"] button{min-height:44px;max-width:100%;' +
     'white-space:normal;overflow-wrap:anywhere;line-height:1.3}',
   '#sheetBody [id$="383Box"] input,#sheetBody [id$="383Box"] select,' +
     '#sheetBody [id$="383Box"] textarea{max-width:100%;min-width:0}',
@@ -240328,7 +240542,7 @@ var V385_CSS = [
     '#top .tstat{padding:5px 8px!important;gap:6px}' +
     '#top .tstat .v{font-size:15px}' +
     '#top .tstat .l{font-size:9.5px}' +
-    '#top .tbtn,#top #immBell{width:36px!important;min-width:36px!important;height:38px;padding:0!important}' +
+    '#top .tbtn,#top #immBell{width:44px!important;min-width:44px!important;height:44px;min-height:44px;padding:0!important}' +
     '#dmCtl .tbtn{width:auto!important;padding:0 8px!important}}',
   /* —— 四、功能页避开左导航与顶栏（窄宽档） —— */
   '@media (min-width:961px) and (max-width:1500px){' +
@@ -241036,30 +241250,16 @@ function _v387ApplyDensity() {
   if (btn) _v387PaintBtn(btn);
   return true;
 }
-/* 密度钮摆进分组条现成的那一行：只摆一份，
- * 不另占一行、不算一张卡。没分组条的页不摆。 */
+/* v4.01：摆紧摆松只留后面那一枚钮，这一枚重复的
+ * 不再摆；页上若还留着旧的，顺手收走。摆法本身
+ * 照旧记着，不受删钮影响。 */
 function _v387EnsureBtn() {
   try {
-    var bar = _v387ById('hqsplit370Bar');
-    if (!bar) return false;
     var old = _v387ById('v387DensityBtn');
-    if (old) { _v387PaintBtn(old); return true; }
-    if (typeof document === 'undefined' || !document.createElement) {
-      return false;
-    }
-    var inner = (bar.children && bar.children[0]) || bar;
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'v387DensityBtn';
-    if (btn.addEventListener) {
-      btn.addEventListener('click', function () {
-        v387ToggleDensity();
-      });
-    }
-    if (!inner.appendChild) return false;
-    inner.appendChild(btn);
-    _v387PaintBtn(btn);
-    return true;
+    if (old && old.parentNode && old.parentNode.removeChild) {
+      old.parentNode.removeChild(old);
+    } else if (old && old.remove) old.remove();
+    return false;
   } catch (e) { return false; }
 }
 function _v387TitleOf(card) {
@@ -243152,7 +243352,7 @@ var UI393_CSS = [
     '#sheetBody [id^="asset39"][id$="Box"] button{min-height:44px;' +
     'max-width:100%;white-space:normal;overflow-wrap:anywhere;' +
     'line-height:1.3}',
-  '#hqsplit370Bar{max-height:168px!important!important;overflow-y:auto!important;' +
+  '#hqsplit370Bar{max-height:168px!important;overflow-y:auto!important;' +
     'scrollbar-gutter:stable}',
   '@media (max-width:960px){#hqsplit370Bar{max-height:188px!important}}',
   '@media (max-width:640px){#hqsplit370Bar{max-height:208px!important}}'
@@ -246059,6 +246259,354 @@ function ui400Mount() { return ui400Install(); }
 function ui400Init() { return ui400Install(); }
 ui400Install();
 /* ================= 总部界面改进结束 v4.00 ================= */
+/* ================= 总部界面改进（sandbox/ui401.js）v4.01 =================
+ * 集成说明（集成组）：拼版排在 ui400.js 之后（新块
+ * start 标记即本文件首行，须同步把 ui400.js 块的
+ * end 标记改成本行，再加本块、end 指向企业项目管理系
+ * 统那行）；同步 twin 仓库 sandbox/ 镜像再拼版。本文件
+ * 自执行（文件末尾 ui401Install()），也可显式调
+ * ui401Init() / ui401Mount()（同一入口），重复调
+ * 不会摆出第二份。
+ * 只动摆法与归摊，不改一笔经营数值、不落存档键：
+ * 一、总部长页拆摊补齐：先前没归进摊子的卡逐张登记
+ *     进分组那本册子——组织那几张归人事组织，政府监
+ *     管归合规监管，后厨、订单、设备、配送、收银、
+ *     班组、巡店、自家建筑、装修图册、老板今日三件
+ *     事、等位安抚、委托经营归经营门店，周边居民与
+ *     街坊灯火归街坊生活，公司三表、现金日历与储值
+ *     卡归财务税务，员工餐归人事组织，退菜、餐具、
+ *     等位、骑手与食材册那几张归经营门店。外层没写
+ *     名字的卡，照它里层盒子的名字认，认准了给外层
+ *     补个名字，分组时就收得走、摆得回，不再哪一摊
+ *     都赖着不走。总部概览与部门名单照旧一直摆着。
+ * 二、默认只摆经营门店那一摊：刚进总部先摆经营门店
+ *     的卡（没归摊的概览照旧摆着），想看全点「全部」
+ *     就都回来；同一页里点过别的摊不再被抢回去，离
+ *     开再进总部才重新从经营门店那摊看起。
+ * 三、分组条工具钮折叠：摊位钮、「只看有事的卡」与
+ *     找卡目录常摆在眼前，其余工具钮收进「更多工具」
+ *     展开的那一行，默认收起，点开才摆、再点收回；
+ *     摆紧摆松只留后面那一枚，前面重复的那枚不再摆。
+ * 界面话只说游戏世界的事。 */
+var UI401_CARDS = {
+  /* 人事组织：组织那几张 + 员工餐 */
+  orgalign: 'people', orgexec: 'people', orgregion: 'people',
+  orgstaff: 'people', orgpage: 'people', orgdyn: 'people',
+  orgloop: 'people', orgpeople: 'people', orgreport: 'people',
+  org370: 'people', org375: 'people', chain398b: 'people',
+  /* 合规监管 */
+  gov352: 'reg',
+  /* 经营门店 */
+  kitchen: 'ops', kitchen331: 'ops',
+  orderinv: 'ops', orderinv334: 'ops', orderreview336: 'ops',
+  equipsafe339: 'ops', delivery342: 'ops',
+  storecheckout343: 'ops', storecrew344: 'ops',
+  storeorder: 'ops', storeorder328: 'ops',
+  patrol: 'ops', pt326: 'ops',
+  scene3d346: 'ops', assetlib348: 'ops',
+  morningbrief: 'ops', mbwrap: 'ops',
+  queuecare: 'ops', qcare325: 'ops', delegate347: 'ops',
+  chain399a: 'ops', chain399b: 'ops',
+  chain400a: 'ops', chain400b: 'ops',
+  asset398: 'ops', asset399: 'ops', asset400: 'ops',
+  /* 街坊生活 */
+  popops: 'life', pop: 'life', popstreet: 'life', pstwrap: 'life',
+  /* 财务税务 */
+  fin3: 'fin', cashcal: 'fin', ccalwrap: 'fin', chain398a: 'fin'
+};
+var UI401_TOOL_IDS = ['ui391AllBtn', 'ui392BackBtn',
+  'ui394DensityBtn', 'ui395MarkBtn', 'ui396OnlyNewBtn',
+  'ui398LastBtn', 'ui399FirstBtn', 'ui400BusyBtn',
+  'v388WalkBtn'];
+var UI401_CSS = [
+  '#hqsplit370Bar>div{flex-wrap:wrap;max-width:100%;' +
+    'box-sizing:border-box}',
+  '#ui401ToolsBtn{flex:0 1 auto;min-width:44px;' +
+    'min-height:44px;max-width:100%;box-sizing:border-box;' +
+    'padding:8px 14px;border-radius:999px;cursor:pointer;' +
+    'font-weight:800;font-size:12.5px;line-height:1.3;' +
+    'white-space:normal;overflow-wrap:anywhere;text-align:center;' +
+    'border:1px solid rgba(216,178,106,.65);' +
+    'background:rgba(46,74,84,.92);color:#F3EAD8}',
+  '#ui401ToolsBtn:hover{border-color:rgba(245,200,107,.95)}',
+  '#ui401ToolsBtn:focus-visible{outline:2px solid #F5C86B;' +
+    'outline-offset:-2px}',
+  '#ui401ToolRow{flex:1 1 100%;display:flex;flex-wrap:wrap;' +
+    'gap:5px;max-width:100%;min-width:0;box-sizing:border-box}',
+  '#ui401ToolRow[hidden]{display:none!important}',
+  '#ui401ToolRow button{min-height:44px;max-width:100%;' +
+    'white-space:normal;overflow-wrap:anywhere}',
+  /* 摆紧摆松只留一枚，重复的那枚不再摆 */
+  '#v387DensityBtn{display:none!important}',
+  '@media (max-width:640px){' +
+    '#ui401ToolsBtn{padding:8px 11px;font-size:12px}}',
+].join('\n');
+var _ui401ToolsOpen = false;
+
+function _ui401NormId(id) {
+  return String(id == null ? '' : id).trim().toLowerCase()
+    .replace(/box$/, '');
+}
+function ui401Classify(id, title) {
+  var nid = String(id == null ? '' : id).trim().toLowerCase();
+  if (/cardbox$/.test(nid)) return '';
+  var bare = _ui401NormId(id);
+  if (UI401_CARDS[bare]) return UI401_CARDS[bare];
+  if (/^org/.test(bare)) return 'people';
+  try {
+    if (typeof ui400Classify === 'function') {
+      return ui400Classify(id, title);
+    }
+  } catch (e) {}
+  return '';
+}
+function _ui401ById(id) {
+  try {
+    return (typeof document !== 'undefined' && document.getElementById)
+      ? document.getElementById(id) : null;
+  } catch (e) { return null; }
+}
+function _ui401All(sel) {
+  try {
+    if (typeof document === 'undefined' || !document.querySelectorAll) {
+      return [];
+    }
+    return Array.prototype.slice.call(document.querySelectorAll(sel));
+  } catch (e) { return []; }
+}
+function _ui401HasClass(el, name) {
+  try {
+    if (el.classList && el.classList.contains) {
+      return el.classList.contains(name);
+    }
+  } catch (e) {}
+  return (' ' + String(el.className || '') + ' ')
+    .indexOf(' ' + name + ' ') >= 0;
+}
+function _ui401DialogOpen() {
+  var found = false;
+  _ui401All('.modal,.drawer,.popover,.imm-dialog,#crSheet,' +
+    '[role="dialog"]').forEach(function (el) {
+    if (found || !el) return;
+    try {
+      if (el.hidden) return;
+      if (el.getAttribute &&
+          el.getAttribute('aria-hidden') === 'true') return;
+      var st = el.style || {};
+      if (st.display === 'none' || st.visibility === 'hidden') return;
+      if (_ui401HasClass(el, 'hidden')) return;
+      var hasKids = el.children && el.children.length > 0;
+      if (!hasKids && !String(el.textContent || '').trim()) return;
+      if (!(+el.offsetHeight || 0) && !(+el.offsetWidth || 0)) return;
+      found = true;
+    } catch (e) {}
+  });
+  return found;
+}
+/* 登记进分组那本册子：这一回认准的归摊照此定，前面
+ * 登记错了摊的（储值卡、员工餐）也照此改过来。 */
+function _ui401Register() {
+  var n = 0;
+  try {
+    if (typeof _hqsplit370Known === 'undefined' ||
+        !_hqsplit370Known) return 0;
+    Object.keys(UI401_CARDS).forEach(function (bare) {
+      if (_hqsplit370Known[bare] !== UI401_CARDS[bare]) {
+        _hqsplit370Known[bare] = UI401_CARDS[bare];
+        n += 1;
+      }
+    });
+  } catch (e) {}
+  return n;
+}
+function _ui401DescendantIds(el, out, depth) {
+  if (!el || depth > 6 || out.length > 80) return out;
+  var kids = el.children || [];
+  for (var i = 0; i < kids.length; i++) {
+    var c = kids[i];
+    if (!c) continue;
+    if (c.id) out.push(String(c.id));
+    _ui401DescendantIds(c, out, depth + 1);
+  }
+  return out;
+}
+/* 外层没写名字的卡照里层盒子认摊，认准了给外层补个
+ * 名字并登记，分组收卡时才认得它；概览与部门名单
+ * 不碰，一直摆着。 */
+function _ui401TagCards(body) {
+  if (!body || !body.children) return 0;
+  var tagged = 0;
+  Array.prototype.slice.call(body.children).forEach(function (card) {
+    try {
+      if (!card || card.id === 'hqsplit370Bar' ||
+          card.id === 'v365Dir' || card.id === 'v383RowHint') return;
+      if (card.querySelector &&
+          (card.querySelector('#deptTbl') ||
+           card.querySelector('#hqDecorBtn'))) return;
+      var ids = [];
+      if (card.id) ids.push(String(card.id));
+      _ui401DescendantIds(card, ids, 0);
+      for (var i = 0; i < ids.length; i++) {
+        var group = ui401Classify(ids[i], '');
+        if (!group) continue;
+        if (typeof _hqsplit370Known !== 'undefined' &&
+            _hqsplit370Known) {
+          _hqsplit370Known[_ui401NormId(ids[i])] = group;
+          if (!card.id) {
+            card.id = ids[i] + 'Wrap';
+            _hqsplit370Known[_ui401NormId(card.id)] = group;
+          } else {
+            _hqsplit370Known[_ui401NormId(card.id)] = group;
+          }
+        } else if (!card.id) {
+          card.id = ids[i] + 'Wrap';
+        }
+        if (card.dataset) card.dataset.ui401Group = group;
+        tagged += 1;
+        break;
+      }
+    } catch (e) {}
+  });
+  return tagged;
+}
+function _ui401PaintTools(btn, row) {
+  if (btn) {
+    btn.textContent = _ui401ToolsOpen ? '收起工具' : '更多工具';
+    if (btn.setAttribute) {
+      btn.setAttribute('aria-expanded',
+        _ui401ToolsOpen ? 'true' : 'false');
+      btn.setAttribute('aria-label', _ui401ToolsOpen
+        ? '收起工具钮，只留摊位、只看有事的卡与找卡目录'
+        : '展开更多工具钮');
+    }
+  }
+  if (row) {
+    row.hidden = !_ui401ToolsOpen;
+    if (!row.style) { try { row.style = {}; } catch (e) {} }
+    if (row.style) {
+      row.style.display = _ui401ToolsOpen ? 'flex' : 'none';
+    }
+  }
+}
+function ui401ToggleTools(force) {
+  _ui401ToolsOpen = typeof force === 'boolean'
+    ? force : !_ui401ToolsOpen;
+  _ui401PaintTools(_ui401ById('ui401ToolsBtn'),
+    _ui401ById('ui401ToolRow'));
+  return _ui401ToolsOpen;
+}
+/* 工具钮收进可折叠那一行：摊位钮、「只看有事的卡」
+ * 与找卡目录留在眼前，其余搬进折叠行；重复的那枚
+ * 摆紧摆松钮直接收走。分组条重摆后这一行跟着重摆，
+ * 开着还是收着照上回记着的样子。 */
+function _ui401FoldTools(bar) {
+  if (!bar) return false;
+  try {
+    var dup = _ui401ById('v387DensityBtn');
+    if (dup && dup.parentNode && dup.parentNode.removeChild) {
+      dup.parentNode.removeChild(dup);
+    } else if (dup && dup.remove) dup.remove();
+    var inner = (bar.children && bar.children[0]) || bar;
+    if (!inner || !inner.appendChild) return false;
+    var btn = _ui401ById('ui401ToolsBtn');
+    var row = _ui401ById('ui401ToolRow');
+    if (typeof document === 'undefined' ||
+        !document.createElement) return false;
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'ui401ToolsBtn';
+      if (btn.addEventListener) {
+        btn.addEventListener('click', function () {
+          ui401ToggleTools();
+        });
+      }
+      inner.appendChild(btn);
+    }
+    if (!row) {
+      row = document.createElement('div');
+      row.id = 'ui401ToolRow';
+      inner.appendChild(row);
+    }
+    UI401_TOOL_IDS.forEach(function (id) {
+      var tool = _ui401ById(id);
+      if (tool && tool !== btn && row.appendChild) {
+        row.appendChild(tool);
+      }
+    });
+    _ui401PaintTools(btn, row);
+    return true;
+  } catch (e) { return false; }
+}
+function _ui401Sync() {
+  if (_ui401DialogOpen()) return 0;
+  _ui401Register();
+  var body = _ui401ById('sheetBody');
+  var bar = _ui401ById('hqsplit370Bar');
+  if (!body || !bar) return 1;
+  _ui401TagCards(body);
+  if (bar.addEventListener &&
+      !(bar.dataset && bar.dataset.ui401Listen)) {
+    if (bar.dataset) bar.dataset.ui401Listen = '1';
+    bar.addEventListener('click', function () {
+      if (typeof setTimeout === 'function') {
+        setTimeout(function () { _ui401Sync(); }, 0);
+      }
+    });
+  }
+  /* 刚进总部默认只摆经营门店那一摊；同一条分组条只
+   * 摆这一回，用户点「全部」或别的摊不再被抢回去。 */
+  if (!(bar.dataset && bar.dataset.ui401Seen)) {
+    if (bar.dataset) bar.dataset.ui401Seen = '1';
+    try {
+      if (typeof hqsplit370Apply === 'function') {
+        hqsplit370Apply(body, 'ops');
+      }
+    } catch (e) {}
+  }
+  try {
+    if (typeof hqsplit370RefreshCounts === 'function') {
+      hqsplit370RefreshCounts(body);
+    }
+  } catch (e) {}
+  _ui401FoldTools(bar);
+  return 1;
+}
+function ui401Guard() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var el = _ui401ById('ui401-style');
+    var cssOk = el && el.textContent === UI401_CSS;
+    _ui401Sync();
+    if (cssOk) return false;
+    return ui401Install();
+  } catch (e) { return false; }
+}
+var _ui401Watching = false;
+function ui401Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = _ui401ById('ui401-style');
+    if (old) { old.textContent = UI401_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'ui401-style';
+      el.textContent = UI401_CSS;
+      document.head.appendChild(el);
+    }
+    _ui401Sync();
+    if (!_ui401Watching && typeof setInterval === 'function') {
+      _ui401Watching = true;
+      setInterval(ui401Guard, 1500);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+/* 集成组显式挂载口：与自执行同一件事，重复调不重摆 */
+function ui401Mount() { return ui401Install(); }
+function ui401Init() { return ui401Install(); }
+ui401Install();
+/* ================= 总部界面改进结束 v4.01 ================= */
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -257636,7 +258184,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v4.00';
+var TWIN_GAME_VERSION = 'v4.01';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。

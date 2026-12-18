@@ -62,7 +62,7 @@ var V385_CSS = [
     '#top .tstat{padding:5px 8px!important;gap:6px}' +
     '#top .tstat .v{font-size:15px}' +
     '#top .tstat .l{font-size:9.5px}' +
-    '#top .tbtn,#top #immBell{width:36px!important;min-width:36px!important;height:38px;padding:0!important}' +
+    '#top .tbtn,#top #immBell{width:44px!important;min-width:44px!important;height:44px;min-height:44px;padding:0!important}' +
     '#dmCtl .tbtn{width:auto!important;padding:0 8px!important}}',
   /* —— 四、功能页避开左导航与顶栏（窄宽档） —— */
   '@media (min-width:961px) and (max-width:1500px){' +

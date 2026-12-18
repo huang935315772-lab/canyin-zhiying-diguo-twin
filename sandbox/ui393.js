@@ -23,7 +23,7 @@ var UI393_CSS = [
     '#sheetBody [id^="asset39"][id$="Box"] button{min-height:44px;' +
     'max-width:100%;white-space:normal;overflow-wrap:anywhere;' +
     'line-height:1.3}',
-  '#hqsplit370Bar{max-height:168px!important!important;overflow-y:auto!important;' +
+  '#hqsplit370Bar{max-height:168px!important;overflow-y:auto!important;' +
     'scrollbar-gutter:stable}',
   '@media (max-width:960px){#hqsplit370Bar{max-height:188px!important}}',
   '@media (max-width:640px){#hqsplit370Bar{max-height:208px!important}}'
