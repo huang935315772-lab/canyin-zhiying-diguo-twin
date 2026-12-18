@@ -1595,6 +1595,12 @@ function secHQ(B, tab) {
       try { if (typeof chain428Mount === 'function') chain428Mount(_chain428Box); } catch (e) {}
       var _asset428Box = document.createElement('div'); _asset428Box.id = 'asset428Box'; B.appendChild(_asset428Box);
       try { if (typeof asset428Mount === 'function') asset428Mount(_asset428Box); } catch (e) {}
+      var _dual430Box = document.createElement('div'); _dual430Box.id = 'dual430Box'; B.appendChild(_dual430Box);
+      try { if (typeof dual430Mount === 'function') dual430Mount(_dual430Box); } catch (e) {}
+      var _chain430Box = document.createElement('div'); _chain430Box.id = 'chain430Box'; B.appendChild(_chain430Box);
+      try { if (typeof chain430Mount === 'function') chain430Mount(_chain430Box); } catch (e) {}
+      var _asset430Box = document.createElement('div'); _asset430Box.id = 'asset430Box'; B.appendChild(_asset430Box);
+      try { if (typeof asset430Mount === 'function') asset430Mount(_asset430Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -1722,6 +1728,7 @@ function deptWorkbench(B, d, modIx) {
   $('#sheetSub').textContent = (typeof DEPT_MISSION !== 'undefined' && DEPT_MISSION[d.id]) ? DEPT_MISSION[d.id] : (d.lead + ' · 编制 ' + d.hc + ' 人');
   const mod = d.mods[modIx] || d.mods[0];
   deptCaliberLive(d);
+  if (typeof fix430DeptLive === 'function') fix430DeptLive(d);
   const kpis = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d)
     : (d.id === 'cs' && typeof csOpsKpis === 'function') ? csOpsKpis()
     : (d.id === 'aud' && typeof auditOpsKpis === 'function') ? auditOpsKpis() : d.kpis;
