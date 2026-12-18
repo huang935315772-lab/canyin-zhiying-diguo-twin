@@ -77,9 +77,9 @@ var UI412_CSS = [
    * 上时淡一档、按不动 —— */
   '#ui407SeenRow button#ui412OnlyBtn{min-width:44px;' +
     'min-height:44px;border-style:double}',
-  '#ui407SeenRow button#ui412OnlyBtn:disabled{opacity:.55;' +
+  '#ui407SeenRow button#ui412OnlyBtn[aria-disabled="true"]{opacity:.55;' +
     'cursor:default}',
-  '#ui407SeenRow button#ui412OnlyBtn:disabled:hover{' +
+  '#ui407SeenRow button#ui412OnlyBtn[aria-disabled="true"]:hover{' +
     'border-color:rgba(216,178,106,.6)}',
   /* —— 这边收走的卡名钮只添一层收着的摆法，不动它
    * 们原先的藏显：只看没看过、只看最急五张那几档
@@ -341,9 +341,36 @@ function _ui412Paint() {
         !_ui412HasClass(chip, 'ui420Hidden');
     }).length;
     var showEmpty = _ui412Only && m > 0 && showing === 0;
-    empty.hidden = !showEmpty;
-    if (showEmpty) {
-      empty.textContent = '还没排上的这会儿都没摆在名单里';
+    /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
+     * 只由排最前那档说一句话，写明哪几档叠着、怎么
+     * 摆回来，其余档的空态收起，不再同亮几句近义话
+     * 把行撑高。亮起那一拍重写文案，读屏才播报。 */
+    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期']];
+    var _activeNames = [], _firstActive = 0;
+    _emptyOrder.forEach(function (pair) {
+      var b = _ui412ById('ui' + pair[0] + 'OnlyBtn');
+      var on = pair[0] === 412 ? _ui412Only
+        : !!(b && b.getAttribute &&
+          b.getAttribute('aria-pressed') === 'true');
+      if (on) {
+        _activeNames.push(pair[1]);
+        if (!_firstActive) _firstActive = pair[0];
+      }
+    });
+    var _mineEmpty = showEmpty && _firstActive === 412;
+    var _wasHidden = empty.hidden;
+    empty.hidden = !_mineEmpty;
+    if (_mineEmpty) {
+      var _emptyMsg = _activeNames.length > 1
+        ? _activeNames.join('、') +
+          '这几档叠着，眼前一张都没摆着；' +
+          '再点一回挑着的钮就摆回来'
+        : '还没排上的这会儿都没摆在名单里；' +
+          '再点一回挑着的钮就摆回来';
+      if (_wasHidden || empty.textContent !== _emptyMsg) {
+        empty.textContent = '';
+        empty.textContent = _emptyMsg;
+      }
     }
   }
   var btn = _ui412ById('ui412OnlyBtn');
@@ -359,7 +386,7 @@ function _ui412Paint() {
         !_ui412HasClass(chip, 'ui420Hidden');
   });
   var visUnsched = visChips.filter(_ui412ChipUnscheduled).length;
-  var showingNow = _ui412Only ? visUnsched : m;
+  var showingNow = visUnsched; /* 未挑也报交集眼前数，点下去对得上 */
   var few = !_ui412Only && (visChips.length === 0 ||
     visUnsched === 0 || visUnsched === visChips.length);
   btn.textContent = total === 0
@@ -370,14 +397,13 @@ function _ui412Paint() {
         ? '有事的都还没排上 · 共 ' + total + ' 张'
         : _ui412Only
           ? '还没排上的 ' + showingNow + ' 张摆着 · 看全部 ' + total + ' 张'
-          : '只看还没排上的 ' + m + ' 张 · 共 ' + total + ' 张';
-  btn.disabled = few;
+          : '只看还没排上的 ' + showingNow + ' 张 · 共 ' + total + ' 张';
+  btn.disabled = false; /* 禁用改可聚焦 aria-disabled，读屏读得到原因 */
   if (btn.setAttribute) {
     btn.setAttribute('aria-pressed',
       _ui412Only ? 'true' : 'false');
     btn.setAttribute('aria-disabled', few ? 'true' : 'false');
-    if (few) btn.setAttribute('disabled', '');
-    else if (btn.removeAttribute) btn.removeAttribute('disabled');
+    if (btn.removeAttribute) btn.removeAttribute('disabled');
     btn.setAttribute('aria-label', total === 0
       ? '眼前没哪张有事，名单不用再挑还没排上的'
       : m === 0
@@ -387,7 +413,7 @@ function _ui412Paint() {
           : _ui412Only
             ? '名单里只摆还没排上的 ' + showingNow +
               ' 张，点开把全部 ' + total + ' 张都摆回来'
-            : '名单里只看还没排上的 ' + m +
+            : '名单里只看还没排上的 ' + showingNow +
               ' 张，已经排上的先收走，全部共 ' + total + ' 张');
     btn.setAttribute('title', few
       ? '没什么要挑的'
@@ -408,6 +434,27 @@ function ui412ToggleOnly() {
     _ui412Only = false;
     _ui412Paint();
     return _ui412Only;
+  }
+  if (!_ui412Only) {
+    /* 交集为空、或眼前摆着的都合这档时按不动（钮面
+     * aria-disabled 可聚焦，点了不切，免得叠出空名单
+     * 或白切一档） */
+    var _visNow = chips.filter(function (chip) {
+      return (!chip.style || chip.style.display !== 'none') &&
+        !_ui412HasClass(chip, 'ui410Hidden') &&
+        !_ui412HasClass(chip, 'ui414Hidden') &&
+        !_ui412HasClass(chip, 'ui415Hidden') &&
+        !_ui412HasClass(chip, 'ui416Hidden') &&
+        !_ui412HasClass(chip, 'ui418Hidden') &&
+        !_ui412HasClass(chip, 'ui419Hidden') &&
+        !_ui412HasClass(chip, 'ui420Hidden');
+    });
+    var _visMine = _visNow.filter(_ui412ChipUnscheduled).length;
+    if (_visNow.length === 0 || _visMine === 0 ||
+        _visMine === _visNow.length) {
+      _ui412Paint();
+      return _ui412Only;
+    }
   }
   _ui412Only = !_ui412Only;
   _ui412Paint();
@@ -462,7 +509,7 @@ function _ui412EnsureBtn() {
      * 与「都收在别的档里了」那句话随即跟上，不靠点
      * 击往上冒。 */
     ['ui407AllBtn', 'ui407UnseenBtn', 'ui408ClearBtn',
-      'ui410UrgentBtn', 'ui411SortBtn'].forEach(function (id) {
+      'ui410UrgentBtn', 'ui411SortBtn', 'ui414OnlyBtn', 'ui415OnlyBtn', 'ui416OnlyBtn', 'ui418OnlyBtn', 'ui419OnlyBtn', 'ui420OnlyBtn'].forEach(function (id) {
       var el = _ui412ById(id);
       if (el && el.addEventListener &&
           !(el.dataset && el.dataset.ui412Note)) {
@@ -496,6 +543,7 @@ function _ui412EnsureBtn() {
       empty.id = 'ui412Empty';
       empty.setAttribute('role', 'status');
       empty.setAttribute('aria-live', 'polite');
+      empty.setAttribute('aria-atomic', 'true');
       empty.hidden = true;
     }
     if (btn.parentNode !== row) {

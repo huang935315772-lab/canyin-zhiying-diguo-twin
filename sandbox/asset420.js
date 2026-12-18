@@ -1,6 +1,6 @@
 /* ================= 物件总册第二十九步（sandbox/asset420.js）v4.20 =================
  * 建模/系统组：九册到 v3.92 已逐册逐件登记齐、复用核
- * 对过五轮、食材抽样登记了前二十六批九百零二味（另包装九件不算味），这一步不再
+ * 对过五轮、食材抽样登记了前二十五批九百零二味（另包装九件不算味），这一步不再
  * 新开册，做两件事：一是把九册复用核对再深化一小步，
  * 二是食材赛道专属抽样登记第二十六批。规矩照旧：每样东西
  * 一个编号（xw-<册码>-<类>-<名>-<序号>），编号定了不
@@ -40,7 +40,7 @@
  *      眼下多少不相加成经营结论，总览只报登记了多少
  *      件样子、几册核对齐了；
  *   ② 食材抽样第二十六批：照十二个赛道各自的食材方向，每
- *      条赛道再抽三味典型食材登记进食材册，与前二十六批
+ *      条赛道再抽三味典型食材登记进食材册，与前二十五批
  *      九百零二味（另包装九件）不重名。同一味多条赛道共用（麻辣鸭血旺、卤汁牛肉面、
  *      孜然烤羊排串这些）只登记一件、一个统一编号，册上
  *      写清哪几条赛道共用，不按赛道重复建、不简单相
@@ -114,7 +114,7 @@ var _a420TierNames = ['近看细致', '中景清楚', '远看简洁'];
 
 /* ---------- 十二赛道与抽样第二十六批 ----------
  * 赛道方向照食材档案规格：第二十六批每条赛道再补三味典
- * 型食材，与前二十六批九百零二味（另包装九件）不重名、不重号。tracks 写这味哪几条赛道共
+ * 型食材，与前二十五批九百零二味（另包装九件）不重名、不重号。tracks 写这味哪几条赛道共
  * 用，共用的只登记一件。cat 是通用六类（肉类蛋白/蔬
  * 菜菌菇/面食主食/调味辅料/咖啡饮品/包装消耗）的编
  * 号类名，catName 是人话名。 */
@@ -622,6 +622,7 @@ function _a420CollectFresh() {
       (typeof ASSET412_SAMPLE !== 'undefined' ? ASSET412_SAMPLE : null),
       (typeof ASSET414_SAMPLE !== 'undefined' ? ASSET414_SAMPLE : null),
       (typeof ASSET415_SAMPLE !== 'undefined' ? ASSET415_SAMPLE : null),
+      (typeof ASSET416_SAMPLE !== 'undefined' ? ASSET416_SAMPLE : null),
       (typeof ASSET418_SAMPLE !== 'undefined' ? ASSET418_SAMPLE : null),
       (typeof ASSET419_SAMPLE !== 'undefined' ? ASSET419_SAMPLE : null),
       (typeof ASSET420_SAMPLE !== 'undefined' ? ASSET420_SAMPLE : null)
@@ -1372,7 +1373,10 @@ function _a420AuditOf(col) {
       (typeof ASSET411_SAMPLE !== 'undefined' ? ASSET411_SAMPLE : null),
       (typeof ASSET412_SAMPLE !== 'undefined' ? ASSET412_SAMPLE : null),
       (typeof ASSET414_SAMPLE !== 'undefined' ? ASSET414_SAMPLE : null),
-      (typeof ASSET415_SAMPLE !== 'undefined' ? ASSET415_SAMPLE : null)
+      (typeof ASSET415_SAMPLE !== 'undefined' ? ASSET415_SAMPLE : null),
+      (typeof ASSET416_SAMPLE !== 'undefined' ? ASSET416_SAMPLE : null),
+      (typeof ASSET418_SAMPLE !== 'undefined' ? ASSET418_SAMPLE : null),
+      (typeof ASSET419_SAMPLE !== 'undefined' ? ASSET419_SAMPLE : null)
   ].forEach(function (list) {
     if (!Array.isArray(list)) return;
     list.forEach(function (sm) {

@@ -61,9 +61,9 @@ var UI419_CSS = [
    * 淡一档、按不动 —— */
   '#ui407SeenRow button#ui419OnlyBtn{min-width:44px;' +
     'min-height:44px;border-style:dotted}',
-  '#ui407SeenRow button#ui419OnlyBtn:disabled{opacity:.55;' +
+  '#ui407SeenRow button#ui419OnlyBtn[aria-disabled="true"]{opacity:.55;' +
     'cursor:default}',
-  '#ui407SeenRow button#ui419OnlyBtn:disabled:hover{' +
+  '#ui407SeenRow button#ui419OnlyBtn[aria-disabled="true"]:hover{' +
     'border-color:rgba(216,178,106,.6)}',
   /* —— 这边收走的卡名钮只添一层收着的摆法，不动它
    * 们原先的藏显：只看没看过、只看最急五张那几档
@@ -362,9 +362,36 @@ function _ui419Paint() {
         !_ui419HasClass(chip, 'ui420Hidden');
     }).length;
     var showEmpty = _ui419Only && m > 0 && showing === 0;
-    empty.hidden = !showEmpty;
-    if (showEmpty) {
-      if (empty.textContent !== '下周到期的这会儿都没摆在名单里') empty.textContent = '下周到期的这会儿都没摆在名单里';
+    /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
+     * 只由排最前那档说一句话，写明哪几档叠着、怎么
+     * 摆回来，其余档的空态收起，不再同亮几句近义话
+     * 把行撑高。亮起那一拍重写文案，读屏才播报。 */
+    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期']];
+    var _activeNames = [], _firstActive = 0;
+    _emptyOrder.forEach(function (pair) {
+      var b = _ui419ById('ui' + pair[0] + 'OnlyBtn');
+      var on = pair[0] === 419 ? _ui419Only
+        : !!(b && b.getAttribute &&
+          b.getAttribute('aria-pressed') === 'true');
+      if (on) {
+        _activeNames.push(pair[1]);
+        if (!_firstActive) _firstActive = pair[0];
+      }
+    });
+    var _mineEmpty = showEmpty && _firstActive === 419;
+    var _wasHidden = empty.hidden;
+    empty.hidden = !_mineEmpty;
+    if (_mineEmpty) {
+      var _emptyMsg = _activeNames.length > 1
+        ? _activeNames.join('、') +
+          '这几档叠着，眼前一张都没摆着；' +
+          '再点一回挑着的钮就摆回来'
+        : '下周到期的这会儿都没摆在名单里；' +
+          '再点一回挑着的钮就摆回来';
+      if (_wasHidden || empty.textContent !== _emptyMsg) {
+        empty.textContent = '';
+        empty.textContent = _emptyMsg;
+      }
     }
   }
   var btn = _ui419ById('ui419OnlyBtn');
@@ -380,7 +407,7 @@ function _ui419Paint() {
         !_ui419HasClass(chip, 'ui420Hidden');
   });
   var visNextWeek = visChips.filter(_ui419ChipNextWeek).length;
-  var showingNow = _ui419Only ? visNextWeek : m;
+  var showingNow = visNextWeek; /* 未挑也报交集眼前数，点下去对得上 */
   var few = !_ui419Only && (visChips.length === 0 ||
     visNextWeek === 0 || visNextWeek === visChips.length);
   btn.textContent = total === 0
@@ -391,14 +418,13 @@ function _ui419Paint() {
         ? '有事的都下周到期 · 共 ' + total + ' 张'
         : _ui419Only
           ? '下周到期的 ' + showingNow + ' 张摆着 · 看全部 ' + total + ' 张'
-          : '只看下周到期的 ' + m + ' 张 · 共 ' + total + ' 张';
-  btn.disabled = few;
+          : '只看下周到期的 ' + showingNow + ' 张 · 共 ' + total + ' 张';
+  btn.disabled = false; /* 禁用改可聚焦 aria-disabled，读屏读得到原因 */
   if (btn.setAttribute) {
     btn.setAttribute('aria-pressed',
       _ui419Only ? 'true' : 'false');
     btn.setAttribute('aria-disabled', few ? 'true' : 'false');
-    if (few) btn.setAttribute('disabled', '');
-    else if (btn.removeAttribute) btn.removeAttribute('disabled');
+    if (btn.removeAttribute) btn.removeAttribute('disabled');
     btn.setAttribute('aria-label', total === 0
       ? '眼前没哪张有事，名单不用再挑下周到期的'
       : m === 0
@@ -408,7 +434,7 @@ function _ui419Paint() {
           : _ui419Only
             ? '名单里只摆下周到期的 ' + showingNow +
               ' 张，点开把全部 ' + total + ' 张都摆回来'
-            : '名单里只看下周到期的 ' + m +
+            : '名单里只看下周到期的 ' + showingNow +
               ' 张，不是下周到期的先收走，全部共 ' + total + ' 张');
     btn.setAttribute('title', few
       ? '没什么要挑的'
@@ -429,6 +455,27 @@ function ui419ToggleOnly() {
     _ui419Only = false;
     _ui419Paint();
     return _ui419Only;
+  }
+  if (!_ui419Only) {
+    /* 交集为空、或眼前摆着的都合这档时按不动（钮面
+     * aria-disabled 可聚焦，点了不切，免得叠出空名单
+     * 或白切一档） */
+    var _visNow = chips.filter(function (chip) {
+      return (!chip.style || chip.style.display !== 'none') &&
+        !_ui419HasClass(chip, 'ui410Hidden') &&
+        !_ui419HasClass(chip, 'ui412Hidden') &&
+        !_ui419HasClass(chip, 'ui414Hidden') &&
+        !_ui419HasClass(chip, 'ui415Hidden') &&
+        !_ui419HasClass(chip, 'ui416Hidden') &&
+        !_ui419HasClass(chip, 'ui418Hidden') &&
+        !_ui419HasClass(chip, 'ui420Hidden');
+    });
+    var _visMine = _visNow.filter(_ui419ChipNextWeek).length;
+    if (_visNow.length === 0 || _visMine === 0 ||
+        _visMine === _visNow.length) {
+      _ui419Paint();
+      return _ui419Only;
+    }
   }
   _ui419Only = !_ui419Only;
   _ui419Paint();
@@ -526,6 +573,7 @@ function _ui419EnsureBtn() {
       empty.id = 'ui419Empty';
       empty.setAttribute('role', 'status');
       empty.setAttribute('aria-live', 'polite');
+      empty.setAttribute('aria-atomic', 'true');
       empty.hidden = true;
     }
     if (btn.parentNode !== row) {

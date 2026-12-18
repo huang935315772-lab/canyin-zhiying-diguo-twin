@@ -3538,6 +3538,46 @@ function _hqCardMsgWrap(namespaces) {
     });
   } catch (e) {}
 }
+/* 年度营收折算口径（v4.21）：逐日实收够 7 天用近 30 天实收日均
+ * 折年；只有昨日实收就按昨日折并明说；还没有实收时才用接管时
+ * 各店账面日均推算（有档案店放大到全国店数），明说推算，不冒充
+ * 今日营收。推算段与实收段日均差一截，换段时数字跳是口径换了，
+ * 不是营收掉了。 */
+function hqAnnualRevInfo(stores, totalStores) {
+  var list = Array.isArray(stores) ? stores : [];
+  var total = (typeof totalStores === 'number' && totalStores > 0)
+    ? totalStores : Math.max(1, list.length);
+  var hist = [];
+  try {
+    if (typeof SIM !== 'undefined' && SIM && Array.isArray(SIM.cashHistory)) {
+      var byDay = {};
+      SIM.cashHistory.forEach(function (h) {
+        if (h && typeof h.day === 'number' && typeof h.rev === 'number') byDay[h.day] = h;
+      });
+      hist = Object.keys(byDay).map(function (k) { return byDay[k]; })
+        .sort(function (a, b) { return a.day - b.day; }).slice(-30);
+    }
+  } catch (e) {}
+  var daily = 0, days = 0, label = '';
+  if (hist.length >= 7) {
+    daily = hist.reduce(function (n, h) { return n + h.rev; }, 0) / hist.length;
+    days = hist.length;
+    label = '按近' + days + '天实收日均折算';
+  } else if (typeof SIM !== 'undefined' && SIM && SIM.lastSettle &&
+      typeof SIM.lastSettle.rev === 'number' && SIM.lastSettle.rev > 0) {
+    daily = SIM.lastSettle.rev;
+    days = 1;
+    label = '按昨日实收折算';
+  } else {
+    var dayRevSum = list.reduce(function (n, st) { return n + (st.revenue || 0); }, 0);
+    daily = dayRevSum * total / Math.max(1, list.length);
+    label = '按接管时各店账面日均推算';
+  }
+  return {
+    annRevYi: +((daily * 365) / 100000000).toFixed(2),
+    dailyYuan: Math.round(daily), days: days, label: label,
+  };
+}
 function renderMod(el, d, mod) {
   if (!mod.sp) {
     if (d.id === 'fin' && typeof finPatchStaticRows === 'function') finPatchStaticRows(mod);
@@ -3581,7 +3621,8 @@ function renderMod(el, d, mod) {
     const avgRating = stores.length ? (stores.reduce((n, s) => n + (s.rating || 4.3), 0) / stores.length).toFixed(1) : '4.3';
     const dayRevSum = stores.reduce((n, s) => n + (s.revenue || 0), 0);
     const scale = totalStores / Math.max(1, stores.length);
-    const annRevYi = +((dayRevSum * scale * 365) / 100000000).toFixed(2);
+    const annRev = hqAnnualRevInfo(stores, totalStores);
+    const annRevYi = annRev.annRevYi;
     const lastSet = (typeof SIM !== 'undefined' && SIM.lastSettle) ? SIM.lastSettle : null;
     const liveToday = (typeof SIM !== 'undefined' && SIM.today) ? (SIM.today.rev || 0) : 0;
     const dailyInt = Math.round(_loanNow() * 0.0385 / 365);
@@ -3597,7 +3638,7 @@ function renderMod(el, d, mod) {
     const activePlans = (typeof PLANS !== 'undefined' && Array.isArray(PLANS)) ? PLANS.filter(p => p.status === 'active') : [];
     const okrs = [
       ['全国门店规模目标', totalStores + ' / 100 家', Math.min(100, Math.round(totalStores))],
-      ['年度营收目标（¥3.0 亿 · 按今日折算）', '折算年化 ¥' + annRevYi + ' 亿', Math.min(100, Math.round(annRevYi / 3 * 100))],
+      ['年度营收目标（¥3.0 亿 · ' + annRev.label + '）', '折算年化 ¥' + annRevYi + ' 亿', Math.min(100, Math.round(annRevYi / 3 * 100))],
       ['有档案门店平均健康度（目标 90）', avgHealth + ' 分 · 均分 ' + avgRating, Math.min(100, Math.round(+avgHealth))],
     ];
 

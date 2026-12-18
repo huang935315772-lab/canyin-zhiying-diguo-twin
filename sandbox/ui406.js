@@ -630,12 +630,8 @@ function _ui406Paint() {
     if (btn.setAttribute) {
       btn.setAttribute('aria-disabled',
         busy.length ? 'false' : 'true');
-      btn.disabled = !busy.length;
-      if (busy.length) {
-        if (btn.removeAttribute) btn.removeAttribute('disabled');
-      } else {
-        btn.setAttribute('disabled', '');
-      }
+      btn.disabled = false; /* 禁用改可聚焦 aria-disabled */
+      if (btn.removeAttribute) btn.removeAttribute('disabled');
       btn.setAttribute('aria-expanded',
         _ui406Open ? 'true' : 'false');
       btn.setAttribute('aria-controls', 'ui406BusyList');

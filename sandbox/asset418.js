@@ -1364,7 +1364,8 @@ function _a418AuditOf(col) {
       (typeof ASSET411_SAMPLE !== 'undefined' ? ASSET411_SAMPLE : null),
       (typeof ASSET412_SAMPLE !== 'undefined' ? ASSET412_SAMPLE : null),
       (typeof ASSET414_SAMPLE !== 'undefined' ? ASSET414_SAMPLE : null),
-      (typeof ASSET415_SAMPLE !== 'undefined' ? ASSET415_SAMPLE : null)
+      (typeof ASSET415_SAMPLE !== 'undefined' ? ASSET415_SAMPLE : null),
+      (typeof ASSET416_SAMPLE !== 'undefined' ? ASSET416_SAMPLE : null)
   ].forEach(function (list) {
     if (!Array.isArray(list)) return;
     list.forEach(function (sm) {

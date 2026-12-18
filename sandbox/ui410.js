@@ -65,9 +65,9 @@ var UI410_CSS = [
    * 44px 高；有事的不超过五张时淡一档、按不动 —— */
   '#ui407SeenRow button#ui410UrgentBtn{min-width:44px;' +
     'min-height:44px;border-style:dashed}',
-  '#ui407SeenRow button#ui410UrgentBtn:disabled{opacity:.55;' +
+  '#ui407SeenRow button#ui410UrgentBtn[aria-disabled="true"]{opacity:.55;' +
     'cursor:default}',
-  '#ui407SeenRow button#ui410UrgentBtn:disabled:hover{' +
+  '#ui407SeenRow button#ui410UrgentBtn[aria-disabled="true"]:hover{' +
     'border-color:rgba(216,178,106,.6)}',
   /* v4.13深查：这边收走只添一层 class，不动别档的藏显，
    * 免先开最急再切没看过时把看过的摆回来。 */
@@ -362,13 +362,12 @@ function _ui410Paint() {
     : _ui410UrgentOnly
       ? '最急的 ' + showing + ' 张摆着 · 看全部 ' + total + ' 张'
       : '只看最急的 ' + UI410_URGENT_CAP + ' 张 · 共 ' + total + ' 张';
-  btn.disabled = few;
+  btn.disabled = false; /* 禁用改可聚焦 aria-disabled */
   if (btn.setAttribute) {
     btn.setAttribute('aria-pressed',
       _ui410UrgentOnly ? 'true' : 'false');
     btn.setAttribute('aria-disabled', few ? 'true' : 'false');
-    if (few) btn.setAttribute('disabled', '');
-    else if (btn.removeAttribute) btn.removeAttribute('disabled');
+    if (btn.removeAttribute) btn.removeAttribute('disabled');
     btn.setAttribute('aria-label', few
       ? '眼前有事的就 ' + total + ' 张，都摆在名单里，不用再挑最急的'
       : _ui410UrgentOnly
