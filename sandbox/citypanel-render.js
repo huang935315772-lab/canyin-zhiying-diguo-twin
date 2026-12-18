@@ -91,8 +91,12 @@ function refreshCityPanel() {
       if (spans && spans.length) spans[0].textContent = v.city + '门店';
     }
   } catch (e) {}
-  cpSet('cpPop', cpWan(v.pop));
-  cpSet('cpGdp', cpYi(v.gdp, 1));
+  /* 人口/GDP 是基数年的数（v.baseYear），与今年约数的
+   * 门店数、按增速推算的市场额并排时把年份标在数后
+   * 面，免得当成今年的数（v4.15 合理性遗留） */
+  var baseYr = v.baseYear ? '（' + v.baseYear + '年）' : '';
+  cpSet('cpPop', cpWan(v.pop) + (v.pop == null ? '' : baseYr));
+  cpSet('cpGdp', cpYi(v.gdp, 1) + (v.gdp == null ? '' : baseYr));
   cpSet('cpGdpPc', '¥' + Math.round(v.gdpPc).toLocaleString('zh-CN'));
   cpSet('cpRetail', cpYi(v.retail, 1));
   cpSet('cpReg', v.entities == null ? '暂无' : cpWan(v.entities) + '家');

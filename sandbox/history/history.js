@@ -24,7 +24,7 @@ var HIST_PARAMS = {
   startDay: 214,       // 接手经营之日（开局锚点，种子大事记的开局家底记在这一天）
   openingStores: 68,   // 开局门店数（广州详细 8 + 聚合 60）
   openingStaff: 203,   // 开局员工数
-  openingCashYuan: 265700, // 开局现金（元）
+  openingCashYuan: 12665700, // 开局现金（元）
   firstStore: '行无疆·广州1店',
   storeNodes: [10, 50, 100, 150, 200, 300, 500], // 门店数节点（上里程碑墙）
   revenueNodesYuan: [1000000, 5000000, 10000000, 50000000, 100000000], // 年营收节点

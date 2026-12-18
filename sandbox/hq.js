@@ -21,7 +21,7 @@ const DEPTS = [
     appr: [['国庆全国活动预算 ¥86,000', '市场部'], ['新品上市推广方案', '产品部']],
     proj: [['品牌升级 V4 视觉', 58], ['会员分层运营体系', 71]] },
   { id: 'fin', icon: '💰', name: '财务管理中心', lead: '郑会计 · 财务总监', hc: 14, budget: 86, used: 48, eff: 95,
-    kpis: [['现金余额', '¥265,700'], ['本月净利润率', '9.8%'], ['应付账款', '¥412 万'], ['贷款余额', '¥180 万']],
+    kpis: [['现金余额', '¥12,665,700'], ['本月净利润率', '9.8%'], ['应付账款', '¥412 万'], ['贷款余额', '¥180 万']],
     mods: [{ t: '三级财务核算', rows: [['总部汇总', '费用率 11.2% · 预算内', ''], ['华南大区', '利润率 11.4%', ''], ['华东大区', '利润率 9.6%', ''], ['门店逐店', '单店盈亏全覆盖 · 可追溯至交易', '']] }, { t: '三大报表与资金', rows: [['利润表（本月）', '实时值见「月度 / 年度经营总表」', ''], ['资产负债表', '—', ''], ['现金流量表', '实时值见「月度 / 年度经营总表」', ''], ['银行贷款', '经营贷 ¥180 万 · 利率 3.85%', 'mid']] }, { t: '供应商付款审核', sp: 'finpay' }, { t: '月度 / 年度经营总表', sp: 'finreport' }, { t: '税务筹划与申报', sp: 'tax' }, { t: '薪酬与五险一金核发', sp: 'payroll' }, { t: '银行与融资', sp: 'bankfin' }, { t: '企业信用', sp: 'credit' }, { t: '企业估值', sp: 'valuation' }],
     appr: [['市场部 Q3 投放报销 ¥42,300', '品牌营销中心'], ['拓展部装修款拨付 ¥210,000', '拓展建设中心']],
     proj: [['三级核算系统升级', 44], ['全面预算管理落地', 59]] },
@@ -962,6 +962,12 @@ function secHQ(B, tab) {
       try { if (typeof chain414bMount === 'function') chain414bMount(_chain414bBox); } catch (e) {}
       var _asset414Box = document.createElement('div'); _asset414Box.id = 'asset414Box'; B.appendChild(_asset414Box);
       try { if (typeof asset414Mount === 'function') asset414Mount(_asset414Box); } catch (e) {}
+      var _chain415aBox = document.createElement('div'); _chain415aBox.id = 'chain415aBox'; B.appendChild(_chain415aBox);
+      try { if (typeof chain415aMount === 'function') chain415aMount(_chain415aBox); } catch (e) {}
+      var _chain415bBox = document.createElement('div'); _chain415bBox.id = 'chain415bBox'; B.appendChild(_chain415bBox);
+      try { if (typeof chain415bMount === 'function') chain415bMount(_chain415bBox); } catch (e) {}
+      var _asset415Box = document.createElement('div'); _asset415Box.id = 'asset415Box'; B.appendChild(_asset415Box);
+      try { if (typeof asset415Mount === 'function') asset415Mount(_asset415Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);

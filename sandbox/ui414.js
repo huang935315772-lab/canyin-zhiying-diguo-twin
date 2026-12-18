@@ -338,7 +338,8 @@ function _ui414Paint() {
     var showing = sched.filter(function (chip) {
       return (!chip.style || chip.style.display !== 'none') &&
         !_ui414HasClass(chip, 'ui410Hidden') &&
-        !_ui414HasClass(chip, 'ui412Hidden');
+        !_ui414HasClass(chip, 'ui412Hidden') &&
+        !_ui414HasClass(chip, 'ui415Hidden');
     }).length;
     var showEmpty = _ui414Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
@@ -351,7 +352,8 @@ function _ui414Paint() {
   var visChips = chips.filter(function (chip) {
     return (!chip.style || chip.style.display !== 'none') &&
       !_ui414HasClass(chip, 'ui410Hidden') &&
-      !_ui414HasClass(chip, 'ui412Hidden');
+      !_ui414HasClass(chip, 'ui412Hidden') &&
+      !_ui414HasClass(chip, 'ui415Hidden');
   });
   var visSched = visChips.filter(_ui414ChipScheduled).length;
   var showingNow = _ui414Only ? visSched : m;
@@ -415,6 +417,7 @@ function ui414ToggleOnly() {
       chips.forEach(function (chip) {
         if (!target && !_ui414HasClass(chip, 'ui414Hidden') &&
             !_ui414HasClass(chip, 'ui412Hidden') &&
+            !_ui414HasClass(chip, 'ui415Hidden') &&
             !_ui414HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
           target = chip;

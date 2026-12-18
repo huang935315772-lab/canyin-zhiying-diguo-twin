@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v4.14';
+var TWIN_GAME_VERSION = 'v4.15';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -237,7 +237,7 @@ function _saveTrimDeep(root) {
     causal364: 1, causal366: 1, causal367: 1, compliance360: 1,
     credit378: 1, delivery376: 1, delivery380: 1, dish376: 1,
     employee362: 1, equip359: 1, fin371: 1, funds363: 1,
-    chain383a: 1, chain383b: 1, chain384a: 1, chain384b: 1, chain386a: 1, chain386b: 1, chain387a: 1, chain387b: 1, chain388a: 1, chain388b: 1, chain390a: 1, chain390b: 1, chain391a: 1, chain391b: 1, chain392a: 1, chain392b: 1, chain394a: 1, chain394b: 1, chain395a: 1, chain395b: 1, chain396a: 1, chain396b: 1, chain398a: 1, chain398b: 1, chain399a: 1, chain399b: 1, chain400a: 1, chain400b: 1, chain402a: 1, chain402b: 1, chain403a: 1, chain403b: 1, chain404a: 1, chain404b: 1, chain406a: 1, chain406b: 1, chain407a: 1, chain407b: 1, chain408a: 1, chain408b: 1, chain410a: 1, chain410b: 1, chain411a: 1, chain411b: 1, chain412a: 1, chain412b: 1, chain414a: 1, chain414b: 1, ingredient380: 1, ingredient382: 1, member382: 1, supplier382: 1, inv358: 1, member375: 1, org370: 1,
+    chain383a: 1, chain383b: 1, chain384a: 1, chain384b: 1, chain386a: 1, chain386b: 1, chain387a: 1, chain387b: 1, chain388a: 1, chain388b: 1, chain390a: 1, chain390b: 1, chain391a: 1, chain391b: 1, chain392a: 1, chain392b: 1, chain394a: 1, chain394b: 1, chain395a: 1, chain395b: 1, chain396a: 1, chain396b: 1, chain398a: 1, chain398b: 1, chain399a: 1, chain399b: 1, chain400a: 1, chain400b: 1, chain402a: 1, chain402b: 1, chain403a: 1, chain403b: 1, chain404a: 1, chain404b: 1, chain406a: 1, chain406b: 1, chain407a: 1, chain407b: 1, chain408a: 1, chain408b: 1, chain410a: 1, chain410b: 1, chain411a: 1, chain411b: 1, chain412a: 1, chain412b: 1, chain414a: 1, chain414b: 1, chain415a: 1, chain415b: 1, ingredient380: 1, ingredient382: 1, member382: 1, supplier382: 1, inv358: 1, member375: 1, org370: 1,
     org375: 1, people378: 1, price380: 1, reg364: 1, reg366: 1,
     rent379: 1, res372: 1, store371: 1, supply374: 1, tax363: 1,
     tax367: 1, wealth372: 1
@@ -567,9 +567,18 @@ function _saveMoney(v) {
 /* 核心域种子（与 store.js state 字面量同值；inventory 取 wireBIZ
  * 接线后的开局形状，stores.list 详细档案不在种子里、回空表）。 */
 function _saveSeedTime(day) { return { day: day || 214, min: 630, speed: 1 }; }
+/* v4.15 现金量级：开局现金 1266.57 万（来源倒算见 store.js 种子注释），
+ * 旧种子 26.57 万，期初差额 1240 万。旧档（money 无 cash415 标记）
+ * 读档时在 _saveCleanMoney 末尾一次补足：cash 与 openingC 同步同增，
+ * 总账恒等不破，补的是历史留存；标记随档存回，再读不重复（防刷）。
+ * 现金写坏且总账也复算不出时回新种子并直接置标记，不叠加补足。 */
+var _SAVE_CASH415_SEED = 12665700;
+var _SAVE_CASH415_DELTA = 12400000;
+var _saveCash415AppliedC = 0; /* 本次恢复实际补足（分），供 openingBS 同步 */
 function _saveSeedMoney() {
-  return { cash: 265700, loan: 1800000, loans: [], journal: [],
-    journalDaily: {}, openingC: 26570000, journalDroppedC: 0 };
+  return { cash: _SAVE_CASH415_SEED, loan: 1800000, loans: [], journal: [],
+    journalDaily: {}, openingC: _SAVE_CASH415_SEED * 100, journalDroppedC: 0,
+    cash415: 1 };
 }
 function _saveSeedStores() {
   return { total: 68, gz: 8, list: [],
@@ -626,6 +635,7 @@ function _saveCleanTime(t, fallbackDay) {
 }
 function _saveCleanMoney(m, today) {
   var changed = false;
+  _saveCash415AppliedC = 0;
   var ledgerChanged = false; /* 总账动过才反推期初保恒等，正常档不动锚点 */
   if (!Array.isArray(m.journal)) { m.journal = []; changed = true; ledgerChanged = true; }
   else {
@@ -699,7 +709,8 @@ function _saveCleanMoney(m, today) {
   var cash = _saveMoney(m.cash);
   if (cash === null) {
     var derived = _saveCashFromJournal(m);
-    cash = derived !== null ? derived : 265700;
+    if (derived !== null) cash = derived;
+    else { cash = _SAVE_CASH415_SEED; m.cash415 = 1; }
     changed = true;
   } else if (cash !== m.cash) changed = true;
   m.cash = cash;
@@ -751,6 +762,20 @@ function _saveCleanMoney(m, today) {
         -_SAVE_CENTS_MAX, _SAVE_CENTS_MAX);
     }
     if (m.openingC !== clampedOpening) { m.openingC = clampedOpening; changed = true; }
+  }
+  /* v4.15 旧档现金补足：无标记才补，cash/openingC 同增保恒等；
+   * 顶到封顶时按实际能补的量同步两边，不越界不破恒等。 */
+  if (m.cash415 !== 1) {
+    var applied = Math.max(0, Math.min(_SAVE_CASH415_DELTA,
+      _SAVE_MONEY_MAX - m.cash,
+      Math.floor((_SAVE_CENTS_MAX - m.openingC) / 100)));
+    if (applied > 0) {
+      m.cash += applied;
+      m.openingC += applied * 100;
+      _saveCash415AppliedC = applied * 100;
+    }
+    m.cash415 = 1;
+    changed = true;
   }
   return changed;
 }
@@ -1480,6 +1505,24 @@ function twinSaveRestorePayload(payload, opts) {
   if (g && _saveIsObj(g.valuation)) {
     try { GAME.state.valuation = _saveClone(g.valuation); if (typeof valRestore === 'function') valRestore(); } catch (e) { notePartial('domain:valuation:restore-threw'); try { delete GAME.state.valuation; } catch (e2) {} }
   } else { try { delete GAME.state.valuation; } catch (e) {} }
+  /* v4.15：旧档补足的期初现金同步进冻结的期初资产负债表——
+   * 现金/资产/净资产/留存收益同增，股东投入不动（补的是留存），
+   * 免得净资产滚动校验拿旧期初对新现金误报差异。只动已冻结的
+   * openingBS 数字字段，形状不对就不碰。 */
+  if (_saveCash415AppliedC > 0 && _saveIsObj(GAME.state.valuation) &&
+      _saveIsObj(GAME.state.valuation.openingBS)) {
+    var _ob = GAME.state.valuation.openingBS;
+    if (_saveIsObj(_ob.bs)) {
+      ['cashC', 'assetsC', 'netAssetsC'].forEach(function (k) {
+        if (typeof _ob.bs[k] === 'number' && isFinite(_ob.bs[k])) {
+          _ob.bs[k] += _saveCash415AppliedC;
+        }
+      });
+    }
+    if (typeof _ob.retainedC === 'number' && isFinite(_ob.retainedC)) {
+      _ob.retainedC += _saveCash415AppliedC;
+    }
+  }
   /* ②j SIM V2 阶段 0：事件日志 Tier A 与 V2 引擎状态随 money 一并恢复
    * （ledger.js 文件头规格 2）；旧档缺失时清残留，sim2Ensure() 首次调用时懒种子接管。 */
   if (g && Array.isArray(g.evlog)) {
@@ -1952,6 +1995,8 @@ function twinSaveRestorePayload(payload, opts) {
   try { if (typeof chain412bRestore === 'function') chain412bRestore(g && g.cross ? _saveClone(g.cross.chain412b) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain412b'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof chain414aRestore === 'function') chain414aRestore(g && g.cross ? _saveClone(g.cross.chain414a) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain414a'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   try { if (typeof chain414bRestore === 'function') chain414bRestore(g && g.cross ? _saveClone(g.cross.chain414b) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain414b'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof chain415aRestore === 'function') chain415aRestore(g && g.cross ? _saveClone(g.cross.chain415a) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain415a'); } catch (e) { notePartial('domain:cross:restore-threw'); }
+  try { if (typeof chain415bRestore === 'function') chain415bRestore(g && g.cross ? _saveClone(g.cross.chain415b) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'chain415b'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* v3.41 B 组：cross 未登记子键同样以存档为准。上面逐格强制
    * 清单只覆盖已登记台账，未来新台账漏登记时同会话读旧档会
