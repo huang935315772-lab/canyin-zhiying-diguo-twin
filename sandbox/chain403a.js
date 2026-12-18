@@ -1,6 +1,6 @@
 /* ================= 停车券补贴怎么传到账上（sandbox/chain403a.js）v4.03 =================
  * 五链新一条（照 402 结构、单号前缀 TJ/SL 与旧条分开）：停车券一张张送出去，一
- * 路摆到账上——本月停车券补贴花费约占全店营收几成、食
+ * 路摆到账上——本月停车券补贴花费约占堂食营收几成、食
  * 材花费照真记多少作对照、每单到手摊算估算明说、门
  * 店毛利还剩多少、传到集团现金多少，停车券集中补购与商场停车联名两头现金摆哪头，开车来的客人、店长、商场停车场、总部运营四方谁连着谁，一张卡看清；老
  * 板亲手选一件办，钱真从公司现金出、留单号凭证；一
@@ -8,14 +8,14 @@
  *   ① 只读现账（现账没单独记停车券补贴花费时明说暂缺、
  *      不编不办）：门店名单与总账流水原格守卫读取，
  *      停车券补贴花费认摘要写停车/停车券
- *      的花费，全店营收认门店营收科目
+ *      的花费，堂食营收认门店营收科目
  *      （rev_store）进账，食材花费对照认食材科目
  *      （food）与摘要写食材/进货的花费
  *      （停车券补贴本身不进对照、免双计），停车退款类
  *      （摘要写停车/停车券又写
  *      退款/退回/退货/赔付）单列、不进停车券补贴花费。现账无停车券补贴
  *      专用科目。账上没单独记停车券张数与单张停车券钱：占
- *      比只拿本月真记停车券补贴花费除全店营收流水现算，
+ *      比只拿本月真记停车券补贴花费除堂食营收流水现算，
  *      哪一头没记就明说暂缺、不估单张停车券钱；店员人数
  *      读门店名单现数摆对照。每单摊算照全店单量估算
  *      明说。只看不落键、不替总账落键，停车券补贴花费已
@@ -155,7 +155,7 @@ function _ch403aCost(kind, dailyRevYuan) {
   return { baseYuan: kp.baseYuan, subYuan: total - kp.baseYuan,
     totalYuan: total };
 }
-/* 停车券补贴花费偏厚到什么地步：本月停车券补贴花费占全店营收流水百分之
+/* 停车券补贴花费偏厚到什么地步：本月停车券补贴花费占堂食营收流水百分之
  * 六以上算停车券补贴花费偏厚，记着停车券补贴但比例低一些算停车券补贴花费在记；清洗
  * 时照同一规矩对平。 */
 function _ch403aPhaseOf(ratePct) {
@@ -165,13 +165,13 @@ function _ch403aPhaseOf(ratePct) {
   return 'calm';
 }
 /* 办时快照一句话：特定花费真记着就照真记摆，没单独
- * 记就明说暂缺、不编比例，只摆本月全店营收流水。 */
+ * 记就明说暂缺、不编比例，只摆本月堂食营收流水。 */
 function _ch403aSnapTxt(row) {
   if (row && row.deductYuan != null && row.ratePct != null) {
     return '本月停车券补贴花费 ' + _ch403aMoney(row.deductYuan) +
-      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+      '、约占本月堂食营收流水的 ' + row.ratePct + '%';
   }
-  return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
+  return '这一项现账没单独记、暂缺不估比例，本月堂食营收流水 ' +
     _ch403aMoney(row ? row.monthRevYuan : null);
 }
 function _ch403aHasState() {
@@ -253,7 +253,7 @@ function _ch403aJournalCovered(day) {
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、店编号与店
  * 名样子对、办时确记着停车券补贴且停车券补贴占比照本月停车券补贴花费额除
- * 本月全店营收流水对得上、停车券补贴样子与比例对得上、办事花
+ * 本月堂食营收流水对得上、停车券补贴样子与比例对得上、办事花
  * 费照规矩重算对平、单号样子对且单号里的日子与记录
  * 日子对得上、日子不在往后。合格记录先全筛出来再排
  * 新旧截断，前面堆多少垃圾也挤不掉真记录；重复单号
@@ -515,16 +515,16 @@ function _ch403aCompanyProfit() {
       profitPct: pv.profitPct == null ? null : +pv.profitPct };
   } catch (e) { return null; }
 }
-/* 本月停车券补贴花费、全店营收、食材花费对照与停车退款流
+/* 本月停车券补贴花费、堂食营收、食材花费对照与停车退款流
  * 水：只窥视总账原格里挂店号的流水。停车券补贴花费认摘
- * 要写停车/停车券的花费，全店营收认门店营收科目进账，食
+ * 要写停车/停车券的花费，堂食营收认门店营收科目进账，食
  * 材花费对照认食材科目（food）与摘要写食材/进货
  * 的花费（停车券补贴本身不进对照、免双计，只作对
  * 照），停车退款类单列、不进停车券补贴花费（最近一笔日
  * 子不限本月）。本卡亲手办的钱挂的是本卡编号，不在
  * 这里重复认。流水不在场返回 null，明说暂缺；流水
  * 在场但没认到停车券补贴，就是没记，不摆零。占比在行里
- * 拿本月停车券补贴花费除全店营收流水现算。 */
+ * 拿本月停车券补贴花费除堂食营收流水现算。 */
 function _ch403aJournalBook(today) {
   var state = _ch403aState();
   var journal = state && _ch403aIsObj(state.money) ? state.money.journal : null;
@@ -540,9 +540,9 @@ function _ch403aJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进停车券补贴账 */
-    if (/打包|餐盒|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|团餐|等位|排队|叫号|骑手/.test(memo)) return;
+    if (/打包|餐盒|团餐|宴会预订|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手/.test(memo)) return;
     var isPark = /(停车券|停车)/.test(memo);
-    var isRefund = amtC < 0 && isPark &&
+    var isRefund = amtC > 0 && isPark &&
       /(退款|退回|退货|赔付)/.test(memo);
     var isFoodCost = amtC < 0 && !isPark && !isRefund &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
@@ -568,7 +568,7 @@ function _ch403aJournalBook(today) {
       rec.revCount++;
     }
     if (isRefund) {
-      rec.refundYuan += Math.round(-amtC / 100);
+      rec.refundYuan += Math.round(amtC / 100);
       rec.refundCount++;
     }
   });
@@ -691,7 +691,7 @@ function _ch403aRow(s, today, jb) {
     row.missing.push('本月月初流水（账本只剩后半截，合计不完整）');
   } else if (open && !jb) row.missing.push('总账流水');
   else if (open && deductYuan != null && ratePct == null) {
-    row.missing.push('本月全店营收流水');
+    row.missing.push('本月堂食营收流水');
   }
   if (open && jb && deductYuan == null) row.missing.push('停车券补贴花费（现账没单独记）');
   if (dailyRev == null) row.missing.push('日营收');
@@ -811,16 +811,16 @@ function _ch403aChain(row, group) {
     v1 = '没开门';
   } else if (row.phase === 'missing') {
     t1 = row.name + (place ? '在' + place : '') + '，停车券补贴账暂缺：' +
-      row.missing.join('、') + '有一格没记上。停车券补贴花费或全店营收哪一头没记清就不估占比，不编送了多少张、单张停车券钱多少。';
+      row.missing.join('、') + '有一格没记上。停车券补贴花费或堂食营收哪一头没记清就不估占比，不编送了多少张、单张停车券钱多少。';
     v1 = '暂缺';
   } else if (!row.eligible) {
     t1 = row.name + (place ? '在' + place : '') + '，本月总账里没记停车券补贴花费。这家店是没客人开车来、还是停车券补贴没单独记账，现账没记，明说暂缺，不估占比；没有停车券补贴往账上传，日常安排照常走。';
     v1 = '没记停车券补贴花费';
   } else {
     t1 = row.name + (place ? '在' + place : '') + '，本月停车券补贴花费 ' +
-      _ch403aMoney(row.deductYuan) + '（' + row.deductCount + ' 笔流水），本月全店营收流水 ' +
-      _ch403aMoney(row.monthRevYuan) + '，停车券补贴约占全店营收的 ' + row.ratePct +
-      '%。这个占比是拿本月真记的停车券补贴花费除全店营收流水现算的，送了多少张、单张停车券钱多少，现账没单列，明说暂缺，不估单张停车券钱。停车券补贴的钱一笔笔从这家店账上出去，停车券补贴占比就是这串的头一环。';
+      _ch403aMoney(row.deductYuan) + '（' + row.deductCount + ' 笔流水），本月堂食营收流水 ' +
+      _ch403aMoney(row.monthRevYuan) + '，停车券补贴约占堂食营收的 ' + row.ratePct +
+      '%。这个占比是拿本月真记的停车券补贴花费除堂食营收流水现算的，送了多少张、单张停车券钱多少，现账没单列，明说暂缺，不估单张停车券钱。停车券补贴的钱一笔笔从这家店账上出去，停车券补贴占比就是这串的头一环。';
     v1 = '停车券补贴约 ' + row.ratePct + '%';
   }
   steps.push({ key: 'rate', label: '一、停车券补贴占营收多少', known: row.eligible, value: v1, text: t1 });
@@ -875,8 +875,8 @@ function _ch403aChain(row, group) {
       (group.cashYuan == null ? '暂缺' : _ch403aMoney(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch403aMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') + '。';
   } else {
-    t5 = row.name + '本月停车券补贴花费 ' + _ch403aMoney(row.deductYuan) + '、约占本月全店营收流水的 ' + row.ratePct + '%' +
-      (group.heavyCount || group.payingCount ? '；眼下停车券补贴花费偏厚的店 ' + group.heavyCount + ' 家、停车券补贴花费在记的 ' + group.payingCount + ' 家，这几家本月停车券补贴花费一共 ' + _ch403aMoney(group.deductTotal || 0) + '、本月全店营收流水一共 ' + _ch403aMoney(group.monthRevTotal || 0) : '') +
+    t5 = row.name + '本月停车券补贴花费 ' + _ch403aMoney(row.deductYuan) + '、约占本月堂食营收流水的 ' + row.ratePct + '%' +
+      (group.heavyCount || group.payingCount ? '；眼下停车券补贴花费偏厚的店 ' + group.heavyCount + ' 家、停车券补贴花费在记的 ' + group.payingCount + ' 家，这几家本月停车券补贴花费一共 ' + _ch403aMoney(group.deductTotal || 0) + '、本月堂食营收流水一共 ' + _ch403aMoney(group.monthRevTotal || 0) : '') +
       '。公司现金眼下 ' + (group.cashYuan == null ? '暂缺' : _ch403aMoney(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch403aMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') +
       '。停车券补贴先动的是开车来的客人愿不愿意来、停车券够不够送，跟着动的是食材花费、停车退款与口碑，最后才动集团现金；没记停车券补贴花费的店不跟着一起变。';
@@ -887,7 +887,7 @@ function _ch403aChain(row, group) {
   var c2 = row.dailyRevYuan > 0 ? _ch403aCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
   if (row.phase === 'calm' && c1 != null) {
-    t6 = _ch403aKindNames.prep + '眼下要花 ' + _ch403aMoney(c1) + '，' + _ch403aKindNames.care + '花 ' + _ch403aMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月全店营收流水 ' + _ch403aMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+    t6 = _ch403aKindNames.prep + '眼下要花 ' + _ch403aMoney(c1) + '，' + _ch403aKindNames.care + '花 ' + _ch403aMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月堂食营收流水 ' + _ch403aMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
   } else if (c1 == null || row.phase === 'missing' ||
       row.phase === 'closed') {
     t6 = '日营收暂缺或这家店停车券补贴账暂缺，停车券集中补购与商场停车联名哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
@@ -924,7 +924,7 @@ function _ch403aEntryView(e, rowById, today) {
         ? row.ratePct + '%' : null),
     cmp('本月停车券补贴花费', e.deductYuanBefore == null ? null : _ch403aMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch403aMoney(row.deductYuan) : null),
-    cmp('本月全店营收流水', _ch403aMoney(e.monthRevYuanBefore),
+    cmp('本月堂食营收流水', _ch403aMoney(e.monthRevYuanBefore),
       row && row.monthRevYuan != null
         ? _ch403aMoney(row.monthRevYuan) : null),
     cmp('日营收', _ch403aMoney(e.dailyRevBefore),
@@ -976,7 +976,7 @@ function _ch403aReview(st, rowById, today) {
     ? '近一个月亲手办过' + recent.count + '回，共花' +
       _ch403aMoney(recent.totalYuan) + '；再往前一个月办过' +
       earlier.count + '回，共花' + _ch403aMoney(earlier.totalYuan) +
-      '。每回办时停车券补贴占比多少、本月停车券补贴花费多少、本月全店营收流水多少，' +
+      '。每回办时停车券补贴占比多少、本月停车券补贴花费多少、本月堂食营收流水多少，' +
       '眼下各是多少，都在下面对照。'
     : '近一个月还没亲手给哪家店办停车券集中补购或商场停车联名' +
       (earlier.count
@@ -1035,11 +1035,11 @@ function chain403aView(selId) {
       book.heavyCount + ' 家、停车券补贴花费在记的 ' + book.payingCount + ' 家' +
       (book.deductTotal != null
         ? '，这几家本月停车券补贴花费一共 ' + _ch403aMoney(book.deductTotal) +
-          '、本月全店营收流水一共 ' + _ch403aMoney(book.monthRevTotal) : '') +
+          '、本月堂食营收流水一共 ' + _ch403aMoney(book.monthRevTotal) : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
       (sel.eligible && sel.ratePct != null
         ? '，本月停车券补贴花费 ' + _ch403aMoney(sel.deductYuan) +
-          '、约占本月全店营收流水的 ' + sel.ratePct + '%'
+          '、约占本月堂食营收流水的 ' + sel.ratePct + '%'
         : '') +
       '。' + (cash == null ? '' : '公司现金眼下 ' + _ch403aMoney(cash) + '。');
   }
@@ -1150,7 +1150,11 @@ function chain403aHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  if (confirmed !== true) {
+  var askedKey = kind + ':' + row.id + ':';
+  var askedAmt = _ch403aConfirm.indexOf(askedKey) === 0
+    ? +_ch403aConfirm.slice(askedKey.length) : null;
+  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
+  if (confirmed !== true || askedAmt == null) {
     _ch403aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch403aSelId = row.id;
     return _ch403aReject('confirm',
@@ -1172,10 +1176,8 @@ function chain403aHelp(storeId, kindName, confirmed, opts) {
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  if (_ch403aConfirm.indexOf(askedKey) === 0 &&
-      +_ch403aConfirm.slice(askedKey.length) !== step.totalYuan) {
-    var askedYuan = +_ch403aConfirm.slice(askedKey.length);
+  if (askedAmt !== step.totalYuan) {
+    var askedYuan = askedAmt;
     _ch403aConfirm = askedKey + step.totalYuan;
     _ch403aSelId = row.id;
     return _ch403aReject('confirm',
@@ -1312,7 +1314,8 @@ function chain403aAct(act, arg, confirmed) {
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
     return chain403aHelp(storeId, kind, confirmed === true,
-      { founderConfirmed: confirmed === true });
+      { founderConfirmed: !!(arg && typeof arg === 'object' &&
+          arg.founderConfirmed === true) });
   }
   return { ok: false, reason: 'act', msg: '这件事先不做，停车券补贴这串慢慢看。' };
 }
@@ -1359,8 +1362,6 @@ function chain403aCardHTML() {
     'border-left:4px solid #C99A3C;border-radius:16px;' +
     'padding:12px;color:#F3EAD8">';
   html += '<div style="' + _ch403aSubStyle() + '">' +
-    '总部运营把停车券补贴这串摆开看：停车券补贴占营收多少、食材花费花多少作对照、每单到手多少、' +
-    '门店毛利还剩多少、传到集团现金多少；' +
     '哪家店停车券补贴花费偏厚，就亲手办停车券集中补购、或商场停车联名。' +
     '</div>';
   if (_ch403aMsg) {

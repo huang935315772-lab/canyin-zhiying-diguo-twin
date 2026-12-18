@@ -567,7 +567,9 @@ function _a402CollectFresh() {
       (typeof ASSET396_SAMPLE !== 'undefined' ? ASSET396_SAMPLE : null),
       (typeof ASSET398_SAMPLE !== 'undefined' ? ASSET398_SAMPLE : null),
       (typeof ASSET399_SAMPLE !== 'undefined' ? ASSET399_SAMPLE : null),
-      (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null)
+      (typeof ASSET400_SAMPLE !== 'undefined' ? ASSET400_SAMPLE : null),
+      (typeof ASSET403_SAMPLE !== 'undefined' ? ASSET403_SAMPLE : null),
+      (typeof ASSET404_SAMPLE !== 'undefined' ? ASSET404_SAMPLE : null)
   ];
   otherSamples.forEach(function (list) {
     if (!Array.isArray(list)) return;

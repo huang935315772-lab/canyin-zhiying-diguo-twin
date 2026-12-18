@@ -1,6 +1,6 @@
 /* ================= 团餐预订怎么传到账上（sandbox/chain402b.js）v4.02 =================
  * 五链新一条（照 400 结构、单号前缀 TY/TD 与旧条分开）：团餐一桌桌订下来、备席迎客，一
- * 路摆到账上——本月团餐预订花费约占全店营收几成、宴
+ * 路摆到账上——本月团餐预订花费约占堂食营收几成、宴
  * 会人工照真记多少作对照、每单到手摊算估算明说、门
  * 店毛利还剩多少、传到集团现金多少，团餐备席加派与订客回访两头现金摆哪头，预订团餐的客人、店长、后厨备席与前厅、总部运营四方谁连着谁，一张卡看清；老
  * 板亲手选一件办，钱真从公司现金出、留单号凭证；一
@@ -9,14 +9,14 @@
  *      不编不办）：门店名单与总账流水原格守卫读取，
  *      团餐预订花费认摘要写团餐预订/团餐订金/宴
  *      会预订/团餐预定的花费（只认出账，预订进账不算
- *      花费、不重复算营收），全店营收认门店营收科目
+ *      花费、不重复算营收），堂食营收认门店营收科目
  *      （rev_store）进账，宴会人工对照认人工科目
  *      （labor）与摘要写宴会人工/服务员/人工的花费
  *      （团餐预订本身不进对照、免双计），团餐退订类
  *      （摘要写团餐预订/团餐订金/宴会预订/团餐预
  *      定又写退款/退回/退订/赔付）单列、不进团餐预订花费。现账无团餐预订
  *      专用科目。账上没单独记预订桌数与单桌团餐钱：占
- *      比只拿本月真记团餐预订花费除全店营收流水现算，
+ *      比只拿本月真记团餐预订花费除堂食营收流水现算，
  *      哪一头没记就明说暂缺、不估单桌团餐钱；店员人数
  *      读门店名单现数摆对照。每单摊算照全店单量估算
  *      明说。只看不落键、不替总账落键，团餐预订花费已
@@ -156,7 +156,7 @@ function _ch402bCost(kind, dailyRevYuan) {
   return { baseYuan: kp.baseYuan, subYuan: total - kp.baseYuan,
     totalYuan: total };
 }
-/* 团餐预订花费偏厚到什么地步：本月团餐预订花费占全店营收流水百分之
+/* 团餐预订花费偏厚到什么地步：本月团餐预订花费占堂食营收流水百分之
  * 十以上算团餐预订花费偏厚，记着团餐预订但比例低一些算团餐预订花费在记；清洗
  * 时照同一规矩对平。 */
 function _ch402bPhaseOf(ratePct) {
@@ -166,13 +166,13 @@ function _ch402bPhaseOf(ratePct) {
   return 'calm';
 }
 /* 办时快照一句话：特定花费真记着就照真记摆，没单独
- * 记就明说暂缺、不编比例，只摆本月全店营收流水。 */
+ * 记就明说暂缺、不编比例，只摆本月堂食营收流水。 */
 function _ch402bSnapTxt(row) {
   if (row && row.deductYuan != null && row.ratePct != null) {
     return '本月团餐预订花费 ' + _ch402bMoney(row.deductYuan) +
-      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+      '、约占本月堂食营收流水的 ' + row.ratePct + '%';
   }
-  return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
+  return '这一项现账没单独记、暂缺不估比例，本月堂食营收流水 ' +
     _ch402bMoney(row ? row.monthRevYuan : null);
 }
 function _ch402bHasState() {
@@ -254,7 +254,7 @@ function _ch402bJournalCovered(day) {
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、店编号与店
  * 名样子对、办时确记着团餐预订且团餐预订占比照本月团餐预订花费额除
- * 本月全店营收流水对得上、团餐预订样子与比例对得上、办事花
+ * 本月堂食营收流水对得上、团餐预订样子与比例对得上、办事花
  * 费照规矩重算对平、单号样子对且单号里的日子与记录
  * 日子对得上、日子不在往后。合格记录先全筛出来再排
  * 新旧截断，前面堆多少垃圾也挤不掉真记录；重复单号
@@ -516,16 +516,16 @@ function _ch402bCompanyProfit() {
       profitPct: pv.profitPct == null ? null : +pv.profitPct };
   } catch (e) { return null; }
 }
-/* 本月团餐预订花费、全店营收、宴会人工对照与团餐退订流
+/* 本月团餐预订花费、堂食营收、宴会人工对照与团餐退订流
  * 水：只窥视总账原格里挂店号的流水。团餐预订花费认摘
- * 要写团餐预订/团餐订金/宴会预订/团餐预定的出账花费，全店营收认门店营收科目进账，宴
+ * 要写团餐预订/团餐订金/宴会预订/团餐预定的出账花费，堂食营收认门店营收科目进账，宴
  * 会人工对照认人工科目（labor）与摘要写宴会人工/服务员/
  * 人工的花费（团餐预订本身不进对照、免双计，只作对
  * 照），团餐退订类单列、不进团餐预订花费（最近一笔日
  * 子不限本月）。本卡亲手办的钱挂的是本卡编号，不在
  * 这里重复认。流水不在场返回 null，明说暂缺；流水
  * 在场但没认到团餐预订，就是没记，不摆零。占比在行里
- * 拿本月团餐预订花费除全店营收流水现算。 */
+ * 拿本月团餐预订花费除堂食营收流水现算。 */
 function _ch402bJournalBook(today) {
   var state = _ch402bState();
   var journal = state && _ch402bIsObj(state.money) ? state.money.journal : null;
@@ -541,9 +541,9 @@ function _ch402bJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进团餐预订账 */
-    if (/团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|打包|餐盒|等位|排队|叫号|骑手/.test(memo)) return;
+    if (/打包|餐盒|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手/.test(memo)) return;
     var isMeal = /(团餐预订|团餐订金|宴会预订|团餐预定)/.test(memo);
-    var isRefund = amtC < 0 && isMeal &&
+    var isRefund = amtC > 0 && isMeal &&
       /(退款|退回|退订|赔付)/.test(memo);
     var isFoodCost = amtC < 0 && !isMeal && !isRefund &&
       (e.acct === 'labor' || /(宴会人工|服务员|人工)/.test(memo));
@@ -569,7 +569,7 @@ function _ch402bJournalBook(today) {
       rec.revCount++;
     }
     if (isRefund) {
-      rec.refundYuan += Math.round(-amtC / 100);
+      rec.refundYuan += Math.round(amtC / 100);
       rec.refundCount++;
     }
   });
@@ -692,7 +692,7 @@ function _ch402bRow(s, today, jb) {
     row.missing.push('本月月初流水（账本只剩后半截，合计不完整）');
   } else if (open && !jb) row.missing.push('总账流水');
   else if (open && deductYuan != null && ratePct == null) {
-    row.missing.push('本月全店营收流水');
+    row.missing.push('本月堂食营收流水');
   }
   if (open && jb && deductYuan == null) row.missing.push('团餐预订花费（现账没单独记）');
   if (dailyRev == null) row.missing.push('日营收');
@@ -812,16 +812,16 @@ function _ch402bChain(row, group) {
     v1 = '没开门';
   } else if (row.phase === 'missing') {
     t1 = row.name + (place ? '在' + place : '') + '，团餐预订账暂缺：' +
-      row.missing.join('、') + '有一格没记上。团餐预订花费或全店营收哪一头没记清就不估占比，不编订了多少桌、单桌团餐钱多少。';
+      row.missing.join('、') + '有一格没记上。团餐预订花费或堂食营收哪一头没记清就不估占比，不编订了多少桌、单桌团餐钱多少。';
     v1 = '暂缺';
   } else if (!row.eligible) {
     t1 = row.name + (place ? '在' + place : '') + '，本月总账里没记团餐预订花费。这家店是没客人订团餐、还是团餐预订没单独记账，现账没记，明说暂缺，不估占比；没有团餐预订往账上传，日常安排照常走。';
     v1 = '没记团餐预订花费';
   } else {
     t1 = row.name + (place ? '在' + place : '') + '，本月团餐预订花费 ' +
-      _ch402bMoney(row.deductYuan) + '（' + row.deductCount + ' 笔流水），本月全店营收流水 ' +
-      _ch402bMoney(row.monthRevYuan) + '，团餐预订约占全店营收的 ' + row.ratePct +
-      '%。这个占比是拿本月真记的团餐预订花费除全店营收流水现算的，订了多少桌、单桌团餐钱多少，现账没单列，明说暂缺，不估单桌团餐钱。团餐预订的钱一笔笔从这家店账上出去，团餐预订占比就是这串的头一环。';
+      _ch402bMoney(row.deductYuan) + '（' + row.deductCount + ' 笔流水），本月堂食营收流水 ' +
+      _ch402bMoney(row.monthRevYuan) + '，团餐预订约占堂食营收的 ' + row.ratePct +
+      '%。这个占比是拿本月真记的团餐预订花费除堂食营收流水现算的，订了多少桌、单桌团餐钱多少，现账没单列，明说暂缺，不估单桌团餐钱。团餐预订的钱一笔笔从这家店账上出去，团餐预订占比就是这串的头一环。';
     v1 = '团餐预订约 ' + row.ratePct + '%';
   }
   steps.push({ key: 'rate', label: '一、团餐预订占营收多少', known: row.eligible, value: v1, text: t1 });
@@ -876,8 +876,8 @@ function _ch402bChain(row, group) {
       (group.cashYuan == null ? '暂缺' : _ch402bMoney(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch402bMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') + '。';
   } else {
-    t5 = row.name + '本月团餐预订花费 ' + _ch402bMoney(row.deductYuan) + '、约占本月全店营收流水的 ' + row.ratePct + '%' +
-      (group.heavyCount || group.payingCount ? '；眼下团餐预订花费偏厚的店 ' + group.heavyCount + ' 家、团餐预订花费在记的 ' + group.payingCount + ' 家，这几家本月团餐预订花费一共 ' + _ch402bMoney(group.deductTotal || 0) + '、本月全店营收流水一共 ' + _ch402bMoney(group.monthRevTotal || 0) : '') +
+    t5 = row.name + '本月团餐预订花费 ' + _ch402bMoney(row.deductYuan) + '、约占本月堂食营收流水的 ' + row.ratePct + '%' +
+      (group.heavyCount || group.payingCount ? '；眼下团餐预订花费偏厚的店 ' + group.heavyCount + ' 家、团餐预订花费在记的 ' + group.payingCount + ' 家，这几家本月团餐预订花费一共 ' + _ch402bMoney(group.deductTotal || 0) + '、本月堂食营收流水一共 ' + _ch402bMoney(group.monthRevTotal || 0) : '') +
       '。公司现金眼下 ' + (group.cashYuan == null ? '暂缺' : _ch402bMoney(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch402bMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') +
       '。团餐预订先动的是客人订不订、退不退订，跟着动的是宴会人工、团餐退订与口碑，最后才动集团现金；没记团餐预订花费的店不跟着一起变。';
@@ -888,7 +888,7 @@ function _ch402bChain(row, group) {
   var c2 = row.dailyRevYuan > 0 ? _ch402bCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
   if (row.phase === 'calm' && c1 != null) {
-    t6 = _ch402bKindNames.prep + '眼下要花 ' + _ch402bMoney(c1) + '，' + _ch402bKindNames.care + '花 ' + _ch402bMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月全店营收流水 ' + _ch402bMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+    t6 = _ch402bKindNames.prep + '眼下要花 ' + _ch402bMoney(c1) + '，' + _ch402bKindNames.care + '花 ' + _ch402bMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月堂食营收流水 ' + _ch402bMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
   } else if (c1 == null || row.phase === 'missing' ||
       row.phase === 'closed') {
     t6 = '日营收暂缺或这家店团餐预订账暂缺，团餐备席加派与订客回访哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
@@ -925,7 +925,7 @@ function _ch402bEntryView(e, rowById, today) {
         ? row.ratePct + '%' : null),
     cmp('本月团餐预订花费', e.deductYuanBefore == null ? null : _ch402bMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch402bMoney(row.deductYuan) : null),
-    cmp('本月全店营收流水', _ch402bMoney(e.monthRevYuanBefore),
+    cmp('本月堂食营收流水', _ch402bMoney(e.monthRevYuanBefore),
       row && row.monthRevYuan != null
         ? _ch402bMoney(row.monthRevYuan) : null),
     cmp('日营收', _ch402bMoney(e.dailyRevBefore),
@@ -977,7 +977,7 @@ function _ch402bReview(st, rowById, today) {
     ? '近一个月亲手办过' + recent.count + '回，共花' +
       _ch402bMoney(recent.totalYuan) + '；再往前一个月办过' +
       earlier.count + '回，共花' + _ch402bMoney(earlier.totalYuan) +
-      '。每回办时团餐预订占比多少、本月团餐预订花费多少、本月全店营收流水多少，' +
+      '。每回办时团餐预订占比多少、本月团餐预订花费多少、本月堂食营收流水多少，' +
       '眼下各是多少，都在下面对照。'
     : '近一个月还没亲手给哪家店办团餐备席加派或订客回访' +
       (earlier.count
@@ -1036,11 +1036,11 @@ function chain402bView(selId) {
       book.heavyCount + ' 家、团餐预订花费在记的 ' + book.payingCount + ' 家' +
       (book.deductTotal != null
         ? '，这几家本月团餐预订花费一共 ' + _ch402bMoney(book.deductTotal) +
-          '、本月全店营收流水一共 ' + _ch402bMoney(book.monthRevTotal) : '') +
+          '、本月堂食营收流水一共 ' + _ch402bMoney(book.monthRevTotal) : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
       (sel.eligible && sel.ratePct != null
         ? '，本月团餐预订花费 ' + _ch402bMoney(sel.deductYuan) +
-          '、约占本月全店营收流水的 ' + sel.ratePct + '%'
+          '、约占本月堂食营收流水的 ' + sel.ratePct + '%'
         : '') +
       '。' + (cash == null ? '' : '公司现金眼下 ' + _ch402bMoney(cash) + '。');
   }
@@ -1151,7 +1151,11 @@ function chain402bHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  if (confirmed !== true) {
+  var askedKey = kind + ':' + row.id + ':';
+  var askedAmt = _ch402bConfirm.indexOf(askedKey) === 0
+    ? +_ch402bConfirm.slice(askedKey.length) : null;
+  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
+  if (confirmed !== true || askedAmt == null) {
     _ch402bConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch402bSelId = row.id;
     return _ch402bReject('confirm',
@@ -1173,10 +1177,8 @@ function chain402bHelp(storeId, kindName, confirmed, opts) {
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  if (_ch402bConfirm.indexOf(askedKey) === 0 &&
-      +_ch402bConfirm.slice(askedKey.length) !== step.totalYuan) {
-    var askedYuan = +_ch402bConfirm.slice(askedKey.length);
+  if (askedAmt !== step.totalYuan) {
+    var askedYuan = askedAmt;
     _ch402bConfirm = askedKey + step.totalYuan;
     _ch402bSelId = row.id;
     return _ch402bReject('confirm',
@@ -1313,7 +1315,8 @@ function chain402bAct(act, arg, confirmed) {
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
     return chain402bHelp(storeId, kind, confirmed === true,
-      { founderConfirmed: confirmed === true });
+      { founderConfirmed: !!(arg && typeof arg === 'object' &&
+          arg.founderConfirmed === true) });
   }
   return { ok: false, reason: 'act', msg: '这件事先不做，团餐预订这串慢慢看。' };
 }
@@ -1360,8 +1363,6 @@ function chain402bCardHTML() {
     'border-left:4px solid #C99A3C;border-radius:16px;' +
     'padding:12px;color:#F3EAD8">';
   html += '<div style="' + _ch402bSubStyle() + '">' +
-    '总部运营把团餐预订这串摆开看：团餐预订占营收多少、宴会人工花多少作对照、每单到手多少、' +
-    '门店毛利还剩多少、传到集团现金多少；' +
     '哪家店团餐预订花费偏厚，就亲手办团餐备席加派、或订客回访。' +
     '</div>';
   if (_ch402bMsg) {

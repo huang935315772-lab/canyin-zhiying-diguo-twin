@@ -20,13 +20,13 @@ const SB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'
 const load = (g, f) => runInContext(fs.readFileSync(path.join(SB, f), 'utf8'), g, { filename: f });
 function J(g, code) { return JSON.parse(ev(g, `JSON.stringify(${code})`)); }
 
-/* 游戏日 214 = 2026年12月3日。天河店本月全店营收流
+/* 游戏日 214 = 2026年12月3日。天河店本月堂食营收流
  * 水 ¥200,000、停车券补贴花费 ¥16,000（停车券/停车/停车券/停车费 4 笔）、占比 8% 停车券补贴花费偏厚，食材花费对照
  * ¥80,000（食材科目 ¥64,000+食材进货 ¥16,000），本月停
  * 车退款 ¥3,000，日营收 ¥8,600/240 单，停车券集中补购
  * ¥1,600、商场停车联名 ¥1,100；北京1店全店 ¥100,000、
  * 停车费 ¥4,000、占比 4% 停车券补贴花费在记；深圳店没记停
- * 车券；广州旧店没开门；上海店记着停车券但全店营收流
+ * 车券；广州旧店没开门；上海店记着停车券但堂食营收流
  * 水暂缺；无账店停车券补贴花费偏厚但日营收暂缺。 */
 function fresh() {
   const g = createGameWithNewMods();
@@ -76,7 +76,7 @@ function fresh() {
       memo: '食材采购', bizRef: { type: 'store', id: 1 } },
     { day: 213, acct: 'misc', amountC: -1600000,
       memo: '食材进货费', bizRef: { type: 'store', id: 1 } },
-    { day: 213, acct: 'misc', amountC: -300000,
+    { day: 213, acct: 'misc', amountC: 300000,
       memo: '停车券退款', bizRef: { type: 'store', id: 1 } },
     { day: 212, acct: 'misc', amountC: -400000,
       memo: '停车费 行无疆·北京1店', bizRef: { type: 'store', id: 2 } },
@@ -144,7 +144,7 @@ test('链条读现账：占比食材花费对照每单毛利现金关系，暂�
   expect(v2.chain[2].value).toBe('暂缺');
   expect(v2.steps.prep.totalYuan).toBe(1400);
   expect(v2.steps.care.totalYuan).toBe(1000);
-  /* 没记停车券补贴花费、没开门、全店营收暂缺、日营收暂缺明说，不估 */
+  /* 没记停车券补贴花费、没开门、堂食营收暂缺、日营收暂缺明说，不估 */
   const calm = J(g, 'chain403aView(3)');
   expect(calm.sel.phase).toBe('calm'); // 上月流水不算本月；现账没单独记停车券花费，明说暂缺不编 // 本月营收流水真记着就能办，特定花费暂缺不编
   expect(calm.sel.missing.join('')).toContain('没单独记');
@@ -183,6 +183,7 @@ test('亲手二选一：先问一句、确认真扣公司现金一处留单号�
   expect(ask.msg).toContain('什么都还没变');
   expect(hasKey(g)).toBe(false);
   expect(snap(g)).toEqual(before);
+  J(g, `chain403aHelp(1, 'prep')`); /* 先问一句再确认 */
   const r = J(g, `chain403aHelp(1, 'prep', true)`);
   expect(r.ok).toBe(true);
   expect(r.docNo).toBe('TJ-20261203-001');
@@ -200,6 +201,7 @@ test('亲手二选一：先问一句、确认真扣公司现金一处留单号�
   expect(J(g, 'GAME.state.stores.list')).toEqual(before.stores);
   /* 亲手办的钱不进本月停车券花费重复算 */
   expect(J(g, 'chain403aView(1)').sel.deductYuan).toBe(16000);
+  J(g, `chain403aHelp(1, 'care')`); /* 先问一句再确认 */
   const again = J(g, `chain403aHelp(1, 'care', true)`);
   expect(again.ok).toBe(false);
   expect(again.msg).toContain('2027年1月2日');
@@ -212,6 +214,7 @@ test('亲手二选一：先问一句、确认真扣公司现金一处留单号�
       memo: '停车券 行无疆·天河店', bizRef: { type: 'store', id: 1 } },
     { day: 243, acct: 'rev_store', amountC: 19000000,
       memo: '门店营收 行无疆·天河店', bizRef: { type: 'store', id: 1 } });`);
+  J(g, `chain403aAct('care', 1)`); /* 先问一句再确认 */
   const r2 = J(g, `chain403aAct('care', 1, true)`);
   expect(r2.ok).toBe(true);
   expect(r2.docNo).toBe('SL-20270102-002');
@@ -235,6 +238,7 @@ test('拒绝零副作用：没记停车券补贴花费、没开门、暂缺、�
   expect(hasKey(g)).toBe(false);
   expect(snap(g)).toEqual(before);
   ev(g, 'GAME.state.money.cash = 100;');
+  J(g, `chain403aHelp(1, 'prep')`); /* 先问一句再确认 */
   const poor = J(g, `chain403aHelp(1, 'prep', true)`);
   expect(poor.ok).toBe(false);
   expect(poor.msg).toContain('还差');
@@ -246,12 +250,14 @@ test('拒绝零副作用：没记停车券补贴花费、没开门、暂缺、�
   expect(v2.sel.deductYuan).toBeNull();
   expect(v2.sel.ratePct).toBeNull();
   expect(v2.missing.join('')).toContain('暂缺');
+  J(g2, `chain403aHelp(1, 'prep')`); /* 先问一句再确认 */
   expect(J(g2, `chain403aHelp(1, 'prep', true)`).ok).toBe(false);
   expect(hasKey(g2)).toBe(false);
   expect(ev(g2, 'GAME.state.money.cash')).toBe(500000);
   const g3 = fresh();
   ev(g3, `var governanceMajorExecuteGate = function () {
     return { needFounderConfirm: true, reason: '这件大事须你亲手拍板' }; };`);
+  J(g3, `chain403aHelp(1, 'prep')`); /* 先问一句再确认 */
   const gated = J(g3, `chain403aHelp(1, 'prep', true)`);
   expect(gated.ok).toBe(false);
   expect(gated.reason).toBe('gate');
@@ -261,6 +267,7 @@ test('拒绝零副作用：没记停车券补贴花费、没开门、暂缺、�
 
 test('一个月回看：办时对眼下对照，近一月与再往前一月分开算', () => {
   const g = fresh();
+  J(g, `chain403aHelp(1, 'prep')`); /* 先问一句再确认 */
   J(g, `chain403aHelp(1, 'prep', true)`);
   let v = J(g, 'chain403aView(1)');
   expect(v.history).toHaveLength(1);
@@ -293,6 +300,7 @@ test('一个月回看：办时对眼下对照，近一月与再往前一月分�
 
 test('读档清洗验真：假记录挤不掉真记录、堵不了真干预，旧档清残留', () => {
   const g = fresh();
+  J(g, `chain403aHelp(1, 'prep')`); /* 先问一句再确认 */
   J(g, `chain403aHelp(1, 'prep', true)`);
   const saved = J(g, 'GAME.state.cross.chain403a');
   const base = { storeId: '1', storeName: '行无疆·天河店',
@@ -332,6 +340,7 @@ test('读档清洗验真：假记录挤不掉真记录、堵不了真干预，�
   const v = J(g, 'chain403aView(1)');
   expect(v.history).toHaveLength(1);
   expect(v.history[0].docNo).toBe('TJ-20261203-001');
+  J(g, `chain403aHelp(2, 'care')`); /* 先问一句再确认 */
   const r = J(g, `chain403aHelp(2, 'care', true)`);
   expect(r.ok).toBe(true);
   expect(r.totalYuan).toBe(1000);
@@ -388,6 +397,7 @@ test('两步确认变价拒绝：问完价变了不扣款，照新价再确认�
   expect(drift.msg).toContain('对不上了');
   expect(ev(g, 'GAME.state.money.cash')).toBe(500000);
   expect(hasKey(g)).toBe(false);
+  J(g, `chain403aHelp(1, 'prep')`); /* 先问一句再确认 */
   const r = J(g, `chain403aHelp(1, 'prep', true)`);
   expect(r.ok).toBe(true);
   expect(r.totalYuan).toBe(2200);
@@ -422,6 +432,7 @@ test('v4.01深查：只有本月营收流水、没特定摘要也能办且只扣
   expect(ask.msg).toContain('暂缺不估比例');
   expect(ask.msg).not.toContain('null');
   expect(ev(g, 'GAME.state.money.cash')).toBe(500000);
+  J(g, `chain403aHelp(1, 'prep')`); /* 先问一句再确认 */
   const r = J(g, `chain403aHelp(1, 'prep', true)`);
   expect(r.ok).toBe(true);
   expect(r.phaseBefore).toBe('calm');
@@ -435,6 +446,7 @@ test('v4.01深查：只有本月营收流水、没特定摘要也能办且只扣
   expect(hits[0].memo).not.toContain('占比');
   expect(hits[0].memo).not.toContain('null');
   /* 冷却不放松：同店再办不扣第二次 */
+  J(g, `chain403aHelp(1, 'care')`); /* 先问一句再确认 */
   const again = J(g, `chain403aHelp(1, 'care', true)`);
   expect(again.ok).toBe(false);
   expect(ev(g, 'GAME.state.money.cash')).toBe(500000 - r.totalYuan);

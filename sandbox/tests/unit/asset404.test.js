@@ -1,5 +1,5 @@
 /* 物件总册第十七步 v4.04 测试：九册复用核对深化一小步
- * （收齐九册、重号/错册/同名分清同册与跨册/精度档/
+ * （收齐九册、重号/错册/同名分清同册与跨册/样子细致程度/
  * 样子说明待补/食材批次账查得出、账上点得到与只登记
  * 样子按册分开报、样子说明缺口按册列、复用实证分多
  * 赛道共用与多处取用两类、册间引用完整性（赛道引用
@@ -417,14 +417,14 @@ test('前面几册全缺：第十四批照样在册，其余八册明说暂缺�
   expect(ctx.asset404CardHTML('character')).toContain('暂缺');
 });
 
-test('核对查得出：重号、错册、同名分同册跨册、精度档批次、引用与缺号', () => {
+test('核对查得出：重号、错册、同名分同册跨册、样子细致程度批次、引用与缺号', () => {
   const ctx = load();
   ctx.asset384Books = () => ([
     { key: 'character', entries: [
       { id: 'xw-chr-staff-store-001', name: '门店店员', tierName: '近看细致' },
       { id: 'xw-chr-staff-hq-001', name: '门店店员', tierName: '近看细致' },
       { id: 'xw-veh-street-car-001', name: '错册的件', tierName: '近看细致' },
-      { id: 'xw-chr-guest-diner-001', name: '没写精度档的件', tierName: '' },
+      { id: 'xw-chr-guest-diner-001', name: '没写样子细致程度的件', tierName: '' },
       { id: 'xw-chr-staff-store-003', name: '门店店长', tierName: '近看细致' },
     ] },
     { key: 'vehicle', entries: [
@@ -462,7 +462,7 @@ test('核对查得出：重号、错册、同名分同册跨册、精度档批�
   expect(a.segmentConflicts[0].books).toEqual(['人物册', '车辆册', '道具册']);
   expect(a.tierGapTotal).toBe(1);
   expect(a.tierGapsByBook).toEqual([
-    { key: 'character', name: '人物册', gapCount: 1, names: ['没写精度档的件'] }]);
+    { key: 'character', name: '人物册', gapCount: 1, names: ['没写样子细致程度的件'] }]);
   expect(a.foodBatchCounts.sampleNoBatch).toBe(1);
   // 册间引用：写了册上没有的赛道、抽样件没写赛道都查得出
   expect(a.refDanglingCount).toBe(1);
@@ -492,8 +492,8 @@ test('核对查得出：重号、错册、同名分同册跨册、精度档批�
   expect(html).toContain('不擅自合并');
   expect(html).toContain('批次还没写明');
   expect(html).toContain('编号末段同名却分属不同册的1组');
-  expect(html).toContain('精度档缺口清单共1件');
-  expect(html).toContain('人物册缺1件（没写精度档的件）');
+  expect(html).toContain('样子细致程度缺口清单共1件');
+  expect(html).toContain('人物册缺1件（没写样子细致程度的件）');
   expect(html).toContain('跨册冲突1个');
   expect(html).toContain('账上点得到与只登记样子按册列');
   expect(html).toContain('复用实证分两类');
@@ -572,7 +572,7 @@ test('卡片文案：核对与第十四批展开点名、复用同编号、无�
   expect(audit).toContain('人物册');
   expect(audit).toContain('特效册');
   expect(audit).toContain('同一编号');
-  expect(audit).toContain('主要精度档');
+  expect(audit).toContain('主要样子细致程度');
   expect(audit).toContain('账上点得到例子的');
   expect(audit).toContain('食材抽样第一批47味、第二批36味、第三批36味、第四批36味、第五批36味、第六批36味、第七批36味、第八批36味、第九批36味、第十批36味、第十一批36味、第十二批36味、第十三批36味、第十四批36味');
   expect(audit).toContain('册间引用核对：食材写明赛道引用1071处，都对得上十二赛道');
@@ -699,7 +699,7 @@ test('第十七步再深一层：一百六十八格补录、格内编号与同�
   expect(a.text).toContain('格内登记单位复核：一百六十八格里共复核1071味次，格内单位都照「味」登记');
   expect(a.cellTierIssueCount).toBe(0);
   expect(a.cellTierChecked).toBe(1071);
-  expect(a.text).toContain('格内精度档复核：一百六十八格里共复核1071味次，格内精度档都照近看细致登记');
+  expect(a.text).toContain('格内样子细致程度复核：一百六十八格里共复核1071味次，格内样子细致程度都照近看细致登记');
   expect(a.cellDescIssueCount).toBe(0);
   expect(a.cellDescChecked).toBe(1071);
   expect(a.text).toContain('格内样子说明复核：一百六十八格里共复核1071味次，格内样子说明都写明了');
@@ -710,7 +710,7 @@ test('第十七步再深一层：一百六十八格补录、格内编号与同�
   expect(html).toContain('第14批覆盖12条赛道');
   expect(html).toContain('格内同名复核');
   expect(html).toContain('格内登记单位复核');
-  expect(html).toContain('格内精度档复核');
+  expect(html).toContain('格内样子细致程度复核');
   expect(html).toContain('格内样子说明复核');
   // 没对上时缺格、补录、格内编号都数不到，明说暂缺
   const bare = load();
@@ -736,7 +736,7 @@ test('第十七步再深一层：一百六十八格补录、格内编号与同�
   expect(a2.cellUnitChecked).toBe(78);
   expect(a2.text).toContain('没对上的册格内单位数不到、暂缺');
   expect(a2.cellTierChecked).toBe(78);
-  expect(a2.text).toContain('没对上的册格内精度档数不到、暂缺');
+  expect(a2.text).toContain('没对上的册格内样子细致程度数不到、暂缺');
   expect(a2.cellDescChecked).toBe(78);
   expect(a2.text).toContain('没对上的册格内样子说明数不到、暂缺');
   expect(bare.asset404CardHTML('audit')).toContain('只摆出来待补、不擅自登记');
@@ -782,7 +782,7 @@ test('补录清单与格内编号查得出：不足三味差几味、重号断�
   const tierIssue = a.cellTierIssues.find(
     (r) => r.batch === 7 && r.track === '火锅');
   expect(tierIssue.badTierNames).toEqual(['海带丝']);
-  expect(a.text).toContain('格有精度档没写明或不是近看细致的');
+  expect(a.text).toContain('格有样子细致程度没写明或不是近看细致的');
   const descIssue = a.cellDescIssues.find(
     (r) => r.batch === 7 && r.track === '火锅');
   expect(descIssue.badDescNames).toEqual(['海带丝']);
@@ -804,9 +804,9 @@ test('补录清单与格内编号查得出：不足三味差几味、重号断�
   expect(html).toContain('格内登记单位复核');
   expect(html).toContain('单位对不上（海带丝）');
   expect(html).toContain('不擅自改单位');
-  expect(html).toContain('格内精度档复核');
-  expect(html).toContain('精度档对不上（海带丝）');
-  expect(html).toContain('不擅自改档');
+  expect(html).toContain('格内样子细致程度复核');
+  expect(html).toContain('样子细致程度对不上（海带丝）');
+  expect(html).toContain('不擅自改样子细致程度');
   expect(html).toContain('格内样子说明复核');
   expect(html).toContain('样子说明没写明（海带丝）');
   expect(html).toContain('不擅自补写');

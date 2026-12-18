@@ -1,6 +1,6 @@
 /* ================= 儿童餐赠品怎么传到账上（sandbox/chain404a.js）v4.04 =================
  * 五链新一条（照 403 结构、单号前缀 ZB/QZ 与旧条分开）：赠品一件件送出去，一
- * 路摆到账上——本月儿童餐赠品花费约占全店营收几成、食
+ * 路摆到账上——本月儿童餐赠品花费约占堂食营收几成、食
  * 材花费照真记多少作对照、每单到手摊算估算明说、门
  * 店毛利还剩多少、传到集团现金多少，赠品集中补购与亲子活动筹备两头现金摆哪头，带孩子来的亲子客、店长、采购、总部运营四方谁连着谁，一张卡看清；老
  * 板亲手选一件办，钱真从公司现金出、留单号凭证；一
@@ -8,14 +8,14 @@
  *   ① 只读现账（现账没单独记儿童餐赠品花费时明说暂缺、
  *      不编不办）：门店名单与总账流水原格守卫读取，
  *      儿童餐赠品花费认摘要写儿童餐/赠品/亲子
- *      的花费，全店营收认门店营收科目
+ *      的花费，堂食营收认门店营收科目
  *      （rev_store）进账，食材花费对照认食材科目
  *      （food）与摘要写食材/进货的花费
  *      （儿童餐赠品本身不进对照、免双计），赠品退款类
  *      （摘要写儿童餐/赠品/亲子又写
  *      退款/退回/退货/赔付）单列、不进儿童餐赠品花费。现账无儿童餐赠品
  *      专用科目。账上没单独记赠品件数与单件赠品钱：占
- *      比只拿本月真记儿童餐赠品花费除全店营收流水现算，
+ *      比只拿本月真记儿童餐赠品花费除堂食营收流水现算，
  *      哪一头没记就明说暂缺、不估单件赠品钱；店员人数
  *      读门店名单现数摆对照。每单摊算照全店单量估算
  *      明说。只看不落键、不替总账落键，儿童餐赠品花费已
@@ -155,7 +155,7 @@ function _ch404aCost(kind, dailyRevYuan) {
   return { baseYuan: kp.baseYuan, subYuan: total - kp.baseYuan,
     totalYuan: total };
 }
-/* 儿童餐赠品花费偏厚到什么地步：本月儿童餐赠品花费占全店营收流水百分之
+/* 儿童餐赠品花费偏厚到什么地步：本月儿童餐赠品花费占堂食营收流水百分之
  * 六以上算儿童餐赠品花费偏厚，记着儿童餐赠品但比例低一些算儿童餐赠品花费在记；清洗
  * 时照同一规矩对平。 */
 function _ch404aPhaseOf(ratePct) {
@@ -165,13 +165,13 @@ function _ch404aPhaseOf(ratePct) {
   return 'calm';
 }
 /* 办时快照一句话：特定花费真记着就照真记摆，没单独
- * 记就明说暂缺、不编比例，只摆本月全店营收流水。 */
+ * 记就明说暂缺、不编比例，只摆本月堂食营收流水。 */
 function _ch404aSnapTxt(row) {
   if (row && row.deductYuan != null && row.ratePct != null) {
     return '本月儿童餐赠品花费 ' + _ch404aMoney(row.deductYuan) +
-      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+      '、约占本月堂食营收流水的 ' + row.ratePct + '%';
   }
-  return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
+  return '这一项现账没单独记、暂缺不估比例，本月堂食营收流水 ' +
     _ch404aMoney(row ? row.monthRevYuan : null);
 }
 function _ch404aHasState() {
@@ -253,7 +253,7 @@ function _ch404aJournalCovered(day) {
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、店编号与店
  * 名样子对、办时确记着儿童餐赠品且儿童餐赠品占比照本月儿童餐赠品花费额除
- * 本月全店营收流水对得上、儿童餐赠品样子与比例对得上、办事花
+ * 本月堂食营收流水对得上、儿童餐赠品样子与比例对得上、办事花
  * 费照规矩重算对平、单号样子对且单号里的日子与记录
  * 日子对得上、日子不在往后。合格记录先全筛出来再排
  * 新旧截断，前面堆多少垃圾也挤不掉真记录；重复单号
@@ -515,16 +515,16 @@ function _ch404aCompanyProfit() {
       profitPct: pv.profitPct == null ? null : +pv.profitPct };
   } catch (e) { return null; }
 }
-/* 本月儿童餐赠品花费、全店营收、食材花费对照与赠品退款流
+/* 本月儿童餐赠品花费、堂食营收、食材花费对照与赠品退款流
  * 水：只窥视总账原格里挂店号的流水。儿童餐赠品花费认摘
- * 要写儿童餐/赠品/亲子的花费，全店营收认门店营收科目进账，食
+ * 要写儿童餐/赠品/亲子的花费，堂食营收认门店营收科目进账，食
  * 材花费对照认食材科目（food）与摘要写食材/进货
  * 的花费（儿童餐赠品本身不进对照、免双计，只作对
  * 照），赠品退款类单列、不进儿童餐赠品花费（最近一笔日
  * 子不限本月）。本卡亲手办的钱挂的是本卡编号，不在
  * 这里重复认。流水不在场返回 null，明说暂缺；流水
  * 在场但没认到儿童餐赠品，就是没记，不摆零。占比在行里
- * 拿本月儿童餐赠品花费除全店营收流水现算。 */
+ * 拿本月儿童餐赠品花费除堂食营收流水现算。 */
 function _ch404aJournalBook(today) {
   var state = _ch404aState();
   var journal = state && _ch404aIsObj(state.money) ? state.money.journal : null;
@@ -540,9 +540,9 @@ function _ch404aJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进儿童餐赠品账 */
-    if (/打包|餐盒|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|团餐|等位|排队|叫号|骑手|停车|招牌|灯箱/.test(memo)) return;
+    if (/打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|保洁|清洁外包|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手/.test(memo)) return;
     var isGift = /(儿童餐|赠品|亲子)/.test(memo);
-    var isRefund = amtC < 0 && isGift &&
+    var isRefund = amtC > 0 && isGift &&
       /(退款|退回|退货|赔付)/.test(memo);
     var isFoodCost = amtC < 0 && !isGift && !isRefund &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
@@ -568,7 +568,7 @@ function _ch404aJournalBook(today) {
       rec.revCount++;
     }
     if (isRefund) {
-      rec.refundYuan += Math.round(-amtC / 100);
+      rec.refundYuan += Math.round(amtC / 100);
       rec.refundCount++;
     }
   });
@@ -691,7 +691,7 @@ function _ch404aRow(s, today, jb) {
     row.missing.push('本月月初流水（账本只剩后半截，合计不完整）');
   } else if (open && !jb) row.missing.push('总账流水');
   else if (open && deductYuan != null && ratePct == null) {
-    row.missing.push('本月全店营收流水');
+    row.missing.push('本月堂食营收流水');
   }
   if (open && jb && deductYuan == null) row.missing.push('儿童餐赠品花费（现账没单独记）');
   if (dailyRev == null) row.missing.push('日营收');
@@ -811,16 +811,16 @@ function _ch404aChain(row, group) {
     v1 = '没开门';
   } else if (row.phase === 'missing') {
     t1 = row.name + (place ? '在' + place : '') + '，儿童餐赠品账暂缺：' +
-      row.missing.join('、') + '有一格没记上。儿童餐赠品花费或全店营收哪一头没记清就不估占比，不编送了多少件、单件赠品钱多少。';
+      row.missing.join('、') + '有一格没记上。儿童餐赠品花费或堂食营收哪一头没记清就不估占比，不编送了多少件、单件赠品钱多少。';
     v1 = '暂缺';
   } else if (!row.eligible) {
     t1 = row.name + (place ? '在' + place : '') + '，本月总账里没记儿童餐赠品花费。这家店是没亲子客来、还是儿童餐赠品没单独记账，现账没记，明说暂缺，不估占比；没有儿童餐赠品往账上传，日常安排照常走。';
     v1 = '没记儿童餐赠品花费';
   } else {
     t1 = row.name + (place ? '在' + place : '') + '，本月儿童餐赠品花费 ' +
-      _ch404aMoney(row.deductYuan) + '（' + row.deductCount + ' 笔流水），本月全店营收流水 ' +
-      _ch404aMoney(row.monthRevYuan) + '，儿童餐赠品约占全店营收的 ' + row.ratePct +
-      '%。这个占比是拿本月真记的儿童餐赠品花费除全店营收流水现算的，送了多少件、单件赠品钱多少，现账没单列，明说暂缺，不估单件赠品钱。儿童餐赠品的钱一笔笔从这家店账上出去，儿童餐赠品占比就是这串的头一环。';
+      _ch404aMoney(row.deductYuan) + '（' + row.deductCount + ' 笔流水），本月堂食营收流水 ' +
+      _ch404aMoney(row.monthRevYuan) + '，儿童餐赠品约占堂食营收的 ' + row.ratePct +
+      '%。这个占比是拿本月真记的儿童餐赠品花费除堂食营收流水现算的，送了多少件、单件赠品钱多少，现账没单列，明说暂缺，不估单件赠品钱。儿童餐赠品的钱一笔笔从这家店账上出去，儿童餐赠品占比就是这串的头一环。';
     v1 = '儿童餐赠品约 ' + row.ratePct + '%';
   }
   steps.push({ key: 'rate', label: '一、儿童餐赠品占营收多少', known: row.eligible, value: v1, text: t1 });
@@ -875,8 +875,8 @@ function _ch404aChain(row, group) {
       (group.cashYuan == null ? '暂缺' : _ch404aMoney(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch404aMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') + '。';
   } else {
-    t5 = row.name + '本月儿童餐赠品花费 ' + _ch404aMoney(row.deductYuan) + '、约占本月全店营收流水的 ' + row.ratePct + '%' +
-      (group.heavyCount || group.payingCount ? '；眼下儿童餐赠品花费偏厚的店 ' + group.heavyCount + ' 家、儿童餐赠品花费在记的 ' + group.payingCount + ' 家，这几家本月儿童餐赠品花费一共 ' + _ch404aMoney(group.deductTotal || 0) + '、本月全店营收流水一共 ' + _ch404aMoney(group.monthRevTotal || 0) : '') +
+    t5 = row.name + '本月儿童餐赠品花费 ' + _ch404aMoney(row.deductYuan) + '、约占本月堂食营收流水的 ' + row.ratePct + '%' +
+      (group.heavyCount || group.payingCount ? '；眼下儿童餐赠品花费偏厚的店 ' + group.heavyCount + ' 家、儿童餐赠品花费在记的 ' + group.payingCount + ' 家，这几家本月儿童餐赠品花费一共 ' + _ch404aMoney(group.deductTotal || 0) + '、本月堂食营收流水一共 ' + _ch404aMoney(group.monthRevTotal || 0) : '') +
       '。公司现金眼下 ' + (group.cashYuan == null ? '暂缺' : _ch404aMoney(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch404aMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') +
       '。儿童餐赠品先动的是带孩子来的亲子客愿不愿意来、赠品够不够送，跟着动的是食材花费、赠品退款与口碑，最后才动集团现金；没记儿童餐赠品花费的店不跟着一起变。';
@@ -887,7 +887,7 @@ function _ch404aChain(row, group) {
   var c2 = row.dailyRevYuan > 0 ? _ch404aCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
   if (row.phase === 'calm' && c1 != null) {
-    t6 = _ch404aKindNames.prep + '眼下要花 ' + _ch404aMoney(c1) + '，' + _ch404aKindNames.care + '花 ' + _ch404aMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月全店营收流水 ' + _ch404aMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+    t6 = _ch404aKindNames.prep + '眼下要花 ' + _ch404aMoney(c1) + '，' + _ch404aKindNames.care + '花 ' + _ch404aMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月堂食营收流水 ' + _ch404aMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
   } else if (c1 == null || row.phase === 'missing' ||
       row.phase === 'closed') {
     t6 = '日营收暂缺或这家店儿童餐赠品账暂缺，赠品集中补购与亲子活动筹备哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
@@ -924,7 +924,7 @@ function _ch404aEntryView(e, rowById, today) {
         ? row.ratePct + '%' : null),
     cmp('本月儿童餐赠品花费', e.deductYuanBefore == null ? null : _ch404aMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch404aMoney(row.deductYuan) : null),
-    cmp('本月全店营收流水', _ch404aMoney(e.monthRevYuanBefore),
+    cmp('本月堂食营收流水', _ch404aMoney(e.monthRevYuanBefore),
       row && row.monthRevYuan != null
         ? _ch404aMoney(row.monthRevYuan) : null),
     cmp('日营收', _ch404aMoney(e.dailyRevBefore),
@@ -976,7 +976,7 @@ function _ch404aReview(st, rowById, today) {
     ? '近一个月亲手办过' + recent.count + '回，共花' +
       _ch404aMoney(recent.totalYuan) + '；再往前一个月办过' +
       earlier.count + '回，共花' + _ch404aMoney(earlier.totalYuan) +
-      '。每回办时儿童餐赠品占比多少、本月儿童餐赠品花费多少、本月全店营收流水多少，' +
+      '。每回办时儿童餐赠品占比多少、本月儿童餐赠品花费多少、本月堂食营收流水多少，' +
       '眼下各是多少，都在下面对照。'
     : '近一个月还没亲手给哪家店办赠品集中补购或亲子活动筹备' +
       (earlier.count
@@ -1035,11 +1035,11 @@ function chain404aView(selId) {
       book.heavyCount + ' 家、儿童餐赠品花费在记的 ' + book.payingCount + ' 家' +
       (book.deductTotal != null
         ? '，这几家本月儿童餐赠品花费一共 ' + _ch404aMoney(book.deductTotal) +
-          '、本月全店营收流水一共 ' + _ch404aMoney(book.monthRevTotal) : '') +
+          '、本月堂食营收流水一共 ' + _ch404aMoney(book.monthRevTotal) : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
       (sel.eligible && sel.ratePct != null
         ? '，本月儿童餐赠品花费 ' + _ch404aMoney(sel.deductYuan) +
-          '、约占本月全店营收流水的 ' + sel.ratePct + '%'
+          '、约占本月堂食营收流水的 ' + sel.ratePct + '%'
         : '') +
       '。' + (cash == null ? '' : '公司现金眼下 ' + _ch404aMoney(cash) + '。');
   }
@@ -1150,7 +1150,11 @@ function chain404aHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  if (confirmed !== true) {
+  var askedKey = kind + ':' + row.id + ':';
+  var askedAmt = _ch404aConfirm.indexOf(askedKey) === 0
+    ? +_ch404aConfirm.slice(askedKey.length) : null;
+  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
+  if (confirmed !== true || askedAmt == null) {
     _ch404aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch404aSelId = row.id;
     return _ch404aReject('confirm',
@@ -1172,10 +1176,8 @@ function chain404aHelp(storeId, kindName, confirmed, opts) {
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  if (_ch404aConfirm.indexOf(askedKey) === 0 &&
-      +_ch404aConfirm.slice(askedKey.length) !== step.totalYuan) {
-    var askedYuan = +_ch404aConfirm.slice(askedKey.length);
+  if (askedAmt !== step.totalYuan) {
+    var askedYuan = askedAmt;
     _ch404aConfirm = askedKey + step.totalYuan;
     _ch404aSelId = row.id;
     return _ch404aReject('confirm',
@@ -1312,7 +1314,8 @@ function chain404aAct(act, arg, confirmed) {
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
     return chain404aHelp(storeId, kind, confirmed === true,
-      { founderConfirmed: confirmed === true });
+      { founderConfirmed: !!(arg && typeof arg === 'object' &&
+          arg.founderConfirmed === true) });
   }
   return { ok: false, reason: 'act', msg: '这件事先不做，儿童餐赠品这串慢慢看。' };
 }
@@ -1359,8 +1362,6 @@ function chain404aCardHTML() {
     'border-left:4px solid #C99A3C;border-radius:16px;' +
     'padding:12px;color:#F3EAD8">';
   html += '<div style="' + _ch404aSubStyle() + '">' +
-    '总部运营把儿童餐赠品这串摆开看：儿童餐赠品占营收多少、食材花费花多少作对照、每单到手多少、' +
-    '门店毛利还剩多少、传到集团现金多少；' +
     '哪家店儿童餐赠品花费偏厚，就亲手办赠品集中补购、或亲子活动筹备。' +
     '</div>';
   if (_ch404aMsg) {

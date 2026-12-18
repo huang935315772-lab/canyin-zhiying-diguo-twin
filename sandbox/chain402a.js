@@ -1,6 +1,6 @@
 /* ================= 打包耗材怎么传到账上（sandbox/chain402a.js）v4.02 =================
  * 五链新一条（照 400 结构、单号前缀 BH/HB 与旧条分开）：餐盒打包袋一单单用出去，一
- * 路摆到账上——本月打包耗材花费约占全店营收几成、食
+ * 路摆到账上——本月打包耗材花费约占堂食营收几成、食
  * 材花费照真记多少作对照、每单到手摊算估算明说、门
  * 店毛利还剩多少、传到集团现金多少，耗材集中补仓与环保餐盒换装两头现金摆哪头，点外卖的客人、店长、后厨打包与配送、总部运营四方谁连着谁，一张卡看清；老
  * 板亲手选一件办，钱真从公司现金出、留单号凭证；一
@@ -8,14 +8,14 @@
  *   ① 只读现账（现账没单独记打包耗材花费时明说暂缺、
  *      不编不办）：门店名单与总账流水原格守卫读取，
  *      打包耗材花费认摘要写打包耗材/打包盒/打包
- *      袋/餐盒的花费，全店营收认门店营收科目
+ *      袋/餐盒的花费，堂食营收认门店营收科目
  *      （rev_store）进账，食材花费对照认食材科目
  *      （food）与摘要写食材/进货的花费
  *      （打包耗材本身不进对照、免双计），耗材退回类
  *      （摘要写打包耗材/打包盒/打包袋/餐盒又写
  *      退款/退回/退货/赔付）单列、不进打包耗材花费。现账无打包耗材
  *      专用科目。账上没单独记耗材件数与单件耗材钱：占
- *      比只拿本月真记打包耗材花费除全店营收流水现算，
+ *      比只拿本月真记打包耗材花费除堂食营收流水现算，
  *      哪一头没记就明说暂缺、不估单件耗材钱；店员人数
  *      读门店名单现数摆对照。每单摊算照全店单量估算
  *      明说。只看不落键、不替总账落键，打包耗材花费已
@@ -155,7 +155,7 @@ function _ch402aCost(kind, dailyRevYuan) {
   return { baseYuan: kp.baseYuan, subYuan: total - kp.baseYuan,
     totalYuan: total };
 }
-/* 打包耗材花费偏厚到什么地步：本月打包耗材花费占全店营收流水百分之
+/* 打包耗材花费偏厚到什么地步：本月打包耗材花费占堂食营收流水百分之
  * 六以上算打包耗材花费偏厚，记着打包耗材但比例低一些算打包耗材花费在记；清洗
  * 时照同一规矩对平。 */
 function _ch402aPhaseOf(ratePct) {
@@ -165,13 +165,13 @@ function _ch402aPhaseOf(ratePct) {
   return 'calm';
 }
 /* 办时快照一句话：特定花费真记着就照真记摆，没单独
- * 记就明说暂缺、不编比例，只摆本月全店营收流水。 */
+ * 记就明说暂缺、不编比例，只摆本月堂食营收流水。 */
 function _ch402aSnapTxt(row) {
   if (row && row.deductYuan != null && row.ratePct != null) {
     return '本月打包耗材花费 ' + _ch402aMoney(row.deductYuan) +
-      '、约占本月全店营收流水的 ' + row.ratePct + '%';
+      '、约占本月堂食营收流水的 ' + row.ratePct + '%';
   }
-  return '这一项现账没单独记、暂缺不估比例，本月全店营收流水 ' +
+  return '这一项现账没单独记、暂缺不估比例，本月堂食营收流水 ' +
     _ch402aMoney(row ? row.monthRevYuan : null);
 }
 function _ch402aHasState() {
@@ -253,7 +253,7 @@ function _ch402aJournalCovered(day) {
 }
 /* 坏档清洗：只认白名单字段。记录须种类对、店编号与店
  * 名样子对、办时确记着打包耗材且打包耗材占比照本月打包耗材花费额除
- * 本月全店营收流水对得上、打包耗材样子与比例对得上、办事花
+ * 本月堂食营收流水对得上、打包耗材样子与比例对得上、办事花
  * 费照规矩重算对平、单号样子对且单号里的日子与记录
  * 日子对得上、日子不在往后。合格记录先全筛出来再排
  * 新旧截断，前面堆多少垃圾也挤不掉真记录；重复单号
@@ -515,16 +515,16 @@ function _ch402aCompanyProfit() {
       profitPct: pv.profitPct == null ? null : +pv.profitPct };
   } catch (e) { return null; }
 }
-/* 本月打包耗材花费、全店营收、食材花费对照与耗材退回流
+/* 本月打包耗材花费、堂食营收、食材花费对照与耗材退回流
  * 水：只窥视总账原格里挂店号的流水。打包耗材花费认摘
- * 要写打包耗材/打包盒/打包袋/餐盒的花费，全店营收认门店营收科目进账，食
+ * 要写打包耗材/打包盒/打包袋/餐盒的花费，堂食营收认门店营收科目进账，食
  * 材花费对照认食材科目（food）与摘要写食材/进货
  * 的花费（打包耗材本身不进对照、免双计，只作对
  * 照），耗材退回类单列、不进打包耗材花费（最近一笔日
  * 子不限本月）。本卡亲手办的钱挂的是本卡编号，不在
  * 这里重复认。流水不在场返回 null，明说暂缺；流水
  * 在场但没认到打包耗材，就是没记，不摆零。占比在行里
- * 拿本月打包耗材花费除全店营收流水现算。 */
+ * 拿本月打包耗材花费除堂食营收流水现算。 */
 function _ch402aJournalBook(today) {
   var state = _ch402aState();
   var journal = state && _ch402aIsObj(state.money) ? state.money.journal : null;
@@ -540,9 +540,9 @@ function _ch402aJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进打包耗材账 */
-    if (/团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|团餐|等位|排队|叫号|骑手/.test(memo)) return;
+    if (/团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手/.test(memo)) return;
     var isMeal = /(打包耗材|打包盒|打包袋|餐盒)/.test(memo);
-    var isRefund = amtC < 0 && isMeal &&
+    var isRefund = amtC > 0 && isMeal &&
       /(退款|退回|退货|赔付)/.test(memo);
     var isFoodCost = amtC < 0 && !isMeal && !isRefund &&
       (e.acct === 'food' || /(食材|进货)/.test(memo));
@@ -568,7 +568,7 @@ function _ch402aJournalBook(today) {
       rec.revCount++;
     }
     if (isRefund) {
-      rec.refundYuan += Math.round(-amtC / 100);
+      rec.refundYuan += Math.round(amtC / 100);
       rec.refundCount++;
     }
   });
@@ -691,7 +691,7 @@ function _ch402aRow(s, today, jb) {
     row.missing.push('本月月初流水（账本只剩后半截，合计不完整）');
   } else if (open && !jb) row.missing.push('总账流水');
   else if (open && deductYuan != null && ratePct == null) {
-    row.missing.push('本月全店营收流水');
+    row.missing.push('本月堂食营收流水');
   }
   if (open && jb && deductYuan == null) row.missing.push('打包耗材花费（现账没单独记）');
   if (dailyRev == null) row.missing.push('日营收');
@@ -811,16 +811,16 @@ function _ch402aChain(row, group) {
     v1 = '没开门';
   } else if (row.phase === 'missing') {
     t1 = row.name + (place ? '在' + place : '') + '，打包耗材账暂缺：' +
-      row.missing.join('、') + '有一格没记上。打包耗材花费或全店营收哪一头没记清就不估占比，不编用了多少件、单件耗材钱多少。';
+      row.missing.join('、') + '有一格没记上。打包耗材花费或堂食营收哪一头没记清就不估占比，不编用了多少件、单件耗材钱多少。';
     v1 = '暂缺';
   } else if (!row.eligible) {
     t1 = row.name + (place ? '在' + place : '') + '，本月总账里没记打包耗材花费。这家店是没客人打包带走、还是打包耗材没单独记账，现账没记，明说暂缺，不估占比；没有打包耗材往账上传，日常安排照常走。';
     v1 = '没记打包耗材花费';
   } else {
     t1 = row.name + (place ? '在' + place : '') + '，本月打包耗材花费 ' +
-      _ch402aMoney(row.deductYuan) + '（' + row.deductCount + ' 笔流水），本月全店营收流水 ' +
-      _ch402aMoney(row.monthRevYuan) + '，打包耗材约占全店营收的 ' + row.ratePct +
-      '%。这个占比是拿本月真记的打包耗材花费除全店营收流水现算的，用了多少件、单件耗材钱多少，现账没单列，明说暂缺，不估单件耗材钱。打包耗材的钱一笔笔从这家店账上出去，打包耗材占比就是这串的头一环。';
+      _ch402aMoney(row.deductYuan) + '（' + row.deductCount + ' 笔流水），本月堂食营收流水 ' +
+      _ch402aMoney(row.monthRevYuan) + '，打包耗材约占堂食营收的 ' + row.ratePct +
+      '%。这个占比是拿本月真记的打包耗材花费除堂食营收流水现算的，用了多少件、单件耗材钱多少，现账没单列，明说暂缺，不估单件耗材钱。打包耗材的钱一笔笔从这家店账上出去，打包耗材占比就是这串的头一环。';
     v1 = '打包耗材约 ' + row.ratePct + '%';
   }
   steps.push({ key: 'rate', label: '一、打包耗材占营收多少', known: row.eligible, value: v1, text: t1 });
@@ -875,8 +875,8 @@ function _ch402aChain(row, group) {
       (group.cashYuan == null ? '暂缺' : _ch402aMoney(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch402aMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') + '。';
   } else {
-    t5 = row.name + '本月打包耗材花费 ' + _ch402aMoney(row.deductYuan) + '、约占本月全店营收流水的 ' + row.ratePct + '%' +
-      (group.heavyCount || group.payingCount ? '；眼下打包耗材花费偏厚的店 ' + group.heavyCount + ' 家、打包耗材花费在记的 ' + group.payingCount + ' 家，这几家本月打包耗材花费一共 ' + _ch402aMoney(group.deductTotal || 0) + '、本月全店营收流水一共 ' + _ch402aMoney(group.monthRevTotal || 0) : '') +
+    t5 = row.name + '本月打包耗材花费 ' + _ch402aMoney(row.deductYuan) + '、约占本月堂食营收流水的 ' + row.ratePct + '%' +
+      (group.heavyCount || group.payingCount ? '；眼下打包耗材花费偏厚的店 ' + group.heavyCount + ' 家、打包耗材花费在记的 ' + group.payingCount + ' 家，这几家本月打包耗材花费一共 ' + _ch402aMoney(group.deductTotal || 0) + '、本月堂食营收流水一共 ' + _ch402aMoney(group.monthRevTotal || 0) : '') +
       '。公司现金眼下 ' + (group.cashYuan == null ? '暂缺' : _ch402aMoney(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch402aMoney(group.companyProfit.profitYuan) : '，公司本月利润暂缺') +
       '。打包耗材先动的是外卖单接不接得住、餐盒够不够用，跟着动的是食材花费、耗材退回与口碑，最后才动集团现金；没记打包耗材花费的店不跟着一起变。';
@@ -887,7 +887,7 @@ function _ch402aChain(row, group) {
   var c2 = row.dailyRevYuan > 0 ? _ch402aCost('care', row.dailyRevYuan).totalYuan : null;
   var t6;
   if (row.phase === 'calm' && c1 != null) {
-    t6 = _ch402aKindNames.prep + '眼下要花 ' + _ch402aMoney(c1) + '，' + _ch402aKindNames.care + '花 ' + _ch402aMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月全店营收流水 ' + _ch402aMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
+    t6 = _ch402aKindNames.prep + '眼下要花 ' + _ch402aMoney(c1) + '，' + _ch402aKindNames.care + '花 ' + _ch402aMoney(c2) + '；这一项现账没单独记、暂缺不估比例，店开着、本月堂食营收流水 ' + _ch402aMoney(row.monthRevYuan) + ' 真记着，照日营收比哪头划算，现金眼下紧不紧。什么都不办就照原样走。';
   } else if (c1 == null || row.phase === 'missing' ||
       row.phase === 'closed') {
     t6 = '日营收暂缺或这家店打包耗材账暂缺，耗材集中补仓与环保餐盒换装哪头划算先算不了；现金先留在公司账上，等账记进来再比。';
@@ -924,7 +924,7 @@ function _ch402aEntryView(e, rowById, today) {
         ? row.ratePct + '%' : null),
     cmp('本月打包耗材花费', e.deductYuanBefore == null ? null : _ch402aMoney(e.deductYuanBefore),
       row && row.deductYuan != null ? _ch402aMoney(row.deductYuan) : null),
-    cmp('本月全店营收流水', _ch402aMoney(e.monthRevYuanBefore),
+    cmp('本月堂食营收流水', _ch402aMoney(e.monthRevYuanBefore),
       row && row.monthRevYuan != null
         ? _ch402aMoney(row.monthRevYuan) : null),
     cmp('日营收', _ch402aMoney(e.dailyRevBefore),
@@ -976,7 +976,7 @@ function _ch402aReview(st, rowById, today) {
     ? '近一个月亲手办过' + recent.count + '回，共花' +
       _ch402aMoney(recent.totalYuan) + '；再往前一个月办过' +
       earlier.count + '回，共花' + _ch402aMoney(earlier.totalYuan) +
-      '。每回办时打包耗材占比多少、本月打包耗材花费多少、本月全店营收流水多少，' +
+      '。每回办时打包耗材占比多少、本月打包耗材花费多少、本月堂食营收流水多少，' +
       '眼下各是多少，都在下面对照。'
     : '近一个月还没亲手给哪家店办耗材集中补仓或环保餐盒换装' +
       (earlier.count
@@ -1035,11 +1035,11 @@ function chain402aView(selId) {
       book.heavyCount + ' 家、打包耗材花费在记的 ' + book.payingCount + ' 家' +
       (book.deductTotal != null
         ? '，这几家本月打包耗材花费一共 ' + _ch402aMoney(book.deductTotal) +
-          '、本月全店营收流水一共 ' + _ch402aMoney(book.monthRevTotal) : '') +
+          '、本月堂食营收流水一共 ' + _ch402aMoney(book.monthRevTotal) : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
       (sel.eligible && sel.ratePct != null
         ? '，本月打包耗材花费 ' + _ch402aMoney(sel.deductYuan) +
-          '、约占本月全店营收流水的 ' + sel.ratePct + '%'
+          '、约占本月堂食营收流水的 ' + sel.ratePct + '%'
         : '') +
       '。' + (cash == null ? '' : '公司现金眼下 ' + _ch402aMoney(cash) + '。');
   }
@@ -1150,7 +1150,11 @@ function chain402aHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
-  if (confirmed !== true) {
+  var askedKey = kind + ':' + row.id + ':';
+  var askedAmt = _ch402aConfirm.indexOf(askedKey) === 0
+    ? +_ch402aConfirm.slice(askedKey.length) : null;
+  if (askedAmt != null && !isFinite(askedAmt)) askedAmt = null;
+  if (confirmed !== true || askedAmt == null) {
     _ch402aConfirm = kind + ':' + row.id + ':' + step.totalYuan;
     _ch402aSelId = row.id;
     return _ch402aReject('confirm',
@@ -1172,10 +1176,8 @@ function chain402aHelp(storeId, kindName, confirmed, opts) {
         dailyRevYuan: row.dailyRevYuan,
         totalYuan: step.totalYuan });
   }
-  var askedKey = kind + ':' + row.id + ':';
-  if (_ch402aConfirm.indexOf(askedKey) === 0 &&
-      +_ch402aConfirm.slice(askedKey.length) !== step.totalYuan) {
-    var askedYuan = +_ch402aConfirm.slice(askedKey.length);
+  if (askedAmt !== step.totalYuan) {
+    var askedYuan = askedAmt;
     _ch402aConfirm = askedKey + step.totalYuan;
     _ch402aSelId = row.id;
     return _ch402aReject('confirm',
@@ -1312,7 +1314,8 @@ function chain402aAct(act, arg, confirmed) {
   if (kind) {
     var storeId = arg && typeof arg === 'object' ? arg.storeId : arg;
     return chain402aHelp(storeId, kind, confirmed === true,
-      { founderConfirmed: confirmed === true });
+      { founderConfirmed: !!(arg && typeof arg === 'object' &&
+          arg.founderConfirmed === true) });
   }
   return { ok: false, reason: 'act', msg: '这件事先不做，打包耗材这串慢慢看。' };
 }
@@ -1359,8 +1362,6 @@ function chain402aCardHTML() {
     'border-left:4px solid #C99A3C;border-radius:16px;' +
     'padding:12px;color:#F3EAD8">';
   html += '<div style="' + _ch402aSubStyle() + '">' +
-    '总部运营把打包耗材这串摆开看：打包耗材占营收多少、食材花费花多少作对照、每单到手多少、' +
-    '门店毛利还剩多少、传到集团现金多少；' +
     '哪家店打包耗材花费偏厚，就亲手办耗材集中补仓、或环保餐盒换装。' +
     '</div>';
   if (_ch402aMsg) {
