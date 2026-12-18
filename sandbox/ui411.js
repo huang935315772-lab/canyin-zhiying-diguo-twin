@@ -313,7 +313,8 @@ function _ui411Paint() {
     return (!chip.style || chip.style.display !== 'none') &&
       !(_ui411HasClass(chip, 'ui410Hidden') || _ui411HasClass(chip, 'ui412Hidden') || _ui411HasClass(chip, 'ui414Hidden') || _ui411HasClass(chip, 'ui415Hidden') || _ui411HasClass(chip, 'ui416Hidden') || _ui411HasClass(chip, 'ui418Hidden') || _ui411HasClass(chip, 'ui419Hidden') ||
         _ui411HasClass(chip, 'ui420Hidden') ||
-        _ui411HasClass(chip, 'ui422Hidden'));
+        _ui411HasClass(chip, 'ui422Hidden') ||
+        _ui411HasClass(chip, 'ui423Hidden'));
   }).length;
   if (_ui411SortOn && total < 2) _ui411SortOn = false;
   if (_ui411SortOn) {
@@ -390,7 +391,8 @@ function ui411ToggleSort() {
       return (!chip.style || chip.style.display !== 'none') &&
         !(_ui411HasClass(chip, 'ui410Hidden') || _ui411HasClass(chip, 'ui412Hidden') || _ui411HasClass(chip, 'ui414Hidden') || _ui411HasClass(chip, 'ui415Hidden') || _ui411HasClass(chip, 'ui416Hidden') || _ui411HasClass(chip, 'ui418Hidden') || _ui411HasClass(chip, 'ui419Hidden') ||
         _ui411HasClass(chip, 'ui420Hidden') ||
-        _ui411HasClass(chip, 'ui422Hidden'));
+        _ui411HasClass(chip, 'ui422Hidden') ||
+        _ui411HasClass(chip, 'ui423Hidden'));
     }).length;
     if (_vis411 < 2) { _ui411Paint(); return _ui411SortOn; }
   }
@@ -426,7 +428,7 @@ function _ui411EnsureBtn() {
     ['ui407AllBtn', 'ui407UnseenBtn', 'ui408ClearBtn',
       'ui410UrgentBtn', 'ui412OnlyBtn', 'ui414OnlyBtn',
       'ui415OnlyBtn', 'ui416OnlyBtn', 'ui418OnlyBtn',
-      'ui419OnlyBtn', 'ui420OnlyBtn', 'ui422OnlyBtn'].forEach(function (id) {
+      'ui419OnlyBtn', 'ui420OnlyBtn', 'ui422OnlyBtn', 'ui423OnlyBtn'].forEach(function (id) {
       var el = _ui411ById(id);
       if (el && el.addEventListener &&
           !(el.dataset && el.dataset.ui411Note)) {
