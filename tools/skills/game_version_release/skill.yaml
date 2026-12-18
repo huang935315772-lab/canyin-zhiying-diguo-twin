@@ -1,0 +1,36 @@
+name: game_version_release
+title: Game version release
+description: Ship each game version with its UI improvement, causal linkage, periodic deep audit and UI optimization, a visual gate before showing the user, live verification and any conditional deliverable the release triggers.
+category: Creation
+include_in_prompt: true
+skill_improvement:
+  managed: true
+  status: active
+  evidence_handles:
+  - 206c12d0-abdc-4c67-8f96-c3254a5fac33
+  - 7740f06d-bed3-435e-9899-7af3893099fa
+  - 57e7a086-c6bc-448d-a355-fb588b7b4891
+  - 5d7fd8ba-84e4-472f-abd0-1ab6c39aa6c6
+  - 526bd77f-999a-4ac4-9744-5aed0ba6166b
+  - 396f46ca-9c97-43ff-92e6-4a2cb6c79bef
+  - 32d8e312-fd3b-4e18-ab2b-ea90e3d4b350
+  - 372a0985-cf0a-4862-bd5a-ece97326d18b
+  - e06b20ae-cfd6-4748-a651-759f00c943c8
+  - a8de6661-5ebf-430b-b5e9-8acb0ed71204
+  - 10ed5082-e188-4785-803f-9814f1174274
+  - 06aed2da-4b9e-40c8-bb37-f08d8426fb7b
+  - d55ec4d0-744d-4501-9840-557f68fbc87e
+  - 2b7d5ace-4b60-4c38-beba-b333ba8ffe24
+  - 18ce51f7-bbc5-4a86-80a7-23d4834927db
+  - 794d8c21-ca09-4dc7-bfa8-8b480aa709aa
+  - f333bc74-6cb5-4d0a-b8a3-9c1c5dc0828c
+  - 96bf4364-c563-4873-8382-0e4e1358c2a5
+  - 73b14768-5f06-46e9-9fc6-a79b909d14df
+  measurement:
+    proxy_metric_id: objective_success_rate
+    success_criterion: No user correction about a revoked standard being carried forward, no version announcement that omits a conditional deliverable whose trigger that version satisfied, no visual milestone rejected by the user as too simplistic or below the standard named, and no user caught overlap, old interface residue, horizontal stretch or overflow, or uniform repeated scenery in a screen reported clean, during the 14 day window, with at least one game version released in that window. If no version is released, the result is inconclusive rather than a pass.
+    window_days: 14
+  needs_review: false
+  rationale: On 2026-12-14 the user added three standing release rules in consecutive messages, a visible UI interaction improvement every version, a full test and deep bug and vulnerability hunt after every three feature versions, and deepened causal and linkage logic. The assistant reply to the first rule carried a reference image standard forward and the user corrected it in the next message, showing a revoked standard surviving into a new plan. Later the assistant promised a real recording of a new feature once it was truly live, then announced that feature version and the next version without the recording, showing a conditional deliverable lost at the release gate. Deep audit versions in the same window repeatedly confirmed the same defect classes, dead buttons and orphan entries, repeat click and double payout, split amount bypass of approval gates, and silently disabled effects. Skill search found no shipped or learned skill covering game version release, only the narrower game_ui_copy_audit, which this skill references rather than duplicates. Updated 2026-12-16 after the user rejected the first immersive launch screen as too simplistic and told Muse to find a UI tool and redesign it, while the redesign that used a design skill up front, set a design plan and iterated on real screenshots was not rejected. The same window added standing release rules for deep UI optimization on the deep audit cadence, per version design document history saved into the repository, overwriting the repository build every version, and treating each long specification as a standing mainline to rotate. Updated 2026-12-17 after the user repeatedly caught visual defects internal checks had passed, overlap still showing behind a panel, a full width leftover old interface band, then horizontal stretch with information overflowing after that band was cleared, and a district of identical yellow buildings. In the same window shell edge and scroll width checks were reported as zero overlap with scores of 86 to 89, deep audits then found interior veto items scoring 46 to 63, and scores in the seventies were labelled a publish tier against the standing bands the user set. The fix is a whole screen interior inspection at several widths, re-inspection after every fix, veto items that block a clean claim at any score, literal acceptance bands, and no score or zero overlap claim from shell checks alone. The same window added standing acceptance standards, a direction to deepen existing play instead of adding systems, and tool checks for existing coverage, scene fit, licence and balance before adding.
+  reviewed_at: 2026-12-17T16:40:00+08:00
+  review_after: 2026-12-31T16:40:00+08:00

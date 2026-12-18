@@ -1,0 +1,24 @@
+name: game_ui_copy_audit
+title: Game UI copy audit
+description: Audit game interface copy line by line for implementation wording and functional list subtitles before delivering a game UI change.
+category: Creation
+include_in_prompt: true
+skill_improvement:
+  managed: true
+  status: active
+  evidence_handles:
+  - 2886f42f
+  - '32144e43'
+  - 44c5fc8d
+  - a9fbedd8
+  - 7932aa40
+  - 6fef9a49
+  measurement:
+    proxy_metric_id: objective_success_rate
+    success_criterion: No user correction about architecture or implementation wording in game UI during the 14 day window, with at least one game UI delivery in that window. If no game UI delivery occurs, the result is inconclusive rather than a pass.
+    window_days: 14
+  needs_review: false
+  rationale: The user set a ban on architecture and implementation wording in game UI on 2026-12-02, then corrected the same failure twice in one day. Message 2886f42f first asked for removal, assistant 32144e43 cleaned 4 places in the enterprise ecology page and claimed other interfaces were checked, and message 44c5fc8d then caught a headquarters subtitle listing workbenches, staff, budgets, projects, approvals and indicators. Assistant a9fbedd8 admitted the earlier patrol only grepped keywords and missed it, and fix 7932aa40 cleared 5 more similar places. The failure was the verification method, not a single phrase, so a durable line-by-line audit skill addresses the mechanism. Reviewed 2026-12-17 when its window closed, no user correction about architecture or implementation wording in game UI appeared in the window and many game UI deliveries did, so it passes and stays active unchanged with a fresh window.
+  review_after: 2026-12-31T16:40:00+08:00
+  reviewed_at: 2026-12-17T16:40:00+08:00
+  run_id: sirun_aa8ddb58553b43848459e994bc0f6c59
