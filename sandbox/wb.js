@@ -395,7 +395,21 @@ function wbPerf(el, d, x) {
   const rank = DEPTS.map(dd => [dd.name, (typeof deptEffLive === 'function') ? deptEffLive(dd) : dd.eff]).sort((a, b) => b[1] - a[1]);
   const myRank = rank.findIndex(r => r[0] === d.name) + 1;
   const myEff = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff;
-  el.innerHTML = kvCard('部门绩效', [['本部门绩效评分', myEff + ' 分'], ['部门绩效排名', '第 ' + myRank + ' / 14 名'], ['优秀员工占比', '31%'], ['绩效奖金系数', '1.15×']]) +
+  /* v4.23 合理性：优秀员工占比/绩效奖金系数原是写死
+   * 的 31%/1.15×，人招了走了、绩效变了也不动。现按
+   * 本部门名册现算：优秀照下表 S 档（绩效 ≥92），奖
+   * 金系数照下表每人那档（S 1.5/A 1.2/其余 1.0）取
+   * 平均；名册里没这个部门的人就直说暂无记录。 */
+  const deptEmps = (typeof EMP !== 'undefined' && EMP)
+    ? EMP.filter(e => e.dept === d.id && typeof e.perf === 'number') : [];
+  const excN = deptEmps.filter(e => e.perf >= 92).length;
+  const excTxt = deptEmps.length
+    ? Math.round(excN / deptEmps.length * 100) + '%（' + excN + '/' + deptEmps.length + ' 人）'
+    : '暂无记录';
+  const coefTxt = deptEmps.length
+    ? (deptEmps.reduce((s, e) => s + (e.perf >= 92 ? 1.5 : e.perf >= 88 ? 1.2 : 1.0), 0) / deptEmps.length).toFixed(2) + '×'
+    : '暂无记录';
+  el.innerHTML = kvCard('部门绩效', [['本部门绩效评分', myEff + ' 分'], ['部门绩效排名', '第 ' + myRank + ' / 14 名'], ['优秀员工占比', excTxt], ['绩效奖金系数', coefTxt]]) +
     plCard('员工绩效（节选）', [{ t: '员工' }, { t: '岗位' }, { t: '绩效分', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '月薪', r: 1 }, { t: '' }], rows) +
     '<div id="wb280RaiseMsg" style="font-size:12.5px;font-weight:800;margin-bottom:12px"></div>' +
     '<div class="miniCard glass"><h4>14 部门绩效排名</h4>' + rank.slice(0, 6).map((r, i) => '<div class="staffBar"><span class="sn" style="width:130px">' + (i + 1) + '. ' + r[0] + '</span><span class="bar2"><i style="width:' + r[1] + '%"></i></span><b style="width:34px;text-align:right">' + r[1] + '</b></div>').join('') + '</div>';
