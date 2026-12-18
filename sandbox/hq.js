@@ -4462,7 +4462,10 @@ function renderMod(el, d, mod) {
     // 4) 14-Center Efficiency Leaderboard
     const deptRows = DEPTS.map(dp => {
       const eff = typeof deptEffLive === 'function' ? deptEffLive(dp) : dp.eff;
-      const onJob = (typeof EMP !== 'undefined' && EMP) ? EMP.filter(e => e.dept === dp.id && e.status === '在职').length : dp.hc;
+      /* 在岗口径与工作台 deptStaffed 统一（v4.49）：含试用期，
+       * 此前只数 status=在职，与工作台对不上。 */
+      const onJob = (typeof deptStaffed === 'function') ? deptStaffed(dp.id)
+        : (typeof EMP !== 'undefined' && EMP) ? EMP.filter(e => e.dept === dp.id).length : dp.hc;
       const apCnt = (typeof APPR !== 'undefined' && APPR) ? APPR.filter(a => a.dept === dp.name && a.status === '待审批').length : 0;
       return { dp, eff, onJob, apCnt };
     }).sort((a, b) => b.eff - a.eff);

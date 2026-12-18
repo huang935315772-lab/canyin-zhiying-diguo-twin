@@ -47,7 +47,10 @@ function newAppr(type, dept, applicant, amount, title, detail) {
       if (m && +m[1] - 100 > apprSeq) apprSeq = +m[1] - 100;
     });
   }
-  const a = { id: ++apprSeq, no: 'SP-2026-' + String(100 + apprSeq), type, dept, applicant, amount, title, detail, status: '待审批', levels: apprLevels(type, amount, dept), execLabel: t.exec, money: t.money, execDone: false, submittedType: type, submittedAmount: amount, history: [{ time: gameTimeStr(), who: applicant + '（' + dept + '）', action: '提交申请', opinion: detail }] };
+  /* money 按金额>0（v4.49）：无金额事项（任命/报告/方案类）
+   * 即使类型带付款环节，也不冻结预算、执行不真扣现金、
+   * 状态落「已执行」不冒充「已付款」。 */
+  const a = { id: ++apprSeq, no: 'SP-2026-' + String(100 + apprSeq), type, dept, applicant, amount, title, detail, status: '待审批', levels: apprLevels(type, amount, dept), execLabel: t.exec, money: t.money && amount > 0, execDone: false, submittedType: type, submittedAmount: amount, history: [{ time: gameTimeStr(), who: applicant + '（' + dept + '）', action: '提交申请', opinion: detail }] };
   a.levels.forEach(l => { if (l.name === applicant) { l.status = 'done'; l.opinion = '申请人回避 · 自动通过'; l.time = gameTimeStr(); } });
   const cur = a.levels.find(l => l.status === 'wait'); if (cur) cur.status = 'current';
   APPR.unshift(a);
@@ -353,6 +356,14 @@ function execAppr(id, opts) {
   refreshApprUI();
   return { ok: true, id: a.id, execAmount: a.execAmount };
 }
+/* 标题里写的金额：¥120 万 → 1200000，¥28,600 → 28600，
+ * 没写 ¥ 的回 0（无金额事项，不编数）。 */
+function apprTitleAmount(title) {
+  const m = /¥\s*([\d,]+(?:\.\d+)?)\s*(万)?/.exec(String(title || ''));
+  if (!m) return 0;
+  const n = parseFloat(m[1].replace(/,/g, '')) * (m[2] ? 10000 : 1);
+  return isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
 function seedAppr() {
   if (APPR) return;
   APPR = [];
@@ -373,8 +384,11 @@ function seedAppr() {
   seeds.forEach(s => newAppr(s[0], s[1], s[2], s[3], s[4], s[5]));
   const typeByDept = { ceo: '预算申请', ops: '新店开业', scm: '采购申请', mkt: '营销活动', fin: '付款申请', hr: '招聘申请', it: '设备采购', exp: '门店装修', qa: '预算申请', law: '合同审批', aud: '预算申请', str: '重大投资', cs: '预算申请', dlv: '配送区域调整' };
   DEPTS.forEach(d => d.appr.forEach(a => {
-    const sum = [...a[0]].reduce((n, ch) => n + ch.charCodeAt(0), 0);
-    newAppr(typeByDept[d.id] || '预算申请', d.name, leadName(d), 8000 + (sum * 137 % 180000), a[0], '来自 ' + a[1]);
+    /* 金额照标题里写的 ¥ 数（v4.49，此前标题哈希编造、
+     * 与标题对不上）：¥120 万按万单位，¥28,600 照数；
+     * 标题没写钱的事项（任命/报告/方案）amount=0，
+     * 不冻结预算、不真扣现金。 */
+    newAppr(typeByDept[d.id] || '预算申请', d.name, leadName(d), apprTitleAmount(a[0]), a[0], '来自 ' + a[1]);
   }));
   DEPTS.forEach(d => d.appr = []);
 }

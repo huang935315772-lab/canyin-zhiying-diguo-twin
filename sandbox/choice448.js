@@ -14,7 +14,7 @@
  *      家店相距多远，不编客人到店多远），品质读顾客
  *      评分，等待读各店眼下排着的单（没记排队就明
  *      说、拿昨日单量压在编制上作旁证），品牌偏好读
- *      回头客占比那本账，天气读天气那本账（不在场明
+ *      外卖回头指数（开局 41、不是实测，标清），天气读天气那本账（不在场明
  *      说暂缺）、节假日与星期照日历。缺哪样明说暂
  *      缺，不写 0 冒充真记，不替别家的账落键。
  *   ② 六样各说一句实在话：客单高了客人掂量、店挨得
@@ -492,7 +492,8 @@ function _c448Facts() {
     list.forEach(function (s) {
       if (!_c448IsObj(s) || s.id == null) return;
       f.storesListed++;
-      if (String(s.status || '') === '营业中') f.storesOpen++;
+      var open = String(s.status || '') === '营业中';
+      if (open) f.storesOpen++;
       var name = String(s.name || '').slice(0, 40) ||
         (String(s.city || '') ? String(s.city) + '的店' : '一家店');
       var o = _c448IsObj(s.lastDay)
@@ -506,7 +507,8 @@ function _c448Facts() {
       var r = _c448ReadNum(s.rating, 0, 5);
       if (r != null && r > 0) {
         ratingSum += r; f.ratingStores++;
-        if (!f.lowestRating || r < f.lowestRating.rating) {
+        /* 干预目标只选营业中店：没开门的店评分再低也不派人去 */
+        if (open && (!f.lowestRating || r < f.lowestRating.rating)) {
           f.lowestRating = { id: String(s.id), name: name, rating: r };
         }
       }
@@ -526,7 +528,7 @@ function _c448Facts() {
         }
       }
       var staff = _c448ReadNum(s.staff, 0, 100000);
-      if (o != null && o > 0 && staff != null && staff > 0) {
+      if (open && o != null && o > 0 && staff != null && staff > 0) {
         var per = o / staff;
         if (!f.pressureTop || per > f.pressureTop.perStaff) {
           f.pressureTop = { id: String(s.id), name: name,
@@ -558,8 +560,16 @@ function _c448Facts() {
       f.storesTotal = Math.round(total);
     }
   }
-  var rep = st && _c448IsObj(st.stats)
-    ? _c448ReadNum(st.stats.repurchase, 0, 100) : null;
+  /* 品牌偏好读配送账的外卖回头指数：它开局就是 41、
+   * 靠差评好评推着走，不是实测复购率（fix431 口径），
+   * 摆出来标清；读不到就明说暂缺，不读别处的死数。 */
+  var rep = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.delivRepurchase === 'function') {
+      rep = _c448ReadNum(GAME.sel.delivRepurchase(), 0, 100);
+    }
+  } catch (e) { rep = null; }
   if (rep != null && rep > 0) f.repurchasePct = Math.round(rep * 10) / 10;
   /* 天气那本账在场才读：拖累还是帮衬，只说方向不报数 */
   try {
@@ -614,11 +624,14 @@ function _c448Factors(f) {
   if (f.ratingAvg != null) {
     push('quality', '品质', true,
       '顾客评分均值 ' + f.ratingAvg + ' 分（' + f.ratingStores +
-      ' 家店攒下了评分），最低的是' + f.lowestRating.name + '，' +
-      f.lowestRating.rating + ' 分。' +
-      (f.lowestRating.rating < 4
-        ? '那家店客人意见不少，路过的人看一眼评分就绕开了。'
-        : '评分看着稳当，客人愿意为味道多走两步。'));
+      ' 家店攒下了评分）' +
+      (f.lowestRating
+        ? '，营业中店里最低的是' + f.lowestRating.name + '，' +
+          f.lowestRating.rating + ' 分。' +
+          (f.lowestRating.rating < 4
+            ? '那家店客人意见不少，路过的人看一眼评分就绕开了。'
+            : '评分看着稳当，客人愿意为味道多走两步。')
+        : '；营业中店还没攒下评分，最低的是哪家先看不清。'));
   } else {
     push('quality', '品质', false,
       '品质暂缺：各店还没攒下顾客评分，味道在客人心里排第几先看不清。',
@@ -646,16 +659,13 @@ function _c448Factors(f) {
   }
   if (f.repurchasePct != null) {
     push('brand', '品牌偏好', true,
-      '买过又回来买的客人占 ' + f.repurchasePct + '%。' +
-      (f.repurchasePct >= 45
-        ? '回头客多，客人认这个牌子，不用天天拿折扣拉人。'
-        : f.repurchasePct < 35
-          ? '回头客偏少，客人吃一次就散了，牌子还没在心里扎根。'
-          : '有一批客人认这个牌子，还得靠味道和服务把人留住。'));
+      '外卖回头指数 ' + f.repurchasePct + '%（开局 41 · 不是实测）；' +
+      '实测买过又回来买的客人占多少暂缺，这个指数只作旁证，' +
+      '客人认不认这个牌子还得看评分和回头客的真账。');
   } else {
     push('brand', '品牌偏好', false,
-      '品牌偏好暂缺：回头客的账还没对上，客人认不认这个牌子先看不清，不编占比。',
-      '回头客占比');
+      '品牌偏好暂缺：外卖回头指数还没对上，客人认不认这个牌子先看不清，不编占比。',
+      '外卖回头指数');
   }
   var dayTxt = '今天周' + f.weekday +
     (f.holiday ? '，正赶上' + f.holiday + '，出门吃饭的人多' :
@@ -686,9 +696,9 @@ function _c448Step(kind, today, cash, f, st) {
   if (!stores) {
     why = '门店名单暂缺，客人挑哪家店先看不清，不花这笔钱';
   } else if (kind === 'taste' && !f.lowestRating) {
-    why = '顾客评分暂缺，评分最低的是哪家店先认不出，等评分攒下来再办这件事';
+    why = '营业中门店的顾客评分暂缺，评分最低的营业中店先认不出，等评分攒下来再办这件事';
   } else if (kind === 'help' && !f.pressureTop) {
-    why = '昨日单量或各店编制暂缺，单量压得最重的是哪家店先认不出，先把数报齐再办这件事';
+    why = '营业中门店昨日单量或编制暂缺，单量压得最重的营业中店先认不出，先把数报齐再办这件事';
   } else if (!/^[\w-]{1,32}$/.test(target.id)) {
     why = '要去的那家店编号对不上，先把门店名单对清楚再办这件事';
   } else if (cash == null) {
@@ -724,7 +734,8 @@ function _c448EntryView(e, f, today) {
       ? '、客人平均每单花 ' + _c448Money(f.ticketYuan)
       : '、客单暂缺') +
     (f.repurchasePct != null
-      ? '、回头客占 ' + f.repurchasePct + '%' : '、回头客占比暂缺');
+      ? '、外卖回头指数 ' + f.repurchasePct + '%（开局 41 · 不是实测）'
+      : '、外卖回头指数暂缺');
   var text = _c448Date(e.day) + '办了' + e.kindName + '（单号 ' +
     e.docNo + '），花了 ' + _c448Money(e.totalYuan) + '，去的是' +
     (e.targetName || '那家店') + '；当时有档案的门店 ' +

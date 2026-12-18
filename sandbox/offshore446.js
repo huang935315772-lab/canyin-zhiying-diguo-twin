@@ -615,22 +615,28 @@ function _off446Book(st, today) {
   var gov = state && _off446IsObj(state.governance) ? state.governance : null;
   var board = gov && _off446IsObj(gov.board) ? gov.board : null;
   if (board && Array.isArray(board.seats) && board.seats.length) {
-    book.boardKnown = true;
     book.boardSeats = 0;
+    var validSeats = 0;
     board.seats.slice(0, 1000).forEach(function (s) {
       if (!_off446IsObj(s)) return;
+      /* 席位须记着姓名/编号/类别才算一席，全是垃圾不算董事会立了 */
+      var named = [s.name, s.id, s.type].some(function (v) {
+        return typeof v === 'string' && v.trim();
+      });
+      if (!named) return;
+      validSeats++;
       if (s.vacant) { book.boardVacant++; return; }
       book.boardSeats++;
     });
+    book.boardKnown = validSeats > 0;
   }
   var sup = gov && _off446IsObj(gov.supervisory) ? gov.supervisory : null;
   if (sup && Array.isArray(sup.findings)) {
     book.openFindings = sup.findings.filter(function (f) {
       return f && f.status === 'open';
     }).length;
-  } else if (gov) {
-    book.openFindings = 0;
   }
+  /* 监事会账不在就留 null 明说暂缺，不写 0 冒充都整改完了 */
   if (gov) {
     var arr = _off446ReadNum(gov.arrears, 0, 100000000000);
     book.arrearsYuan = arr == null ? null : Math.round(arr);
@@ -681,6 +687,8 @@ function _off446Book(st, today) {
   if (!book.storesKnown) book.missing.push('门店名单');
   if (!book.journalKnown) book.missing.push('财务流水');
   if (!book.boardKnown) book.missing.push('董事会');
+  if (book.openFindings == null) book.missing.push('监事会账');
+  if (book.arrearsYuan == null) book.missing.push('欠费账');
   return book;
 }
 function _off446Ring(key, status, text, missing) {
@@ -729,9 +737,14 @@ function _off446RingsOf(book) {
     '外汇、税务与数据安全的核对记录暂缺', '境外上市备案记录暂缺'];
   if (!book.boardKnown) {
     rings.push(_off446Ring('legal', 'stuck',
-      '董事会还没立，大事没有董事会过一遍；外资能不能进这一行、' +
+      '董事会席位暂缺，大事没有董事会过一遍；外资能不能进这一行、' +
       '钱怎么合规进出、备案要交什么，都还没人正式核对过。',
       ['董事会暂缺'].concat(legalMissing)));
+  } else if (!(book.boardSeats > 0)) {
+    rings.push(_off446Ring('legal', 'stuck',
+      '董事会席位都空着，没人坐，大事没人过一遍；外资能不能进' +
+      '这一行、钱怎么合规进出、备案要交什么，都还没人正式核对过。',
+      ['董事会席位空着'].concat(legalMissing)));
   } else if (book.openFindings > 0 || book.arrearsYuan > 0) {
     rings.push(_off446Ring('legal', 'stuck',
       '董事会 ' + book.boardSeats + ' 席有人坐，可' +
@@ -742,6 +755,18 @@ function _off446RingsOf(book) {
         ? '欠着 ' + _off446Money(book.arrearsYuan) + ' 没付' : '') +
       '。自家治理没理顺，境外合规那一摞核对递上去也站不稳。',
       legalMissing));
+  } else if (book.openFindings == null || book.arrearsYuan == null) {
+    rings.push(_off446Ring('legal', 'stuck',
+      '董事会 ' + book.boardSeats + ' 席有人坐，可' +
+      (book.openFindings == null
+        ? '监事会账暂缺，有没有没整改完的事先看不清' : '') +
+      (book.openFindings == null && book.arrearsYuan == null ? '，' : '') +
+      (book.arrearsYuan == null
+        ? '欠费账暂缺，欠费多少先看不清' : '') +
+      '。自家治理这截账没对上，境外合规那一摞核对递上去也站不稳。',
+      (book.openFindings == null ? ['监事会账暂缺'] : [])
+        .concat(book.arrearsYuan == null ? ['欠费账暂缺'] : [])
+        .concat(legalMissing)));
   } else {
     rings.push(_off446Ring('legal', 'doing',
       '董事会 ' + book.boardSeats + ' 席有人坐，监事会查出的事都整改' +
@@ -869,8 +894,11 @@ function _off446Step(book, kind, today, cash) {
     why = '持股账暂缺，先把谁拿着多少股权理清了再办，免得闭着眼睛花钱';
   } else if (!book.storesKnown) {
     why = '门店名单暂缺，要理多少家店的账先算不了';
-  } else if (kind === 'audit' && !book.journalKnown) {
-    why = '财务流水暂缺，没有账可理，先把流水记起来再请审计';
+  } else if (!book.journalKnown) {
+    /* 流水暂缺两件都挡住：承销摸底也要看流水，不摆覆盖 0 天 */
+    why = kind === 'audit'
+      ? '财务流水暂缺，没有账可理，先把流水记起来再请审计'
+      : '财务流水暂缺，承销商摸底也要先看流水，先把流水记起来再请承销商';
   } else if (!(cost.totalYuan > 0)) {
     why = '这一回的办事花费还没算清，先把账记细了再办';
   } else if (book.lastDay && book.lastDay + _off446Params.coolDays > today) {
@@ -1008,6 +1036,14 @@ function offshore446View(selRing) {
   }
   if (!book.boardKnown) {
     missing.push('董事会暂缺，大事还没有董事会过一遍，合规那环先卡着。');
+  } else if (!(book.boardSeats > 0)) {
+    missing.push('董事会席位都空着，没人坐，合规那环先卡着。');
+  }
+  if (book.openFindings == null) {
+    missing.push('监事会账暂缺，有没有没整改完的事先看不清。');
+  }
+  if (book.arrearsYuan == null) {
+    missing.push('欠费账暂缺，欠费多少先看不清。');
   }
   if (cash == null) {
     missing.push('公司现金的账还没对上，干预要花多少、够不够付先看不了。');

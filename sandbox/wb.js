@@ -40,11 +40,20 @@ const DEPT_ASSETS = {
   dlv: [['调度终端', '6 台', '良好'], ['骑手保温箱', '42 个', '在用'], ['配送范围图', '68 店', '在用']],
 };
 const DEPT_MISSION = { ceo: '统筹集团战略、董事会事务与跨部门督办。', ops: '让每一家直营门店都稳定盈利、高效运转。', scm: '把总成本压下来，保障门店供应不断档、质量不打折。', mkt: '让品牌被记住，让会员愿意回来。', fin: '守住现金流底线，让每一分钱都有账可查。', hr: '把对的人放在对的岗位上，并让他们成长。', it: '系统不宕机、数据不丢失、权限不越界。', exp: '用数据选址、用标准建设，让新店开一家成一家。', qa: '食品安全不出事故是底线，不是目标。', law: '让公司在规则内跑得更快。', aud: '独立、客观、不留情面地发现问题。', str: '用数据替老板看清未来三年。', cs: '让每一次投诉都变成一次挽回。', dlv: '让每一单都准时、完好地送到顾客手里。' };
+/* 本部门平均月薪照 EMP 名册 salary 现算（v4.49，扩编金额
+ * 此前照写死 DEPT_AVG_SAL，与名册对不上）；名册还没种子/
+ * 本部门没人时才退回写死表估算。每次调用现算，不缓存。 */
+function wbDeptAvgSal(d) {
+  const emps = (typeof EMP !== 'undefined' && Array.isArray(EMP))
+    ? EMP.filter(e => e && e.dept === d.id && typeof e.salary === 'number' && isFinite(e.salary) && e.salary > 0) : [];
+  if (emps.length) return Math.round(emps.reduce((n, e) => n + e.salary, 0) / emps.length);
+  return DEPT_AVG_SAL[d.id] || 8500;
+}
 function deptX(d) {
   if (d._x) return d._x;
   const pos = DEPT_POS[d.id] || [];
   const staffed = (typeof EMP !== 'undefined' && EMP) ? EMP.filter(e => e.dept === d.id).length : pos.reduce((n, p) => n + p[2], 0);
-  const avg = DEPT_AVG_SAL[d.id] || 8500;
+  const avg = wbDeptAvgSal(d);
   d._x = {
     pos, staffed, vp: DEPT_VP[d.id] || '', avg,
     monthlySal: (typeof EMP !== 'undefined' && EMP) ? +(EMP.filter(e => e.dept === d.id).reduce((n, e) => n + e.salary, 0) / 10000).toFixed(1) : +(d.hc * avg / 10000).toFixed(1),
@@ -342,7 +351,7 @@ function wbProfile(el, d, x) {
 function wbHeadcount(el, B, d, x) {
   el.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>人员编制 · 编制 ' + d.hc + ' 人 / 在岗 ' + x.staffed + ' 人 / 缺编 ' + (d.hc - x.staffed) + ' 人</h4><div class="bar2"><i style="width:' + Math.round(x.staffed / d.hc * 100) + '%"></i></div><div style="display:flex;gap:8px;margin-top:10px"><button class="actBtn" id="expBtn">提交扩编申请</button><button class="actBtn red" id="cutBtn">制定缩编计划</button></div><div id="hcMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
     plCard('编制明细', [{ t: '岗位' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '缺口', r: 1 }, { t: '到岗率', r: 1 }], x.pos.map(p => { const st = (typeof posStaffed === 'function') ? posStaffed(d.id, p[0]) : p[2]; return [p[0], p[1] + ' 人', st + ' 人', p[1] - st ? '<b style="color:#F5C86B">' + (p[1] - st) + ' 人</b>' : '—', Math.round(st / p[1] * 100) + '%']; }));
-  $('#expBtn').addEventListener('click', () => { if (d.hc + 2 > (d.cap || d.hc)) { $('#hcMsg').textContent = '已达编制上限 ' + (d.cap || d.hc) + ' 人，请先申请提高上限。'; return; } const amt = Math.round((DEPT_AVG_SAL[d.id] || 8500) * 2 * 12); const ap = newAppr('招聘申请', d.name, leadName(d), amt, d.name + '扩编 2 人', '新增2个编制，年度人力成本约 ' + fmt(amt) + '，需招聘2人'); ap.expand = { deptId: d.id, n: 2 }; $('#hcMsg').textContent = '✔ 扩编审批 ' + ap.no + ' 已提交，批准执行后编制 +2 并自动发布招聘。'; });
+  $('#expBtn').addEventListener('click', () => { if (d.hc + 2 > (d.cap || d.hc)) { $('#hcMsg').textContent = '已达编制上限 ' + (d.cap || d.hc) + ' 人，请先申请提高上限。'; return; } const amt = Math.round(wbDeptAvgSal(d) * 2 * 12); const ap = newAppr('招聘申请', d.name, leadName(d), amt, d.name + '扩编 2 人', '新增2个编制，年度人力成本约 ' + fmt(amt) + '，需招聘2人'); ap.expand = { deptId: d.id, n: 2 }; $('#hcMsg').textContent = '✔ 扩编审批 ' + ap.no + ' 已提交，批准执行后编制 +2 并自动发布招聘。'; });
   $('#cutBtn').addEventListener('click', () => { const st = (typeof deptStaffed === 'function') ? deptStaffed(d.id) : x.staffed; if (st >= d.hc) { $('#hcMsg').textContent = '在岗人数已满编，缩编前需先调岗或办理离职。'; return; } const ap = newAppr('组织调整', '人力资源中心', leadName(deptByName('人力资源中心')), 0, d.name + '缩编 1 人', '编制 ' + d.hc + ' → ' + (d.hc - 1) + '，上限同步下调'); ap.orgChange = { deptId: d.id, kind: 'shrink', n: 1 }; $('#hcMsg').textContent = '✔ 组织调整审批 ' + ap.no + ' 已提交，批准执行后编制 −1。'; });
 }
 function wbPositions(el, d, x) {
@@ -502,10 +511,40 @@ function wbPerf(el, d, x) {
     if (msg) msg.textContent = '✔ ' + emp.name + '月薪 ¥' + Number(r.before).toLocaleString('zh-CN') + ' → ¥' + Number(r.after).toLocaleString('zh-CN') + '，从下个月工资起算。';
   }));
 }
+/* 任务勾选真写回任务账（v4.49，此前只变透明度、切页就
+ * 没了）：勾上 pr=100 并留完成日 doneDay（随 XTASK 整表
+ * 进存档），取消恢复勾选前进度 wbPrevPr、清完成日。 */
+function wbTaskSetDone(task, checked) {
+  if (!task || typeof task !== 'object') return false;
+  if (checked) {
+    if (!(typeof task.pr === 'number' && task.pr >= 100)) {
+      task.wbPrevPr = (typeof task.pr === 'number' && isFinite(task.pr)) ? task.pr : 0;
+    }
+    task.pr = 100;
+    task.doneDay = (typeof gDay !== 'undefined' && typeof gDay === 'number') ? gDay : null;
+  } else {
+    task.pr = (typeof task.wbPrevPr === 'number' && isFinite(task.wbPrevPr)) ? task.wbPrevPr : 0;
+    delete task.wbPrevPr;
+    delete task.doneDay;
+  }
+  return true;
+}
 function wbTasks(el, d) {
   const tasks = (typeof fix439TasksLive === 'function' ? fix439TasksLive(d, [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进本部门重点事项', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]]) : [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进本部门重点事项', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]]);
-  el.innerHTML = '<div class="miniCard glass"><h4>任务管理</h4>' + tasks.map((t, i) => '<div class="kvR" id="tkRow' + i + '"><span><input type="checkbox" data-task="' + i + '"' + (t[3] ? ' checked' : '') + ' style="accent-color:#E8890C;margin-right:7px">' + t[0] + '</span><span style="color:var(--mut);font-size:12px">' + t[2] + '</span><b>' + t[1] + '</b></div>').join('') + '</div>';
-  el.querySelectorAll('[data-task]').forEach(c => c.addEventListener('change', () => { const row = $('#tkRow' + c.dataset.task); if (row) row.style.opacity = c.checked ? .45 : 1; }));
+  /* 每行对回任务账里那一条（同名逐条消费）：对不上的行
+   * （暂缺/没派活的占位行）勾选框禁用，不假完成。 */
+  const book = (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) ? XTASK.slice() : [];
+  const refs = tasks.map(t => {
+    const i = book.findIndex(x => x && x.name === t[0]);
+    return i >= 0 ? book.splice(i, 1)[0] : null;
+  });
+  el.innerHTML = '<div class="miniCard glass"><h4>任务管理</h4>' + tasks.map((t, i) => '<div class="kvR" id="tkRow' + i + '"' + (t[3] ? ' style="opacity:.45"' : '') + '><span><input type="checkbox" data-task="' + i + '"' + (t[3] ? ' checked' : '') + (refs[i] ? '' : ' disabled') + ' style="accent-color:#E8890C;margin-right:7px">' + t[0] + '</span><span style="color:var(--mut);font-size:12px">' + t[2] + '</span><b>' + t[1] + '</b></div>').join('') + '</div>';
+  el.querySelectorAll('[data-task]').forEach(c => c.addEventListener('change', () => {
+    const task = refs[+c.dataset.task];
+    if (!task) return;
+    wbTaskSetDone(task, c.checked);
+    wbTasks(el, d); /* 照任务账重摆，切页回来勾选保持 */
+  }));
 }
 function wbMeetings(el, d) {
   el.innerHTML = plCard('会议管理', [{ t: '会议' }, { t: '时间' }, { t: '参与' }, { t: '纪要' }, { t: '' }], (typeof fix440MeetingsLive === 'function' ? fix440MeetingsLive(d, [['部门周例会', '每周一 10:00', '全体 ' + d.hc + ' 人', '<span style="color:#7BC98F">已归档</span>', ''], ['月度经营复盘', '每月 5 日', '管理层', '<span style="color:#F5C86B">待召开</span>', ''], ['跨部门协调会', '本周三 14:00', '相关部门', '<span style="color:#F5C86B">待召开</span>', '']]) : [['部门周例会', '每周一 10:00', '全体 ' + d.hc + ' 人', '<span style="color:#7BC98F">已归档</span>', ''], ['月度经营复盘', '每月 5 日', '管理层', '<span style="color:#F5C86B">待召开</span>', ''], ['跨部门协调会', '本周三 14:00', '相关部门', '<span style="color:#F5C86B">待召开</span>', '']])) +
@@ -516,11 +555,55 @@ function wbMeetings(el, d) {
       : '会议安排暂缺，先到企业会议管理中心核对。');
   });
 }
+/* 本周报告期次：周报每周五交，摆最近一个周五那期是第几
+ * 周（与 fix436 表格同一口径，免得交的和摆的对不上）。 */
+function wbWeeklyReportTitle() {
+  const day = (typeof gDay !== 'undefined' && typeof gDay === 'number' && isFinite(gDay) && gDay >= 1)
+    ? Math.floor(gDay) : null;
+  if (day == null) return null;
+  const today = (typeof gameDate === 'function') ? gameDate(day) : new Date(2026, 4, 4 + (day - 1));
+  const fri = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 2) % 7));
+  const jan1 = new Date(fri.getFullYear(), 0, 1);
+  const doy = Math.floor((new Date(fri.getFullYear(), fri.getMonth(), fri.getDate()) - jan1) / 86400000);
+  const weekNo = Math.floor((doy + ((jan1.getDay() + 6) % 7)) / 7) + 1;
+  return '部门周报 · 第 ' + weekNo + ' 周';
+}
+/* 工作报告真落账（v4.49，此前只回一句假话）：提交记进
+ * 档案台账 XARCH（[名称, 类型, 部门, 日期, 密级]，随
+ * cross 整表进存档，旧档无此行照常读），表格照台账现算
+ * 已提交。同期已交过不重复落账；台账不在场明说没交成。 */
+function wbReportSubmit(d) {
+  const title = wbWeeklyReportTitle();
+  if (!title || !d) return { ok: false, msg: '日子还没对上，这份报告先没交成，稍后再试。' };
+  if ((typeof XARCH === 'undefined' || !Array.isArray(XARCH)) && typeof seedCross === 'function') seedCross();
+  if (typeof XARCH === 'undefined' || !Array.isArray(XARCH)) {
+    return { ok: false, title, msg: '档案台账眼下打不开，这份报告没真交上去，稍后再试。' };
+  }
+  const dup = XARCH.find(r => Array.isArray(r) && r[0] === title && r[1] === '工作报告' && r[2] === d.name);
+  if (dup) return { ok: false, already: true, title, date: dup[3], msg: '✔ ' + title + '已在 ' + dup[3] + ' 提交过，不用重复交。' };
+  const date = (typeof gameDateStr === 'function') ? gameDateStr()
+    : (typeof fmtDate === 'function' ? fmtDate(gDay) : '');
+  XARCH.unshift([title, '工作报告', d.name, date, '内部']);
+  return { ok: true, title, date, msg: '✔ ' + title + '已提交至 CEO 办公室，抄送人力资源中心，档案台账已记下（' + date + '）。' };
+}
 function wbReports(el, d) {
   const reps = [['部门周报 · 第 30 周', '已提交', '上周五'], ['月度经营报告 · 8 月', '已提交', '本月 5 日'], ['专项报告 · 预算执行分析', '草稿', '—']];
-  el.innerHTML = plCard('工作报告', [{ t: '报告' }, { t: '状态' }, { t: '提交时间', r: 1 }], (typeof fix436ReportsLive === 'function' ? fix436ReportsLive(d, reps) : reps).map(r => [r[0], r[1] === '已提交' ? '<span style="color:#7BC98F">已提交</span>' : '<span class="pill mid">' + r[1] + '</span>', r[2]])) +
+  const live = (typeof fix436ReportsLive === 'function' ? fix436ReportsLive(d, reps) : reps);
+  /* 状态照档案台账现算：交过的摆已提交与提交日，没交的
+   * 照 fix436 的应交日/暂缺，不冒充已提交。 */
+  const book = (typeof XARCH !== 'undefined' && Array.isArray(XARCH)) ? XARCH : [];
+  const rows = live.map(r => {
+    const hit = book.find(x => Array.isArray(x) && x[0] === r[0] && x[1] === '工作报告' && x[2] === d.name);
+    return hit ? [r[0], '已提交', hit[3]] : r;
+  });
+  el.innerHTML = plCard('工作报告', [{ t: '报告' }, { t: '状态' }, { t: '提交时间', r: 1 }], rows.map(r => [r[0], r[1] === '已提交' ? '<span style="color:#7BC98F">已提交</span>' : '<span class="pill mid">' + r[1] + '</span>', r[2]])) +
     '<button class="actBtn" id="rpBtn">提交本周报告</button><div id="rpMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div>';
-  $('#rpBtn').addEventListener('click', () => { $('#rpMsg').textContent = '✔ 本周报告已提交至 CEO 办公室，抄送人力资源中心。'; });
+  $('#rpBtn').addEventListener('click', () => {
+    const r = wbReportSubmit(d);
+    wbReports(el, d); /* 照台账重摆表格 */
+    const msg = $('#rpMsg');
+    if (msg) { msg.textContent = r.msg; msg.style.color = r.ok || r.already ? '#7BC98F' : '#FF9D9D'; }
+  });
   wb280GoalCard(el, d);
 }
 function wbSettings(el, B, d, x) {

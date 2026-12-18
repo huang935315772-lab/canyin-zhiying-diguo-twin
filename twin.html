@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v4.48）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v4.49）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -40794,11 +40794,20 @@ const DEPT_ASSETS = {
   dlv: [['调度终端', '6 台', '良好'], ['骑手保温箱', '42 个', '在用'], ['配送范围图', '68 店', '在用']],
 };
 const DEPT_MISSION = { ceo: '统筹集团战略、董事会事务与跨部门督办。', ops: '让每一家直营门店都稳定盈利、高效运转。', scm: '把总成本压下来，保障门店供应不断档、质量不打折。', mkt: '让品牌被记住，让会员愿意回来。', fin: '守住现金流底线，让每一分钱都有账可查。', hr: '把对的人放在对的岗位上，并让他们成长。', it: '系统不宕机、数据不丢失、权限不越界。', exp: '用数据选址、用标准建设，让新店开一家成一家。', qa: '食品安全不出事故是底线，不是目标。', law: '让公司在规则内跑得更快。', aud: '独立、客观、不留情面地发现问题。', str: '用数据替老板看清未来三年。', cs: '让每一次投诉都变成一次挽回。', dlv: '让每一单都准时、完好地送到顾客手里。' };
+/* 本部门平均月薪照 EMP 名册 salary 现算（v4.49，扩编金额
+ * 此前照写死 DEPT_AVG_SAL，与名册对不上）；名册还没种子/
+ * 本部门没人时才退回写死表估算。每次调用现算，不缓存。 */
+function wbDeptAvgSal(d) {
+  const emps = (typeof EMP !== 'undefined' && Array.isArray(EMP))
+    ? EMP.filter(e => e && e.dept === d.id && typeof e.salary === 'number' && isFinite(e.salary) && e.salary > 0) : [];
+  if (emps.length) return Math.round(emps.reduce((n, e) => n + e.salary, 0) / emps.length);
+  return DEPT_AVG_SAL[d.id] || 8500;
+}
 function deptX(d) {
   if (d._x) return d._x;
   const pos = DEPT_POS[d.id] || [];
   const staffed = (typeof EMP !== 'undefined' && EMP) ? EMP.filter(e => e.dept === d.id).length : pos.reduce((n, p) => n + p[2], 0);
-  const avg = DEPT_AVG_SAL[d.id] || 8500;
+  const avg = wbDeptAvgSal(d);
   d._x = {
     pos, staffed, vp: DEPT_VP[d.id] || '', avg,
     monthlySal: (typeof EMP !== 'undefined' && EMP) ? +(EMP.filter(e => e.dept === d.id).reduce((n, e) => n + e.salary, 0) / 10000).toFixed(1) : +(d.hc * avg / 10000).toFixed(1),
@@ -41096,7 +41105,7 @@ function wbProfile(el, d, x) {
 function wbHeadcount(el, B, d, x) {
   el.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>人员编制 · 编制 ' + d.hc + ' 人 / 在岗 ' + x.staffed + ' 人 / 缺编 ' + (d.hc - x.staffed) + ' 人</h4><div class="bar2"><i style="width:' + Math.round(x.staffed / d.hc * 100) + '%"></i></div><div style="display:flex;gap:8px;margin-top:10px"><button class="actBtn" id="expBtn">提交扩编申请</button><button class="actBtn red" id="cutBtn">制定缩编计划</button></div><div id="hcMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
     plCard('编制明细', [{ t: '岗位' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '缺口', r: 1 }, { t: '到岗率', r: 1 }], x.pos.map(p => { const st = (typeof posStaffed === 'function') ? posStaffed(d.id, p[0]) : p[2]; return [p[0], p[1] + ' 人', st + ' 人', p[1] - st ? '<b style="color:#F5C86B">' + (p[1] - st) + ' 人</b>' : '—', Math.round(st / p[1] * 100) + '%']; }));
-  $('#expBtn').addEventListener('click', () => { if (d.hc + 2 > (d.cap || d.hc)) { $('#hcMsg').textContent = '已达编制上限 ' + (d.cap || d.hc) + ' 人，请先申请提高上限。'; return; } const amt = Math.round((DEPT_AVG_SAL[d.id] || 8500) * 2 * 12); const ap = newAppr('招聘申请', d.name, leadName(d), amt, d.name + '扩编 2 人', '新增2个编制，年度人力成本约 ' + fmt(amt) + '，需招聘2人'); ap.expand = { deptId: d.id, n: 2 }; $('#hcMsg').textContent = '✔ 扩编审批 ' + ap.no + ' 已提交，批准执行后编制 +2 并自动发布招聘。'; });
+  $('#expBtn').addEventListener('click', () => { if (d.hc + 2 > (d.cap || d.hc)) { $('#hcMsg').textContent = '已达编制上限 ' + (d.cap || d.hc) + ' 人，请先申请提高上限。'; return; } const amt = Math.round(wbDeptAvgSal(d) * 2 * 12); const ap = newAppr('招聘申请', d.name, leadName(d), amt, d.name + '扩编 2 人', '新增2个编制，年度人力成本约 ' + fmt(amt) + '，需招聘2人'); ap.expand = { deptId: d.id, n: 2 }; $('#hcMsg').textContent = '✔ 扩编审批 ' + ap.no + ' 已提交，批准执行后编制 +2 并自动发布招聘。'; });
   $('#cutBtn').addEventListener('click', () => { const st = (typeof deptStaffed === 'function') ? deptStaffed(d.id) : x.staffed; if (st >= d.hc) { $('#hcMsg').textContent = '在岗人数已满编，缩编前需先调岗或办理离职。'; return; } const ap = newAppr('组织调整', '人力资源中心', leadName(deptByName('人力资源中心')), 0, d.name + '缩编 1 人', '编制 ' + d.hc + ' → ' + (d.hc - 1) + '，上限同步下调'); ap.orgChange = { deptId: d.id, kind: 'shrink', n: 1 }; $('#hcMsg').textContent = '✔ 组织调整审批 ' + ap.no + ' 已提交，批准执行后编制 −1。'; });
 }
 function wbPositions(el, d, x) {
@@ -41256,10 +41265,40 @@ function wbPerf(el, d, x) {
     if (msg) msg.textContent = '✔ ' + emp.name + '月薪 ¥' + Number(r.before).toLocaleString('zh-CN') + ' → ¥' + Number(r.after).toLocaleString('zh-CN') + '，从下个月工资起算。';
   }));
 }
+/* 任务勾选真写回任务账（v4.49，此前只变透明度、切页就
+ * 没了）：勾上 pr=100 并留完成日 doneDay（随 XTASK 整表
+ * 进存档），取消恢复勾选前进度 wbPrevPr、清完成日。 */
+function wbTaskSetDone(task, checked) {
+  if (!task || typeof task !== 'object') return false;
+  if (checked) {
+    if (!(typeof task.pr === 'number' && task.pr >= 100)) {
+      task.wbPrevPr = (typeof task.pr === 'number' && isFinite(task.pr)) ? task.pr : 0;
+    }
+    task.pr = 100;
+    task.doneDay = (typeof gDay !== 'undefined' && typeof gDay === 'number') ? gDay : null;
+  } else {
+    task.pr = (typeof task.wbPrevPr === 'number' && isFinite(task.wbPrevPr)) ? task.wbPrevPr : 0;
+    delete task.wbPrevPr;
+    delete task.doneDay;
+  }
+  return true;
+}
 function wbTasks(el, d) {
   const tasks = (typeof fix439TasksLive === 'function' ? fix439TasksLive(d, [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进本部门重点事项', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]]) : [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进本部门重点事项', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]]);
-  el.innerHTML = '<div class="miniCard glass"><h4>任务管理</h4>' + tasks.map((t, i) => '<div class="kvR" id="tkRow' + i + '"><span><input type="checkbox" data-task="' + i + '"' + (t[3] ? ' checked' : '') + ' style="accent-color:#E8890C;margin-right:7px">' + t[0] + '</span><span style="color:var(--mut);font-size:12px">' + t[2] + '</span><b>' + t[1] + '</b></div>').join('') + '</div>';
-  el.querySelectorAll('[data-task]').forEach(c => c.addEventListener('change', () => { const row = $('#tkRow' + c.dataset.task); if (row) row.style.opacity = c.checked ? .45 : 1; }));
+  /* 每行对回任务账里那一条（同名逐条消费）：对不上的行
+   * （暂缺/没派活的占位行）勾选框禁用，不假完成。 */
+  const book = (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) ? XTASK.slice() : [];
+  const refs = tasks.map(t => {
+    const i = book.findIndex(x => x && x.name === t[0]);
+    return i >= 0 ? book.splice(i, 1)[0] : null;
+  });
+  el.innerHTML = '<div class="miniCard glass"><h4>任务管理</h4>' + tasks.map((t, i) => '<div class="kvR" id="tkRow' + i + '"' + (t[3] ? ' style="opacity:.45"' : '') + '><span><input type="checkbox" data-task="' + i + '"' + (t[3] ? ' checked' : '') + (refs[i] ? '' : ' disabled') + ' style="accent-color:#E8890C;margin-right:7px">' + t[0] + '</span><span style="color:var(--mut);font-size:12px">' + t[2] + '</span><b>' + t[1] + '</b></div>').join('') + '</div>';
+  el.querySelectorAll('[data-task]').forEach(c => c.addEventListener('change', () => {
+    const task = refs[+c.dataset.task];
+    if (!task) return;
+    wbTaskSetDone(task, c.checked);
+    wbTasks(el, d); /* 照任务账重摆，切页回来勾选保持 */
+  }));
 }
 function wbMeetings(el, d) {
   el.innerHTML = plCard('会议管理', [{ t: '会议' }, { t: '时间' }, { t: '参与' }, { t: '纪要' }, { t: '' }], (typeof fix440MeetingsLive === 'function' ? fix440MeetingsLive(d, [['部门周例会', '每周一 10:00', '全体 ' + d.hc + ' 人', '<span style="color:#7BC98F">已归档</span>', ''], ['月度经营复盘', '每月 5 日', '管理层', '<span style="color:#F5C86B">待召开</span>', ''], ['跨部门协调会', '本周三 14:00', '相关部门', '<span style="color:#F5C86B">待召开</span>', '']]) : [['部门周例会', '每周一 10:00', '全体 ' + d.hc + ' 人', '<span style="color:#7BC98F">已归档</span>', ''], ['月度经营复盘', '每月 5 日', '管理层', '<span style="color:#F5C86B">待召开</span>', ''], ['跨部门协调会', '本周三 14:00', '相关部门', '<span style="color:#F5C86B">待召开</span>', '']])) +
@@ -41270,11 +41309,55 @@ function wbMeetings(el, d) {
       : '会议安排暂缺，先到企业会议管理中心核对。');
   });
 }
+/* 本周报告期次：周报每周五交，摆最近一个周五那期是第几
+ * 周（与 fix436 表格同一口径，免得交的和摆的对不上）。 */
+function wbWeeklyReportTitle() {
+  const day = (typeof gDay !== 'undefined' && typeof gDay === 'number' && isFinite(gDay) && gDay >= 1)
+    ? Math.floor(gDay) : null;
+  if (day == null) return null;
+  const today = (typeof gameDate === 'function') ? gameDate(day) : new Date(2026, 4, 4 + (day - 1));
+  const fri = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 2) % 7));
+  const jan1 = new Date(fri.getFullYear(), 0, 1);
+  const doy = Math.floor((new Date(fri.getFullYear(), fri.getMonth(), fri.getDate()) - jan1) / 86400000);
+  const weekNo = Math.floor((doy + ((jan1.getDay() + 6) % 7)) / 7) + 1;
+  return '部门周报 · 第 ' + weekNo + ' 周';
+}
+/* 工作报告真落账（v4.49，此前只回一句假话）：提交记进
+ * 档案台账 XARCH（[名称, 类型, 部门, 日期, 密级]，随
+ * cross 整表进存档，旧档无此行照常读），表格照台账现算
+ * 已提交。同期已交过不重复落账；台账不在场明说没交成。 */
+function wbReportSubmit(d) {
+  const title = wbWeeklyReportTitle();
+  if (!title || !d) return { ok: false, msg: '日子还没对上，这份报告先没交成，稍后再试。' };
+  if ((typeof XARCH === 'undefined' || !Array.isArray(XARCH)) && typeof seedCross === 'function') seedCross();
+  if (typeof XARCH === 'undefined' || !Array.isArray(XARCH)) {
+    return { ok: false, title, msg: '档案台账眼下打不开，这份报告没真交上去，稍后再试。' };
+  }
+  const dup = XARCH.find(r => Array.isArray(r) && r[0] === title && r[1] === '工作报告' && r[2] === d.name);
+  if (dup) return { ok: false, already: true, title, date: dup[3], msg: '✔ ' + title + '已在 ' + dup[3] + ' 提交过，不用重复交。' };
+  const date = (typeof gameDateStr === 'function') ? gameDateStr()
+    : (typeof fmtDate === 'function' ? fmtDate(gDay) : '');
+  XARCH.unshift([title, '工作报告', d.name, date, '内部']);
+  return { ok: true, title, date, msg: '✔ ' + title + '已提交至 CEO 办公室，抄送人力资源中心，档案台账已记下（' + date + '）。' };
+}
 function wbReports(el, d) {
   const reps = [['部门周报 · 第 30 周', '已提交', '上周五'], ['月度经营报告 · 8 月', '已提交', '本月 5 日'], ['专项报告 · 预算执行分析', '草稿', '—']];
-  el.innerHTML = plCard('工作报告', [{ t: '报告' }, { t: '状态' }, { t: '提交时间', r: 1 }], (typeof fix436ReportsLive === 'function' ? fix436ReportsLive(d, reps) : reps).map(r => [r[0], r[1] === '已提交' ? '<span style="color:#7BC98F">已提交</span>' : '<span class="pill mid">' + r[1] + '</span>', r[2]])) +
+  const live = (typeof fix436ReportsLive === 'function' ? fix436ReportsLive(d, reps) : reps);
+  /* 状态照档案台账现算：交过的摆已提交与提交日，没交的
+   * 照 fix436 的应交日/暂缺，不冒充已提交。 */
+  const book = (typeof XARCH !== 'undefined' && Array.isArray(XARCH)) ? XARCH : [];
+  const rows = live.map(r => {
+    const hit = book.find(x => Array.isArray(x) && x[0] === r[0] && x[1] === '工作报告' && x[2] === d.name);
+    return hit ? [r[0], '已提交', hit[3]] : r;
+  });
+  el.innerHTML = plCard('工作报告', [{ t: '报告' }, { t: '状态' }, { t: '提交时间', r: 1 }], rows.map(r => [r[0], r[1] === '已提交' ? '<span style="color:#7BC98F">已提交</span>' : '<span class="pill mid">' + r[1] + '</span>', r[2]])) +
     '<button class="actBtn" id="rpBtn">提交本周报告</button><div id="rpMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div>';
-  $('#rpBtn').addEventListener('click', () => { $('#rpMsg').textContent = '✔ 本周报告已提交至 CEO 办公室，抄送人力资源中心。'; });
+  $('#rpBtn').addEventListener('click', () => {
+    const r = wbReportSubmit(d);
+    wbReports(el, d); /* 照台账重摆表格 */
+    const msg = $('#rpMsg');
+    if (msg) { msg.textContent = r.msg; msg.style.color = r.ok || r.already ? '#7BC98F' : '#FF9D9D'; }
+  });
   wb280GoalCard(el, d);
 }
 function wbSettings(el, B, d, x) {
@@ -45420,7 +45503,8 @@ function renderMod(el, d, mod) {
     // 4) 14-Center Efficiency Leaderboard
     const deptRows = DEPTS.map(dp => {
       const eff = typeof deptEffLive === 'function' ? deptEffLive(dp) : dp.eff;
-      const onJob = (typeof EMP !== 'undefined' && EMP) ? EMP.filter(e => e.dept === dp.id && e.status === '在职').length : dp.hc;
+      const onJob = (typeof deptStaffed === 'function') ? deptStaffed(dp.id)
+        : (typeof EMP !== 'undefined' && EMP) ? EMP.filter(e => e.dept === dp.id).length : dp.hc;
       const apCnt = (typeof APPR !== 'undefined' && APPR) ? APPR.filter(a => a.dept === dp.name && a.status === '待审批').length : 0;
       return { dp, eff, onJob, apCnt };
     }).sort((a, b) => b.eff - a.eff);
@@ -299712,22 +299796,28 @@ function _off446Book(st, today) {
   var gov = state && _off446IsObj(state.governance) ? state.governance : null;
   var board = gov && _off446IsObj(gov.board) ? gov.board : null;
   if (board && Array.isArray(board.seats) && board.seats.length) {
-    book.boardKnown = true;
     book.boardSeats = 0;
+    var validSeats = 0;
     board.seats.slice(0, 1000).forEach(function (s) {
       if (!_off446IsObj(s)) return;
+      /* 席位须记着姓名/编号/类别才算一席，全是垃圾不算董事会立了 */
+      var named = [s.name, s.id, s.type].some(function (v) {
+        return typeof v === 'string' && v.trim();
+      });
+      if (!named) return;
+      validSeats++;
       if (s.vacant) { book.boardVacant++; return; }
       book.boardSeats++;
     });
+    book.boardKnown = validSeats > 0;
   }
   var sup = gov && _off446IsObj(gov.supervisory) ? gov.supervisory : null;
   if (sup && Array.isArray(sup.findings)) {
     book.openFindings = sup.findings.filter(function (f) {
       return f && f.status === 'open';
     }).length;
-  } else if (gov) {
-    book.openFindings = 0;
   }
+  /* 监事会账不在就留 null 明说暂缺，不写 0 冒充都整改完了 */
   if (gov) {
     var arr = _off446ReadNum(gov.arrears, 0, 100000000000);
     book.arrearsYuan = arr == null ? null : Math.round(arr);
@@ -299778,6 +299868,8 @@ function _off446Book(st, today) {
   if (!book.storesKnown) book.missing.push('门店名单');
   if (!book.journalKnown) book.missing.push('财务流水');
   if (!book.boardKnown) book.missing.push('董事会');
+  if (book.openFindings == null) book.missing.push('监事会账');
+  if (book.arrearsYuan == null) book.missing.push('欠费账');
   return book;
 }
 function _off446Ring(key, status, text, missing) {
@@ -299826,9 +299918,14 @@ function _off446RingsOf(book) {
     '外汇、税务与数据安全的核对记录暂缺', '境外上市备案记录暂缺'];
   if (!book.boardKnown) {
     rings.push(_off446Ring('legal', 'stuck',
-      '董事会还没立，大事没有董事会过一遍；外资能不能进这一行、' +
+      '董事会席位暂缺，大事没有董事会过一遍；外资能不能进这一行、' +
       '钱怎么合规进出、备案要交什么，都还没人正式核对过。',
       ['董事会暂缺'].concat(legalMissing)));
+  } else if (!(book.boardSeats > 0)) {
+    rings.push(_off446Ring('legal', 'stuck',
+      '董事会席位都空着，没人坐，大事没人过一遍；外资能不能进' +
+      '这一行、钱怎么合规进出、备案要交什么，都还没人正式核对过。',
+      ['董事会席位空着'].concat(legalMissing)));
   } else if (book.openFindings > 0 || book.arrearsYuan > 0) {
     rings.push(_off446Ring('legal', 'stuck',
       '董事会 ' + book.boardSeats + ' 席有人坐，可' +
@@ -299839,6 +299936,18 @@ function _off446RingsOf(book) {
         ? '欠着 ' + _off446Money(book.arrearsYuan) + ' 没付' : '') +
       '。自家治理没理顺，境外合规那一摞核对递上去也站不稳。',
       legalMissing));
+  } else if (book.openFindings == null || book.arrearsYuan == null) {
+    rings.push(_off446Ring('legal', 'stuck',
+      '董事会 ' + book.boardSeats + ' 席有人坐，可' +
+      (book.openFindings == null
+        ? '监事会账暂缺，有没有没整改完的事先看不清' : '') +
+      (book.openFindings == null && book.arrearsYuan == null ? '，' : '') +
+      (book.arrearsYuan == null
+        ? '欠费账暂缺，欠费多少先看不清' : '') +
+      '。自家治理这截账没对上，境外合规那一摞核对递上去也站不稳。',
+      (book.openFindings == null ? ['监事会账暂缺'] : [])
+        .concat(book.arrearsYuan == null ? ['欠费账暂缺'] : [])
+        .concat(legalMissing)));
   } else {
     rings.push(_off446Ring('legal', 'doing',
       '董事会 ' + book.boardSeats + ' 席有人坐，监事会查出的事都整改' +
@@ -299966,8 +300075,11 @@ function _off446Step(book, kind, today, cash) {
     why = '持股账暂缺，先把谁拿着多少股权理清了再办，免得闭着眼睛花钱';
   } else if (!book.storesKnown) {
     why = '门店名单暂缺，要理多少家店的账先算不了';
-  } else if (kind === 'audit' && !book.journalKnown) {
-    why = '财务流水暂缺，没有账可理，先把流水记起来再请审计';
+  } else if (!book.journalKnown) {
+    /* 流水暂缺两件都挡住：承销摸底也要看流水，不摆覆盖 0 天 */
+    why = kind === 'audit'
+      ? '财务流水暂缺，没有账可理，先把流水记起来再请审计'
+      : '财务流水暂缺，承销商摸底也要先看流水，先把流水记起来再请承销商';
   } else if (!(cost.totalYuan > 0)) {
     why = '这一回的办事花费还没算清，先把账记细了再办';
   } else if (book.lastDay && book.lastDay + _off446Params.coolDays > today) {
@@ -300105,6 +300217,14 @@ function offshore446View(selRing) {
   }
   if (!book.boardKnown) {
     missing.push('董事会暂缺，大事还没有董事会过一遍，合规那环先卡着。');
+  } else if (!(book.boardSeats > 0)) {
+    missing.push('董事会席位都空着，没人坐，合规那环先卡着。');
+  }
+  if (book.openFindings == null) {
+    missing.push('监事会账暂缺，有没有没整改完的事先看不清。');
+  }
+  if (book.arrearsYuan == null) {
+    missing.push('欠费账暂缺，欠费多少先看不清。');
   }
   if (cash == null) {
     missing.push('公司现金的账还没对上，干预要花多少、够不够付先看不了。');
@@ -326027,15 +326147,17 @@ var _m447DocPrefix = { support: 'RA', budget: 'RB' };
 /* 六大区与城市归属照区域事业部那本账 */
 var _m447Regions = [
   { key: 'south', name: '华南',
-    cities: ['广州', '深圳', '东莞', '佛山', '珠海', '海口', '南宁'] },
+    cities: ['广州', '深圳', '东莞', '佛山', '珠海', '中山', '惠州', '汕头', '湛江', '海口', '三亚', '南宁', '桂林', '柳州'] },
   { key: 'east', name: '华东',
-    cities: ['上海', '杭州', '南京', '苏州', '宁波', '合肥', '福州', '厦门', '济南', '青岛'] },
+    cities: ['上海', '杭州', '南京', '苏州', '宁波', '无锡', '常州', '南通', '扬州', '徐州', '温州', '合肥', '福州', '厦门', '泉州', '济南', '青岛', '烟台', '潍坊'] },
   { key: 'north', name: '华北',
-    cities: ['北京', '天津', '石家庄', '太原', '呼和浩特'] },
-  { key: 'central', name: '华中', cities: ['武汉', '长沙', '郑州', '南昌'] },
-  { key: 'southwest', name: '西南', cities: ['成都', '重庆', '昆明', '贵阳'] },
+    cities: ['北京', '天津', '石家庄', '唐山', '保定', '太原', '大同', '呼和浩特', '包头'] },
+  { key: 'central', name: '华中',
+    cities: ['武汉', '长沙', '郑州', '洛阳', '南昌', '赣州', '襄阳', '宜昌', '岳阳'] },
+  { key: 'southwest', name: '西南',
+    cities: ['成都', '重庆', '昆明', '大理', '贵阳', '遵义', '绵阳'] },
   { key: 'northwest', name: '西北',
-    cities: ['西安', '兰州', '银川', '西宁', '乌鲁木齐'] },
+    cities: ['西安', '宝鸡', '榆林', '兰州', '天水', '银川', '西宁', '乌鲁木齐'] },
 ];
 var _m447RegionNames = _m447Regions.map(function (r) { return r.name; });
 /* 六类会议高管经营与区域经营分析已开，其余四类明说后续再开 */
@@ -326506,10 +326628,10 @@ function _m447RegionText(r) {
         ' 笔进账，退款已经冲减）'
       : '本月营收流水暂缺（这一区还没记到流水）') + '，' +
     (r.ordersYesterday != null
-      ? '昨日 ' + r.ordersYesterday + ' 单（' + r.ordersStores + ' 家店报了单量）'
+      ? '昨日 ' + r.ordersYesterday + ' 单（营业中 ' + r.ordersStores + ' 家店报了单量，只算营业中店）'
       : '昨日单量暂缺（各店还没报上来）') + '，' +
     (r.ratingAvg != null
-      ? '顾客评分均值 ' + r.ratingAvg + ' 分（' + r.ratingStores + ' 家店攒下了评分）'
+      ? '顾客评分均值 ' + r.ratingAvg + ' 分（营业中 ' + r.ratingStores + ' 家店攒下了评分，只算营业中店）'
       : '顾客评分暂缺（各店还没攒下评分）') + '。';
 }
 function _m447Facts() {
@@ -326553,21 +326675,24 @@ function _m447Facts() {
         if (open) row.storesOpen++;
         if (city) row.cityMap[city] = (row.cityMap[city] || 0) + 1;
       }
+      /* 各区单量/评分/编制只算已归区且营业中的店：
+       * 未归区的店单列明说、不混入各区合计，没开门的
+       * 店也不算进区域经营数。 */
       var o = _m447IsObj(s.lastDay)
         ? _m447ReadNum(s.lastDay.orders, 0, 1000000) : null;
-      if (o != null && o > 0) {
+      if (row && open && o != null && o > 0) {
         orders += Math.round(o); f.ordersStores++;
-        if (row) { row.orders += Math.round(o); row.ordersStores++; }
+        row.orders += Math.round(o); row.ordersStores++;
       }
       var r = _m447ReadNum(s.rating, 0, 5);
-      if (r != null && r > 0) {
+      if (row && open && r != null && r > 0) {
         ratingSum += r; f.ratingStores++;
-        if (row) { row.ratingSum += r; row.ratingStores++; }
+        row.ratingSum += r; row.ratingStores++;
       }
       var n = _m447ReadNum(s.staff, 0, 100000);
-      if (n != null && n > 0) {
+      if (row && open && n != null && n > 0) {
         staffSum += Math.round(n); f.storeStaffStores++;
-        if (row) { row.staffSum += Math.round(n); row.staffStores++; }
+        row.staffSum += Math.round(n); row.staffStores++;
       }
     });
     if (f.ordersStores) f.ordersYesterday = orders;
@@ -326726,7 +326851,7 @@ function _m447Speaker(role, f) {
     if (f.busiest) {
       lines.push('昨日单量最高的是' + f.busiest.name + '，' +
         f.busiest.ordersYesterday + ' 单；各区昨日一共 ' +
-        f.ordersYesterday + ' 单（' + f.ordersStores + ' 家店报了单量）。');
+        f.ordersYesterday + ' 单（营业中 ' + f.ordersStores + ' 家店报了单量，未归区和没开门的店不算进来）。');
     } else {
       missing.push('各区昨日单量');
       lines.push('各区昨日单量暂缺：各店昨日单量还没报上来。');
@@ -326734,7 +326859,7 @@ function _m447Speaker(role, f) {
     if (f.lowestRating) {
       lines.push('顾客评分最低的是' + f.lowestRating.name + '，均值 ' +
         f.lowestRating.ratingAvg + ' 分（' + f.lowestRating.ratingStores +
-        ' 家店攒下了评分）；各区均值 ' + f.ratingAvg + ' 分。');
+        ' 家营业中店攒下了评分）；各区均值 ' + f.ratingAvg + ' 分（只算已归区营业中店）。');
     } else {
       missing.push('各区顾客评分');
       lines.push('各区顾客评分暂缺：各店还没攒下评分。');
@@ -326834,7 +326959,7 @@ function _m447Speaker(role, f) {
       /* 名单上记的是各店编制，不是实际在岗店员人数 */
       lines.push('编制最紧的是' + f.leanestStaff.name + '，报了编制的店平均每家约 ' +
         f.leanestStaff.avgStaff + ' 人（' + f.leanestStaff.staffStores +
-        ' 家店报了编制）；各区编制合计 ' + f.storeStaff + ' 人。');
+        ' 家营业中店报了编制）；各区编制合计 ' + f.storeStaff + ' 人（只算已归区营业中店）。');
     } else {
       missing.push('各区门店编制');
       lines.push('各区门店编制暂缺：名单上没记各店编制几人。');
@@ -327495,7 +327620,7 @@ function meeting447Mount(el, rerender) {
  *      家店相距多远，不编客人到店多远），品质读顾客
  *      评分，等待读各店眼下排着的单（没记排队就明
  *      说、拿昨日单量压在编制上作旁证），品牌偏好读
- *      回头客占比那本账，天气读天气那本账（不在场明
+ *      外卖回头指数（开局 41、不是实测，标清），天气读天气那本账（不在场明
  *      说暂缺）、节假日与星期照日历。缺哪样明说暂
  *      缺，不写 0 冒充真记，不替别家的账落键。
  *   ② 六样各说一句实在话：客单高了客人掂量、店挨得
@@ -327973,7 +328098,8 @@ function _c448Facts() {
     list.forEach(function (s) {
       if (!_c448IsObj(s) || s.id == null) return;
       f.storesListed++;
-      if (String(s.status || '') === '营业中') f.storesOpen++;
+      var open = String(s.status || '') === '营业中';
+      if (open) f.storesOpen++;
       var name = String(s.name || '').slice(0, 40) ||
         (String(s.city || '') ? String(s.city) + '的店' : '一家店');
       var o = _c448IsObj(s.lastDay)
@@ -327987,7 +328113,8 @@ function _c448Facts() {
       var r = _c448ReadNum(s.rating, 0, 5);
       if (r != null && r > 0) {
         ratingSum += r; f.ratingStores++;
-        if (!f.lowestRating || r < f.lowestRating.rating) {
+        /* 干预目标只选营业中店：没开门的店评分再低也不派人去 */
+        if (open && (!f.lowestRating || r < f.lowestRating.rating)) {
           f.lowestRating = { id: String(s.id), name: name, rating: r };
         }
       }
@@ -328007,7 +328134,7 @@ function _c448Facts() {
         }
       }
       var staff = _c448ReadNum(s.staff, 0, 100000);
-      if (o != null && o > 0 && staff != null && staff > 0) {
+      if (open && o != null && o > 0 && staff != null && staff > 0) {
         var per = o / staff;
         if (!f.pressureTop || per > f.pressureTop.perStaff) {
           f.pressureTop = { id: String(s.id), name: name,
@@ -328039,8 +328166,16 @@ function _c448Facts() {
       f.storesTotal = Math.round(total);
     }
   }
-  var rep = st && _c448IsObj(st.stats)
-    ? _c448ReadNum(st.stats.repurchase, 0, 100) : null;
+  /* 品牌偏好读配送账的外卖回头指数：它开局就是 41、
+   * 靠差评好评推着走，不是实测复购率（fix431 口径），
+   * 摆出来标清；读不到就明说暂缺，不读别处的死数。 */
+  var rep = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.delivRepurchase === 'function') {
+      rep = _c448ReadNum(GAME.sel.delivRepurchase(), 0, 100);
+    }
+  } catch (e) { rep = null; }
   if (rep != null && rep > 0) f.repurchasePct = Math.round(rep * 10) / 10;
   /* 天气那本账在场才读：拖累还是帮衬，只说方向不报数 */
   try {
@@ -328095,11 +328230,14 @@ function _c448Factors(f) {
   if (f.ratingAvg != null) {
     push('quality', '品质', true,
       '顾客评分均值 ' + f.ratingAvg + ' 分（' + f.ratingStores +
-      ' 家店攒下了评分），最低的是' + f.lowestRating.name + '，' +
-      f.lowestRating.rating + ' 分。' +
-      (f.lowestRating.rating < 4
-        ? '那家店客人意见不少，路过的人看一眼评分就绕开了。'
-        : '评分看着稳当，客人愿意为味道多走两步。'));
+      ' 家店攒下了评分）' +
+      (f.lowestRating
+        ? '，营业中店里最低的是' + f.lowestRating.name + '，' +
+          f.lowestRating.rating + ' 分。' +
+          (f.lowestRating.rating < 4
+            ? '那家店客人意见不少，路过的人看一眼评分就绕开了。'
+            : '评分看着稳当，客人愿意为味道多走两步。')
+        : '；营业中店还没攒下评分，最低的是哪家先看不清。'));
   } else {
     push('quality', '品质', false,
       '品质暂缺：各店还没攒下顾客评分，味道在客人心里排第几先看不清。',
@@ -328127,16 +328265,13 @@ function _c448Factors(f) {
   }
   if (f.repurchasePct != null) {
     push('brand', '品牌偏好', true,
-      '买过又回来买的客人占 ' + f.repurchasePct + '%。' +
-      (f.repurchasePct >= 45
-        ? '回头客多，客人认这个牌子，不用天天拿折扣拉人。'
-        : f.repurchasePct < 35
-          ? '回头客偏少，客人吃一次就散了，牌子还没在心里扎根。'
-          : '有一批客人认这个牌子，还得靠味道和服务把人留住。'));
+      '外卖回头指数 ' + f.repurchasePct + '%（开局 41 · 不是实测）；' +
+      '实测买过又回来买的客人占多少暂缺，这个指数只作旁证，' +
+      '客人认不认这个牌子还得看评分和回头客的真账。');
   } else {
     push('brand', '品牌偏好', false,
-      '品牌偏好暂缺：回头客的账还没对上，客人认不认这个牌子先看不清，不编占比。',
-      '回头客占比');
+      '品牌偏好暂缺：外卖回头指数还没对上，客人认不认这个牌子先看不清，不编占比。',
+      '外卖回头指数');
   }
   var dayTxt = '今天周' + f.weekday +
     (f.holiday ? '，正赶上' + f.holiday + '，出门吃饭的人多' :
@@ -328167,9 +328302,9 @@ function _c448Step(kind, today, cash, f, st) {
   if (!stores) {
     why = '门店名单暂缺，客人挑哪家店先看不清，不花这笔钱';
   } else if (kind === 'taste' && !f.lowestRating) {
-    why = '顾客评分暂缺，评分最低的是哪家店先认不出，等评分攒下来再办这件事';
+    why = '营业中门店的顾客评分暂缺，评分最低的营业中店先认不出，等评分攒下来再办这件事';
   } else if (kind === 'help' && !f.pressureTop) {
-    why = '昨日单量或各店编制暂缺，单量压得最重的是哪家店先认不出，先把数报齐再办这件事';
+    why = '营业中门店昨日单量或编制暂缺，单量压得最重的营业中店先认不出，先把数报齐再办这件事';
   } else if (!/^[\w-]{1,32}$/.test(target.id)) {
     why = '要去的那家店编号对不上，先把门店名单对清楚再办这件事';
   } else if (cash == null) {
@@ -328205,7 +328340,8 @@ function _c448EntryView(e, f, today) {
       ? '、客人平均每单花 ' + _c448Money(f.ticketYuan)
       : '、客单暂缺') +
     (f.repurchasePct != null
-      ? '、回头客占 ' + f.repurchasePct + '%' : '、回头客占比暂缺');
+      ? '、外卖回头指数 ' + f.repurchasePct + '%（开局 41 · 不是实测）'
+      : '、外卖回头指数暂缺');
   var text = _c448Date(e.day) + '办了' + e.kindName + '（单号 ' +
     e.docNo + '），花了 ' + _c448Money(e.totalYuan) + '，去的是' +
     (e.targetName || '那家店') + '；当时有档案的门店 ' +
@@ -340510,15 +340646,15 @@ function _ch446JournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isOwn) {
       var _ownAt446 = memo.search(/(保温台|热菜保温台|保温售饭台)/);
-      if (/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|逐店核对租约账|复核菜单定价|豆浆机/.test(memo) &&
-          memo.search(/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|逐店核对租约账|复核菜单定价|豆浆机/) < _ownAt446) return;
+      if (/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外上市审计理账|承销商发行窗口摸底|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|逐店核对租约账|复核菜单定价|豆浆机/.test(memo) &&
+          memo.search(/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外上市审计理账|承销商发行窗口摸底|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|逐店核对租约账|复核菜单定价|豆浆机/) < _ownAt446) return;
     }
     /* 本链词优先：摘要写了保温台就不因顺带写了别条链的词整笔丢掉
      * （保温台维保顺带写了净水二字也不进食材账）；别条链的强词
      * 写在保温台前面的，那笔归先写到的那条，这边让行；
      * 没写本链、只写别条链（含净水/滤芯/直饮水、灭蝇/捕蝇/粘蝇、
      * 制冰/冰机、热水器/热泵、蒸箱/蒸柜、排烟风机/排风机、音响/音箱、冰柜、监控摄像头/摄像头、后厨切片机/切片机、门禁系统/门禁、后厨燃气灶/燃气灶、小票打印机/小票机、取餐柜、蒸饭柜、电炸炉/炸炉、冷藏展示柜/展示柜、绞肉机/肉馅机、搅拌机/拌馅机|压缩机|冷机组、门封条/冷库门胶条、切菜机/切丁机/蔬菜切丁机、封口机/封杯机/杯口封膜机、微波炉/微波加热炉/商用微波炉、会议决议词、高峰时段加派人手/提前启动招聘）的才去重。 */
-    if (!isOwn && !_rev446 && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|音响|音箱|洗碗机|洗碗设备|排烟风机|排风机|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔|夜宵|点餐屏|自助点餐机|叫号屏|排号屏|宿舍|高峰加派|工位疏通|挂单试探|请做市商报价|商圈价格应对|新店选址复核|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|逐店核对租约账|复核菜单定价|豆浆机/.test(memo)) return;
+    if (!isOwn && !_rev446 && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|音响|音箱|洗碗机|洗碗设备|排烟风机|排风机|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|集中锁价|冷链巡检|境外上市审计理账|承销商发行窗口摸底|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔|夜宵|点餐屏|自助点餐机|叫号屏|排号屏|宿舍|高峰加派|工位疏通|挂单试探|请做市商报价|商圈价格应对|新店选址复核|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|保温台|热菜保温台|保温售饭台|打蛋|打蛋机|商用打蛋机|后厨打蛋机|逐店核对租约账|复核菜单定价|豆浆机/.test(memo)) return;
     /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
      * 挂营收科目进账也不当堂食营收。 */
     var isRefundWord = /(退款|退回|退货|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo);
@@ -340892,7 +341028,7 @@ function _ch446Chain(row, group) {
       (group.heavyCount || group.payingCount ? '；眼下保温台维保花费偏厚的店 ' + group.heavyCount + ' 家、保温台维保花费在记的 ' + group.payingCount + ' 家，这几家本月保温台维保花费一共 ' + _ch446Money(group.deductTotal || 0) + '、本月堂食营收流水一共 ' + _ch446Money(group.monthRevTotal || 0) : '') +
       '。公司现金眼下 ' + (group.cashYuan == null ? '暂缺' : _ch446Money(group.cashYuan)) +
       (group.companyProfit ? '，' + (group.companyProfit.ymTxt || '本月') + '公司利润约 ' + _ch446Money(group.companyProfit.profitYuan) : '，公司本月利润暂缺') +
-      '。保温台维保先动的是豆浆出得顺不顺、出餐跟得上跟不上，跟着动的是保温台退款与口碑，最后才动集团现金；没记保温台维保花费的店不跟着一起变。';
+      '。保温台维保先动的是保温台热菜保温出得顺不顺、出餐跟得上跟不上，跟着动的是保温台退款与口碑，最后才动集团现金；没记保温台维保花费的店不跟着一起变。';
   }
   steps.push({ key: 'money', label: '五、传到集团现金', known: row.eligible || row.phase === 'calm',
     value: row.ratePct != null && row.eligible ? '保温台维保约 ' + row.rateTxt : '暂缺', text: t5 });
@@ -342280,15 +342416,15 @@ function _ch447JournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isOwn) {
       var _ownAt447 = memo.search(/(消毒柜|餐具消毒柜|后厨消毒柜)/);
-      if (/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/.test(memo) &&
-          memo.search(/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/) < _ownAt447) return;
+      if (/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外上市审计理账|承销商发行窗口摸底|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/.test(memo) &&
+          memo.search(/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外上市审计理账|承销商发行窗口摸底|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/) < _ownAt447) return;
     }
     /* 本链词优先：摘要写了消毒柜就不因顺带写了别条链的词整笔丢掉
      * （消毒柜维保顺带写了净水二字也不进食材账）；别条链的强词
      * 写在消毒柜前面的，那笔归先写到的那条，这边让行；
      * 没写本链、只写别条链（含净水/滤芯/直饮水、灭蝇/捕蝇/粘蝇、
      * 制冰/冰机、热水器/热泵、蒸箱/蒸柜、排烟风机/排风机、音响/音箱、冰柜、监控摄像头/摄像头、后厨切片机/切片机、门禁系统/门禁、后厨燃气灶/燃气灶、小票打印机/小票机、取餐柜、蒸饭柜、电炸炉/炸炉、冷藏展示柜/展示柜、绞肉机/肉馅机、搅拌机/拌馅机|压缩机|冷机组、门封条/冷库门胶条、切菜机/切丁机/蔬菜切丁机、封口机/封杯机/杯口封膜机、微波炉/微波加热炉/商用微波炉、会议决议词、高峰时段加派人手/提前启动招聘）的才去重。 */
-    if (!isOwn && !_rev447 && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|音响|音箱|洗碗机|洗碗设备|排烟风机|排风机|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔|夜宵|点餐屏|自助点餐机|叫号屏|排号屏|宿舍|高峰加派|工位疏通|挂单试探|请做市商报价|商圈价格应对|新店选址复核|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/.test(memo)) return;
+    if (!isOwn && !_rev447 && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|音响|音箱|洗碗机|洗碗设备|排烟风机|排风机|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|集中锁价|冷链巡检|境外上市审计理账|承销商发行窗口摸底|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔|夜宵|点餐屏|自助点餐机|叫号屏|排号屏|宿舍|高峰加派|工位疏通|挂单试探|请做市商报价|商圈价格应对|新店选址复核|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|消毒柜|餐具消毒柜|后厨消毒柜|打蛋|打蛋机|商用打蛋机|后厨打蛋机|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/.test(memo)) return;
     /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
      * 挂营收科目进账也不当堂食营收。 */
     var isRefundWord = /(退款|退回|退货|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo);
@@ -344050,15 +344186,15 @@ function _ch448JournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isOwn) {
       var _ownAt448 = memo.search(/(打蛋机|商用打蛋机|后厨打蛋机)/);
-      if (/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|打蛋|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/.test(memo) &&
-          memo.search(/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|打蛋|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/) < _ownAt448) return;
+      if (/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|打蛋|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外上市审计理账|承销商发行窗口摸底|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/.test(memo) &&
+          memo.search(/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|打蛋|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外上市审计理账|承销商发行窗口摸底|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔)|高峰加派|工位疏通|挂单试探|请做市商报价|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/) < _ownAt448) return;
     }
     /* 本链词优先：摘要写了打蛋机就不因顺带写了别条链的词整笔丢掉
      * （打蛋机维保顺带写了净水二字也不进食材账）；别条链的强词
      * 写在打蛋机前面的，那笔归先写到的那条，这边让行；
      * 没写本链、只写别条链（含净水/滤芯/直饮水、灭蝇/捕蝇/粘蝇、
      * 制冰/冰机、热水器/热泵、蒸箱/蒸柜、排烟风机/排风机、音响/音箱、冰柜、监控摄像头/摄像头、后厨切片机/切片机、门禁系统/门禁、后厨燃气灶/燃气灶、小票打印机/小票机、取餐柜、蒸饭柜、电炸炉/炸炉、冷藏展示柜/展示柜、绞肉机/肉馅机、搅拌机/拌馅机|压缩机|冷机组、门封条/冷库门胶条、切菜机/切丁机/蔬菜切丁机、封口机/封杯机/杯口封膜机、微波炉/微波加热炉/商用微波炉、会议决议词、高峰时段加派人手/提前启动招聘）的才去重。 */
-    if (!isOwn && !_rev448 && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|打蛋|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|音响|音箱|洗碗机|洗碗设备|排烟风机|排风机|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔|夜宵|点餐屏|自助点餐机|叫号屏|排号屏|宿舍|高峰加派|工位疏通|挂单试探|请做市商报价|商圈价格应对|新店选址复核|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/.test(memo)) return;
+    if (!isOwn && !_rev448 && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|打蛋|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|音响|音箱|洗碗机|洗碗设备|排烟风机|排风机|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|咖啡机|和面机|压面机|冷藏展示柜|展示柜|绞肉机|肉馅机|压缩机|冷机组|搅拌机|拌馅机|压缩机|冷机组|门封条|冷库门胶条|切菜机|切丁机|蔬菜切丁机|封口机|封杯机|杯口封膜机|微波炉|微波加热炉|商用微波炉|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|豆浆机|现磨豆浆机|商用豆浆机|安排轮休|组织培训|逐店核对租约账|复核菜单定价|盯紧高峰出餐并一周后复盘|先对细本月账目再议扩张|派督导去评分最低的区域盯两周|逐区对细本月营收流水再定区域预算|请评分最低的店逐道试吃改口|给昨日单量压得最重的店加派高峰帮手两周|临期食材先用调拨|批次盘点核查|高峰时段加派人手|提前启动招聘|机构路演|投资者关系材料|集中锁价|冷链巡检|境外上市审计理账|承销商发行窗口摸底|境外律师架构评估|VIE协议合规审查|逐笔对账|抽查一笔|夜宵|点餐屏|自助点餐机|叫号屏|排号屏|宿舍|高峰加派|工位疏通|挂单试探|请做市商报价|商圈价格应对|新店选址复核|开水器|开水机|商用开水器|请财务把这段长账对一遍|请人把存档读回来核一遍|安排轮休|组织培训|打蛋机|商用打蛋机|后厨打蛋机|消毒柜|餐具消毒柜|后厨消毒柜|保温台|热菜保温台|保温售饭台|逐店核对租约账|复核菜单定价|豆浆机/.test(memo)) return;
     /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
      * 挂营收科目进账也不当堂食营收。 */
     var isRefundWord = /(退款|退回|退货|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo);
@@ -396808,7 +396944,7 @@ function _a446AuditOf(col) {
         foodBatchCounts.batch2 + '味、第三批' + foodBatchCounts.batch3 +
         '味、第四批' + foodBatchCounts.batch4 + '味、第五批' +
         foodBatchCounts.batch5 + '味、第六批' + foodBatchCounts.batch6 + '味、第七批' +
-        foodBatchCounts.batch7 + '味、第八批' + foodBatchCounts.batch8 + '味、第九批' + foodBatchCounts.batch9 + '味、第十批' + foodBatchCounts.batch10 + '味、第十一批' + foodBatchCounts.batch11 + '味、第十二批' + foodBatchCounts.batch12 + '味、第十三批' + foodBatchCounts.batch13 + '味、第十四批' + foodBatchCounts.batch14 + '味、第十五批' + foodBatchCounts.batch15 + '味、第十六批' + foodBatchCounts.batch16 + '味、第十七批' + foodBatchCounts.batch17 + '味、第十八批' + foodBatchCounts.batch18 + '味、第十九批' + foodBatchCounts.batch19 + '味、第二十批' + foodBatchCounts.batch20 + '味、第二十一批' + foodBatchCounts.batch21 + '味、第二十二批' + foodBatchCounts.batch22 + '味、第二十三批' + foodBatchCounts.batch23 + '味、第二十四批' + foodBatchCounts.batch24 + '味、第二十五批' + foodBatchCounts.batch25 + '味、第二十六批' + foodBatchCounts.batch26 + '味、第二十七批' + foodBatchCounts.batch27 + '味、第二十八批' + foodBatchCounts.batch28 + '味、第二十九批' + foodBatchCounts.batch29 + '味、第三十批' + foodBatchCounts.batch30 + '味、第三十一批' + foodBatchCounts.batch31 + '味、第三十二批' + foodBatchCounts.batch32 + '味、第三十三批' + foodBatchCounts.batch33 + '味、第三十四批' + foodBatchCounts.batch34 + '味、第三十五批' + foodBatchCounts.batch35 + '味、第三十六批' + foodBatchCounts.batch36 + '味、第三十七批' + foodBatchCounts.batch37 + '味、第三十八批' + foodBatchCounts.batch38 + '味、第三十九批' + foodBatchCounts.batch39 + '味、第四十批' + foodBatchCounts.batch40 + '味、第四十一批' + foodBatchCounts.batch41 + '味、第四十二批' + foodBatchCounts.batch42 + '味、第四十三批' + foodBatchCounts.batch43 + '味、第四十四批' + foodBatchCounts.batch45 + '味、第四十五批' + foodBatchCounts.batch45 + '味。'
+        foodBatchCounts.batch7 + '味、第八批' + foodBatchCounts.batch8 + '味、第九批' + foodBatchCounts.batch9 + '味、第十批' + foodBatchCounts.batch10 + '味、第十一批' + foodBatchCounts.batch11 + '味、第十二批' + foodBatchCounts.batch12 + '味、第十三批' + foodBatchCounts.batch13 + '味、第十四批' + foodBatchCounts.batch14 + '味、第十五批' + foodBatchCounts.batch15 + '味、第十六批' + foodBatchCounts.batch16 + '味、第十七批' + foodBatchCounts.batch17 + '味、第十八批' + foodBatchCounts.batch18 + '味、第十九批' + foodBatchCounts.batch19 + '味、第二十批' + foodBatchCounts.batch20 + '味、第二十一批' + foodBatchCounts.batch21 + '味、第二十二批' + foodBatchCounts.batch22 + '味、第二十三批' + foodBatchCounts.batch23 + '味、第二十四批' + foodBatchCounts.batch24 + '味、第二十五批' + foodBatchCounts.batch25 + '味、第二十六批' + foodBatchCounts.batch26 + '味、第二十七批' + foodBatchCounts.batch27 + '味、第二十八批' + foodBatchCounts.batch28 + '味、第二十九批' + foodBatchCounts.batch29 + '味、第三十批' + foodBatchCounts.batch30 + '味、第三十一批' + foodBatchCounts.batch31 + '味、第三十二批' + foodBatchCounts.batch32 + '味、第三十三批' + foodBatchCounts.batch33 + '味、第三十四批' + foodBatchCounts.batch34 + '味、第三十五批' + foodBatchCounts.batch35 + '味、第三十六批' + foodBatchCounts.batch36 + '味、第三十七批' + foodBatchCounts.batch37 + '味、第三十八批' + foodBatchCounts.batch38 + '味、第三十九批' + foodBatchCounts.batch39 + '味、第四十批' + foodBatchCounts.batch40 + '味、第四十一批' + foodBatchCounts.batch41 + '味、第四十二批' + foodBatchCounts.batch42 + '味、第四十三批' + foodBatchCounts.batch43 + '味、第四十四批' + foodBatchCounts.batch44 + '味、第四十五批' + foodBatchCounts.batch45 + '味。'
       : '') +
     (pool.length
       ? '复用实证分两类：多条赛道共用同一编号的' + reuseTrackCount +
@@ -397699,7 +397835,7 @@ function asset446CardHTML(selKey) {
       a.foodBatchCounts.batch3 + '味、第四批' + a.foodBatchCounts.batch4 +
       '味、第五批' + a.foodBatchCounts.batch5 +
       '味、第六批' + a.foodBatchCounts.batch6 + '味、第七批' + a.foodBatchCounts.batch7 +
-      '味、第八批' + a.foodBatchCounts.batch8 + '味、第九批' + a.foodBatchCounts.batch9 + '味、第十批' + a.foodBatchCounts.batch10 + '味、第十一批' + a.foodBatchCounts.batch11 + '味、第十二批' + a.foodBatchCounts.batch12 + '味、第十三批' + a.foodBatchCounts.batch13 + '味、第十四批' + a.foodBatchCounts.batch14 + '味、第十五批' + a.foodBatchCounts.batch15 + '味、第十六批' + a.foodBatchCounts.batch16 + '味、第十七批' + a.foodBatchCounts.batch17 + '味、第十八批' + a.foodBatchCounts.batch18 + '味、第十九批' + a.foodBatchCounts.batch19 + '味、第二十批' + a.foodBatchCounts.batch20 + '味、第二十一批' + a.foodBatchCounts.batch21 + '味、第二十二批' + a.foodBatchCounts.batch22 + '味、第二十三批' + a.foodBatchCounts.batch23 + '味、第二十四批' + a.foodBatchCounts.batch24 + '味、第二十五批' + a.foodBatchCounts.batch25 + '味、第二十六批' + a.foodBatchCounts.batch26 + '味、第二十七批' + a.foodBatchCounts.batch27 + '味、第二十八批' + a.foodBatchCounts.batch28 + '味、第二十九批' + a.foodBatchCounts.batch29 + '味、第三十批' + a.foodBatchCounts.batch30 + '味、第三十一批' + a.foodBatchCounts.batch31 + '味、第三十二批' + a.foodBatchCounts.batch32 + '味、第三十三批' + a.foodBatchCounts.batch33 + '味、第三十四批' + a.foodBatchCounts.batch34 + '味、第三十五批' + a.foodBatchCounts.batch35 + '味、第三十六批' + a.foodBatchCounts.batch36 + '味、第三十七批' + a.foodBatchCounts.batch37 + '味、第三十八批' + a.foodBatchCounts.batch38 + '味、第三十九批' + a.foodBatchCounts.batch39 + '味、第四十批' + a.foodBatchCounts.batch40 + '味、第四十一批' + a.foodBatchCounts.batch41 + '味、第四十二批' + a.foodBatchCounts.batch42 + '味、第四十三批' + a.foodBatchCounts.batch43 + '味、第四十四批' + a.foodBatchCounts.batch45 + '味、第四十五批' + a.foodBatchCounts.batch45 + '味' +
+      '味、第八批' + a.foodBatchCounts.batch8 + '味、第九批' + a.foodBatchCounts.batch9 + '味、第十批' + a.foodBatchCounts.batch10 + '味、第十一批' + a.foodBatchCounts.batch11 + '味、第十二批' + a.foodBatchCounts.batch12 + '味、第十三批' + a.foodBatchCounts.batch13 + '味、第十四批' + a.foodBatchCounts.batch14 + '味、第十五批' + a.foodBatchCounts.batch15 + '味、第十六批' + a.foodBatchCounts.batch16 + '味、第十七批' + a.foodBatchCounts.batch17 + '味、第十八批' + a.foodBatchCounts.batch18 + '味、第十九批' + a.foodBatchCounts.batch19 + '味、第二十批' + a.foodBatchCounts.batch20 + '味、第二十一批' + a.foodBatchCounts.batch21 + '味、第二十二批' + a.foodBatchCounts.batch22 + '味、第二十三批' + a.foodBatchCounts.batch23 + '味、第二十四批' + a.foodBatchCounts.batch24 + '味、第二十五批' + a.foodBatchCounts.batch25 + '味、第二十六批' + a.foodBatchCounts.batch26 + '味、第二十七批' + a.foodBatchCounts.batch27 + '味、第二十八批' + a.foodBatchCounts.batch28 + '味、第二十九批' + a.foodBatchCounts.batch29 + '味、第三十批' + a.foodBatchCounts.batch30 + '味、第三十一批' + a.foodBatchCounts.batch31 + '味、第三十二批' + a.foodBatchCounts.batch32 + '味、第三十三批' + a.foodBatchCounts.batch33 + '味、第三十四批' + a.foodBatchCounts.batch34 + '味、第三十五批' + a.foodBatchCounts.batch35 + '味、第三十六批' + a.foodBatchCounts.batch36 + '味、第三十七批' + a.foodBatchCounts.batch37 + '味、第三十八批' + a.foodBatchCounts.batch38 + '味、第三十九批' + a.foodBatchCounts.batch39 + '味、第四十批' + a.foodBatchCounts.batch40 + '味、第四十一批' + a.foodBatchCounts.batch41 + '味、第四十二批' + a.foodBatchCounts.batch42 + '味、第四十三批' + a.foodBatchCounts.batch43 + '味、第四十四批' + a.foodBatchCounts.batch44 + '味、第四十五批' + a.foodBatchCounts.batch45 + '味' +
       (a.foodBatchCounts.sampleNoBatch
         ? '，还有' + a.foodBatchCounts.sampleNoBatch + '味批次还没写明' : '') +
       '。</div>';
@@ -405766,12 +405902,12 @@ function _a448AuditOf(col) {
     (foodBatchCounts.batch1 || foodBatchCounts.batch2 ||
         foodBatchCounts.batch3 || foodBatchCounts.batch4 ||
         foodBatchCounts.batch5 || foodBatchCounts.batch6 || foodBatchCounts.batch7 || foodBatchCounts.batch8 || foodBatchCounts.batch9 || foodBatchCounts.batch10 || foodBatchCounts.batch11 || foodBatchCounts.batch12 || foodBatchCounts.batch13 || foodBatchCounts.batch14 || foodBatchCounts.batch15 || foodBatchCounts.batch16 || foodBatchCounts.batch17 || foodBatchCounts.batch18 || foodBatchCounts.batch19 || foodBatchCounts.batch20 || foodBatchCounts.batch21 || foodBatchCounts.batch22 || foodBatchCounts.batch23 || foodBatchCounts.batch24 || foodBatchCounts.batch25 || foodBatchCounts.batch26 || foodBatchCounts.batch27 || foodBatchCounts.batch28 || foodBatchCounts.batch29 || foodBatchCounts.batch30 || foodBatchCounts.batch31 || foodBatchCounts.batch32 || foodBatchCounts.batch33 || foodBatchCounts.batch34 || foodBatchCounts.batch35 || foodBatchCounts.batch36 || foodBatchCounts.batch37 || foodBatchCounts.batch38 || foodBatchCounts.batch39 ||
-        foodBatchCounts.batch40 || foodBatchCounts.batch41 || foodBatchCounts.batch42 || foodBatchCounts.batch43 || foodBatchCounts.batch44 || foodBatchCounts.batch45 || foodBatchCounts.batch47
+        foodBatchCounts.batch40 || foodBatchCounts.batch41 || foodBatchCounts.batch42 || foodBatchCounts.batch43 || foodBatchCounts.batch44 || foodBatchCounts.batch45 || foodBatchCounts.batch46 || foodBatchCounts.batch47
       ? '食材抽样第一批' + foodBatchCounts.batch1 + '味、第二批' +
         foodBatchCounts.batch2 + '味、第三批' + foodBatchCounts.batch3 +
         '味、第四批' + foodBatchCounts.batch4 + '味、第五批' +
         foodBatchCounts.batch5 + '味、第六批' + foodBatchCounts.batch6 + '味、第七批' +
-        foodBatchCounts.batch7 + '味、第八批' + foodBatchCounts.batch8 + '味、第九批' + foodBatchCounts.batch9 + '味、第十批' + foodBatchCounts.batch10 + '味、第十一批' + foodBatchCounts.batch11 + '味、第十二批' + foodBatchCounts.batch12 + '味、第十三批' + foodBatchCounts.batch13 + '味、第十四批' + foodBatchCounts.batch14 + '味、第十五批' + foodBatchCounts.batch15 + '味、第十六批' + foodBatchCounts.batch16 + '味、第十七批' + foodBatchCounts.batch17 + '味、第十八批' + foodBatchCounts.batch18 + '味、第十九批' + foodBatchCounts.batch19 + '味、第二十批' + foodBatchCounts.batch20 + '味、第二十一批' + foodBatchCounts.batch21 + '味、第二十二批' + foodBatchCounts.batch22 + '味、第二十三批' + foodBatchCounts.batch23 + '味、第二十四批' + foodBatchCounts.batch24 + '味、第二十五批' + foodBatchCounts.batch25 + '味、第二十六批' + foodBatchCounts.batch26 + '味、第二十七批' + foodBatchCounts.batch27 + '味、第二十八批' + foodBatchCounts.batch28 + '味、第二十九批' + foodBatchCounts.batch29 + '味、第三十批' + foodBatchCounts.batch30 + '味、第三十一批' + foodBatchCounts.batch31 + '味、第三十二批' + foodBatchCounts.batch32 + '味、第三十三批' + foodBatchCounts.batch33 + '味、第三十四批' + foodBatchCounts.batch34 + '味、第三十五批' + foodBatchCounts.batch35 + '味、第三十六批' + foodBatchCounts.batch36 + '味、第三十七批' + foodBatchCounts.batch37 + '味、第三十八批' + foodBatchCounts.batch38 + '味、第三十九批' + foodBatchCounts.batch39 + '味、第四十批' + foodBatchCounts.batch40 + '味、第四十一批' + foodBatchCounts.batch41 + '味、第四十二批' + foodBatchCounts.batch42 + '味、第四十三批' + foodBatchCounts.batch43 + '味、第四十四批' + foodBatchCounts.batch44 + '味、第四十五批' + foodBatchCounts.batch45 + '味、第四十七批' + foodBatchCounts.batch47 + '味。'
+        foodBatchCounts.batch7 + '味、第八批' + foodBatchCounts.batch8 + '味、第九批' + foodBatchCounts.batch9 + '味、第十批' + foodBatchCounts.batch10 + '味、第十一批' + foodBatchCounts.batch11 + '味、第十二批' + foodBatchCounts.batch12 + '味、第十三批' + foodBatchCounts.batch13 + '味、第十四批' + foodBatchCounts.batch14 + '味、第十五批' + foodBatchCounts.batch15 + '味、第十六批' + foodBatchCounts.batch16 + '味、第十七批' + foodBatchCounts.batch17 + '味、第十八批' + foodBatchCounts.batch18 + '味、第十九批' + foodBatchCounts.batch19 + '味、第二十批' + foodBatchCounts.batch20 + '味、第二十一批' + foodBatchCounts.batch21 + '味、第二十二批' + foodBatchCounts.batch22 + '味、第二十三批' + foodBatchCounts.batch23 + '味、第二十四批' + foodBatchCounts.batch24 + '味、第二十五批' + foodBatchCounts.batch25 + '味、第二十六批' + foodBatchCounts.batch26 + '味、第二十七批' + foodBatchCounts.batch27 + '味、第二十八批' + foodBatchCounts.batch28 + '味、第二十九批' + foodBatchCounts.batch29 + '味、第三十批' + foodBatchCounts.batch30 + '味、第三十一批' + foodBatchCounts.batch31 + '味、第三十二批' + foodBatchCounts.batch32 + '味、第三十三批' + foodBatchCounts.batch33 + '味、第三十四批' + foodBatchCounts.batch34 + '味、第三十五批' + foodBatchCounts.batch35 + '味、第三十六批' + foodBatchCounts.batch36 + '味、第三十七批' + foodBatchCounts.batch37 + '味、第三十八批' + foodBatchCounts.batch38 + '味、第三十九批' + foodBatchCounts.batch39 + '味、第四十批' + foodBatchCounts.batch40 + '味、第四十一批' + foodBatchCounts.batch41 + '味、第四十二批' + foodBatchCounts.batch42 + '味、第四十三批' + foodBatchCounts.batch43 + '味、第四十四批' + foodBatchCounts.batch44 + '味、第四十五批' + foodBatchCounts.batch45 + '味、第四十六批' + foodBatchCounts.batch46 + '味、第四十七批' + foodBatchCounts.batch47 + '味。'
       : '') +
     (pool.length
       ? '复用实证分两类：多条赛道共用同一编号的' + reuseTrackCount +
@@ -406722,7 +406858,7 @@ function asset448CardHTML(selKey) {
       a.foodBatchCounts.batch3 + '味、第四批' + a.foodBatchCounts.batch4 +
       '味、第五批' + a.foodBatchCounts.batch5 +
       '味、第六批' + a.foodBatchCounts.batch6 + '味、第七批' + a.foodBatchCounts.batch7 +
-      '味、第八批' + a.foodBatchCounts.batch8 + '味、第九批' + a.foodBatchCounts.batch9 + '味、第十批' + a.foodBatchCounts.batch10 + '味、第十一批' + a.foodBatchCounts.batch11 + '味、第十二批' + a.foodBatchCounts.batch12 + '味、第十三批' + a.foodBatchCounts.batch13 + '味、第十四批' + a.foodBatchCounts.batch14 + '味、第十五批' + a.foodBatchCounts.batch15 + '味、第十六批' + a.foodBatchCounts.batch16 + '味、第十七批' + a.foodBatchCounts.batch17 + '味、第十八批' + a.foodBatchCounts.batch18 + '味、第十九批' + a.foodBatchCounts.batch19 + '味、第二十批' + a.foodBatchCounts.batch20 + '味、第二十一批' + a.foodBatchCounts.batch21 + '味、第二十二批' + a.foodBatchCounts.batch22 + '味、第二十三批' + a.foodBatchCounts.batch23 + '味、第二十四批' + a.foodBatchCounts.batch24 + '味、第二十五批' + a.foodBatchCounts.batch25 + '味、第二十六批' + a.foodBatchCounts.batch26 + '味、第二十七批' + a.foodBatchCounts.batch27 + '味、第二十八批' + a.foodBatchCounts.batch28 + '味、第二十九批' + a.foodBatchCounts.batch29 + '味、第三十批' + a.foodBatchCounts.batch30 + '味、第三十一批' + a.foodBatchCounts.batch31 + '味、第三十二批' + a.foodBatchCounts.batch32 + '味、第三十三批' + a.foodBatchCounts.batch33 + '味、第三十四批' + a.foodBatchCounts.batch34 + '味、第三十五批' + a.foodBatchCounts.batch35 + '味、第三十六批' + a.foodBatchCounts.batch36 + '味、第三十七批' + a.foodBatchCounts.batch37 + '味、第三十八批' + a.foodBatchCounts.batch38 + '味、第三十九批' + a.foodBatchCounts.batch39 + '味、第四十批' + a.foodBatchCounts.batch40 + '味、第四十一批' + a.foodBatchCounts.batch41 + '味、第四十二批' + a.foodBatchCounts.batch42 + '味、第四十三批' + a.foodBatchCounts.batch43 + '味、第四十四批' + a.foodBatchCounts.batch44 + '味、第四十五批' + a.foodBatchCounts.batch45 + '味、第四十七批' + a.foodBatchCounts.batch47 + '味' +
+      '味、第八批' + a.foodBatchCounts.batch8 + '味、第九批' + a.foodBatchCounts.batch9 + '味、第十批' + a.foodBatchCounts.batch10 + '味、第十一批' + a.foodBatchCounts.batch11 + '味、第十二批' + a.foodBatchCounts.batch12 + '味、第十三批' + a.foodBatchCounts.batch13 + '味、第十四批' + a.foodBatchCounts.batch14 + '味、第十五批' + a.foodBatchCounts.batch15 + '味、第十六批' + a.foodBatchCounts.batch16 + '味、第十七批' + a.foodBatchCounts.batch17 + '味、第十八批' + a.foodBatchCounts.batch18 + '味、第十九批' + a.foodBatchCounts.batch19 + '味、第二十批' + a.foodBatchCounts.batch20 + '味、第二十一批' + a.foodBatchCounts.batch21 + '味、第二十二批' + a.foodBatchCounts.batch22 + '味、第二十三批' + a.foodBatchCounts.batch23 + '味、第二十四批' + a.foodBatchCounts.batch24 + '味、第二十五批' + a.foodBatchCounts.batch25 + '味、第二十六批' + a.foodBatchCounts.batch26 + '味、第二十七批' + a.foodBatchCounts.batch27 + '味、第二十八批' + a.foodBatchCounts.batch28 + '味、第二十九批' + a.foodBatchCounts.batch29 + '味、第三十批' + a.foodBatchCounts.batch30 + '味、第三十一批' + a.foodBatchCounts.batch31 + '味、第三十二批' + a.foodBatchCounts.batch32 + '味、第三十三批' + a.foodBatchCounts.batch33 + '味、第三十四批' + a.foodBatchCounts.batch34 + '味、第三十五批' + a.foodBatchCounts.batch35 + '味、第三十六批' + a.foodBatchCounts.batch36 + '味、第三十七批' + a.foodBatchCounts.batch37 + '味、第三十八批' + a.foodBatchCounts.batch38 + '味、第三十九批' + a.foodBatchCounts.batch39 + '味、第四十批' + a.foodBatchCounts.batch40 + '味、第四十一批' + a.foodBatchCounts.batch41 + '味、第四十二批' + a.foodBatchCounts.batch42 + '味、第四十三批' + a.foodBatchCounts.batch43 + '味、第四十四批' + a.foodBatchCounts.batch44 + '味、第四十五批' + a.foodBatchCounts.batch45 + '味、第四十六批' + a.foodBatchCounts.batch46 + '味、第四十七批' + a.foodBatchCounts.batch47 + '味' +
       (a.foodBatchCounts.sampleNoBatch
         ? '，还有' + a.foodBatchCounts.sampleNoBatch + '味批次还没写明' : '') +
       '。</div>';
@@ -509239,7 +509375,7 @@ ui447Install();
  * 天的、已逾期的、十九年后无到期、十九年后到期
  * 为零的都不算。
  * 与既有各档（含十七到十八年内档）叠着用不打架：那
- * 几档收走的照样收着（旧档回补认 ui447Hidden），
+ * 几档收走的照样收着（旧档回补认 ui446Hidden/ui447Hidden），
  * 这边只再收走不是十九年后到期的，眼前摆的就是
  * 几档交下来的那几张，这边计数照交集对得上眼前
  * 摆着的张数；叠得一张不剩只由排最前那档说一
@@ -509489,6 +509625,7 @@ function _ui448Paint() {
         !_ui448HasClass(chip, 'ui442Hidden') &&
         !_ui448HasClass(chip, 'ui443Hidden') &&
         !_ui448HasClass(chip, 'ui444Hidden') &&
+        !_ui448HasClass(chip, 'ui446Hidden') &&
         !_ui448HasClass(chip, 'ui447Hidden');
     }).length;
     var showEmpty = _ui448Only && m > 0 && showing === 0;
@@ -509554,6 +509691,7 @@ function _ui448Paint() {
         !_ui448HasClass(chip, 'ui442Hidden') &&
         !_ui448HasClass(chip, 'ui443Hidden') &&
         !_ui448HasClass(chip, 'ui444Hidden') &&
+        !_ui448HasClass(chip, 'ui446Hidden') &&
         !_ui448HasClass(chip, 'ui447Hidden');
   });
   var visNineteenYear = visChips.filter(_ui448ChipNineteenYear).length;
@@ -509638,6 +509776,7 @@ function ui448ToggleOnly() {
         !_ui448HasClass(chip, 'ui442Hidden') &&
         !_ui448HasClass(chip, 'ui443Hidden') &&
         !_ui448HasClass(chip, 'ui444Hidden') &&
+        !_ui448HasClass(chip, 'ui446Hidden') &&
         !_ui448HasClass(chip, 'ui447Hidden');
     });
     var _visMine = _visNow.filter(_ui448ChipNineteenYear).length;
@@ -509682,6 +509821,7 @@ function ui448ToggleOnly() {
             !_ui448HasClass(chip, 'ui442Hidden') &&
             !_ui448HasClass(chip, 'ui443Hidden') &&
         !_ui448HasClass(chip, 'ui444Hidden') &&
+        !_ui448HasClass(chip, 'ui446Hidden') &&
         !_ui448HasClass(chip, 'ui447Hidden') &&
             !_ui448HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
@@ -509872,6 +510012,413 @@ function ui448Mount() { return ui448Install(); }
 function ui448Init() { return ui448Install(); }
 ui448Install();
 /* ================= 总部界面改进结束 v4.48 ================= */
+/* ================= 总部界面改进（sandbox/ui449.js）v4.49 =================
+ * 随 hq.js 一起走（本块排在 ui448 块之后，自执行
+ * ui449Install()，也可显式调 ui449Init() /
+ * ui449Mount()，重复调不会摆出第二份）。只动摆法
+ * 与标签，不改一笔经营数值、不落存档键。本版把
+ * 眼前这页收拾干净：
+ *   ① 没选中的那几摊卡收在页后头，卡里的钮却还排
+ *      在键盘与读屏的队伍里，一路 Tab 要按过上千枚
+ *      看不见的钮。收起的卡整张先歇着，钮退出队伍；
+ *      切回那一摊，钮原样回来，原先排第几还排第几。
+ *   ② 有事名单头那行筛选钮三十多枚占满首屏，按不
+ *      动的又被整枚藏掉，老板看不出为什么不用挑。
+ *      现在默认只摆前九枚（正挑着的那枚照摆），其余
+ *      收进「更多筛选」后面；点开全摆出来，按不动的
+ *      也在，钮面与悬停话里直说为什么不用挑。
+ *   ③ 底下几张卡末行常被卡边切去半截、左栏下半截
+ *      没个提示、顶栏数据卡高出栏子一两像素被裁。
+ *      底卡与左栏下沿添一层渐隐，示意下面还有；滚到
+ *      底渐隐自己收起。顶栏数据卡收进栏高以内。
+ *   ④ 区域经营分析会议、客人为什么选这家店两张卡
+ *      标题写了两遍，内层那遍收起，只留卡头一遍。
+ *   ⑤ 按不动的干预钮原先淡得读不清（对比约 3.81），
+ *      提亮到读得清，又保留虚线边，一眼看出按不动。
+ * 界面话只写游戏世界的事。 */
+var UI449_CSS = [
+  /* ② 筛选行折叠：按不动的钮不再整枚藏掉（盖过
+   * ui448 那条藏钮规则，靠本样式排在它后面），
+   * 只由折叠类收起；折叠类特异度压过上一条。 */
+  '#ui407SeenRow button[aria-disabled="true"]:not([aria-pressed="true"]){display:inline-flex!important}',
+  '#ui407SeenRow button.ui449Folded:not(#ui449MoreBtn){display:none!important}',
+  '#ui407SeenRow button#ui449MoreBtn{min-width:44px;min-height:44px;' +
+    'border-style:dotted;font-weight:700}',
+  /* ⑤ 按不动的钮提亮：干预钮内联 opacity .55 把字
+   * 压到对比约 3.81，提到 .86 并换亮字，虚线边与
+   * 默认光标留着，看得出按不动、也读得清原因。 */
+  '#sheetBody button:disabled,#sheetBody button[aria-disabled="true"],' +
+    '#ui407SeenRow button[aria-disabled="true"]{' +
+    'opacity:.86!important;color:#FFF6DE!important;' +
+    'border-style:dashed!important;cursor:default!important;' +
+    'box-shadow:none!important}',
+  /* 键盘落点看得见：金色描边，不贴钮边。 */
+  '#sheetBody button:focus-visible,#ui407SeenRow button:focus-visible{' +
+    'outline:2px solid #F5C86B;outline-offset:2px}',
+  /* ③ 顶栏数据卡收进 58px 栏高：卡高封顶 52px、
+   * 上下留白收紧、两行字行高收拢，不再被裁一两像素。 */
+  '#top{align-items:center!important}',
+  '#top .tstat{box-sizing:border-box;max-height:52px;' +
+    'align-self:center;padding:3px 9px!important}',
+  '#top .tstat .v{line-height:1.15!important}',
+  '#top .tstat .l{line-height:1.1!important}',
+  '#top .tchip{box-sizing:border-box;max-height:44px;align-self:center}',
+  '#top .brand{box-sizing:border-box;max-height:54px;align-self:center}',
+  /* ③ 底卡末行整行露 + 下沿渐隐提示下面还有；
+   * 滚到底渐隐收起（类由巡检按滚动位置摘挂）。 */
+  '#bottom .bcard{padding-bottom:18px!important;' +
+    'scroll-padding-bottom:20px!important}',
+  '#bottom .bcard>*:last-child{margin-bottom:12px!important}',
+  '#bottom .bcard.ui449FadeHint,#rail.ui449FadeHint{' +
+    '-webkit-mask-image:linear-gradient(to bottom,' +
+    '#000 calc(100% - 22px),rgba(0,0,0,.25) 100%);' +
+    'mask-image:linear-gradient(to bottom,' +
+    '#000 calc(100% - 22px),rgba(0,0,0,.25) 100%)}',
+  /* 左栏自己滚，下沿同样渐隐；细滚动条不抢眼。 */
+  '#rail{scrollbar-width:thin;scroll-padding-bottom:24px}',
+  /* ④ 卡内重复标题收起，只留卡头那一遍。 */
+  '.ui449DupTitle{display:none!important}',
+  '@media (prefers-reduced-motion: reduce){' +
+    '#sheetBody{scroll-behavior:auto}}',
+].join('\n');
+
+function _ui449ById(id) {
+  try {
+    return (typeof document !== 'undefined' && document.getElementById)
+      ? document.getElementById(id) : null;
+  } catch (e) { return null; }
+}
+function _ui449All(root, sel) {
+  try {
+    var scope = root || (typeof document !== 'undefined' ? document : null);
+    if (!scope || !scope.querySelectorAll) return [];
+    return Array.prototype.slice.call(scope.querySelectorAll(sel));
+  } catch (e) { return []; }
+}
+function _ui449HasClass(el, name) {
+  try {
+    if (el.classList && el.classList.contains) {
+      return el.classList.contains(name);
+    }
+  } catch (e) {}
+  return (' ' + String(el.className || '') + ' ')
+    .indexOf(' ' + name + ' ') >= 0;
+}
+function _ui449SetClass(el, name, on) {
+  if (_ui449HasClass(el, name) === !!on) return;
+  try {
+    if (el.classList && el.classList.toggle) {
+      el.classList.toggle(name, !!on);
+      return;
+    }
+  } catch (e) {}
+  var parts = String(el.className || '').split(/\s+/)
+    .filter(function (p) { return p && p !== name; });
+  if (on) parts.push(name);
+  el.className = parts.join(' ');
+}
+function _ui449Text(el) {
+  return String((el && el.textContent) || '')
+    .replace(/\s+/g, ' ').trim();
+}
+
+/* ---------- ① 收起的卡：钮退出键盘与读屏队伍 ----------
+ * 总部页的卡是 sheetBody 的直属孩子（与分摊那套同一
+ * 口径）；卡被收起（display:none 或藏起类）时整张
+ * inert，卡里能按的逐个 tabIndex=-1 并记下原位；
+ * 摆回来时逐个还原。只在卡的藏显或钮数变了时才
+ * 动手，巡检本身只读几个标记，不反复翻上千枚钮。 */
+var _UI449_FOCUSABLE = 'button,a,input,select,textarea,[tabindex]';
+function _ui449CardHidden(card) {
+  if (!card) return false;
+  if (card.hidden) return true;
+  if (card.style && card.style.display === 'none') return true;
+  var cls = ' ' + String(card.className || '') + ' ';
+  return / (hidden|hqsplit380Hide|ui449Hidden) /.test(cls);
+}
+function _ui449SetInert(card, on) {
+  var count = 0;
+  try { card.inert = !!on; } catch (e) {}
+  if (card.setAttribute && on) card.setAttribute('inert', '');
+  if (card.removeAttribute && !on) card.removeAttribute('inert');
+  _ui449All(card, _UI449_FOCUSABLE).forEach(function (el) {
+    count += 1;
+    if (!el.dataset) el.dataset = {};
+    if (on) {
+      if (el.dataset.ui449Tab == null) {
+        el.dataset.ui449Tab = (el.getAttribute &&
+          el.getAttribute('tabindex') != null)
+          ? String(el.getAttribute('tabindex')) : '';
+      }
+      if (el.tabIndex !== -1) el.tabIndex = -1;
+      if (el.setAttribute &&
+          el.getAttribute('tabindex') !== '-1') {
+        el.setAttribute('tabindex', '-1');
+      }
+    } else if (el.dataset.ui449Tab != null) {
+      var orig = el.dataset.ui449Tab;
+      delete el.dataset.ui449Tab;
+      if (orig === '') {
+        if (el.removeAttribute) el.removeAttribute('tabindex');
+        try { el.tabIndex = 0; } catch (e) {}
+      } else {
+        el.tabIndex = +orig;
+        if (el.setAttribute) el.setAttribute('tabindex', orig);
+      }
+    }
+  });
+  return count;
+}
+function ui449SyncGhost() {
+  var body = _ui449ById('sheetBody');
+  var out = { cards: 0, hiddenCards: 0, inertButtons: 0, touched: 0 };
+  if (!body || !body.children) return out;
+  Array.prototype.slice.call(body.children).forEach(function (card) {
+    if (!card || !card.tagName) return;
+    var tag = String(card.tagName).toLowerCase();
+    if (tag === 'script' || tag === 'style') return;
+    out.cards += 1;
+    var hidden = _ui449CardHidden(card);
+    if (hidden) out.hiddenCards += 1;
+    if (!card.dataset) card.dataset = {};
+    var was = card.dataset.ui449Inert;
+    var want = hidden ? '1' : '0';
+    /* 钮数也对一对：卡收着时里面重摆了新钮，
+     * 新钮同样得退出队伍。数钮只读不写。 */
+    var n = hidden
+      ? _ui449All(card, _UI449_FOCUSABLE).length : 0;
+    if (hidden) out.inertButtons += n;
+    if (was === want &&
+        (!hidden || +card.dataset.ui449InertN === n)) return;
+    card.dataset.ui449Inert = want;
+    card.dataset.ui449InertN = String(n);
+    _ui449SetInert(card, hidden);
+    out.touched += 1;
+  });
+  return out;
+}
+
+/* ---------- ② 筛选行折叠：前九枚 + 更多筛选 ----------
+ * 名单头那行钮按摆着的先后数，前九枚照摆，正挑着
+ * 的那枚哪怕排在后面也照摆，其余收进「更多筛选」
+ * 后面；点开全摆出来，再点收回。按不动的钮在折叠
+ * 区里照样摆着，悬停话补上原因（读屏话已有）。 */
+var _UI449_FOLD_KEEP = 9;
+var _ui449MoreOpen = false;
+function ui449MoreOpen() { return _ui449MoreOpen; }
+function _ui449FilterBtns(row) {
+  if (!row || !row.children) return [];
+  return Array.prototype.slice.call(row.children).filter(function (el) {
+    return el && String(el.tagName || '').toLowerCase() === 'button' &&
+      el.id !== 'ui449MoreBtn';
+  });
+}
+function ui449FoldFilters() {
+  var row = _ui449ById('ui407SeenRow');
+  var out = { total: 0, folded: 0, open: _ui449MoreOpen };
+  if (!row) return out;
+  var btns = _ui449FilterBtns(row);
+  out.total = btns.length;
+  btns.forEach(function (btn, i) {
+    var pressed = btn.getAttribute &&
+      btn.getAttribute('aria-pressed') === 'true';
+    var fold = !_ui449MoreOpen && i >= _UI449_FOLD_KEEP && !pressed;
+    _ui449SetClass(btn, 'ui449Folded', fold);
+    if (fold) out.folded += 1;
+    /* 按不动的钮把原因写进悬停话，鼠标停上去也读得到 */
+    if (btn.getAttribute &&
+        btn.getAttribute('aria-disabled') === 'true' &&
+        !btn.getAttribute('title') &&
+        btn.getAttribute('aria-label')) {
+      btn.setAttribute('title', btn.getAttribute('aria-label'));
+    }
+  });
+  var more = _ui449ById('ui449MoreBtn');
+  if (btns.length <= _UI449_FOLD_KEEP) {
+    if (more && more.parentNode && more.parentNode.removeChild) {
+      more.parentNode.removeChild(more);
+    }
+    _ui449MoreOpen = false;
+    out.open = false;
+    return out;
+  }
+  if (!more) {
+    if (typeof document === 'undefined' ||
+        !document.createElement) return out;
+    more = document.createElement('button');
+    more.type = 'button';
+    more.id = 'ui449MoreBtn';
+    if (more.addEventListener) {
+      more.addEventListener('click', function () {
+        ui449ToggleMore();
+      });
+    }
+  }
+  if (more.parentNode !== row) {
+    if (more.parentNode && more.parentNode.removeChild) {
+      more.parentNode.removeChild(more);
+    }
+    row.appendChild(more);
+  } else if (row.children &&
+      row.children[row.children.length - 1] !== more) {
+    /* 别的钮重摆后排到它后面时挪回行尾，折叠时
+     * 它就紧跟在露着的九枚后面，不被挤到中间。 */
+    row.removeChild(more);
+    row.appendChild(more);
+  }
+  var label = _ui449MoreOpen
+    ? '收起筛选'
+    : '更多筛选（还有 ' + out.folded + ' 枚）';
+  if (more.textContent !== label) more.textContent = label;
+  if (more.setAttribute) {
+    more.setAttribute('aria-expanded',
+      _ui449MoreOpen ? 'true' : 'false');
+    more.setAttribute('aria-controls', 'ui407SeenRow');
+    more.setAttribute('aria-label', _ui449MoreOpen
+      ? '把后面的筛选钮收起来，只摆前九枚'
+      : '把收着的 ' + out.folded +
+        ' 枚筛选钮都摆出来，按不动的也摆着，钮上写清为什么不用挑');
+    more.setAttribute('title', _ui449MoreOpen
+      ? '只摆前九枚筛选钮'
+      : '后面的筛选钮都摆出来看看');
+  }
+  return out;
+}
+function ui449ToggleMore() {
+  _ui449MoreOpen = !_ui449MoreOpen;
+  ui449FoldFilters();
+  return _ui449MoreOpen;
+}
+
+/* ---------- ④ 卡内重复标题只留一遍 ----------
+ * 会议卡与选店卡卡头已有标题，卡里又写一遍同名
+ * 的，内层那遍收起；标题对不上就不动，免得误藏
+ * 真内容。卡里重摆后巡检再对一遍。 */
+var _UI449_DUP_BOXES = ['meeting447Box', 'choice448Box'];
+function ui449DedupeTitles() {
+  var hidden = 0;
+  _UI449_DUP_BOXES.forEach(function (id) {
+    var box = _ui449ById(id);
+    if (!box) return;
+    var heads = _ui449All(box, 'h4');
+    if (!heads.length) return;
+    var title = _ui449Text(heads[0]);
+    if (!title) return;
+    _ui449All(box, 'h3,h4,h5,div,span,p').forEach(function (el) {
+      if (el === heads[0]) return;
+      var leaf = !el.children || el.children.length === 0;
+      var dup = leaf && _ui449Text(el) === title;
+      if (dup) {
+        _ui449SetClass(el, 'ui449DupTitle', true);
+        if (el.setAttribute) el.setAttribute('aria-hidden', 'true');
+        hidden += 1;
+      } else if (_ui449HasClass(el, 'ui449DupTitle')) {
+        _ui449SetClass(el, 'ui449DupTitle', false);
+        if (el.removeAttribute) el.removeAttribute('aria-hidden');
+      }
+    });
+  });
+  return hidden;
+}
+
+/* ---------- ③ 底卡与左栏下沿渐隐提示 ----------
+ * 能往下滚、又没滚到底时下沿渐隐，示意下面还有；
+ * 滚到底或内容一屏摆得下，渐隐收起，不遮末行。 */
+function _ui449FadeOne(el) {
+  if (!el) return false;
+  var sh = +el.scrollHeight || 0;
+  var ch = +el.clientHeight || 0;
+  var st = +el.scrollTop || 0;
+  var hint = sh > ch + 4 && st + ch < sh - 4;
+  _ui449SetClass(el, 'ui449FadeHint', hint);
+  if (el.addEventListener &&
+      !(el.dataset && el.dataset.ui449Scroll)) {
+    if (!el.dataset) el.dataset = {};
+    el.dataset.ui449Scroll = '1';
+    el.addEventListener('scroll', function () {
+      _ui449FadeOne(el);
+    }, { passive: true });
+  }
+  return hint;
+}
+function ui449FadeHints() {
+  var n = 0;
+  if (_ui449FadeOne(_ui449ById('rail'))) n += 1;
+  _ui449All(_ui449ById('bottom'), '.bcard').forEach(function (el) {
+    if (_ui449FadeOne(el)) n += 1;
+  });
+  return n;
+}
+
+/* ---------- 巡检与安装（守卫幂等） ----------
+ * 页里有动静（切摊、名单重摆、卡里重画）就等一拍
+ * 对齐，合并成一次；没动静时慢巡检兜底。对齐只写
+ * 变了的那几处，写完不再触发下一轮。 */
+function ui449Sync() {
+  try {
+    ui449SyncGhost();
+    ui449FoldFilters();
+    ui449DedupeTitles();
+    ui449FadeHints();
+    return 1;
+  } catch (e) { return 0; }
+}
+var _ui449Timer = null;
+function _ui449Soon() {
+  if (_ui449Timer != null) return;
+  if (typeof setTimeout !== 'function') { ui449Sync(); return; }
+  _ui449Timer = setTimeout(function () {
+    _ui449Timer = null;
+    ui449Sync();
+  }, 150);
+}
+function ui449Guard() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var el = _ui449ById('ui449-style');
+    var cssOk = el && el.textContent === UI449_CSS;
+    ui449Sync();
+    if (cssOk) return false;
+    return ui449Install();
+  } catch (e) { return false; }
+}
+var _ui449Watching = false;
+function ui449Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = _ui449ById('ui449-style');
+    if (old) { old.textContent = UI449_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'ui449-style';
+      el.textContent = UI449_CSS;
+      document.head.appendChild(el);
+    }
+    ui449Sync();
+    if (!_ui449Watching) {
+      _ui449Watching = true;
+      if (typeof MutationObserver === 'function' &&
+          document.documentElement) {
+        try {
+          var mo = new MutationObserver(_ui449Soon);
+          mo.observe(document.documentElement, {
+            childList: true, subtree: true,
+            attributes: true, attributeFilter: ['style', 'class'],
+          });
+        } catch (e) {}
+      }
+      if (typeof setInterval === 'function') {
+        setInterval(ui449Guard, 2000);
+      }
+    }
+    return true;
+  } catch (e) { return false; }
+}
+/* 集成组显式挂载口：与自执行同一件事，重复调不重摆 */
+function ui449Mount() { return ui449Install(); }
+function ui449Init() { return ui449Install(); }
+ui449Install();
+/* ================= 总部界面改进结束 v4.49 ================= */
 /* ================= 界面深查修复（sandbox/ui433.js）v4.33 =================
  * 自执行 ui433Install()，也可显式调 ui433Init() /
  * ui433Mount()，重复调不会摆出第二份。只修摆法与
@@ -514309,7 +514856,10 @@ function newAppr(type, dept, applicant, amount, title, detail) {
       if (m && +m[1] - 100 > apprSeq) apprSeq = +m[1] - 100;
     });
   }
-  const a = { id: ++apprSeq, no: 'SP-2026-' + String(100 + apprSeq), type, dept, applicant, amount, title, detail, status: '待审批', levels: apprLevels(type, amount, dept), execLabel: t.exec, money: t.money, execDone: false, submittedType: type, submittedAmount: amount, history: [{ time: gameTimeStr(), who: applicant + '（' + dept + '）', action: '提交申请', opinion: detail }] };
+  /* money 按金额>0（v4.49）：无金额事项（任命/报告/方案类）
+   * 即使类型带付款环节，也不冻结预算、执行不真扣现金、
+   * 状态落「已执行」不冒充「已付款」。 */
+  const a = { id: ++apprSeq, no: 'SP-2026-' + String(100 + apprSeq), type, dept, applicant, amount, title, detail, status: '待审批', levels: apprLevels(type, amount, dept), execLabel: t.exec, money: t.money && amount > 0, execDone: false, submittedType: type, submittedAmount: amount, history: [{ time: gameTimeStr(), who: applicant + '（' + dept + '）', action: '提交申请', opinion: detail }] };
   a.levels.forEach(l => { if (l.name === applicant) { l.status = 'done'; l.opinion = '申请人回避 · 自动通过'; l.time = gameTimeStr(); } });
   const cur = a.levels.find(l => l.status === 'wait'); if (cur) cur.status = 'current';
   APPR.unshift(a);
@@ -514615,6 +515165,14 @@ function execAppr(id, opts) {
   refreshApprUI();
   return { ok: true, id: a.id, execAmount: a.execAmount };
 }
+/* 标题里写的金额：¥120 万 → 1200000，¥28,600 → 28600，
+ * 没写 ¥ 的回 0（无金额事项，不编数）。 */
+function apprTitleAmount(title) {
+  const m = /¥\s*([\d,]+(?:\.\d+)?)\s*(万)?/.exec(String(title || ''));
+  if (!m) return 0;
+  const n = parseFloat(m[1].replace(/,/g, '')) * (m[2] ? 10000 : 1);
+  return isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
 function seedAppr() {
   if (APPR) return;
   APPR = [];
@@ -514635,8 +515193,11 @@ function seedAppr() {
   seeds.forEach(s => newAppr(s[0], s[1], s[2], s[3], s[4], s[5]));
   const typeByDept = { ceo: '预算申请', ops: '新店开业', scm: '采购申请', mkt: '营销活动', fin: '付款申请', hr: '招聘申请', it: '设备采购', exp: '门店装修', qa: '预算申请', law: '合同审批', aud: '预算申请', str: '重大投资', cs: '预算申请', dlv: '配送区域调整' };
   DEPTS.forEach(d => d.appr.forEach(a => {
-    const sum = [...a[0]].reduce((n, ch) => n + ch.charCodeAt(0), 0);
-    newAppr(typeByDept[d.id] || '预算申请', d.name, leadName(d), 8000 + (sum * 137 % 180000), a[0], '来自 ' + a[1]);
+    /* 金额照标题里写的 ¥ 数（v4.49，此前标题哈希编造、
+     * 与标题对不上）：¥120 万按万单位，¥28,600 照数；
+     * 标题没写钱的事项（任命/报告/方案）amount=0，
+     * 不冻结预算、不真扣现金。 */
+    newAppr(typeByDept[d.id] || '预算申请', d.name, leadName(d), apprTitleAmount(a[0]), a[0], '来自 ' + a[1]);
   }));
   DEPTS.forEach(d => d.appr = []);
 }
@@ -521756,7 +522317,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v4.48';
+var TWIN_GAME_VERSION = 'v4.49';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。

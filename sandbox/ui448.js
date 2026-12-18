@@ -29,7 +29,7 @@
  * 天的、已逾期的、十九年后无到期、十九年后到期
  * 为零的都不算。
  * 与既有各档（含十七到十八年内档）叠着用不打架：那
- * 几档收走的照样收着（旧档回补认 ui447Hidden），
+ * 几档收走的照样收着（旧档回补认 ui446Hidden/ui447Hidden），
  * 这边只再收走不是十九年后到期的，眼前摆的就是
  * 几档交下来的那几张，这边计数照交集对得上眼前
  * 摆着的张数；叠得一张不剩只由排最前那档说一
@@ -279,6 +279,7 @@ function _ui448Paint() {
         !_ui448HasClass(chip, 'ui442Hidden') &&
         !_ui448HasClass(chip, 'ui443Hidden') &&
         !_ui448HasClass(chip, 'ui444Hidden') &&
+        !_ui448HasClass(chip, 'ui446Hidden') &&
         !_ui448HasClass(chip, 'ui447Hidden');
     }).length;
     var showEmpty = _ui448Only && m > 0 && showing === 0;
@@ -344,6 +345,7 @@ function _ui448Paint() {
         !_ui448HasClass(chip, 'ui442Hidden') &&
         !_ui448HasClass(chip, 'ui443Hidden') &&
         !_ui448HasClass(chip, 'ui444Hidden') &&
+        !_ui448HasClass(chip, 'ui446Hidden') &&
         !_ui448HasClass(chip, 'ui447Hidden');
   });
   var visNineteenYear = visChips.filter(_ui448ChipNineteenYear).length;
@@ -428,6 +430,7 @@ function ui448ToggleOnly() {
         !_ui448HasClass(chip, 'ui442Hidden') &&
         !_ui448HasClass(chip, 'ui443Hidden') &&
         !_ui448HasClass(chip, 'ui444Hidden') &&
+        !_ui448HasClass(chip, 'ui446Hidden') &&
         !_ui448HasClass(chip, 'ui447Hidden');
     });
     var _visMine = _visNow.filter(_ui448ChipNineteenYear).length;
@@ -472,6 +475,7 @@ function ui448ToggleOnly() {
             !_ui448HasClass(chip, 'ui442Hidden') &&
             !_ui448HasClass(chip, 'ui443Hidden') &&
         !_ui448HasClass(chip, 'ui444Hidden') &&
+        !_ui448HasClass(chip, 'ui446Hidden') &&
         !_ui448HasClass(chip, 'ui447Hidden') &&
             !_ui448HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {

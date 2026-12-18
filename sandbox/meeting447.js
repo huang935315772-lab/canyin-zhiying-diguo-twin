@@ -89,15 +89,17 @@ var _m447DocPrefix = { support: 'RA', budget: 'RB' };
 /* 六大区与城市归属照区域事业部那本账 */
 var _m447Regions = [
   { key: 'south', name: '华南',
-    cities: ['广州', '深圳', '东莞', '佛山', '珠海', '海口', '南宁'] },
+    cities: ['广州', '深圳', '东莞', '佛山', '珠海', '中山', '惠州', '汕头', '湛江', '海口', '三亚', '南宁', '桂林', '柳州'] },
   { key: 'east', name: '华东',
-    cities: ['上海', '杭州', '南京', '苏州', '宁波', '合肥', '福州', '厦门', '济南', '青岛'] },
+    cities: ['上海', '杭州', '南京', '苏州', '宁波', '无锡', '常州', '南通', '扬州', '徐州', '温州', '合肥', '福州', '厦门', '泉州', '济南', '青岛', '烟台', '潍坊'] },
   { key: 'north', name: '华北',
-    cities: ['北京', '天津', '石家庄', '太原', '呼和浩特'] },
-  { key: 'central', name: '华中', cities: ['武汉', '长沙', '郑州', '南昌'] },
-  { key: 'southwest', name: '西南', cities: ['成都', '重庆', '昆明', '贵阳'] },
+    cities: ['北京', '天津', '石家庄', '唐山', '保定', '太原', '大同', '呼和浩特', '包头'] },
+  { key: 'central', name: '华中',
+    cities: ['武汉', '长沙', '郑州', '洛阳', '南昌', '赣州', '襄阳', '宜昌', '岳阳'] },
+  { key: 'southwest', name: '西南',
+    cities: ['成都', '重庆', '昆明', '大理', '贵阳', '遵义', '绵阳'] },
   { key: 'northwest', name: '西北',
-    cities: ['西安', '兰州', '银川', '西宁', '乌鲁木齐'] },
+    cities: ['西安', '宝鸡', '榆林', '兰州', '天水', '银川', '西宁', '乌鲁木齐'] },
 ];
 var _m447RegionNames = _m447Regions.map(function (r) { return r.name; });
 /* 六类会议高管经营与区域经营分析已开，其余四类明说后续再开 */
@@ -568,10 +570,10 @@ function _m447RegionText(r) {
         ' 笔进账，退款已经冲减）'
       : '本月营收流水暂缺（这一区还没记到流水）') + '，' +
     (r.ordersYesterday != null
-      ? '昨日 ' + r.ordersYesterday + ' 单（' + r.ordersStores + ' 家店报了单量）'
+      ? '昨日 ' + r.ordersYesterday + ' 单（营业中 ' + r.ordersStores + ' 家店报了单量，只算营业中店）'
       : '昨日单量暂缺（各店还没报上来）') + '，' +
     (r.ratingAvg != null
-      ? '顾客评分均值 ' + r.ratingAvg + ' 分（' + r.ratingStores + ' 家店攒下了评分）'
+      ? '顾客评分均值 ' + r.ratingAvg + ' 分（营业中 ' + r.ratingStores + ' 家店攒下了评分，只算营业中店）'
       : '顾客评分暂缺（各店还没攒下评分）') + '。';
 }
 function _m447Facts() {
@@ -615,21 +617,24 @@ function _m447Facts() {
         if (open) row.storesOpen++;
         if (city) row.cityMap[city] = (row.cityMap[city] || 0) + 1;
       }
+      /* 各区单量/评分/编制只算已归区且营业中的店：
+       * 未归区的店单列明说、不混入各区合计，没开门的
+       * 店也不算进区域经营数。 */
       var o = _m447IsObj(s.lastDay)
         ? _m447ReadNum(s.lastDay.orders, 0, 1000000) : null;
-      if (o != null && o > 0) {
+      if (row && open && o != null && o > 0) {
         orders += Math.round(o); f.ordersStores++;
-        if (row) { row.orders += Math.round(o); row.ordersStores++; }
+        row.orders += Math.round(o); row.ordersStores++;
       }
       var r = _m447ReadNum(s.rating, 0, 5);
-      if (r != null && r > 0) {
+      if (row && open && r != null && r > 0) {
         ratingSum += r; f.ratingStores++;
-        if (row) { row.ratingSum += r; row.ratingStores++; }
+        row.ratingSum += r; row.ratingStores++;
       }
       var n = _m447ReadNum(s.staff, 0, 100000);
-      if (n != null && n > 0) {
+      if (row && open && n != null && n > 0) {
         staffSum += Math.round(n); f.storeStaffStores++;
-        if (row) { row.staffSum += Math.round(n); row.staffStores++; }
+        row.staffSum += Math.round(n); row.staffStores++;
       }
     });
     if (f.ordersStores) f.ordersYesterday = orders;
@@ -788,7 +793,7 @@ function _m447Speaker(role, f) {
     if (f.busiest) {
       lines.push('昨日单量最高的是' + f.busiest.name + '，' +
         f.busiest.ordersYesterday + ' 单；各区昨日一共 ' +
-        f.ordersYesterday + ' 单（' + f.ordersStores + ' 家店报了单量）。');
+        f.ordersYesterday + ' 单（营业中 ' + f.ordersStores + ' 家店报了单量，未归区和没开门的店不算进来）。');
     } else {
       missing.push('各区昨日单量');
       lines.push('各区昨日单量暂缺：各店昨日单量还没报上来。');
@@ -796,7 +801,7 @@ function _m447Speaker(role, f) {
     if (f.lowestRating) {
       lines.push('顾客评分最低的是' + f.lowestRating.name + '，均值 ' +
         f.lowestRating.ratingAvg + ' 分（' + f.lowestRating.ratingStores +
-        ' 家店攒下了评分）；各区均值 ' + f.ratingAvg + ' 分。');
+        ' 家营业中店攒下了评分）；各区均值 ' + f.ratingAvg + ' 分（只算已归区营业中店）。');
     } else {
       missing.push('各区顾客评分');
       lines.push('各区顾客评分暂缺：各店还没攒下评分。');
@@ -896,7 +901,7 @@ function _m447Speaker(role, f) {
       /* 名单上记的是各店编制，不是实际在岗店员人数 */
       lines.push('编制最紧的是' + f.leanestStaff.name + '，报了编制的店平均每家约 ' +
         f.leanestStaff.avgStaff + ' 人（' + f.leanestStaff.staffStores +
-        ' 家店报了编制）；各区编制合计 ' + f.storeStaff + ' 人。');
+        ' 家营业中店报了编制）；各区编制合计 ' + f.storeStaff + ' 人（只算已归区营业中店）。');
     } else {
       missing.push('各区门店编制');
       lines.push('各区门店编制暂缺：名单上没记各店编制几人。');
