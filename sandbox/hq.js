@@ -204,7 +204,7 @@ function deptCaliberLive(d) {
   total = (total == null || !isFinite(total)) ? null : Math.round(total);
   var city = function (name) { return (byCity && isFinite(byCity[name])) ? Math.round(byCity[name]) : null; };
   var known = ['广州', '深圳', '上海', '杭州', '北京'].reduce(function (n, c) { var v = city(c); return n + (v == null ? 0 : v); }, 0);
-  var yearRevTxt = null;
+  var yearRevTxt = null, yearRevPct = null;
   try {
     if (typeof finLedgerMonths === 'function') {
       var day = (typeof gDay !== 'undefined' && isFinite(gDay)) ? gDay : 214;
@@ -214,7 +214,8 @@ function deptCaliberLive(d) {
         var rows = finLedgerMonths(year, ym).filter(function (r) { return r && r.source !== 'empty' && r.revC != null; });
         if (rows.length) {
           var revC = rows.reduce(function (n, r) { return n + (r.revC || 0); }, 0);
-          yearRevTxt = '本年已入账 ¥' + (revC / 10000000000).toFixed(2) + ' 亿 · ' + Math.round(revC / 300000000) + '%';
+          yearRevPct = Math.round(revC / 300000000);
+          yearRevTxt = '本年已入账 ¥' + (revC / 10000000000).toFixed(2) + ' 亿 · ' + yearRevPct + '%';
         }
       }
     }
@@ -625,6 +626,96 @@ function deptCaliberLive(d) {
     }
     if (label === '劳动争议') return '暂缺';
     if (label === '监管政策跟踪') return '暂缺';
+    /* v4.28 合理性清假数三组（CEO 办公室/战略数据/财务管理）：
+     * 原 KPI 与行是写死静态数（战略达成 78%、决议 12 项、
+     * 督办 4 项、新一线 11/15 城、数字化 92%、数据仓库
+     * 14 域、决策报告本月 9 份、净利率 9.8%、应付 ¥412
+     * 万、费用率 11.2%、分区利润率 11.4%/9.6% 等），跟真
+     * 账对不上、跑多久都不动。有账的现算（门店数与本年
+     * 营收账、督办任务账、按城门店账、现金贷款与本月账
+     * 目），没账的明说暂缺或去哪看，不留旧数。战略进度
+     * 不编综合百分比，门店与营收两条分开报。 */
+    if (label === '年度战略目标' || label === '年度目标达成') {
+      if (total == null && yearRevPct == null) return '暂缺';
+      return '门店 ' + (total == null ? '暂缺' : total + '/100 家') +
+        ' · 营收' + (yearRevPct == null ? '暂缺' : '进度 ' + yearRevPct + '%');
+    }
+    if (label === '董事会决议') return '暂缺';
+    if (label === '重点督办') {
+      try {
+        if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) {
+          return XTASK.filter(function (t) {
+            return t && t.pr < 100; }).length + ' 项未办完';
+        }
+      } catch (e) {}
+      return '暂缺';
+    }
+    if (label === '新一线城市全覆盖') {
+      if (!byCity) return '暂缺';
+      var cities = Object.keys(byCity);
+      var entered = cities.filter(function (c) { return byCity[c] > 0; });
+      var notYet = cities.filter(function (c) { return !(byCity[c] > 0); });
+      return '门店账里已进 ' + entered.length + ' 城' +
+        (notYet.length ? ' · ' + notYet.join('、') + '还没店' : '');
+    }
+    if (label === '数字化覆盖率') return '暂缺';
+    if (label === '新总部大楼购置' || label === '华东大区组织调整' ||
+        label === '年度预算 V2 修订') return '暂无记录';
+    if (label === '数据仓库') return '暂缺';
+    if (label === '决策报告') return '暂缺';
+    if (label === '现金余额' || label === '贷款余额' ||
+        label === '银行贷款') {
+      var _fmt428 = (typeof fmt === 'function') ? fmt
+        : function (n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); };
+      try {
+        if (label === '现金余额' && typeof GAME_CASH !== 'undefined' &&
+            isFinite(GAME_CASH)) return _fmt428(GAME_CASH);
+        if (label !== '现金余额' && typeof GAME_LOAN !== 'undefined' &&
+            isFinite(GAME_LOAN)) {
+          return label === '银行贷款'
+            ? '贷款余额 ' + _fmt428(GAME_LOAN) : _fmt428(GAME_LOAN);
+        }
+      } catch (e) {}
+      return '暂缺';
+    }
+    if (label === '本月净利润率' || label === '总部汇总') {
+      try {
+        if (typeof finLedgerMonths === 'function' && _ymNow) {
+          var frows = finLedgerMonths(+String(_ymNow).slice(0, 4), _ymNow);
+          var cur428 = null;
+          frows.forEach(function (r) { if (r && r.isCur) cur428 = r; });
+          if (cur428 && cur428.netC != null && cur428.revC > 0) {
+            return label === '本月净利润率'
+              ? cur428.rate + '%' +
+                (cur428.source === 'estimate' ? '（估算）' : '')
+              : '本月费用率 ' + (100 - cur428.rate).toFixed(1) + '% · 营收 ' +
+                ((typeof fmt === 'function') ? fmt(cur428.revC / 100)
+                  : '¥' + Math.round(cur428.revC / 100).toLocaleString('zh-CN'));
+          }
+        }
+      } catch (e) {}
+      return '暂缺';
+    }
+    if (label === '应付账款' || label === '资产负债表') {
+      try {
+        var dr428 = (typeof finDebtRatio === 'function')
+          ? finDebtRatio() : null;
+        if (dr428) {
+          if (label === '资产负债表') {
+            return '资产负债率 ' + dr428.pct + '%';
+          }
+          if (dr428.apC != null) {
+            var _fmtAp = (typeof fmt === 'function') ? fmt
+              : function (n) {
+                  return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); };
+            return _fmtAp(dr428.apC / 100);
+          }
+        }
+      } catch (e) {}
+      return '暂缺';
+    }
+    if (label === '华南大区' || label === '华东大区') return '暂缺';
+    if (label === '门店逐店') return '看月度 / 年度经营总表';
     return value;
   };
   (d.kpis || []).forEach(function (k) { if (k) k[1] = fix(k[0], k[1]); });
@@ -1446,6 +1537,12 @@ function secHQ(B, tab) {
       try { if (typeof chain427Mount === 'function') chain427Mount(_chain427Box); } catch (e) {}
       var _asset427Box = document.createElement('div'); _asset427Box.id = 'asset427Box'; B.appendChild(_asset427Box);
       try { if (typeof asset427Mount === 'function') asset427Mount(_asset427Box); } catch (e) {}
+      var _offshore428Box = document.createElement('div'); _offshore428Box.id = 'offshore428Box'; B.appendChild(_offshore428Box);
+      try { if (typeof offshore428Mount === 'function') offshore428Mount(_offshore428Box); } catch (e) {}
+      var _chain428Box = document.createElement('div'); _chain428Box.id = 'chain428Box'; B.appendChild(_chain428Box);
+      try { if (typeof chain428Mount === 'function') chain428Mount(_chain428Box); } catch (e) {}
+      var _asset428Box = document.createElement('div'); _asset428Box.id = 'asset428Box'; B.appendChild(_asset428Box);
+      try { if (typeof asset428Mount === 'function') asset428Mount(_asset428Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
