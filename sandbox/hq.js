@@ -1826,6 +1826,12 @@ function secHQ(B, tab) {
       try { if (typeof chain451Mount === 'function') chain451Mount(_chain451Box); } catch (e) {}
       var _asset451Box = document.createElement('div'); _asset451Box.id = 'asset451Box'; B.appendChild(_asset451Box);
       try { if (typeof asset451Mount === 'function') asset451Mount(_asset451Box); } catch (e) {}
+      var _tax452Box = document.createElement('div'); _tax452Box.id = 'tax452Box'; B.appendChild(_tax452Box);
+      try { if (typeof tax452Mount === 'function') tax452Mount(_tax452Box); } catch (e) {}
+      var _chain452Box = document.createElement('div'); _chain452Box.id = 'chain452Box'; B.appendChild(_chain452Box);
+      try { if (typeof chain452Mount === 'function') chain452Mount(_chain452Box); } catch (e) {}
+      var _asset452Box = document.createElement('div'); _asset452Box.id = 'asset452Box'; B.appendChild(_asset452Box);
+      try { if (typeof asset452Mount === 'function') asset452Mount(_asset452Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
