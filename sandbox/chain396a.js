@@ -536,7 +536,7 @@ function _ch396aJournalBook(today) {
     /* v4.21审计：营收科目流水不被链词排除挡掉，分母六链同口径。 */
     var _rev421 = e.acct === 'rev_store' && e.bizRef.type === 'store';
     /* 跨链摘要去重：别条链的流水不进夜宵账 */
-    if (!_rev421 && /团购|扣点|半成品|预制菜|午市|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机|点餐屏|自助点餐机|烤箱|烤炉|叫号屏/.test(memo)) return;
+    if (!_rev421 && /团购|扣点|半成品|预制菜|午市|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机|小票打印机|小票机|后厨燃气灶|燃气灶|点餐屏|自助点餐机|烤箱|烤炉|叫号屏/.test(memo)) return;
     var isNight = memo.indexOf('夜宵') >= 0 ||
       memo.indexOf('夜市时段') >= 0 || memo.indexOf('夜市营收') >= 0;
     var isRefund = amtC < 0 && isNight && memo.indexOf('退款') >= 0;
