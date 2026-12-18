@@ -245,7 +245,7 @@ function _ui442Paint() {
         !_ui442HasClass(chip, 'ui436Hidden') &&
         !_ui442HasClass(chip, 'ui438Hidden') &&
         !_ui442HasClass(chip, 'ui439Hidden') &&
-        !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden');
+        !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden') && !_ui442HasClass(chip, 'ui444Hidden');
     }).length;
     var showEmpty = _ui442Only && m > 0 && showing === 0;
     /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
@@ -306,7 +306,7 @@ function _ui442Paint() {
         !_ui442HasClass(chip, 'ui436Hidden') &&
         !_ui442HasClass(chip, 'ui438Hidden') &&
         !_ui442HasClass(chip, 'ui439Hidden') &&
-        !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden');
+        !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden') && !_ui442HasClass(chip, 'ui444Hidden');
   });
   var visFourteenYear = visChips.filter(_ui442ChipFourteenYear).length;
   var showingNow = visFourteenYear; /* 未挑也报交集眼前数，点下去对得上 */
@@ -386,7 +386,7 @@ function ui442ToggleOnly() {
         !_ui442HasClass(chip, 'ui436Hidden') &&
         !_ui442HasClass(chip, 'ui438Hidden') &&
         !_ui442HasClass(chip, 'ui439Hidden') &&
-        !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden');
+        !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden') && !_ui442HasClass(chip, 'ui444Hidden');
     });
     var _visMine = _visNow.filter(_ui442ChipFourteenYear).length;
     if (_visNow.length === 0 || _visMine === 0 ||
@@ -426,7 +426,7 @@ function ui442ToggleOnly() {
         !_ui442HasClass(chip, 'ui436Hidden') &&
         !_ui442HasClass(chip, 'ui438Hidden') &&
         !_ui442HasClass(chip, 'ui439Hidden') &&
-            !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden') &&
+            !_ui442HasClass(chip, 'ui440Hidden') && !_ui442HasClass(chip, 'ui443Hidden') && !_ui442HasClass(chip, 'ui444Hidden') &&
             !_ui442HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
           target = chip;

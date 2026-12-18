@@ -243,8 +243,8 @@ function _ui440Paint() {
         !_ui440HasClass(chip, 'ui434Hidden') &&
         !_ui440HasClass(chip, 'ui435Hidden') &&
         !_ui440HasClass(chip, 'ui436Hidden') &&
-        !_ui440HasClass(chip, 'ui438Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') &&
-        !_ui440HasClass(chip, 'ui439Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden');
+        !_ui440HasClass(chip, 'ui438Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') && !_ui440HasClass(chip, 'ui444Hidden') &&
+        !_ui440HasClass(chip, 'ui439Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') && !_ui440HasClass(chip, 'ui444Hidden');
     }).length;
     var showEmpty = _ui440Only && m > 0 && showing === 0;
     /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
@@ -303,8 +303,8 @@ function _ui440Paint() {
       !_ui440HasClass(chip, 'ui434Hidden') &&
         !_ui440HasClass(chip, 'ui435Hidden') &&
         !_ui440HasClass(chip, 'ui436Hidden') &&
-        !_ui440HasClass(chip, 'ui438Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') &&
-        !_ui440HasClass(chip, 'ui439Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden');
+        !_ui440HasClass(chip, 'ui438Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') && !_ui440HasClass(chip, 'ui444Hidden') &&
+        !_ui440HasClass(chip, 'ui439Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') && !_ui440HasClass(chip, 'ui444Hidden');
   });
   var visThirteenYear = visChips.filter(_ui440ChipThirteenYear).length;
   var showingNow = visThirteenYear; /* 未挑也报交集眼前数，点下去对得上 */
@@ -382,8 +382,8 @@ function ui440ToggleOnly() {
         !_ui440HasClass(chip, 'ui434Hidden') &&
         !_ui440HasClass(chip, 'ui435Hidden') &&
         !_ui440HasClass(chip, 'ui436Hidden') &&
-        !_ui440HasClass(chip, 'ui438Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') &&
-        !_ui440HasClass(chip, 'ui439Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden');
+        !_ui440HasClass(chip, 'ui438Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') && !_ui440HasClass(chip, 'ui444Hidden') &&
+        !_ui440HasClass(chip, 'ui439Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') && !_ui440HasClass(chip, 'ui444Hidden');
     });
     var _visMine = _visNow.filter(_ui440ChipThirteenYear).length;
     if (_visNow.length === 0 || _visMine === 0 ||
@@ -421,8 +421,8 @@ function ui440ToggleOnly() {
         !_ui440HasClass(chip, 'ui434Hidden') &&
         !_ui440HasClass(chip, 'ui435Hidden') &&
         !_ui440HasClass(chip, 'ui436Hidden') &&
-        !_ui440HasClass(chip, 'ui438Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') &&
-        !_ui440HasClass(chip, 'ui439Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') &&
+        !_ui440HasClass(chip, 'ui438Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') && !_ui440HasClass(chip, 'ui444Hidden') &&
+        !_ui440HasClass(chip, 'ui439Hidden') && !_ui440HasClass(chip, 'ui442Hidden') && !_ui440HasClass(chip, 'ui443Hidden') && !_ui440HasClass(chip, 'ui444Hidden') &&
             !_ui440HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
           target = chip;

@@ -405,10 +405,10 @@ function ui443ToggleOnly() {
     var ae = null;
     try { ae = document.activeElement; } catch (e) {}
     if (ae && chips.indexOf(ae) >= 0 &&
-        _ui443HasClass(ae, 'ui443Hidden')) {
+        _ui443HasClass(ae, 'ui443Hidden') && !_ui443HasClass(ae, 'ui444Hidden')) {
       var target = null;
       chips.forEach(function (chip) {
-        if (!target && !_ui443HasClass(chip, 'ui443Hidden') &&
+        if (!target && !_ui443HasClass(chip, 'ui443Hidden') && !_ui443HasClass(chip, 'ui444Hidden') &&
             !_ui443HasClass(chip, 'ui412Hidden') &&
             !_ui443HasClass(chip, 'ui414Hidden') &&
             !_ui443HasClass(chip, 'ui415Hidden') &&
