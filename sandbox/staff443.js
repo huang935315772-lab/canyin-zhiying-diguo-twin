@@ -522,7 +522,7 @@ function _e443Person(p, today) {
     ' · ' + stateName +
     (dishesRaw > 0 ? '，今天做了 ' + Math.round(dishesRaw) + ' 单' : '') +
     (hireDay != null && today - hireDay >= 0 && today - hireDay < 7
-      ? '，刚到岗第 ' + (today - Math.floor(hireDay) + 1) + ' 天，还在上手'
+      ? '，' + _e443Date(Math.floor(hireDay)) + '刚到岗，还在上手'
       : '') +
     (salaryYuan != null ? '，月薪 ' + _e443Money(salaryYuan) : '') +
     (missing.length ? '（' + missing.join('、') + '暂缺）' : '');

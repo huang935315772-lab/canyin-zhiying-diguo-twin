@@ -693,9 +693,17 @@ function _r444Book(today) {
   var rentTotal = rentRows.reduce(function (n, r) {
     return n + r.monthlyRent;
   }, 0);
-  var monthRevBase = rentRows.filter(function (r) {
+  /* v4.45深查：集团租售比分子分母同口径——只算有日营收
+   * 的店的月租，没日营收的店月租不进分子免虚高。 */
+  var ratioRows = rentRows.filter(function (r) {
     return r.dailyRevYuan > 0;
-  }).reduce(function (n, r) { return n + r.dailyRevYuan * 30; }, 0);
+  });
+  var ratioRentTotal = ratioRows.reduce(function (n, r) {
+    return n + r.monthlyRent;
+  }, 0);
+  var monthRevBase = ratioRows.reduce(function (n, r) {
+    return n + r.dailyRevYuan * 30;
+  }, 0);
   var grossRows = openRows.filter(function (r) {
     return r.grossPct != null && r.grossRevYuan > 0;
   });
@@ -726,8 +734,10 @@ function _r444Book(today) {
     deltaTotalYuan: openRows.reduce(function (n, r) {
       return n + (r.quoteUp ? r.deltaYuan : 0);
     }, 0),
-    groupRatioPct: rentRows.length && monthRevBase > 0
-      ? _r444Round1(rentTotal / monthRevBase * 100) : null,
+    ratioStores: ratioRows.length,
+    ratioRentYuan: ratioRows.length ? ratioRentTotal : null,
+    groupRatioPct: ratioRows.length && monthRevBase > 0
+      ? _r444Round1(ratioRentTotal / monthRevBase * 100) : null,
     grossStores: grossRows.length,
     grossPct: grossRevSum > 0
       ? _r444Round1(grossSum / grossRevSum * 100) : null,
@@ -776,7 +786,12 @@ function _r444Chain(book) {
     value: g.groupRatioPct != null
       ? '月租约占营收 ' + g.groupRatioPct + '%' : '暂缺',
     text: g.groupRatioPct != null
-      ? '读得到月租的店合算，月租约占一个月营收的 ' +
+      ? '有日营收的 ' + g.ratioStores + ' 家合算（读得到月租的 ' +
+        g.rentStores + ' 家里' +
+        (g.rentStores > g.ratioStores
+          ? '，其余 ' + (g.rentStores - g.ratioStores) +
+            ' 家日营收暂缺、不进合算' : '') +
+        '），月租约占一个月营收的 ' +
         g.groupRatioPct + '%（照眼下日营收折算一个月摆）。租售比到一成五往上的 ' +
         g.highTotal + ' 家' +
         (highRows.length
@@ -949,7 +964,8 @@ function rent444View(selId) {
       ' 家、房东开价要涨的 ' + g.quoteTotal +
       ' 家、半年内到期的 ' + g.expiringTotal + ' 家。' +
       (g.groupRatioPct != null
-        ? '月租约占一个月营收的 ' + g.groupRatioPct + '%。'
+        ? '照有日营收的 ' + g.ratioStores +
+          ' 家合算，月租约占一个月营收的 ' + g.groupRatioPct + '%。'
         : '租售比暂缺。') +
       (cash == null ? '' : '公司现金眼下 ' + _r444Money(cash) + '。');
   var strip = function (r) {

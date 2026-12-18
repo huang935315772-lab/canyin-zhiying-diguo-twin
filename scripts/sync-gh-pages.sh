@@ -30,7 +30,7 @@ TOP_FILES=(.nojekyll assets.js audio.js china.js city2d.js city3d.js
   cityreal.js data.js deskscene.js desktop.html hq3d.js immersive.js
   index.html landmarks.js live3d.js mobile-sections.js mobile-shell.js
   mobile.html scenemode.js twin.html)
-TOP_DIRS=(assets sandbox vendor)
+TOP_DIRS=(assets vendor)
 missing=0
 for f in "${TOP_FILES[@]}"; do
   [ -f "$f" ] || { echo "[fail] 顶层清单文件缺失：$f" >&2; missing=1; }
@@ -94,8 +94,10 @@ for d in assets vendor; do
   rsync -a --delete --delete-excluded "${RSYNC_EXCLUDES[@]}" \
     "$ROOT/$d/" "$WT/$d/"
 done
-rsync -a --delete --delete-excluded "${RSYNC_EXCLUDES[@]}" \
-  --exclude '/tests/' "$ROOT/sandbox/" "$WT/sandbox/"
+# sandbox/ 不进 gh-pages，只留 twin.html 直接引用的 portraits.js
+rm -rf "$WT/sandbox"
+mkdir -p "$WT/sandbox"
+cp "$ROOT/sandbox/portraits.js" "$WT/sandbox/portraits.js"
 
 # 6) 同步后校验：twin.html md5 与源一致，且无 tests/log 混入
 src_md5=$(md5sum "$ROOT/twin.html" | awk '{print $1}')
@@ -106,6 +108,12 @@ if [ "$src_md5" != "$dst_md5" ]; then
 fi
 cd "$WT"
 git add -A
+# 拒绝软链接：upload-pages-artifact 遇软链接直接失败（v4.42 教训）
+if [ -n "$(git ls-files -s | awk '$1==120000')" ]; then
+  echo "[fail] gh-pages 含软链接，拒绝推送：" >&2
+  git ls-files -s | awk '$1==120000 {print $4}' >&2
+  exit 1
+fi
 if git ls-files | grep -qE '(^sandbox/tests/|\.log$)'; then
   echo "[fail] gh-pages 仍含 sandbox/tests 或 *.log，拒绝推送：" >&2
   git ls-files | grep -E '(^sandbox/tests/|\.log$)' | head -20 >&2

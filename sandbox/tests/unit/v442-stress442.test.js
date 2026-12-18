@@ -75,7 +75,7 @@ test('六处对账读现账摆卡：现金对得上、名单名册见底存档�
   expect(byKey(v, 'stock').text).toContain('1 样食材快见底');
   expect(byKey(v, 'archive').status).toBe('ok');
   expect(byKey(v, 'archive').text).toContain('读回来');
-  expect(byKey(v, 'runtime').text).toContain('214 天');
+  expect(byKey(v, 'runtime').text).toContain('2026年12月3日');
   expect(byKey(v, 'runtime').text).toContain('2 笔');
   expect(v.counts).toMatchObject({ ok: 6, bad: 0, missing: 0 });
   expect(v.steps.ledger).toMatchObject(

@@ -116,6 +116,18 @@ function _s442Money(yuan) {
   var n = Math.round(+yuan || 0);
   return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('zh-CN');
 }
+/* 照分摆钱：整元不带角分，有角分摆到分；差额 alwaysCents
+ * 时角分照摆（差四角就是 ¥0.40，不圆成 ¥0 或 ¥1）。 */
+function _s442MoneyC(cents, alwaysCents) {
+  var c = Math.round(+cents || 0);
+  var a = Math.abs(c);
+  var yuan = Math.floor(a / 100), fen = a % 100;
+  var txt = (c < 0 ? '-¥' : '¥') + yuan.toLocaleString('zh-CN');
+  if (fen || alwaysCents) {
+    txt += '.' + String(fen).padStart(2, '0');
+  }
+  return txt;
+}
 function _s442State() {
   try {
     return (typeof GAME !== 'undefined' && GAME && GAME.state &&
@@ -441,7 +453,10 @@ function _s442Facts() {
     storeDup: 0, staffRoster: null, staffLeft: null,
     storeStaff: null, storeStaffStores: 0,
     stockKinds: null, lowStock: null, stockNegative: 0,
-    archiveOk: null, archiveBad: [], runtimeDays: today,
+    archiveOk: null, archiveBad: [], archiveMissing: [],
+    journalDroppedYuan: null, journalDroppedC: null,
+    openingC: null, journalNetC: null, expectedC: null,
+    runtimeDays: today,
     journalEarliestDay: null, journalLatestDay: null,
     journalDroppedDay: null };
   var mo = st && _s442IsObj(st.money) ? st.money : null;
@@ -482,7 +497,15 @@ function _s442Facts() {
   var openingC = mo ? _s442ReadNum(mo.openingC, -100000000000000, 100000000000000) : null;
   var droppedC = mo && mo.journalDroppedC === undefined ? 0
     : mo ? _s442ReadNum(mo.journalDroppedC, -100000000000000, 100000000000000) : null;
-  if (openingC != null) f.openingYuan = Math.round(openingC / 100);
+  if (openingC != null) {
+    f.openingYuan = Math.round(openingC / 100);
+    f.openingC = Math.round(openingC);
+  }
+  if (droppedC != null) {
+    f.journalDroppedC = Math.round(droppedC);
+    f.journalDroppedYuan = Math.round(droppedC / 100);
+  }
+  if (netC != null) f.journalNetC = netC;
   if (cash == null) {
     f.cashMissingWhy = '账上现金';
   } else if (!journal) {
@@ -497,6 +520,7 @@ function _s442Facts() {
     f.cashMissingWhy = '已淘汰流水的累计净额';
   } else {
     var expectedC = Math.round(openingC) + Math.round(droppedC) + netC;
+    f.expectedC = expectedC;
     f.expectedYuan = Math.round(expectedC / 100);
     f.cashDiffYuan = Math.round((Math.round(cash * 100) - expectedC) / 100);
     f.cashDiffC = Math.round(cash * 100) - expectedC;
@@ -564,17 +588,28 @@ function _s442Facts() {
       storesTotal: '门店总数', storeIds: '门店名单',
       staffRoster: '名册人数', stockKinds: '库存样数',
       journalCount: '流水条数', journalNetYuan: '流水净额' };
+    /* v4.45深查：关键项本身暂缺（null/undefined）记暂缺，
+     * 不因抄回来还是空的就算对得上；全有数且往返一致
+     * archiveOk 才为 true。 */
+    Object.keys(payload).forEach(function (k) {
+      if (payload[k] == null) f.archiveMissing.push(labels[k]);
+    });
+    if (!list && f.archiveMissing.indexOf(labels.storeIds) < 0) {
+      f.archiveMissing.push(labels.storeIds);
+    }
     try {
       var back = JSON.parse(JSON.stringify(payload));
       Object.keys(payload).forEach(function (k) {
         var a = payload[k], b = back[k];
+        if (a == null) return;
         var same = Array.isArray(a)
           ? Array.isArray(b) && a.length === b.length &&
             a.every(function (x, i) { return x === b[i]; })
           : a === b;
         if (!same) f.archiveBad.push(labels[k]);
       });
-      f.archiveOk = f.archiveBad.length === 0;
+      f.archiveOk = f.archiveBad.length ? false
+        : f.archiveMissing.length ? null : true;
     } catch (e) {
       f.archiveOk = false;
       f.archiveBad = ['整份抄不下来'];
@@ -590,16 +625,22 @@ function _s442Checks(f) {
   } else if (f.cashDiffC === 0) {
     checks.push({ key: 'cash', label: '现金与流水', status: 'ok',
       text: '账上现金 ' + _s442Money(f.cashYuan) + '，期初 ' +
-        _s442Money(f.openingYuan) + ' 加上在册流水净额 ' +
-        _s442Money(f.journalNetYuan) + '（' + f.journalCount +
-        ' 笔，已淘汰的也算进去了），正好对得上。' });
+        _s442MoneyC(f.openingC) + ' 加已淘汰流水净额 ' +
+        _s442MoneyC(f.journalDroppedC) + ' 加在册流水净额 ' +
+        _s442MoneyC(f.journalNetC) + '（' + f.journalCount +
+        ' 笔），三头一共 ' + _s442MoneyC(f.expectedC) +
+        '，正好对得上。' });
   } else {
     checks.push({ key: 'cash', label: '现金与流水', status: 'bad',
-      text: '账上现金 ' + _s442Money(f.cashYuan) + '，期初加上流水净额算出来 ' +
-        _s442Money(f.expectedYuan) + '，差 ' +
-        _s442Money(Math.abs(f.cashDiffYuan)) +
-        (f.cashDiffYuan > 0 ? '（账上比流水算出来的多）'
-          : '（账上比流水算出来的少）') + '，对不上，得有人把这段长账对一遍。' });
+      text: '账上现金 ' + _s442Money(f.cashYuan) + '，期初 ' +
+        _s442MoneyC(f.openingC) + ' 加已淘汰流水净额 ' +
+        _s442MoneyC(f.journalDroppedC) + ' 加在册流水净额 ' +
+        _s442MoneyC(f.journalNetC) + '（' + f.journalCount +
+        ' 笔），三头一共 ' + _s442MoneyC(f.expectedC) + '，差 ' +
+        _s442MoneyC(Math.abs(f.cashDiffC), true) +
+        (f.cashDiffC > 0 ? '（账上比三头算出来的多）'
+          : '（账上比三头算出来的少）') +
+        '，对不上，得有人把这段长账对一遍。' });
   }
   if (f.storesListed == null) {
     checks.push({ key: 'stores', label: '门店数与名单', status: 'missing',
@@ -647,7 +688,10 @@ function _s442Checks(f) {
   }
   if (f.archiveOk == null) {
     checks.push({ key: 'archive', label: '存档读回来', status: 'missing',
-      text: '存档暂缺，读回来对不对先看不了。' });
+      text: f.archiveMissing && f.archiveMissing.length
+        ? '存档里' + f.archiveMissing.join('、') +
+          '暂缺，读回来对不对先看不了，不编数。'
+        : '存档暂缺，读回来对不对先看不了。' });
   } else if (!f.archiveOk) {
     checks.push({ key: 'archive', label: '存档读回来', status: 'bad',
       text: '把日子、现金、门店名单、名册人数、库存样数、流水条数抄一份读回来，' +
@@ -662,8 +706,8 @@ function _s442Checks(f) {
       text: '总账流水暂缺，走到今天记了多少笔流水先看不了。' });
   } else {
     checks.push({ key: 'runtime', label: '走到今天', status: 'ok',
-      text: '开业以来走到第 ' + f.runtimeDays + ' 天（' +
-        _s442Date(f.today) + '），在册流水 ' + f.journalCount + ' 笔' +
+      text: '开业以来走到' + _s442Date(f.today) +
+        '，在册流水 ' + f.journalCount + ' 笔' +
         (f.journalEarliestDay != null
           ? '，最早一笔记在' + _s442Date(f.journalEarliestDay)
           : '') +
@@ -775,8 +819,7 @@ function stress442View() {
     missing.push('公司现金的账还没对上，办一回要花多少、够不够付先看不了。');
   }
   var review = _s442Review(st, f, counts, today);
-  var text = '长跑对账，' + _s442Date(today) + '，开业以来走到第 ' +
-    f.runtimeDays + ' 天' +
+  var text = '长跑对账，开业以来走到' + _s442Date(today) +
     (f.journalCount != null ? '、在册流水 ' + f.journalCount + ' 笔'
       : '、流水条数暂缺') +
     '。六处挨个对：对上 ' + counts.ok + ' 处、对不上 ' + counts.bad +
@@ -897,7 +940,7 @@ function stress442Help(kindName, confirmed, opts) {
     return _s442Reject('confirm',
       '真要办这一件吗？' + step.kindName + '。' +
       (kind === 'ledger'
-        ? '开业以来走到第 ' + f.runtimeDays + ' 天、在册流水 ' +
+        ? '开业以来走到' + _s442Date(today) + '、在册流水 ' +
           f.journalCount + ' 笔，六处对上 ' + counts.ok + ' 处、对不上 ' +
           counts.bad + ' 处、暂缺 ' + counts.missing +
           ' 处，财务把期初到今天这段长账对一遍，办事底钱 '

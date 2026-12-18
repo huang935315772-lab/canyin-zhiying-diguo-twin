@@ -54,6 +54,31 @@ var UI444_CSS = [
   '#ui444Empty[hidden]{display:none!important}',
   '@media (prefers-reduced-motion: reduce){' +
     '#sheetBody{scroll-behavior:auto}}',
+  /* v4.45深查摆法：底卡底行整行露——底栏行加高、末行
+   * 留白收回屏内，不贴卡底边半截。 */
+  '#twin{grid-template-rows:58px minmax(0,1fr) 204px 32px!important}',
+  '#bottom .bcard{padding-bottom:16px!important;' +
+    'scroll-padding-bottom:16px!important}',
+  '#bottom .bcard>*:last-child{margin-bottom:10px!important}',
+  '#bottom .kpi3{padding:5px 8px 4px!important}',
+  /* 左导航只占中间行，下半不被底卡遮住，里面自己滚。 */
+  '#rail{grid-row:2!important;min-height:0!important;' +
+    'max-height:100%!important;overflow-y:auto!important;' +
+    'overflow-x:hidden!important;scroll-padding-bottom:24px}',
+  /* 顶栏 1440 档：收紧间距字号、副标先让位，数据不省略。 */
+  '@media (max-width:1500px){#top{gap:6px!important;' +
+    'padding:0 8px!important}' +
+    '#top .brand .bm,#top .brand .bs{display:none!important}' +
+    '#top .tstat{padding:4px 7px!important;gap:5px!important}' +
+    '#top .tstat .v{font-size:13.5px!important}' +
+    '#top .tstat .l{font-size:9.5px!important}' +
+    '#top .tchip{font-size:11px!important;padding:4px 7px!important}' +
+    '#top #stCashCard{min-width:0!important}' +
+    '#top #stStoreCard{min-width:0!important}' +
+    '#immPrestige{display:none!important}}',
+  /* 徽标名单筛选钮三十来枚占满首屏：按不动的默认折叠，
+   * 只摆有事能点的；正挑着的那枚照摆。 */
+  '#ui407SeenRow button[aria-disabled="true"]:not([aria-pressed="true"]){display:none!important}',
 ].join('\n');
 
 function _ui444ById(id) {

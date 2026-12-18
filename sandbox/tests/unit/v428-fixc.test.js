@@ -35,8 +35,9 @@ test('CEO 办公室：战略进度/督办/城市覆盖现算，决议与数字�
       { name: '丙事', dept: '人力资源中心', owner: '张慧', due: gDay - 3, pr: 100 }];
     deptCaliberLive(deptById('ceo'));`);
   expect(kpi(g2, 'ceo', '重点督办')).toBe('2 项未办完');
-  /* 门店账六城里广州/深圳/上海/北京/杭州有店，成都还没有 */
-  expect(row(g2, 'ceo', '新一线城市全覆盖')).toBe('门店账里已进 5 城 · 成都还没店');
+  /* 六城分布逐城报数：广州 8、成都还没店，其余未分配 54 家 */
+  expect(row(g2, 'ceo', '六城分布')).toBe(
+    '广州 8 · 深圳 1 · 成都 0 · 上海 2 · 北京 2 · 杭州 1 · 未分配 54 家');
 });
 
 test('战略数据：目标达成同 CEO 口径现算，数据仓库/决策报告无账暂缺', () => {
@@ -62,7 +63,8 @@ test('财务管理：现金/贷款现算，本月净利率与应付无账暂缺�
   expect(row(g, 'fin', '华东大区')).toBe('暂缺');
   expect(row(g, 'fin', '门店逐店')).toBe('看月度 / 年度经营总表');
   expect(row(g, 'fin', '资产负债表')).toBe('暂缺');
-  expect(row(g, 'fin', '银行贷款')).toBe('贷款余额 ¥1,800,000');
+  expect(row(g, 'fin', '银行贷款')).toBe(
+    '贷款余额 ¥1,800,000 · 台账内 ¥0（日息 ¥0） · 旧贷 ¥1,800,000利息暂缺');
   expect(allVals(g, 'fin')).not.toContain('9.8%');
   expect(allVals(g, 'fin')).not.toContain('¥412 万');
   expect(allVals(g, 'fin')).not.toContain('11.2%');
@@ -74,5 +76,6 @@ test('财务管理：现金/贷款现算，本月净利率与应付无账暂缺�
     deptCaliberLive(deptById('fin'));`);
   expect(kpi(g2, 'fin', '现金余额')).toBe('¥5,000,000');
   expect(kpi(g2, 'fin', '贷款余额')).toBe('¥900,000');
-  expect(row(g2, 'fin', '银行贷款')).toBe('贷款余额 ¥900,000');
+  expect(row(g2, 'fin', '银行贷款')).toBe(
+    '贷款余额 ¥900,000 · 台账内 ¥0（日息 ¥0） · 旧贷 ¥900,000利息暂缺');
 });

@@ -95,10 +95,10 @@ test('法务合规：合同/证照/诉讼/到期读台账现算，劳动争议�
       ads: [], log: [] };
     deptCaliberLive(deptById('law'));`);
   expect(kpi(g2, 'law', '合同在管')).toBe('2 份');
-  expect(kpi(g2, 'law', '证照有效')).toBe('2/4 张 · 过期 1 张');
+  expect(kpi(g2, 'law', '证照有效')).toBe('2/4 张 · 过期 1 张（2 家有档案 · 其余 66 家暂缺）');
   expect(kpi(g2, 'law', '诉讼仲裁')).toBe('2 起进行中（仲裁 1 · 诉讼 1）');
   expect(kpi(g2, 'law', '到期提醒')).toBe('2 份 / 30 天');
-  expect(row(g2, 'law', '门店证照台账')).toBe('4 张证照在册');
+  expect(row(g2, 'law', '门店证照台账')).toBe('4 张证照在册（2 家有档案 · 其余 66 家暂缺）');
   expect(row(g2, 'law', '证照续办')).toBe('30天内到期 1 张 · 已过期 1 张');
   expect(row(g2, 'law', '商标续展')).toBe('「行无疆」还有 75 天到期');
   expect(row(g2, 'law', '供应商合同审核')).toBe('履约中 1 份');
