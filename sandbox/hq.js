@@ -272,6 +272,24 @@ function deptCaliberLive(d) {
       if (share != null && isFinite(share)) { var pct = share * 100; return (pct < 0.1 ? pct.toFixed(3) : pct.toFixed(2)) + '%（今日开门至今）'; }
       return '暂无记录';
     }
+    /* v4.22 合理性：市场与预测四行原是写死的假数
+     * （估值 ¥4.2 亿 +18%、2027 年达 96 家、市场
+     * +5.4%、竞品 +0.4pt），跟真账对不上。估值读
+     * 资本市场那本账、门店数读全国总数，没真数的
+     * 直说去哪看，不编涨幅。 */
+    if (label === '企业估值') {
+      var gv = null;
+      try { if (typeof capGroupValuationC === 'function') gv = capGroupValuationC(); } catch (e) {}
+      if (gv != null && isFinite(gv) && gv > 0) {
+        return gv >= 100000000
+          ? '¥' + (gv / 10000000000).toFixed(2) + ' 亿 · 按最近利润估的'
+          : '¥' + Math.round(gv / 1000000) + ' 万 · 按最近利润估的';
+      }
+      return '看资本市场那张卡';
+    }
+    if (label === '扩张预测') return '眼下 ' + total + ' 家 · 新店进度看拓展那摊';
+    if (label === '全国餐饮市场') return '行情看城市那张卡';
+    if (label === '竞品份额变化') return '看同业盘口';
     return value;
   };
   (d.kpis || []).forEach(function (k) { if (k) k[1] = fix(k[0], k[1]); });
@@ -1063,6 +1081,12 @@ function secHQ(B, tab) {
       try { if (typeof asset419Mount === 'function') asset419Mount(_asset419Box); } catch (e) {}
       var _asset420Box = document.createElement('div'); _asset420Box.id = 'asset420Box'; B.appendChild(_asset420Box);
       try { if (typeof asset420Mount === 'function') asset420Mount(_asset420Box); } catch (e) {}
+      var _chain422aBox = document.createElement('div'); _chain422aBox.id = 'chain422aBox'; B.appendChild(_chain422aBox);
+      try { if (typeof chain422aMount === 'function') chain422aMount(_chain422aBox); } catch (e) {}
+      var _chain422bBox = document.createElement('div'); _chain422bBox.id = 'chain422bBox'; B.appendChild(_chain422bBox);
+      try { if (typeof chain422bMount === 'function') chain422bMount(_chain422bBox); } catch (e) {}
+      var _asset422Box = document.createElement('div'); _asset422Box.id = 'asset422Box'; B.appendChild(_asset422Box);
+      try { if (typeof asset422Mount === 'function') asset422Mount(_asset422Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
