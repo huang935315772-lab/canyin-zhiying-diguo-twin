@@ -511,7 +511,7 @@ function _ch395aJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：扣点、半成品、夜宵、午市不进团购账 */
-    if (/扣点|半成品|预制菜|夜宵|午市|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机/.test(memo)) return;
+    if (/扣点|半成品|预制菜|夜宵|午市|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜/.test(memo)) return;
     /* 真实生产者：团长佣金结算（misc 科目、挂团购编号，
      * 摘要写结算某团长某团购佣金），公司一本账没分到店 */
     if (e.bizRef.type === 'groupbuyops') {

@@ -538,11 +538,11 @@ function _ch400aJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* v4.16：叫号屏/洗碗机先写到的那笔归新链，这边让行防一笔多账 */
-    var _newAt416 = memo.search(/(叫号屏|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机)/);
+    var _newAt416 = memo.search(/(叫号屏|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜)/);
     if (_newAt416 >= 0 && (memo.search(/(排队|等位|叫号(?!屏))/) < 0 ||
         _newAt416 < memo.search(/(排队|等位|叫号(?!屏))/))) return;
     /* 跨链摘要去重：别条链的流水不进等位账 */
-    if (/团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|音响|音箱|排烟风机|排风机/.test(memo)) return;
+    if (/团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜/.test(memo)) return;
     var isMeal = /(排队|等位|叫号)/.test(memo);
     var isRefund = amtC < 0 && isMeal &&
       /(退款|退回|赔付)/.test(memo);

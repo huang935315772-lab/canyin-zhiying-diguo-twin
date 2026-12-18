@@ -103,7 +103,7 @@ function refreshCityPanel() {
   cpSet('cpMktDay', cpMoney(v.mktDaySoFar));
   cpSet('cpMktDaySub', v.mktAnnual == null ? '暂无全年数据' : '年均 ' + cpYi(v.mktAnnual / 365, 2) + '/天');
   cpSet('cpStores', v.stores == null ? '暂无' : cpWan(v.stores) + '家');
-  cpSet('cpStoresSub', v.compNet == null ? '暂无净变化数据' : '今日净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家');
+  cpSet('cpStoresSub', v.compNet == null ? '暂无净变化数据' : '接管以来净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家');
   cpSet('cpGzStores', v.cityStores + ' 家');
   cpSet('cpOurRev', (typeof fmt === 'function' ? fmt(v.ourRev) : '¥' + v.ourRev));
   cpSet('cpShare', cpPct(v.share, 3));
@@ -149,7 +149,7 @@ function cityMarketBlocksHTML() {
   if (!v) return '<div class="cpNote">市场数据尚未就绪。</div>';
   var h = '<div class="kpiRow">' + [
     ['今日全市餐饮消费（到现在）', cpMoney(v.mktDaySoFar), v.mktAnnual == null ? '暂无全年餐饮收入数据' : '年均 ' + cpYi(v.mktAnnual / 365, 2) + '/天'],
-    ['全市餐饮门店（今年约数）', v.stores == null ? '暂无' : cpWan(v.stores) + '家', v.compNet == null ? '暂无净变化数据' : '今日净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家'],
+    ['全市餐饮门店（今年约数）', v.stores == null ? '暂无' : cpWan(v.stores) + '家', v.compNet == null ? '暂无净变化数据' : '接管以来净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家'],
     ['行无疆在' + v.city, v.cityStores + ' 家', '本市今日营收 ' + (typeof fmt === 'function' ? fmt(v.ourRev) : '¥' + v.ourRev)],
     ['占全市份额（今日开门至今）', cpPct(v.share, 3), '本市' + v.cityStores + '家今日营收 ÷ 全市今日消费，同为开门至今' + (v.shareTrend.recorded ? ' · 近 7 天平均 ' + cpPct(v.shareTrend.avg, 3) : '')]
   ].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
