@@ -683,12 +683,17 @@ function _k431StationRows(row) {
         : '，顾客评分暂缺') +
       '；出餐口等了多久现账没单列，暂缺不编。',
   };
+  /* 瓶颈口径明说：只能照全店一天单量与在岗人手看
+   * （设备维保、顾客评分只作对照），各工位自己的单量
+   * 现账没单列，不冒充逐工位量出来的。 */
+  var caliber = '瓶颈只能照全店一天单量与在岗人手看' +
+    '（设备维保、顾客评分只作对照），各工位自己的单量现账没单列。';
   return _k431Stations.map(function (s) {
     return { key: s.key, name: s.name,
       level: row.levels[s.key],
       levelName: _k431LevelNames[row.levels[s.key]],
       isBottleneck: s.key === row.bottleneck,
-      basis: basis[s.key] };
+      basis: basis[s.key] + caliber };
   });
 }
 function _k431Row(s, today, jb) {
@@ -1003,6 +1008,9 @@ function kitchen431View(selId) {
       ' 家、后厨转得开的 ' + book.calmCount + ' 家。眼下看的是' +
       sel.name + '（' + sel.phaseName + '）' +
       (sel.flowTxt ? '，' + sel.flowTxt : '') +
+      (sel.flowTxt
+        ? '。瓶颈只能照全店一天单量与在岗人手看，各工位单量没单列'
+        : '') +
       '。' + (cash == null ? '' : '公司现金眼下 ' + _k431Money(cash) + '。');
   }
   return {
