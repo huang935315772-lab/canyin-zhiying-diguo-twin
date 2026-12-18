@@ -254,8 +254,17 @@ function wbOrg(el, d, x) {
     plCard('岗位清单', [{ t: '岗位' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '缺口', r: 1 }, { t: '薪资带宽', r: 1 }], x.pos.map(p => [p[0], p[1] + ' 人', p[2] + ' 人', p[1] - p[2] ? '<b style="color:#F5C86B">' + (p[1] - p[2]) + ' 人</b>' : '—', p[3]]));
 }
 function wbHire(el, d, x) {
+  /* v4.24 合理性：已到岗/面试通过率/平均到岗周期原
+   * 是写死的 2 人/38%/21 天，哪个部门看都一样。已
+   * 到岗照本部门名册入职日现算（近 30 天入职的）；
+   * 面试通过与到岗周期眼下没人记账，直说暂无记录、
+   * 去候选人看板看人走到哪一步，不编百分比。 */
+  const _hireToday = (typeof gDay === 'number' && isFinite(gDay)) ? gDay : null;
+  const _arrived = (_hireToday != null && typeof EMP !== 'undefined' && EMP)
+    ? EMP.filter(e => e.dept === d.id && typeof e.joinDay === 'number' &&
+        e.joinDay > _hireToday - 30 && e.joinDay <= _hireToday).length : null;
   el.innerHTML = plCard('招聘配置 · 在招岗位', [{ t: '岗位' }, { t: '缺口', r: 1 }, { t: '渠道' }, { t: '状态' }, { t: '' }], x.openRoles.map((r, i) => [r[0], r[1] + ' 人', r[2], '<span class="pill mid">招聘中</span>', '<button class="actBtn" data-hire="' + i + '">推进面试</button>'])) +
-    kvCard('招聘计划', [['本月招聘目标', x.openRoles.reduce((n, r) => n + r[1], 0) + ' 人'], ['已到岗（本月）', '2 人'], ['面试通过率', '38%'], ['平均到岗周期', '21 天']]) +
+    kvCard('招聘计划', [['本月招聘目标', x.openRoles.reduce((n, r) => n + r[1], 0) + ' 人'], ['已到岗（近30天）', _arrived == null ? '暂无记录' : _arrived + ' 人'], ['面试通过率', '暂无记录，去候选人看板看走到哪一步'], ['平均到岗周期', '暂无记录，去候选人看板看走到哪一步']]) +
     '<div id="hireMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800"></div>';
   el.querySelectorAll('[data-hire]').forEach(b => b.addEventListener('click', () => { $('#hireMsg').textContent = '✔ 已安排 ' + x.openRoles[+b.dataset.hire][0] + ' 候选人面试，本周三 14:00。'; }));
 }
