@@ -1607,6 +1607,12 @@ function secHQ(B, tab) {
       try { if (typeof chain431Mount === 'function') chain431Mount(_chain431Box); } catch (e) {}
       var _asset431Box = document.createElement('div'); _asset431Box.id = 'asset431Box'; B.appendChild(_asset431Box);
       try { if (typeof asset431Mount === 'function') asset431Mount(_asset431Box); } catch (e) {}
+      var _orderbook432Box = document.createElement('div'); _orderbook432Box.id = 'orderbook432Box'; B.appendChild(_orderbook432Box);
+      try { if (typeof orderbook432Mount === 'function') orderbook432Mount(_orderbook432Box); } catch (e) {}
+      var _chain432Box = document.createElement('div'); _chain432Box.id = 'chain432Box'; B.appendChild(_chain432Box);
+      try { if (typeof chain432Mount === 'function') chain432Mount(_chain432Box); } catch (e) {}
+      var _asset432Box = document.createElement('div'); _asset432Box.id = 'asset432Box'; B.appendChild(_asset432Box);
+      try { if (typeof asset432Mount === 'function') asset432Mount(_asset432Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -1736,6 +1742,7 @@ function deptWorkbench(B, d, modIx) {
   deptCaliberLive(d);
   if (typeof fix430DeptLive === 'function') fix430DeptLive(d);
   if (typeof fix431DeptLive === 'function') fix431DeptLive(d);
+  if (typeof fix432DeptLive === 'function') fix432DeptLive(d);
   const kpis = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d)
     : (d.id === 'cs' && typeof csOpsKpis === 'function') ? csOpsKpis()
     : (d.id === 'aud' && typeof auditOpsKpis === 'function') ? auditOpsKpis() : d.kpis;
