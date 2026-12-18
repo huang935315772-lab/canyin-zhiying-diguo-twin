@@ -492,7 +492,7 @@ function wbPerf(el, d, x) {
   }));
 }
 function wbTasks(el, d) {
-  const tasks = [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进本部门重点事项', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]];
+  const tasks = (typeof fix439TasksLive === 'function' ? fix439TasksLive(d, [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进本部门重点事项', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]]) : [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进本部门重点事项', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]]);
   el.innerHTML = '<div class="miniCard glass"><h4>任务管理</h4>' + tasks.map((t, i) => '<div class="kvR" id="tkRow' + i + '"><span><input type="checkbox" data-task="' + i + '"' + (t[3] ? ' checked' : '') + ' style="accent-color:#E8890C;margin-right:7px">' + t[0] + '</span><span style="color:var(--mut);font-size:12px">' + t[2] + '</span><b>' + t[1] + '</b></div>').join('') + '</div>';
   el.querySelectorAll('[data-task]').forEach(c => c.addEventListener('change', () => { const row = $('#tkRow' + c.dataset.task); if (row) row.style.opacity = c.checked ? .45 : 1; }));
 }
