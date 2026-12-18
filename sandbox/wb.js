@@ -502,7 +502,7 @@ function wbMeetings(el, d) {
 }
 function wbReports(el, d) {
   const reps = [['部门周报 · 第 30 周', '已提交', '上周五'], ['月度经营报告 · 8 月', '已提交', '本月 5 日'], ['专项报告 · 预算执行分析', '草稿', '—']];
-  el.innerHTML = plCard('工作报告', [{ t: '报告' }, { t: '状态' }, { t: '提交时间', r: 1 }], reps.map(r => [r[0], r[1] === '已提交' ? '<span style="color:#7BC98F">已提交</span>' : '<span class="pill mid">草稿</span>', r[2]])) +
+  el.innerHTML = plCard('工作报告', [{ t: '报告' }, { t: '状态' }, { t: '提交时间', r: 1 }], (typeof fix436ReportsLive === 'function' ? fix436ReportsLive(d, reps) : reps).map(r => [r[0], r[1] === '已提交' ? '<span style="color:#7BC98F">已提交</span>' : '<span class="pill mid">' + r[1] + '</span>', r[2]])) +
     '<button class="actBtn" id="rpBtn">提交本周报告</button><div id="rpMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div>';
   $('#rpBtn').addEventListener('click', () => { $('#rpMsg').textContent = '✔ 本周报告已提交至 CEO 办公室，抄送人力资源中心。'; });
   wb280GoalCard(el, d);
