@@ -280,6 +280,7 @@ function _ui419NextWeekText(text) {
   /* 先抹掉不算的那类话，免得「下周无到期」「下周
    * 到期 0 件」里的到期被误认成下周到期 */
   t = t.replace(/(已逾期|逾期未|到期未)[^，。；、\n]{0,8}/g, ''); /* 已逾期不算下周 */
+  t = t.replace(/下下(周|星期)(内)?到期/g, ''); /* 下下周到期是再往后一周，不算下周 */
   t = t.replace(/(暂无|没有|没发现|未见|无)[^，。；、\n]{0,8}?到期/g, '');
   t = t.replace(/(下周|下星期)到期\s*[：:]?\s*0(?!\d)/g, '');
   t = t.replace(/0\s*(件|项|条|个|家|张)?\s*(下周|下星期)?到期/g, '');
@@ -357,7 +358,8 @@ function _ui419Paint() {
         !_ui419HasClass(chip, 'ui414Hidden') &&
         !_ui419HasClass(chip, 'ui415Hidden') &&
         !_ui419HasClass(chip, 'ui416Hidden') &&
-        !_ui419HasClass(chip, 'ui418Hidden');
+        !_ui419HasClass(chip, 'ui418Hidden') &&
+        !_ui419HasClass(chip, 'ui420Hidden');
     }).length;
     var showEmpty = _ui419Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
@@ -374,7 +376,8 @@ function _ui419Paint() {
       !_ui419HasClass(chip, 'ui414Hidden') &&
       !_ui419HasClass(chip, 'ui415Hidden') &&
         !_ui419HasClass(chip, 'ui416Hidden') &&
-        !_ui419HasClass(chip, 'ui418Hidden');
+        !_ui419HasClass(chip, 'ui418Hidden') &&
+        !_ui419HasClass(chip, 'ui420Hidden');
   });
   var visNextWeek = visChips.filter(_ui419ChipNextWeek).length;
   var showingNow = _ui419Only ? visNextWeek : m;
@@ -442,6 +445,7 @@ function ui419ToggleOnly() {
             !_ui419HasClass(chip, 'ui415Hidden') &&
             !_ui419HasClass(chip, 'ui416Hidden') &&
             !_ui419HasClass(chip, 'ui418Hidden') &&
+            !_ui419HasClass(chip, 'ui420Hidden') &&
             !_ui419HasClass(chip, 'ui410Hidden') &&
             (!chip.style || chip.style.display !== 'none')) {
           target = chip;
@@ -488,7 +492,7 @@ function _ui419EnsureBtn() {
     ['ui407AllBtn', 'ui407UnseenBtn', 'ui408ClearBtn',
       'ui410UrgentBtn', 'ui411SortBtn',
       'ui412OnlyBtn', 'ui414OnlyBtn', 'ui415OnlyBtn', 'ui416OnlyBtn',
-      'ui418OnlyBtn'].forEach(function (id) {
+      'ui418OnlyBtn', 'ui420OnlyBtn'].forEach(function (id) {
       var el = _ui419ById(id);
       if (el && el.addEventListener &&
           !(el.dataset && el.dataset.ui419Note)) {

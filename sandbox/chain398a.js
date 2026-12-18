@@ -554,7 +554,7 @@ function _ch398aJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进储值账 */
-    if (/团购|扣点|半成品|预制菜|午市|宿舍|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜/.test(memo)) return;
+    if (/团购|扣点|半成品|预制菜|午市|宿舍|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机/.test(memo)) return;
     var isNight = memo.indexOf('储值') >= 0 ||
       memo.indexOf('会员卡充值') >= 0 || memo.indexOf('预付卡') >= 0;
     var isRefund = amtC < 0 && isNight &&

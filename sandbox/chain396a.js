@@ -514,7 +514,7 @@ function _ch396aJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进夜宵账 */
-    if (/团购|扣点|半成品|预制菜|午市|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜/.test(memo)) return;
+    if (/团购|扣点|半成品|预制菜|午市|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机/.test(memo)) return;
     var isNight = memo.indexOf('夜宵') >= 0 ||
       memo.indexOf('夜市时段') >= 0 || memo.indexOf('夜市营收') >= 0;
     var isRefund = amtC < 0 && isNight && memo.indexOf('退款') >= 0;
