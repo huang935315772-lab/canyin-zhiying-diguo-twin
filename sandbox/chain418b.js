@@ -713,7 +713,7 @@ function _ch418bJournalBook(today) {
     }
     if (_ch418bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -721,15 +721,15 @@ function _ch418bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isFan) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -740,7 +740,7 @@ function _ch418bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isFan && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isFan && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }

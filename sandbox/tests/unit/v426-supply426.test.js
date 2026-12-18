@@ -61,6 +61,7 @@ function fresh() {
     { name: '大米', qty: 900, daily: 60, unit: '斤', status: '' }
   ] };
   var _prices = { '牛肉': [40, 48], '青菜': [5, 4.5], '大米': [3, 3] };
+  dishInvHasMarket = function (name) { return !!_prices[name]; };
   dishInvUnitPrice = function (name, day) {
     var p = _prices[name]; if (!p) return 0;
     return day >= 214 ? p[1] : p[0];

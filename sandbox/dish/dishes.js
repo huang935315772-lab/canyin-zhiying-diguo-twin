@@ -638,6 +638,7 @@ function dishStockAdd(invName, qty) {
   return s.qty;
 }
 /* 某食材当日单价：有行情的读 cityPrices（守卫），其余读标准成本常量（稿 §7） */
+function dishInvHasMarket(invName) { return !!DISH_MARKET_MAP[invName]; }
 function dishInvUnitPrice(invName, day) {
   var seriesName = DISH_MARKET_MAP[invName];
   if (seriesName) {

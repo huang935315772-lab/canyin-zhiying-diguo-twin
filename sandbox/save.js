@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v4.28';
+var TWIN_GAME_VERSION = 'v4.29';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -574,6 +574,7 @@ function _saveSeedTime(day) { return { day: day || 214, min: 630, speed: 1 }; }
  * 现金写坏且总账也复算不出时回新种子并直接置标记，不叠加补足。 */
 var _SAVE_CASH415_SEED = 12665700;
 var _SAVE_CASH415_DELTA = 12400000;
+var _SAVE_CASH415_OLD_OPENING_C = 26570000; /* 旧种子期初（分）：补足后 openingC 抬高，剥标记重读也不再补，防重复刷 */
 var _saveCash415AppliedC = 0; /* 本次恢复实际补足（分），供 openingBS 同步 */
 function _saveSeedMoney() {
   return { cash: _SAVE_CASH415_SEED, loan: 1800000, loans: [], journal: [],
@@ -766,7 +767,8 @@ function _saveCleanMoney(m, today) {
   /* v4.15 旧档现金补足：无标记才补，cash/openingC 同增保恒等；
    * 顶到封顶时按实际能补的量同步两边，不越界不破恒等。 */
   if (m.cash415 !== 1) {
-    var applied = Math.max(0, Math.min(_SAVE_CASH415_DELTA,
+    var applied = (opening === null || (typeof m.openingC === 'number' && m.openingC > _SAVE_CASH415_OLD_OPENING_C))
+      ? 0 : Math.max(0, Math.min(_SAVE_CASH415_DELTA,
       _SAVE_MONEY_MAX - m.cash,
       Math.floor((_SAVE_CENTS_MAX - m.openingC) / 100)));
     if (applied > 0) {

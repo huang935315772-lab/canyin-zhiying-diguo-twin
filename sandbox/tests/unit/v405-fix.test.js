@@ -74,7 +74,7 @@ test('六链去重两两补齐：同账六笔各认各的，分母堂食营收�
   }
 });
 
-test('退款正数认账：退回来的钱单列，不进花费也不当营收', () => {
+test('退款正数认账：退回来的钱单列并冲减花费，不当营收', () => {
   const g = chainGame('402a', [
     { day: 213, acct: 'misc', amountC: 300000,
       memo: '打包耗材退回', bizRef: { type: 'store', id: 1 } },
@@ -82,12 +82,12 @@ test('退款正数认账：退回来的钱单列，不进花费也不当营收',
   const v = J(g, 'chain402aView(1)');
   expect(v.sel.refundYuan).toBe(3000);
   expect(v.sel.refundCount).toBe(1);
-  expect(v.sel.deductYuan).toBe(1100);
+  expect(v.sel.deductYuan).toBeNull(); // v4.25净额口径：退款3000冲减花费1100后为负，照暂缺摆，退回单列3000
   expect(v.sel.monthRevYuan).toBe(200000);
   for (const cid of CHAINS) {
     const src = read(`chain${cid}.js`);
     expect(src, cid).toContain('var isRefund = amtC > 0 &&');
-    expect(src, cid).toContain('rec.refundYuan += Math.max(1, Math.round(amtC / 100));');
+    expect(src, cid).toContain('rec.refundYuan += _amt425;');
   }
 });
 
@@ -286,7 +286,9 @@ test('设计文档历史与截图脚本镜像齐全，INDEX 降序', () => {
   const idx = fs.readFileSync(path.join(dh, 'INDEX.md'), 'utf8');
   const vers = [...idx.matchAll(/^## v(\d+)\.(\d+)/gm)]
     .map(m => +m[1] * 100 + +m[2]);
-  expect(vers[0]).toBe(404);
+  expect(vers[0]).toBeGreaterThanOrEqual(429);
+  expect(vers).toContain(427);
+  expect(vers).toContain(428);
   expect(vers).toEqual([...vers].sort((a, b) => b - a));
   const repo = path.join(SB, '..', '..', 'twin-repo');
   for (const f of ['v402-main-shot.mjs', 'v403-main-shot.mjs']) {

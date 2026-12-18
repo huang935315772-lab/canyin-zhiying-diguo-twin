@@ -2,7 +2,7 @@
  * 银行收紧/口味变化/商圈衰退）预警→发酵→后果→复盘，随机抽查与真实经营
  * 状态权重结合，应对拍板花公司现金并真改后果，影响落到真账/真客流/真状态。
  * 日期锚点：第 214 天接手，前 30 天保护期；测试多在第 300 天构造事件。
- * 日营收基数（无 SIM 时）：68 家店 × ¥1,600 = ¥108,800。 */
+ * 日营收基数（无 SIM 时）：68 家店 × 有档案店日营收 ¥5,200 = ¥353,600（v4.29 读真营收）。 */
 import { test, expect } from 'vitest';
 import { runInContext } from 'node:vm';
 import fs from 'node:fs';
@@ -88,7 +88,7 @@ test('因果权重：现金紧贷款重时银行收紧概率明显更高，查�
   const g = fresh(100000);
   ev(g, 'GAME.state.money.loan = 5000000;');
   const tight = J(g, "wevTriggerChance('bank', 400)");
-  ev(g, 'GAME.state.money.cash = 5000000; GAME.state.money.loan = 0;');
+  ev(g, 'GAME.state.money.cash = 30000000; GAME.state.money.loan = 0;'); /* v4.29 现金量级：开局1266万，宽松须真宽松 */
   const loose = J(g, "wevTriggerChance('bank', 400)");
   expect(tight.weight).toBeGreaterThan(loose.weight);
   expect(tight.p).toBeGreaterThan(loose.p * 3);
@@ -113,8 +113,8 @@ test('确定性触发：构造现金紧张，抽查命中的那天银行收紧�
 
 test('阶段流转与每日真扣现金：预警不动钱、发酵扣一半、后果扣全额、结束入历史', () => {
   const g = fresh();
-  const ev0 = spawn(g, 'ingredient'); // 中档：每日 ¥108,800×1.5% = ¥1,632
-  expect(ev0.dailyYuan).toBe(1632);
+  const ev0 = spawn(g, 'ingredient'); // 中档：每日 ¥353,600×1.5% = ¥5,304
+  expect(ev0.dailyYuan).toBe(5304);
   expect(ev0.phase).toBe('预警');
   expect(ev0.warnEndDay).toBe(302);
   expect(ev0.fermentEndDay).toBe(305);
@@ -168,11 +168,11 @@ test('应对选择改变后果：囤货总花费小于硬扛，涨价转嫁少�
   const e = spawn(g, 'ingredient');
   const r = J(g, `GAME.mut.worldEvents.respond('${e.id}', 'stockpile')`);
   expect(r.ok).toBe(true);
-  expect(r.costYuan).toBe(1632 * 8);
-  expect(cash(g)).toBe(1000000 - 13056);
+  expect(r.costYuan).toBe(5304 * 8);
+  expect(cash(g)).toBe(1000000 - 42432);
   tickTo(g, 323);
   const stockedCost = ov(g).history[0].totalCostYuan;
-  expect(stockedCost).toBe(13056); // 只剩囤货本身的钱，涨价钱走菜成本
+  expect(stockedCost).toBe(42432); // 只剩囤货本身的钱，涨价钱走菜成本
   expect(ov(g).history[0].estIngredientYuan).toBeLessThan(hardCost); // 囤货把菜成本涨幅压下来
   expect(ov(g).history[0].review).toContain('提前囤货');
 
@@ -218,7 +218,7 @@ test('客流类事件：对手低价压客流、跟降拉回；新商场入驻�
   const g2 = fresh();
   const e2 = spawn(g2, 'rival');
   const r = J(g2, `wevRespond('${e2.id}', 'match-price')`);
-  expect(r.costYuan).toBe(Math.round(108800 * 0.35));
+  expect(r.costYuan).toBe(Math.round(ev(g2, `GAME.state.worldEvents.active.find(x => x.id === '${e2.id}').revBaseYuan`) * 0.35)); // 基数读真营收（v4.29）
   tickTo(g2, 310);
   expect(J(g2, 'wevFactors()').traffic).toBe(0.985);
 
@@ -233,23 +233,23 @@ test('客流类事件：对手低价压客流、跟降拉回；新商场入驻�
 
 test('银行收紧：贷款条件惩罚、储备不足按日收费、找小银行减半、提前还贷真还', () => {
   const g = fresh();
-  const e = spawn(g, 'bank'); // 储备要求 ¥108,800×2.5 = ¥272,000
-  expect(e.reserveYuan).toBe(272000);
+  const e = spawn(g, 'bank'); // 储备要求 ¥353,600×2.5 = ¥884,000
+  expect(e.reserveYuan).toBe(884000);
   tickTo(g, 310);
   const p = J(g, 'wevLoanPenalty()');
   expect(p.active).toBe(true);
   expect(p.rateAddBp).toBe(100);
   expect(p.limitMul).toBe(0.7);
-  expect(p.reserveYuan).toBe(272000);
+  expect(p.reserveYuan).toBe(884000);
   ev(g, 'GAME.state.money.cash = 100000;');
   tickTo(g, 311);
-  expect(cash(g)).toBe(100000 - 172); // 差额 172,000 × 0.1%
+  expect(cash(g)).toBe(100000 - 784); // 差额 784,000 × 0.1%（储备 884,000）
   const r = J(g, `wevRespond('${e.id}', 'small-bank')`);
   expect(r.ok).toBe(true);
-  expect(r.costYuan).toBe(27200);
+  expect(r.costYuan).toBe(88400);
   const p2 = J(g, 'wevLoanPenalty()');
   expect(p2.rateAddBp).toBe(50);
-  expect(p2.reserveYuan).toBe(136000);
+  expect(p2.reserveYuan).toBe(442000);
 
   const g2 = fresh();
   const e2 = spawn(g2, 'bank');
@@ -306,7 +306,7 @@ test('商圈衰退只牵连那片商圈的店；撤掉最弱一家真撤店、�
   const before = cash(g);
   const r = J(g, `wevRespond('${e.id}', 'close-store')`);
   expect(r.ok).toBe(true);
-  expect(r.gainYuan).toBe(Math.round(108800 * 0.7));
+  expect(r.gainYuan).toBe(Math.round(ev(g, `GAME.state.worldEvents.active.find(x => x.id === '${e.id}').revBaseYuan`) * 0.7)); // 基数照这几家店真营收现算（v4.29）
   expect(cash(g)).toBe(before + r.gainYuan);
   expect(ev(g, 'GAME.state.stores.list.map(s => s.name).join()')).not.toContain('天河一店');
   expect(ev(g, 'GAME.state.stores.total')).toBe(67);
@@ -341,7 +341,7 @@ test('决策历史：发生、拍板、结算都记入（桩核对 + 真历史�
   expect(hist.length).toBeGreaterThanOrEqual(3);
   expect(hist[0].t).toContain('价格往上窜');
   expect(hist[1].t).toContain('提前囤货');
-  expect(hist[1].a).toBe(-13056);
+  expect(hist[1].a).toBe(-42432);
   expect(hist[2].t).toContain('告一段落');
 
   const g2 = createGameWithNewMods();

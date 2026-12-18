@@ -214,7 +214,7 @@ test('亲手二选一：先问一句、确认真扣公司现金一处留单号�
   J(g, `chain422bAct('care', 1)`); /* 先问一句再确认 */
   const r2 = J(g, `chain422bAct('care', 1, true)`);
   expect(r2.ok).toBe(true);
-  expect(r2.docNo).toBe('RX-20270102-002');
+  expect(r2.docNo).toBe('QY-20270102-002');
   expect(r2.totalYuan).toBe(1000);
   expect(r2.deductYuanBefore).toBe(11400);
   expect(r2.ratePctBefore).toBe(6);
@@ -313,11 +313,11 @@ test('读档清洗验真：假记录挤不掉真记录、堵不了真干预，�
       monthRevYuanBefore: 100000, dailyRevBefore: 4800,
       storeRatingBefore: 4.6, healthBefore: 90,
       basisYuan: 4800, baseYuan: 700, subYuan: 100, totalYuan: 800,
-      day: 214, docNo: 'RX-20261203-777', basis: '假' },
+      day: 214, docNo: 'QY-20261203-777', basis: '假' },
     { ...base, kind: 'care', baseYuan: 700, subYuan: 300,
-      totalYuan: 9999, docNo: 'RX-20261203-778' },
+      totalYuan: 9999, docNo: 'QY-20261203-778' },
     { ...base, kind: 'care', baseYuan: 700, subYuan: 300,
-      totalYuan: 1000, day: 999, docNo: 'RX-20261203-001' },
+      totalYuan: 1000, day: 999, docNo: 'QY-20261203-001' },
     { ...base, kind: 'prep', phaseBefore: 'calm',
       baseYuan: 1100, subYuan: 300, totalYuan: 1400,
       docNo: 'RZ-20261203-779' },

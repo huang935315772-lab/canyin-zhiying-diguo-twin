@@ -811,7 +811,7 @@ function _finbPoolSeed() {
   FINB_PARAMS.poolSeed.forEach(function (s, i) {
     var bal = i === 0 ? 0 : Math.round(cash * s.shareBp / 10000);
     allocated += bal;
-    accounts.push({ id: s.id, name: s.name, bankName: i === 0 ? mainBankName : '', balance: bal, safety: s.safety });
+    accounts.push({ id: s.id, name: s.name, bankName: i === 0 ? mainBankName : '', balance: bal, safety: Math.min(s.safety, Math.round(cash * s.shareBp / 10000 * 0.5)) });
   });
   accounts[0].balance = cash - allocated;
   fb.pool = { accounts: accounts, wealth: [], ledger: [], seededDay: _finbDay() };
@@ -822,6 +822,11 @@ function _finbPoolSync() {
   var sum = pool.accounts.reduce(function (n, a) { return n + a.balance; }, 0);
   var delta = _finbCash() - sum;
   if (delta !== 0) pool.accounts[0].balance += delta;
+  pool.accounts.forEach(function (a) {
+    if (!a.safetySet && a.safety > Math.max(0, a.balance)) {
+      a.safety = Math.max(0, Math.floor(a.balance * 0.5));
+    }
+  });
   return pool;
 }
 function _finbPoolLog(pool, text, amount) {
@@ -841,7 +846,7 @@ function finPoolSetSafety(id, amount) {
   if (!acct) return { ok: false, reason: '没有这个账户' };
   amount = Math.round(+amount || 0);
   if (amount < 0) return { ok: false, reason: '安全垫不能为负数' };
-  acct.safety = amount;
+  acct.safety = amount; acct.safetySet = true;
   return { ok: true, account: acct };
 }
 function finPoolCollect() {

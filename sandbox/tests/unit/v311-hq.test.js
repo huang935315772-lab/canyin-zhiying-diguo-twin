@@ -46,8 +46,9 @@ test('总部读数读真账：14 中心在岗/效率/预算/门店，开局加�
   expect(s.staff).toBe(ops.staff);
   expect(s.staffCap).toBe(219);
   expect(s.effAvg).toBe(ops.effAvg);
-  expect(s.budgetMonthlyWan).toBe(
-    ev(g, 'DEPTS.reduce((n,d)=>n+d.budget,0)'));
+  /* v4.29：月预算照营收比例现算（约月营收 9%），不再是种子合计 1708 万 */
+  expect(s.budgetMonthlyWan).toBeGreaterThan(50);
+  expect(s.budgetMonthlyWan).toBeLessThan(300);
   expect(s.stores).toBe(68);
   expect(s.storesGz).toBe(8);
   expect(s.factor).toBe(1); /* 没应用过装修，办公加成恒 0 */
@@ -94,8 +95,9 @@ test('装修汇总接不上时按编制现算，坏账回 0 不编数', () => {
   const s = ev(g, 'hqRefSummary()');
   expect(s.depts.length).toBe(14);
   expect(s.staffCap).toBe(ev(g, 'DEPTS.reduce((n,d)=>n+d.hc,0)'));
-  expect(s.budgetMonthlyWan).toBe(
-    ev(g, 'DEPTS.reduce((n,d)=>n+d.budget,0)'));
+  /* v4.29：月预算照营收比例现算（约月营收 9%），不再是种子合计 1708 万 */
+  expect(s.budgetMonthlyWan).toBeGreaterThan(50);
+  expect(s.budgetMonthlyWan).toBeLessThan(300);
   expect(s.effAvg).toBeGreaterThanOrEqual(80);
   expect(s.bonusPct).toBe(0);
   ev(g, 'GAME.state.stores = { total: "坏", gz: NaN }');
@@ -114,7 +116,7 @@ test('右侧部门面板与底部数据条：名字等级在岗效率齐，文�
   expect(panel).toContain('Lv.');
   expect(panel).toContain('在岗');
   expect(panel).toContain('效率');
-  expect(panel).toContain('预算已用');
+  expect(panel).toContain('预算消耗暂缺'); // v4.29：消耗没真账明说暂缺
   const strip = ev(g, 'hqRefStripHTML()');
   for (const label of ['总部员工总数', '总部运营效率', '日常运转成本',
     '覆盖门店', '总部办公提升', '满编率', '各中心月预算合计']) {

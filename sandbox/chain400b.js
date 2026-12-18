@@ -626,7 +626,7 @@ function _ch400bJournalBook(today) {
     /* 跨链摘要去重：别条链的流水不进骑手等餐账 */
     if (!_rev421 && /团购|扣点|半成品|预制菜|午市|储值|员工餐|餐具|洗消|消毒|碗筷|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机|小票打印机|小票机|后厨燃气灶|燃气灶|打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|夜宵|退菜|重做|返工|等位|排队|叫号|消防|灭火器|工服|洗涤|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|叫号屏|宿舍|取餐柜|蒸饭柜|自助结账机|结账机|电炸炉|炸炉|咖啡机|和面机|压面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查/.test(memo)) return;
     var isMeal = /(骑手等餐|等餐|催单|超时赔付|出餐超时|骑手等待)/.test(memo);
-    var isRefund = amtC < 0 && /(等餐|催单|骑手)/.test(memo) &&
+    var isRefund = amtC > 0 && /(等餐|催单|骑手)/.test(memo) &&
       /(退款|退回)/.test(memo);
     var isFoodCost = amtC < 0 && !isMeal && !isRefund && !_rev421 &&
       (e.acct === 'food' || /(食材|配送|冷链|运费)/.test(memo));
@@ -640,7 +640,7 @@ function _ch400bJournalBook(today) {
     }
     if (_ch400bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -648,15 +648,15 @@ function _ch400bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|配送|冷链|运费)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isMeal) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -667,7 +667,7 @@ function _ch400bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isMeal && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isMeal && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }

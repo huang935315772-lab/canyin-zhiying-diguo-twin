@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v4.28）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v4.29）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -828,6 +828,25 @@
   /* 顶栏城市/配送文字按钮按内容宽，不再被挤出右边缘竖排截断 */
   #dmCtl { flex: none; }
   #dmCtl .tbtn { width: auto; padding: 0 10px; white-space: nowrap; font-size: 12.5px; font-weight: 800; }
+  /* ===== v4.29 深查 UI 修复 ===== */
+  #sheet { width: min(1440px, 96vw); height: min(820px, 92vh); max-width: 96vw; max-height: 92vh; }
+  #sheetBody { overflow-x: hidden; }
+  #sheetBody table.pl { width: 100%; }
+  #bottom .bcard { overflow-y: auto; min-width: 0; }
+  #cityPanel { overflow-y: auto; }
+  @media (max-width: 1500px) {
+    #top { gap: 8px; padding: 0 10px; overflow: hidden; }
+    .brand .bs { display: none; }
+    .tchip { font-size: 12px; }
+    .tstat { padding: 4px 8px; }
+    .tstat .v { font-size: 14.5px; }
+    .tbtn { width: 32px; height: 32px; flex: none; }
+  }
+  @media (max-width: 1320px) {
+    #top .tchip:nth-of-type(3) { display: none; }
+    .brand .bm { display: none; }
+    .tstat .l { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -36660,11 +36679,11 @@ function secAnalysis(B, tab) {
       '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><div style="font-size:12px;color:var(--mut);font-weight:700">本月只有营收与盈亏汇总，没有成本明细，列不出完整损益表；明细见「月度 / 年度经营总表」。</div></div>';
     return;
   }
-  var _plRows = [['营业收入', _dp.revU, 100]].concat(_dp.rows.map(r => [r.label, -r.wanU, r.pct]));
+  var _plRows = [['营业收入', _dp.revU, _dp.revU > 0 ? 100 : 0]].concat(_dp.rows.map(r => [r.label, -r.wanU, r.pct]));
   B.innerHTML = '<div class="kpiRow">' + [['本月营收', '¥' + secWan(_dp.revU) + '<small> 万</small>', '本月账目' + _srcNote], ['本月净利润', '¥' + secWan(_dp.netU) + '<small> 万</small>', '营收 − 成本'], ['净利润率', _dp.rate + '<small> %</small>', '行业均值 8.1%'], ['现金余额', _cashTxt, '']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
     '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><table class="pl"><tr><th>项目</th><th class="r">金额</th><th class="r">占营收</th></tr>' +
     _plRows.map(r => '<tr><td>' + r[0] + '</td><td class="r" style="color:' + (r[1] < 0 ? '#FF9D9D' : '#7BC98F') + '">' + (r[1] > 0 ? '+' : '') + secWan(r[1]) + '</td><td class="r">' + r[2].toFixed(1) + '%</td></tr>').join('') +
-    '<tr class="tot"><td>净利润</td><td class="r">+' + secWan(_dp.netU) + '</td><td class="r">' + _dp.rate + '%</td></tr></table><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">按本月账目逐笔归拢；净利润 = 营业收入 − 各项成本' + _srcNote + '。</div></div>';
+    '<tr class="tot"><td>净利润</td><td class="r">' + (_dp.netU > 0 ? '+' : '') + secWan(_dp.netU) + '</td><td class="r">' + _dp.rate + '%</td></tr></table><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">按本月账目逐笔归拢；净利润 = 营业收入 − 各项成本' + _srcNote + '。</div></div>';
 }
 /* ================= 总部管理 · 企业级组织运营系统 ================= */
 const DEPTS = [
@@ -36684,7 +36703,7 @@ const DEPTS = [
     appr: [['PO-2026-0841 肉类采购 ¥28,600', '采购部'], ['新供应商「粤西禽业」准入', '品控部']],
     proj: [['华东区域仓选址', 35], ['批次追溯系统上线', 67]] },
   { id: 'mkt', icon: '📣', name: '品牌营销中心', lead: '孙悦 · 品牌总监', hc: 22, budget: 220, used: 83, eff: 90,
-    kpis: [['会员总数', '124,380'], ['本月营销 ROI', '3.8×'], ['品牌舆情', '正面 87%'], ['活动进行中', '6 个']],
+    kpis: [['会员总数', '暂缺'], ['本月营销 ROI', '暂缺'], ['品牌舆情', '暂缺'], ['活动进行中', '暂缺']],
     mods: [{ t: '营销实验（A/B）', sp: 'abtest' }, { t: '品牌与舆情', rows: [['品牌视觉规范 V4', '执行率 96%', ''], ['社交媒体粉丝', '抖音 42 万 · 小红书 18 万', ''], ['舆情预警', '1 条待处理（差评发酵）', 'warn'], ['竞品情报', '粤陈记新开旗舰店', 'mid']] }, { t: '会员运营', sp: 'member', rows: [['复购率（30 天）', '41%', ''], ['储值余额', '¥386 万', ''], ['流失预警会员', '2,140 人', 'mid']] }],
     appr: [['国庆全国活动预算 ¥86,000', '市场部'], ['新品上市推广方案', '产品部']],
     proj: [['品牌升级 V4 视觉', 58], ['会员分层运营体系', 71]] },
@@ -37060,6 +37079,16 @@ function deptCaliberLive(d) {
     if (label === '社交媒体粉丝') return '暂缺';
     if (label === '舆情预警') return '暂缺';
     if (label === '竞品情报') return '看同业盘口';
+    if (label === '复购率（30 天）') {
+      try {
+        if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+            typeof GAME.sel.delivRepurchase === 'function') {
+          var _rep429 = GAME.sel.delivRepurchase();
+          if (typeof _rep429 === 'number' && isFinite(_rep429)) return Math.round(_rep429) + '%';
+        }
+      } catch (e) {}
+      return '暂缺';
+    }
     if (label === '流失预警会员') {
       try {
         if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -37343,6 +37372,48 @@ function _hqRefEsc(t) {
 }
 /* 总部当下读数（只读）：总部装修的运营汇总接得上就用它，
  * 接不上就按各中心编制与门店账现算，哪本账没有就回 0。 */
+/* v4.29 合理性：总部月预算照月营收比例现算（约占营收
+ * 9%），不再是各中心写死数合计 1708 万（占月营收 95%）。
+ * 月营收读全国门店数 × 有档案店日均营收 × 30；读不到
+ * 营收时按权重十分之一兜底（合计约 171 万），不冒充真账。
+ * DEPTS.budget 只作分配权重。预算已用没有部门级流水，
+ * 明说暂缺，只摆本月已过进度，不编消耗率。 */
+function _hqMonthlyRevWan() {
+  try {
+    var st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null;
+    if (!st || !st.stores) return null;
+    var total = Math.max(0, Math.floor(_hqRefNum(st.stores.total, 0)));
+    var list = Array.isArray(st.stores.list) ? st.stores.list : [];
+    var revs = list.map(function (s) {
+      var r = _hqRefNum(s && s.lastDay && s.lastDay.revenue, 0) ||
+        _hqRefNum(s && s.revenue, 0);
+      return r > 0 && r < 1000000 ? r : 0;
+    }).filter(function (r) { return r > 0; });
+    if (total > 0 && revs.length) {
+      var avg = revs.reduce(function (n, r) { return n + r; }, 0) / revs.length;
+      return total * avg * 30 / 10000;
+    }
+  } catch (e) {}
+  return null;
+}
+function deptBudgetLiveWan(d) {
+  var weights = DEPTS.reduce(function (n, x) {
+    return n + Math.max(0, _hqRefNum(x && x.budget, 0)); }, 0) || 1;
+  var revWan = _hqMonthlyRevWan();
+  var totalWan = revWan != null ? revWan * 0.09 : weights / 10;
+  return Math.max(1, Math.round(totalWan *
+    Math.max(0, _hqRefNum(d && d.budget, 0)) / weights));
+}
+function _hqMonthElapsedPct() {
+  try {
+    var day = (typeof gDay !== 'undefined' && typeof gDay === 'number')
+      ? gDay : (GAME && GAME.state && GAME.state.time && GAME.state.time.day);
+    var dt = (typeof gameDate === 'function' && day) ? gameDate(day)
+      : new Date(2026, 4, 4 + (Math.floor(day || 214) - 1));
+    var dim = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+    return Math.max(0, Math.min(100, Math.round(dt.getDate() / dim * 100)));
+  } catch (e) { return 0; }
+}
 function hqRefSummary() {
   var base = null;
   try {
@@ -37358,13 +37429,13 @@ function hqRefSummary() {
       } catch (e2) {}
       eff = Math.round(Math.max(0, Math.min(100, eff)));
       cap += hc;
-      budgetWan += Math.max(0, _hqRefNum(d && d.budget, 0));
+      budgetWan += deptBudgetLiveWan(d);
       if (hc > 0) { effW += eff * hc; effWt += hc; }
       return {
         id: d.id, name: d.name, lead: d.lead || '', onDuty: hc, cap: hc,
         eff: eff, level: eff >= 94 ? 4 : eff >= 90 ? 3 : eff >= 86 ? 2 : 1,
-        budgetWan: Math.max(0, _hqRefNum(d && d.budget, 0)),
-        usedPct: Math.round(Math.max(0, Math.min(100, _hqRefNum(d && d.used, 0)))),
+        budgetWan: deptBudgetLiveWan(d),
+        usedPct: _hqMonthElapsedPct(), usedKnown: false,
       };
     });
     var stores = 0, storesGz = 0, staff = cap;
@@ -37412,7 +37483,7 @@ function hqRefSummary() {
     staffCap: Math.max(0, Math.floor(_hqRefNum(base.staffCap, 0))),
     fillRate: Math.max(0, _hqRefNum(base.fillRate, 0)),
     effAvg: Math.round(Math.max(0, Math.min(100, _hqRefNum(base.effAvg, 0)))),
-    budgetMonthlyWan: Math.max(0, Math.round(_hqRefNum(base.budgetMonthlyWan, 0))),
+    budgetMonthlyWan: Math.round(DEPTS.reduce(function (n, d) { return n + deptBudgetLiveWan(d); }, 0)), /* v4.29 照营收比例现算，不用装修汇总的种子合计 */
     stores: Math.max(0, Math.floor(_hqRefNum(base.stores, 0))),
     storesGz: Math.max(0, Math.floor(_hqRefNum(base.storesGz, 0))),
     factor: _hqRefNum(base.factor, 1),
@@ -37427,8 +37498,8 @@ function hqRefSummary() {
         cap: Math.max(0, Math.floor(_hqRefNum(d.cap, 0))),
         eff: Math.round(Math.max(0, Math.min(100, _hqRefNum(d.eff, 0)))),
         level: Math.max(1, Math.min(4, Math.floor(_hqRefNum(d.level, 1)))),
-        budgetWan: Math.max(0, _hqRefNum(d.budgetWan, 0)),
-        usedPct: Math.round(Math.max(0, Math.min(100, _hqRefNum(d.usedPct, 0)))),
+        budgetWan: (function () { var dd = DEPTS.filter(function (x) { return x.id === d.id; })[0]; return dd ? deptBudgetLiveWan(dd) : Math.max(0, _hqRefNum(d.budgetWan, 0)); })(),
+        usedPct: _hqMonthElapsedPct(), usedKnown: false,
       };
     }),
   };
@@ -37666,7 +37737,7 @@ function hqRefPanelHTML(sum) {
       '<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.12);' +
       'overflow:hidden;margin-top:5px"><i style="display:block;height:100%;width:' +
       d.usedPct + '%;background:' + barColor + '"></i></div>' +
-      '<div style="font-size:11px;color:#7d9db8;margin-top:3px">预算已用 ' +
+      '<div style="font-size:11px;color:#7d9db8;margin-top:3px">预算消耗暂缺 · 本月已过 ' +
       d.usedPct + '%</div></div>';
   }).join('');
   return '<div style="border:1px solid #8a6d2f;border-radius:10px;' +
@@ -37815,7 +37886,7 @@ function secHQ(B, tab) {
   setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], '总部总览');
   var _deptTblFailed = false;
   $('#sheetSub').textContent = DEPTS.length + ' 大中心';
-  const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
+  const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + deptBudgetLiveWan(d), 0);
   const hqSum = hqRefSummary();
   const hqBonus = (hqSum.bonusPct > 0 ? '+' : '') + hqSum.bonusPct.toFixed(1) + '%';
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部' + (hqSum.tierName ? ' · ' + _hqRefEsc(hqSum.tierName) : '') + (hqSum.area ? ' · ' + hqSum.area + '㎡' : '') + '</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>总部运营效率 <b style="color:#fff">' + hqSum.effAvg + '%</b></span><span>办公提升 <b style="color:' + (hqSum.bonusPct < 0 ? '#FF9D9D' : '#7BC98F') + '">' + hqBonus + '</b></span><span>总部员工 <b style="color:#fff">' + hqSum.staff + ' / ' + (hqSum.staffCap || totHc) + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + (hqSum.budgetMonthlyWan || totBud) + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">覆盖门店 ' + hqSum.stores + ' 家 · 本市 ' + hqSum.storesGz + ' 家</span><button type="button" class="actBtn" id="hqDecorBtn" style="margin-left:14px">进总部装修</button></div><div class="progWrap"><i style="width:' + Math.max(0, Math.min(100, Math.round(hqSum.fillRate * 100))) + '%"></i></div></div>' +
@@ -38163,11 +38234,11 @@ function secHQ(B, tab) {
       { title: '部门', field: 'name', widthGrow: 1.5, formatter: c => '<span style="color:var(--gold2);vertical-align:-3px;margin-right:6px">' + ic(DICON[c.getRow().getData().id] || 'building', 15) + '</span><b style="color:#EAF2FB">' + c.getValue() + '</b>' },
       { title: '负责人', formatter: c => leadName(c.getRow().getData()), width: 86 },
       { title: '编制', field: 'hc', hozAlign: 'center', width: 62, formatter: c => c.getValue() + ' 人' },
-      { title: '月预算', field: 'budget', hozAlign: 'right', width: 88, formatter: c => '¥' + c.getValue() + ' 万' },
-      { title: '预算消耗', field: 'used', hozAlign: 'center', widthGrow: 1, formatter: c => '<span style="display:inline-block;width:74px;height:6px;border-radius:3px;background:rgba(255,255,255,.12);vertical-align:middle;overflow:hidden"><i style="display:block;height:100%;width:' + c.getValue() + '%;background:' + (c.getValue() > 75 ? '#FF9D5C' : '#53B7F5') + '"></i></span> ' + c.getValue() + '%' },
+      { title: '月预算', field: 'budget', hozAlign: 'right', width: 88, formatter: c => '¥' + deptBudgetLiveWan(c.getRow().getData()) + ' 万' },
+      { title: '本月已过', field: 'used', hozAlign: 'center', widthGrow: 1, formatter: c => { const v = _hqMonthElapsedPct(); return '<span style="display:inline-block;width:74px;height:6px;border-radius:3px;background:rgba(255,255,255,.12);vertical-align:middle;overflow:hidden"><i style="display:block;height:100%;width:' + v + '%;background:#53B7F5"></i></span> ' + v + '%'; } },
       { title: '效率', field: 'eff', hozAlign: 'center', width: 64, formatter: c => { const v = (typeof deptEffLive === 'function') ? deptEffLive(c.getRow().getData()) : c.getValue(); return '<b style="color:' + (v >= 92 ? '#7BC98F' : '#EAF2FB') + '">' + v + '</b>'; } },
       { title: '待审批', field: 'appr', hozAlign: 'center', width: 74, formatter: c => { const d = c.getRow().getData(); const n = (typeof APPR !== 'undefined' && APPR) ? APPR.filter(a => a.dept === d.name && a.status === '待审批').length : 0; return n ? '<b style="color:#F5C86B">' + n + ' 件</b>' : '<span style="color:var(--mut)">—</span>'; } },
-      { title: '状态', width: 76, hozAlign: 'center', formatter: c => { const d = c.getRow().getData(); const warn = d.used > 75 || ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) < 80; return '<span class="pill' + (warn ? ' mid' : '') + '">' + (warn ? '关注' : '正常') + '</span>'; } },
+      { title: '状态', width: 76, hozAlign: 'center', formatter: c => { const d = c.getRow().getData(); const warn = ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) < 80; return '<span class="pill' + (warn ? ' mid' : '') + '">' + (warn ? '关注' : '正常') + '</span>'; } },
       { title: '操作', width: 92, hozAlign: 'center', formatter: () => '<button class="actBtn">进去看看 →</button>' },
     ],
   }, null, function (el, seq) { _deptTblFailed = true; });
@@ -38179,6 +38250,22 @@ function secHQ(B, tab) {
       hqRefMountOverlay();
     } else if (typeof toastMsg === 'function') toastMsg('总部装修暂时打不开，稍后再试');
   });
+  /* v4.29 总部页长：前段卡照常摆，后段经营卡默认折叠，
+   * 点开再看，免一打开就排几百屏、截图与滚动都堵。 */
+  try {
+    var _kids = Array.prototype.slice.call(B.children || []);
+    if (_kids.length > 16 && typeof document !== 'undefined') {
+      var _fold = document.createElement('details');
+      _fold.id = 'hqMoreCards';
+      _fold.style.cssText = 'margin-top:12px';
+      var _sum = document.createElement('summary');
+      _sum.textContent = '更多经营卡（' + (_kids.length - 14) + ' 张，点开看）';
+      _sum.style.cssText = 'cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:900;color:#FFF3D6;font-size:14px';
+      _fold.appendChild(_sum);
+      B.appendChild(_fold);
+      _kids.slice(14).forEach(function (el) { _fold.appendChild(el); });
+    }
+  } catch (e) {}
   B.querySelector('#deptTbl').addEventListener('click', e => {
     if (!sheetTable) {
       if (typeof toastMsg === 'function') toastMsg(_deptTblFailed ? '部门名单打不开，稍后再试' : '稍等一下，正在打开');
@@ -38300,7 +38387,7 @@ function deptX(d) {
   d._x = {
     pos, staffed, vp: DEPT_VP[d.id] || '', avg,
     monthlySal: (typeof EMP !== 'undefined' && EMP) ? +(EMP.filter(e => e.dept === d.id).reduce((n, e) => n + e.salary, 0) / 10000).toFixed(1) : +(d.hc * avg / 10000).toFixed(1),
-    annualBud: d.budget * 12,
+    annualBud: (typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) * 12,
     founded: 2021 + (d.id.charCodeAt(0) % 3),
     assets: DEPT_ASSETS[d.id] || [],
     mission: DEPT_MISSION[d.id] || '',
@@ -38339,7 +38426,7 @@ function deptWorkbench(B, d, navIx, targetSp) {
   $('#sheetCrumb').textContent = '行无疆总部 › ' + d.name;
   $('#sheetSub').textContent = (DEPT_MISSION[d.id] || (d.lead + ' · 编制 ' + d.hc + ' 人'));
   B.innerHTML = '<button type="button" class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
-    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + portraitImg(leadName(d), 44) + ' ' + leadRole(d) + ' ' + leadName(d) + ' · ' + portraitImg(x.vp, 32) + ' ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + portraitImg(leadName(d), 44) + ' ' + leadRole(d) + ' ' + leadName(d) + ' · ' + portraitImg(x.vp, 32) + ' ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + (typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) + ' 万（照营收比例）· 预算消耗暂缺 · 本月已过 ' + (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '%"></i></div></div>' +
     ((typeof apprDragView === 'function' && apprDragView(d).text) ? '<div class="alertStrip warn" role="status" style="margin-bottom:12px">' + apprDragView(d).text + '</div>' : '') +
     '<div class="kpiRow">' + kpisShow.map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     '<div class="wbWrap"><div class="wbNav">' + WBNAV.map((n, i) => '<button type="button" data-wb="' + i + '"' + (i === wbNav ? ' class="on" aria-current="true"' : '') + '>' + n + '</button>').join('') + '</div><div class="wbBody" id="wbBody"></div></div>';
@@ -38388,7 +38475,7 @@ function wbHome(el, B, d) {
   el.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + d.mods.map((m, i) => '<button type="button" class="actBtn' + (i === wbMod ? '' : ' blue') + '" data-mod="' + i + '"' + (i === wbMod ? ' aria-current="true"' : '') + '>' + m.t + '</button>').join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="modBody"></div>' +
     '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + myAppr.length + '）</h4><div id="dAppr">' + (myAppr.length ? myAppr.map(a => '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + fmt(a.amount) : '') + ' · 当前：' + (curLevel(a) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><button class="actBtn" data-dap="' + a.id + '">批准</button></div>').join('') : '<div class="imm-empty">暂无待审批 · 可到审批中心发起</div>') + '</div></div>' +
-    '<div class="miniCard glass"><h4>本部门项目</h4>' + d.proj.map(p => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">' + p[0] + ' · ' + p[1] + '%</div><div class="bar2 blue"><i style="width:' + p[1] + '%"></i></div>').join('') + '</div></div></div>';
+    '<div class="miniCard glass"><h4>本部门项目</h4>' + '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">项目进度暂缺 · 具体推进看本部门各页的真单子，不摆写死的百分比。</div>' + '</div></div></div>';
   el.querySelectorAll('[data-mod]').forEach(b => b.addEventListener('click', () => { wbMod = +b.dataset.mod; renderWb(el, B, d, deptX(d)); }));
   el.querySelectorAll('[data-dap]').forEach(b => b.addEventListener('click', () => { apprAct(+b.dataset.dap, 'approve', '同意'); deptWorkbench(B, d, 0); }));
   /* v2.2 P11 平时入口：审计风控中心常驻「最近的风险与处置记录」总览
@@ -38522,14 +38609,13 @@ function wbHire(el, d, x) {
 }
 function wbBudget(el, d, x) {
   const lines = [['人力成本', .55], ['项目费用', .20], ['办公行政', .12], ['差旅交通', .08], ['其他', .05]];
-  el.innerHTML = kvCard('部门预算 · 年度', [['年度预算', '¥' + x.annualBud + ' 万'], ['本月预算', '¥' + d.budget + ' 万'], ['本月已消耗', d.used + '%'], ['年度执行进度', Math.round(d.used * .9) + '%']]) +
-    plCard('预算科目（本月）', [{ t: '科目' }, { t: '预算', r: 1 }, { t: '已用', r: 1 }, { t: '执行率', r: 1 }], lines.map(l => { const bud = (d.budget * l[1]).toFixed(1); const used = (bud * d.used / 100).toFixed(1); return [l[0], '¥' + bud + ' 万', '¥' + used + ' 万', d.used + '%']; }));
+  el.innerHTML = kvCard('部门预算 · 年度', [['年度预算', '¥' + Math.round((typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) * 120) / 10 + ' 万'], ['本月预算（照营收比例）', '¥' + (typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) + ' 万'], ['本月已消耗', '暂缺'], ['本月已过', (typeof _hqMonthElapsedPct === 'function' ? _hqMonthElapsedPct() : 0) + '%']]) +
+    plCard('预算科目（本月）', [{ t: '科目' }, { t: '预算', r: 1 }, { t: '已用', r: 1 }, { t: '执行率', r: 1 }], lines.map(l => { const bud = ((typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) * l[1]).toFixed(1); return [l[0], '¥' + bud + ' 万', '暂缺', '暂缺']; }));
 }
 function wbProjects(el, B, d) {
   const activePlan = PLANS.find(pp => pp.status === 'active');
   const planCard = activePlan ? '<div class="miniCard glass" style="margin-bottom:12px"><h4>扩张计划 · 跨部门协作（进行中）</h4><div class="kvR"><span>' + activePlan.city + ' ' + activePlan.count + ' 家直营店</span><b>当前：' + (activePlan.stages[activePlan.cur] ? activePlan.stages[activePlan.cur].name : '') + '</b></div><button class="actBtn" id="goPlan">查看协作流程 →</button></div>' : '';
-  el.innerHTML = planCard + plCard('项目管理', [{ t: '项目' }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], d.proj.map((p, i) => [p[0], p[1] + '%', '<span class="pill' + (p[1] < 50 ? ' mid' : '') + '">' + (p[1] < 50 ? '推进中' : '进行中') + '</span>', '<button class="actBtn" data-pj="' + i + '">更新进度</button>'])) + '<div id="pjMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800"></div>';
-  el.querySelectorAll('[data-pj]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.pj; d.proj[i][1] = Math.min(100, d.proj[i][1] + 5); toastMsg('✔ 「' + d.proj[i][0] + '」进度已更新至 ' + d.proj[i][1] + '%'); deptWorkbench(B, d, 4); }));
+  el.innerHTML = planCard + '<div class="miniCard glass"><h4>项目管理</h4><div style="font-size:12px;font-weight:700;color:var(--mut)">项目进度暂缺 · 具体推进看本部门各页的真单子，不摆写死的百分比，也不能点一下就涨进度。</div></div>';
   const gp = $('#goPlan'); if (gp) gp.addEventListener('click', () => { closeSheet(); openSheet('develop', '城市发展'); renderSection('develop', '开店管线'); });
 }
 function wbApprovals(el, B, d) {
@@ -38585,7 +38671,7 @@ function wbSalary(el, d, x) {
     ['人均月薪', emps.length ? '¥' + Math.round(totalYuan / emps.length).toLocaleString('zh-CN') : '暂缺'],
     ['年度薪资预算', m == null ? '暂缺' : '¥' + (m * 12).toFixed(1) + ' 万'],
     ['社保公积金（月）', socialYuan == null ? '暂缺' : '¥' + (socialYuan / 10000).toFixed(1) + ' 万'],
-    ['薪资占部门预算', (m == null || !d.budget) ? '暂缺' : Math.round(m / d.budget * 100) + '%']]) +
+    ['薪资占部门预算', (m == null) ? '暂缺' : Math.round(m / ((typeof deptBudgetLiveWan === 'function' ? deptBudgetLiveWan(d) : d.budget) || 1) * 100) + '%']]) +
     plCard('薪资构成（月）', [{ t: '构成' }, { t: '金额', r: 1 }, { t: '占比', r: 1 }], [['基本工资', '暂缺', '暂缺'], ['绩效奖金', '暂缺', '暂缺'], ['补贴及其他', '暂缺', '暂缺']]) +
     '<div style="font-size:11.5px;color:var(--mut);font-weight:700">薪资分项还没单独记账，先只看总额；社保公积金（公司缴纳）另计。</div>';
 }
@@ -38715,7 +38801,7 @@ function wbPerf(el, d, x) {
   }));
 }
 function wbTasks(el, d) {
-  const tasks = [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进「' + d.proj[0][0] + '」', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]];
+  const tasks = [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进本部门重点事项', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]];
   el.innerHTML = '<div class="miniCard glass"><h4>任务管理</h4>' + tasks.map((t, i) => '<div class="kvR" id="tkRow' + i + '"><span><input type="checkbox" data-task="' + i + '"' + (t[3] ? ' checked' : '') + ' style="accent-color:#E8890C;margin-right:7px">' + t[0] + '</span><span style="color:var(--mut);font-size:12px">' + t[2] + '</span><b>' + t[1] + '</b></div>').join('') + '</div>';
   el.querySelectorAll('[data-task]').forEach(c => c.addEventListener('change', () => { const row = $('#tkRow' + c.dataset.task); if (row) row.style.opacity = c.checked ? .45 : 1; }));
 }
@@ -43549,13 +43635,33 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'diag') {
-    el.innerHTML = '<h4>门店巡检 · 每天早上六点挨家看一遍</h4><table class="pl"><tr><th>门店</th><th>问题类型</th><th>诊断指标</th><th>优先级</th><th>责任人</th><th></th></tr>' + [['行无疆·北京1店', '营业额下滑', '近 7 天营收 -23% · 评分 3.6', '高', '华南区经理 陈志强'], ['行无疆·杭州1店', '原料损耗异常', '肉类损耗率 11.2%（标准 ≤7%）', '高', '华南区经理 陈志强'], ['行无疆·广州1店', '人工成本过高', '人工占比 31%（红线 28%）', '中', '华南区经理 陈志强'], ['行无疆·上海1店', '出餐效率下降', '平均出餐 16 分钟（标准 12）', '中', '华南区经理 陈志强']].map((r, i) => '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2] + '</td><td><span class="pill ' + (r[3] === '高' ? 'warn' : 'mid') + '">' + r[3] + '优先级</span></td><td>' + r[4] + '</td><td class="r" id="dgSt' + i + '"><button class="actBtn" data-dg="' + i + '">派单整改</button></td></tr>').join('') + '</table>';
-    el.querySelectorAll('[data-dg]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.dg; if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: '门店经营整改：' + ['北京1店','杭州1店','广州1店','上海1店'][i], dept: '运营管理中心', owner: '陈志强', due: gDay + 2, pr: 0 }); $('#dgSt' + i).innerHTML = '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已派单进督办 · 48h 内复查</span>'; }));
+    /* v4.29：巡检问题照有档案门店健康度与评分现算，
+     * 没账明说暂缺，不再摆写死的四家问题店。 */
+    var _stores = (typeof BIZ !== 'undefined' && Array.isArray(BIZ.storesX)) ? BIZ.storesX : [];
+    var _bad = _stores.filter(s => s && s.status !== '已关店' &&
+      ((typeof s.health === 'number' && s.health < 85) ||
+       (typeof s.rating === 'number' && s.rating < 4)));
+    el.innerHTML = '<h4>门店巡检 · 照有档案门店的健康度与评分看</h4>' +
+      (_bad.length
+        ? '<table class="pl"><tr><th>门店</th><th>问题类型</th><th>诊断指标</th><th>优先级</th><th></th></tr>' +
+          _bad.map((s, i) => '<tr><td>' + s.name + '</td><td>' +
+            (s.health < 80 ? '健康度偏低' : s.rating < 4 ? '评分偏低' : '健康度待提升') +
+            '</td><td>健康度 ' + s.health + ' 分 · 评分 ' + s.rating + '</td><td><span class="pill ' +
+            (s.health < 80 ? 'warn' : 'mid') + '">' + (s.health < 80 ? '高' : '中') +
+            '优先级</span></td><td class="r" id="dgSt' + i + '"><button class="actBtn" data-dg="' +
+            i + '">派单整改</button></td></tr>').join('') + '</table>' +
+          '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">全国 ' +
+          ((typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && GAME.state.stores.total) || _stores.length) +
+          ' 家里有档案的 ' + _stores.length + ' 家逐家看了，其余店的巡检结果暂缺。</div>'
+        : '<div style="font-size:13px;color:var(--mut);font-weight:700;line-height:1.8">有档案的门店健康度与评分都在线以上，暂无要派单整改的店；其余门店的巡检结果暂缺，不编问题。</div>');
+    el.querySelectorAll('[data-dg]').forEach(b => b.addEventListener('click', () => { const s = _bad[+b.dataset.dg]; if (s && typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: '门店经营整改：' + s.name, dept: '运营管理中心', owner: s.mgr || '区域经理', due: gDay + 2, pr: 0 }); b.parentElement.innerHTML = '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已派单进督办 · 48h 内复查</span>'; }));
     return;
   }
   if (mod.sp === 'fraud') {
-    el.innerHTML = '<h4>采购舞弊监控 · 价格 / 重复采购 / 关联交易</h4>' + [['价格异常', '大旺冻品冻品虾仁采购价较市场价高 18%，近 3 月累计多付约 ¥21,400', '高'], ['重复采购', 'PO-0831 与 PO-0836 同品类同数量间隔 2 天，疑似重复下单', '中'], ['关联交易疑似', '供应商「粤香调味」注册地址与采购员亲属公司相同，已移交审计风控中心', '高']].map((r, i) => '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + r[0] + '</span><span class="pill ' + (r[2] === '高' ? 'warn' : 'mid') + '">' + r[2] + '风险</span><span style="margin-left:auto" id="frSt' + i + '"><button class="actBtn red" data-fr="' + i + '">立案调查</button></span></div><div class="rc">' + r[1] + '</div></div>').join('');
-    el.querySelectorAll('[data-fr]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.fr; if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: '采购舞弊核查 #' + (i + 1), dept: '审计风控中心', owner: '审计总监', due: gDay + 3, pr: 0 }); $('#frSt' + i).innerHTML = '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已立案 · 审计风控中心接手</span>'; }));
+    /* v4.29：采购舞弊线索没有逐笔真账支撑时明说暂缺，
+     * 不摆写死的异常单立案；真核查在审计卡里立项翻账。 */
+    el.innerHTML = '<h4>采购舞弊监控 · 价格 / 重复采购 / 关联交易</h4>' +
+      '<div style="font-size:13px;color:var(--mut);font-weight:700;line-height:1.8">眼下没有逐笔核对出的价格异常、重复采购或关联交易线索，这项暂缺，不凭空立案。采购专项审计在审计风控中心那张卡里立项：翻采购流水与供应商报价，对上了再立案深挖。</div>';
     return;
   }
   if (mod.sp === 'abtest') {
@@ -43568,7 +43674,14 @@ function renderMod(el, d, mod) {
   }
   if (mod.sp === 'forecast') {
     el.innerHTML = '<h4>人力资源预测系统</h4><div style="display:flex;gap:10px;align-items:center;font-size:13px;font-weight:700;color:var(--mut)">计划新开门店 <input id="fcN" type="number" value="20" min="1" max="200" style="width:76px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#fff;padding:6px 8px;font:inherit"> 家</div><div id="fcOut" style="margin-top:10px"></div>';
-    const calc = () => { const n = Math.max(1, +$('#fcN').value || 0); const rows = [['店长', n, '1 人/店'], ['区域经理', Math.ceil(n / 8), '1 人 / 8 店'], ['厨师长', n, '1 人/店'], ['厨师', n * 3, '3 人/店'], ['服务员', n * 7, '7 人/店'], ['收银', n, '1 人/店'], ['储备培训周期', '约 ' + Math.max(2, Math.ceil(n / 6)) + ' 个月', '分批入职']]; $('#fcOut').innerHTML = rows.map(r => '<div class="kvR"><span>' + r[0] + '</span><span>' + r[2] + '</span><b>' + (typeof r[1] === 'number' ? r[1] + ' 人' : r[1]) + '</b></div>').join('') + '<div style="font-size:12px;color:#F5C86B;font-weight:800;margin-top:8px">当前储备：店长 9 人（缺口 ' + Math.max(0, n - 9) + '）· 建议提前 ' + Math.max(2, Math.ceil(n / 6)) + ' 个月启动招聘与培训。</div>'; };
+    var _reserveMgr = 0;
+    try {
+      var _emps = (typeof GAME !== 'undefined' && GAME.state && GAME.state.employees &&
+        Array.isArray(GAME.state.employees.list)) ? GAME.state.employees.list : [];
+      _reserveMgr = _emps.filter(p => p && /储备/.test(String(p.role || p.title || '')) &&
+        p.status !== '离职' && p.status !== '已离职').length;
+    } catch (e) {}
+    const calc = () => { const n = Math.max(1, +$('#fcN').value || 0); const rows = [['店长', n, '1 人/店'], ['区域经理', Math.ceil(n / 8), '1 人 / 8 店'], ['厨师长', n, '1 人/店'], ['厨师', n * 3, '3 人/店'], ['服务员', n * 7, '7 人/店'], ['收银', n, '1 人/店'], ['储备培训周期', '约 ' + Math.max(2, Math.ceil(n / 6)) + ' 个月', '分批入职']]; $('#fcOut').innerHTML = rows.map(r => '<div class="kvR"><span>' + r[0] + '</span><span>' + r[2] + '</span><b>' + (typeof r[1] === 'number' ? r[1] + ' 人' : r[1]) + '</b></div>').join('') + '<div style="font-size:12px;color:#F5C86B;font-weight:800;margin-top:8px">当前储备：店长 ' + _reserveMgr + ' 人（缺口 ' + Math.max(0, n - _reserveMgr) + '）· 建议提前 ' + Math.max(2, Math.ceil(n / 6)) + ' 个月启动招聘与培训。</div>'; };
     $('#fcN').addEventListener('input', calc); calc();
     return;
   }
@@ -43577,9 +43690,24 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'veto') {
-    el.innerHTML = '<h4>独立否决权 · 重大食品安全隐患</h4><div class="revCard" style="margin:8px 0;border-color:rgba(255,107,107,.5)"><div class="rh"><span>行无疆·北京1店 · 后厨卫生评分 58 分（红线 70）</span><span class="pill warn">重大隐患</span></div><div class="rc">巡检发现：生熟混放、留样缺失 2 天、冷藏温度超标 3 次。质量安全中心可不经运营审批，直接触发停业整顿。</div><div style="margin-top:9px" id="vtZone"><button class="actBtn red" id="vtBtn">触发停业整顿</button></div></div><div style="font-size:12px;color:var(--mut);font-weight:700">本年度已行使否决权 1 次（行无疆·白云店冷库故障停业 1 天），复查通过后恢复营业。</div><div id="qaBox" style="margin-top:14px"></div>';
+    /* v4.29：独立否决权只照真账行使——有档案门店健康度
+     * 跌破 70 红线才摆停业整顿，没有就明说暂无重大隐患，
+     * 不凭写死前提真停一家店。 */
+    var _vs = (typeof BIZ !== 'undefined' && Array.isArray(BIZ.storesX)) ? BIZ.storesX : [];
+    var _hazard = _vs.filter(s => s && s.status === '营业中' &&
+      typeof s.health === 'number' && s.health < 70)
+      .sort((a, b) => a.health - b.health)[0] || null;
+    el.innerHTML = '<h4>独立否决权 · 重大食品安全隐患</h4>' +
+      (_hazard
+        ? '<div class="revCard" style="margin:8px 0;border-color:rgba(255,107,107,.5)"><div class="rh"><span>' +
+          _hazard.name + ' · 健康度 ' + _hazard.health + ' 分（红线 70）</span><span class="pill warn">重大隐患</span></div>' +
+          '<div class="rc">这家店的健康度已跌破红线，质量安全中心可不经运营审批，直接触发停业整顿。</div>' +
+          '<div style="margin-top:9px" id="vtZone"><button class="actBtn red" id="vtBtn">触发停业整顿</button></div></div>'
+        : '<div style="font-size:13px;color:var(--mut);font-weight:700;line-height:1.8">有档案的门店健康度都在 70 红线以上，眼下没有要行使否决权的重大隐患；其余门店的巡检结果暂缺，不凭空停业。</div>') +
+      '<div id="qaBox" style="margin-top:14px"></div>';
     if (typeof renderFoodSafety === 'function') { const _qa = el.querySelector('#qaBox'); if (_qa) renderFoodSafety(_qa, (typeof BIZ !== 'undefined' ? BIZ : null), d); }
-    $('#vtBtn').addEventListener('click', () => { const bj = (BIZ.storesX || []).find(s => s.name.indexOf('北京1店') >= 0); if (bj) bj.status = '停业整顿'; if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: '北京1店食品安全停业整改', dept: '质量安全中心', owner: '孙丽', due: gDay + 2, pr: 0 }); if (window.CITYREAL && CITYREAL.refreshPins) CITYREAL.refreshPins(); $('#vtZone').innerHTML = '<span style="color:#FF9D9D;font-weight:900;font-size:13px">⛔ 已停业整顿 · 门店已停止接单并下发整改任务</span>'; });
+    var _vtBtn = el.querySelector('#vtBtn');
+    if (_vtBtn && _hazard) _vtBtn.addEventListener('click', () => { _hazard.status = '停业整顿'; if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: _hazard.name + '食品安全停业整改', dept: '质量安全中心', owner: '孙丽', due: gDay + 2, pr: 0 }); if (window.CITYREAL && CITYREAL.refreshPins) CITYREAL.refreshPins(); $('#vtZone').innerHTML = '<span style="color:#FF9D9D;font-weight:900;font-size:13px">⛔ 已停业整顿 · 门店已停止接单并下发整改任务</span>'; });
     return;
   }
   if (mod.sp === 'sim') {
@@ -43590,7 +43718,16 @@ function renderMod(el, d, mod) {
     const calc = () => {
       const o = +$('#simOpen').value, rent = +$('#simRent').value / 100, lab = +$('#simLabor').value / 100, mat = +$('#simMat').value / 100;
       ['simOpen', 'simRent', 'simLabor', 'simMat'].forEach((id, i) => { $('#' + id + 'V').textContent = $('#' + id).value + [' 家', '%', '%', '%'][i]; });
-      const yrs = [1, 3, 5].map(y => { const stores = 68 + o * y; const revPer = 286.4 * 12 / 68 * Math.pow(1 - rent * .35 - lab * .3 - mat * .3, y); const profit = stores * revPer * (13.2 / 286.4) * Math.pow(1 - (rent + lab + mat) * .12, y); /* 新利润率（RUN-5 定案）：净利润 13.2 / 营收 286.4（万元），约 4.6%，不再用旧 9.8% */ return [y, stores, Math.round(profit)]; });
+      var _baseStores = 68, _revWanM = _hqMonthlyRevWan();
+      try { if (GAME.state.stores.total > 0) _baseStores = GAME.state.stores.total; } catch (e) {}
+      var _annualRevWan = _revWanM != null ? _revWanM * 12 : 286.4 * 12;
+      var _netRate = 13.2 / 286.4;
+      try {
+        var _plNow = (typeof finMonthPL === 'function' && typeof gameDate === 'function')
+          ? finMonthPL(gameDate(gDay).getFullYear(), gameDate(gDay).getFullYear() + '-' + String(gameDate(gDay).getMonth() + 1).padStart(2, '0')) : null;
+        if (_plNow && _plNow.revC > 0 && _plNow.netC != null) _netRate = _plNow.netC / _plNow.revC;
+      } catch (e) {}
+      const yrs = [1, 3, 5].map(y => { const stores = _baseStores + o * y; const revPer = _annualRevWan / _baseStores * Math.pow(1 - rent * .35 - lab * .3 - mat * .3, y); const profit = stores * revPer * _netRate * Math.pow(1 - (rent + lab + mat) * .12, y); return [y, stores, Math.round(profit)]; });
       $('#simOut').innerHTML = yrs.map(r => '<div class="kvR"><span>' + r[0] + ' 年后 · 门店 ' + r[1] + ' 家</span><span style="flex:1;margin:0 14px"><span class="bar2" style="display:block"><i style="width:' + Math.min(100, r[2] / 30) + '%"></i></span></span><b>年利润 ¥' + r[2].toLocaleString() + ' 万</b></div>').join('') + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">按当前趋势推算的结果，仅供参考。</div>';
     };
     ['simOpen', 'simRent', 'simLabor', 'simMat'].forEach(id => $('#' + id).addEventListener('input', calc)); calc();
@@ -62320,12 +62457,12 @@ if (SIM.min > 420) { const _nowMin = SIM.min; SIM.min = 420; SIM.data.setMin(420
    底栏与城市面板由后文存档启动处的 refreshBottom() 与 500ms 区间回调在同一次
    加载内刷新，行为不变。 */
 /* ================= 营销活动 ================= */
-let CAMPS = [['抖音团购 · 双人餐', '投放 ¥18,000 · 核销 3,214 单', 'ROI <b>3.8×</b> · 带动营收 ¥24.6 万', 72], ['会员日 · 每月 8 号', '会员 12.4 万人 · 复购率 41%', '客单价 <b>+16%</b>', 45], ['新品上市 · 秋季菜单', '6 道新品 · 试卖 14 天', '好评率 <b>94%</b> · 毛利 63%', 58], ['小红书探店合作', '12 位本地达人 · 曝光 86 万', '到店转化 <b>+9.2%</b>', 33], ['企业团餐拓展', '签约 7 家写字楼客户', '月增收 <b>¥11.8 万</b>', 26], ['外卖平台冲榜', '天河商圈类目第 3', '单量 <b>+22%</b> · 评分 4.8', 81]];
+let CAMPS = []; /* v4.29：活动照真账摆，没记的活动不摆写死投放与核销 */
 function secMarket(B, tab) {
   setTabs(['进行中活动', '会员档案', '口碑评价', '竞品情报'], tab);
   $('#sheetSub').textContent = '品牌与增长 · 本月营销预算 ¥60,000';
   if (tab === '会员档案') {
-    B.innerHTML = '<div class="kpiRow">' + [['会员总数', '124,380<small> 人</small>', '▲ 本月 +3,214'], ['储值余额', '¥386<small> 万</small>', '锁定未来消费'], ['复购率（30 天）', '41<small> %</small>', '▲ +2.3pt'], ['会员客单价', '¥86', '非会员 ¥61']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
+    B.innerHTML = '<div class="kpiRow">' + [['会员总数', (function(){try{var v=GAME.sel.memberTotal();return v>0?v.toLocaleString('zh-CN')+'<small> 人</small>':'暂缺';}catch(e){return '暂缺';}})(), '照会员账现算'], ['储值余额', (function(){try{return '¥'+Math.round(GAME.sel.storedLiability()/10000)+'<small> 万</small>';}catch(e){return '暂缺';}})(), '锁定未来消费'], ['复购率（30 天）', (function(){try{var v=GAME.sel.delivRepurchase();return typeof v==='number'?Math.round(v)+'<small> %</small>':'暂缺';}catch(e){return '暂缺';}})(), '照配送账现算'], ['会员客单价', '暂缺', '照订单账现算']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
       '<div class="miniCard glass"><h4>会员等级体系</h4><table class="pl"><tr><th>等级</th><th class="r">人数</th><th class="r">占比</th><th class="r">客单价</th><th>核心权益</th></tr>' + [['普通会员', '86,240', '69.3%', '¥64', '积分兑换 · 生日券'], ['银卡会员', '24,860', '20.0%', '¥82', '9.5 折 · 免排队通道'], ['金卡会员', '10,420', '8.4%', '¥108', '9 折 · 新品优先尝'], ['黑金会员', '2,860', '2.3%', '¥156', '8.8 折 · 专属客服 · 包间预留']].map(r => '<tr><td>' + r[0] + '</td><td class="r">' + r[1] + '</td><td class="r">' + r[2] + '</td><td class="r">' + r[3] + '</td><td>' + r[4] + '</td></tr>').join('') + '</table></div>';
     return;
   }
@@ -193971,7 +194108,7 @@ function _ch398bJournalBook(today) {
     /* 跨链摘要去重：别条链的流水不进员工餐账 */
     if (!_rev421 && /团购|扣点|半成品|预制菜|午市|储值|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机|小票打印机|小票机|后厨燃气灶|燃气灶|打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|夜宵|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|叫号屏|宿舍|取餐柜|蒸饭柜|自助结账机|结账机|电炸炉|炸炉|咖啡机|和面机|压面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查/.test(memo)) return;
     var isMeal = /(员工餐|工作餐|伙食|餐补)/.test(memo);
-    var isRefund = amtC < 0 && isMeal &&
+    var isRefund = amtC > 0 && isMeal &&
       (/(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
         e.acct === 'refund');
     var isFoodCost = amtC < 0 && !isMeal && !isRefund && !_rev421 &&
@@ -193986,7 +194123,7 @@ function _ch398bJournalBook(today) {
     }
     if (_ch398bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -193994,15 +194131,15 @@ function _ch398bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|配送|冷链|运费)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isMeal) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -194013,7 +194150,7 @@ function _ch398bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isMeal && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isMeal && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -197352,7 +197489,7 @@ function _ch399aJournalBook(today) {
     /* 跨链摘要去重：别条链的流水不进退菜重做账 */
     if (!_rev421 && /团购|扣点|半成品|预制菜|午市|储值|员工餐|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机|小票打印机|小票机|后厨燃气灶|燃气灶|打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|夜宵|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|叫号屏|宿舍|取餐柜|蒸饭柜|自助结账机|结账机|电炸炉|炸炉|咖啡机|和面机|压面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查/.test(memo)) return;
     var isMeal = /(退菜|重做|返工)/.test(memo);
-    var isRefund = amtC < 0 && isMeal &&
+    var isRefund = amtC > 0 && isMeal &&
       (/(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
         e.acct === 'refund');
     var isFoodCost = amtC < 0 && !isMeal && !isRefund && !_rev421 &&
@@ -197367,7 +197504,7 @@ function _ch399aJournalBook(today) {
     }
     if (_ch399aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -197375,15 +197512,15 @@ function _ch399aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|配送|冷链|运费)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isMeal) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -197394,7 +197531,7 @@ function _ch399aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isMeal && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isMeal && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -199039,7 +199176,7 @@ function _ch399bJournalBook(today) {
     /* 跨链摘要去重：别条链的流水不进餐具洗消账 */
     if (!_rev421 && /团购|扣点|半成品|预制菜|午市|储值|员工餐|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机|小票打印机|小票机|后厨燃气灶|燃气灶|打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|夜宵|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|宿舍|取餐柜|蒸饭柜|自助结账机|结账机|电炸炉|炸炉|咖啡机|和面机|压面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查/.test(memo)) return;
     var isMeal = /(餐具|洗消|消毒|碗筷)/.test(memo);
-    var isRefund = amtC < 0 && isMeal &&
+    var isRefund = amtC > 0 && isMeal &&
       (/(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
         e.acct === 'refund');
     var isFoodCost = amtC < 0 && !isMeal && !isRefund && !_rev421 &&
@@ -199054,7 +199191,7 @@ function _ch399bJournalBook(today) {
     }
     if (_ch399bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -199062,15 +199199,15 @@ function _ch399bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|配送|冷链|运费)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isMeal) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -199081,7 +199218,7 @@ function _ch399bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isMeal && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isMeal && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -202464,7 +202601,7 @@ function _ch400aJournalBook(today) {
     /* 跨链摘要去重：别条链的流水不进等位账 */
     if (!_rev421 && /团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机|小票打印机|小票机|后厨燃气灶|燃气灶|打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|夜宵|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|宿舍|取餐柜|蒸饭柜|自助结账机|结账机|电炸炉|炸炉|咖啡机|和面机|压面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查/.test(memo)) return;
     var isMeal = /(排队|等位|叫号)/.test(memo);
-    var isRefund = amtC < 0 && isMeal &&
+    var isRefund = amtC > 0 && isMeal &&
       (/(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
         e.acct === 'refund');
     var isFoodCost = amtC < 0 && !isMeal && !isRefund && !_rev421 &&
@@ -202479,7 +202616,7 @@ function _ch400aJournalBook(today) {
     }
     if (_ch400aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -202487,15 +202624,15 @@ function _ch400aJournalBook(today) {
     var _foodId425 = e.acct === 'labor' || /(前厅|迎宾|服务员|人工)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isMeal) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -202506,7 +202643,7 @@ function _ch400aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isMeal && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isMeal && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -204145,7 +204282,7 @@ function _ch400bJournalBook(today) {
     /* 跨链摘要去重：别条链的流水不进骑手等餐账 */
     if (!_rev421 && /团购|扣点|半成品|预制菜|午市|储值|员工餐|餐具|洗消|消毒|碗筷|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机|小票打印机|小票机|后厨燃气灶|燃气灶|打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|夜宵|退菜|重做|返工|等位|排队|叫号|消防|灭火器|工服|洗涤|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|叫号屏|宿舍|取餐柜|蒸饭柜|自助结账机|结账机|电炸炉|炸炉|咖啡机|和面机|压面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查/.test(memo)) return;
     var isMeal = /(骑手等餐|等餐|催单|超时赔付|出餐超时|骑手等待)/.test(memo);
-    var isRefund = amtC < 0 && /(等餐|催单|骑手)/.test(memo) &&
+    var isRefund = amtC > 0 && /(等餐|催单|骑手)/.test(memo) &&
       /(退款|退回)/.test(memo);
     var isFoodCost = amtC < 0 && !isMeal && !isRefund && !_rev421 &&
       (e.acct === 'food' || /(食材|配送|冷链|运费)/.test(memo));
@@ -204159,7 +204296,7 @@ function _ch400bJournalBook(today) {
     }
     if (_ch400bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -204167,15 +204304,15 @@ function _ch400bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|配送|冷链|运费)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isMeal) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -204186,7 +204323,7 @@ function _ch400bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isMeal && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isMeal && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -207654,7 +207791,7 @@ function _ch402aJournalBook(today) {
     }
     if (_ch402aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -207662,15 +207799,15 @@ function _ch402aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isMeal) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -207681,7 +207818,7 @@ function _ch402aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isMeal && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isMeal && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -209339,7 +209476,7 @@ function _ch402bJournalBook(today) {
     }
     if (_ch402bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -209347,15 +209484,15 @@ function _ch402bJournalBook(today) {
     var _foodId425 = e.acct === 'labor' || /(宴会人工|服务员|人工)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isMeal) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -209366,7 +209503,7 @@ function _ch402bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isMeal && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isMeal && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -212896,7 +213033,7 @@ function _ch403aJournalBook(today) {
     }
     if (_ch403aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -212904,15 +213041,15 @@ function _ch403aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isPark) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -212923,7 +213060,7 @@ function _ch403aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isPark && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isPark && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -214581,7 +214718,7 @@ function _ch403bJournalBook(today) {
     }
     if (_ch403bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -214589,15 +214726,15 @@ function _ch403bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isMeal) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -214608,7 +214745,7 @@ function _ch403bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isMeal && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isMeal && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -218191,7 +218328,7 @@ function _ch404aJournalBook(today) {
     }
     if (_ch404aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -218199,15 +218336,15 @@ function _ch404aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isGift) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -218218,7 +218355,7 @@ function _ch404aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isGift && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isGift && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -219876,7 +220013,7 @@ function _ch404bJournalBook(today) {
     }
     if (_ch404bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -219884,15 +220021,15 @@ function _ch404bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isClean) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -219903,7 +220040,7 @@ function _ch404bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isClean && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isClean && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -223541,7 +223678,7 @@ function _ch406aJournalBook(today) {
     }
     if (_ch406aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -223549,15 +223686,15 @@ function _ch406aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isBox) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -223568,7 +223705,7 @@ function _ch406aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isBox && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isBox && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -225235,7 +225372,7 @@ function _ch406bJournalBook(today) {
     }
     if (_ch406bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -225243,15 +225380,15 @@ function _ch406bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isPlant) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -225262,7 +225399,7 @@ function _ch406bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isPlant && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isPlant && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -228992,7 +229129,7 @@ function _ch407aJournalBook(today) {
     }
     if (_ch407aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -229000,15 +229137,15 @@ function _ch407aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isFire) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -229019,7 +229156,7 @@ function _ch407aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isFire && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isFire && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -230685,7 +230822,7 @@ function _ch407bJournalBook(today) {
     }
     if (_ch407bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -230693,15 +230830,15 @@ function _ch407bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isUniform) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -230712,7 +230849,7 @@ function _ch407bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isUniform && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isUniform && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -234501,7 +234638,7 @@ function _ch408aJournalBook(today) {
     }
     if (_ch408aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -234509,15 +234646,15 @@ function _ch408aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOil) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -234528,7 +234665,7 @@ function _ch408aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOil && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOil && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -236200,7 +236337,7 @@ function _ch408bJournalBook(today) {
     }
     if (_ch408bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -236208,15 +236345,15 @@ function _ch408bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isTableware) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -236227,7 +236364,7 @@ function _ch408bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isTableware && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isTableware && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -240189,7 +240326,7 @@ function _ch410aJournalBook(today) {
     }
     if (_ch410aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -240197,15 +240334,15 @@ function _ch410aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isAir) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -240216,7 +240353,7 @@ function _ch410aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isAir && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isAir && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -241948,7 +242085,7 @@ function _ch410bJournalBook(today) {
     }
     if (_ch410bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -241956,15 +242093,15 @@ function _ch410bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isKnife) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -241975,7 +242112,7 @@ function _ch410bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isKnife && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isKnife && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -243709,7 +243846,7 @@ function _ch411aJournalBook(today) {
     }
     if (_ch411aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -243717,15 +243854,15 @@ function _ch411aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isWater) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -243736,7 +243873,7 @@ function _ch411aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isWater && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isWater && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -245468,7 +245605,7 @@ function _ch411bJournalBook(today) {
     }
     if (_ch411bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -245476,15 +245613,15 @@ function _ch411bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isFly) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -245495,7 +245632,7 @@ function _ch411bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isFly && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isFly && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -247230,7 +247367,7 @@ function _ch412aJournalBook(today) {
     }
     if (_ch412aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -247238,15 +247375,15 @@ function _ch412aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isIce) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -247257,7 +247394,7 @@ function _ch412aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isIce && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isIce && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -248992,7 +249129,7 @@ function _ch412bJournalBook(today) {
     }
     if (_ch412bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -249000,15 +249137,15 @@ function _ch412bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isHeat) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -249019,7 +249156,7 @@ function _ch412bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isHeat && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isHeat && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -250752,7 +250889,7 @@ function _ch414aJournalBook(today) {
     }
     if (_ch414aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -250760,15 +250897,15 @@ function _ch414aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isPos) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -250779,7 +250916,7 @@ function _ch414aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isPos && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isPos && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -252512,7 +252649,7 @@ function _ch414bJournalBook(today) {
     }
     if (_ch414bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -252520,15 +252657,15 @@ function _ch414bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isSteam) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -252539,7 +252676,7 @@ function _ch414bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isSteam && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isSteam && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -254272,7 +254409,7 @@ function _ch415aJournalBook(today) {
     }
     if (_ch415aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -254280,15 +254417,15 @@ function _ch415aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isPos) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -254299,7 +254436,7 @@ function _ch415aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isPos && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isPos && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -256032,7 +256169,7 @@ function _ch415bJournalBook(today) {
     }
     if (_ch415bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -256040,15 +256177,15 @@ function _ch415bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isSteam) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -256059,7 +256196,7 @@ function _ch415bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isSteam && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isSteam && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -257792,7 +257929,7 @@ function _ch416aJournalBook(today) {
     }
     if (_ch416aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -257800,15 +257937,15 @@ function _ch416aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isCall) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -257819,7 +257956,7 @@ function _ch416aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isCall && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isCall && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -259552,7 +259689,7 @@ function _ch416bJournalBook(today) {
     }
     if (_ch416bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -259560,15 +259697,15 @@ function _ch416bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isWash) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -259579,7 +259716,7 @@ function _ch416bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isWash && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isWash && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -261312,7 +261449,7 @@ function _ch418aJournalBook(today) {
     }
     if (_ch418aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -261320,15 +261457,15 @@ function _ch418aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isSound) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -261339,7 +261476,7 @@ function _ch418aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isSound && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isSound && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -263072,7 +263209,7 @@ function _ch418bJournalBook(today) {
     }
     if (_ch418bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -263080,15 +263217,15 @@ function _ch418bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isFan) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -263099,7 +263236,7 @@ function _ch418bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isFan && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isFan && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -264832,7 +264969,7 @@ function _ch419aJournalBook(today) {
     }
     if (_ch419aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -264840,15 +264977,15 @@ function _ch419aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isCam) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -264859,7 +264996,7 @@ function _ch419aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isCam && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isCam && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -266592,7 +266729,7 @@ function _ch419bJournalBook(today) {
     }
     if (_ch419bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -266600,15 +266737,15 @@ function _ch419bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isFridge) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -266619,7 +266756,7 @@ function _ch419bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isFridge && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isFridge && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -268352,7 +268489,7 @@ function _ch420aJournalBook(today) {
     }
     if (_ch420aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -268360,15 +268497,15 @@ function _ch420aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isGate) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -268379,7 +268516,7 @@ function _ch420aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isGate && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isGate && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -270112,7 +270249,7 @@ function _ch420bJournalBook(today) {
     }
     if (_ch420bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -270120,15 +270257,15 @@ function _ch420bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isSlicer) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -270139,7 +270276,7 @@ function _ch420bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isSlicer && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isSlicer && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -271872,7 +272009,7 @@ function _ch422aJournalBook(today) {
     }
     if (_ch422aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -271880,15 +272017,15 @@ function _ch422aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOwn) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -271899,7 +272036,7 @@ function _ch422aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOwn && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOwn && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -272918,7 +273055,7 @@ function chain422aMount(el, rerender) {
 }
 /* ================= 小票打印机维保怎么传到账上结束 v4.22 ================= */
 /* ================= 后厨燃气灶维保怎么传到账上（sandbox/chain422b.js）v4.22 =================
- * 五链新一条（照 420 结构、单号前缀 RZ/RX 与旧条分开）：后厨燃气灶一天天开火、火头一天天积碳下去，一
+ * 五链新一条（照 420 结构、单号前缀 RZ/QY 与旧条分开）：后厨燃气灶一天天开火、火头一天天积碳下去，一
  * 路摆到账上——本月后厨燃气灶维保花费约占堂食营收几成、食
  * 材花费照真记多少作对照、每单到手摊算估算明说、门
  * 店毛利还剩多少、传到集团现金多少，后厨燃气灶集中维保与后厨燃气灶巡检加派两头现金摆哪头，后厨师傅、店长、总部三方谁连着谁，一张卡看清；老
@@ -272978,7 +273115,7 @@ var _ch422bParams = {
 };
 var _ch422bKinds = ['prep', 'care'];
 var _ch422bKindNames = { prep: '后厨燃气灶集中维保', care: '后厨燃气灶巡检加派' };
-var _ch422bDocPrefix = { prep: 'RZ', care: 'RX' };
+var _ch422bDocPrefix = { prep: 'RZ', care: 'QY' };
 var _ch422bPhaseNames = { heavy: '后厨燃气灶维保花费偏厚', paying: '后厨燃气灶维保花费在记',
   calm: '没记后厨燃气灶维保花费', closed: '没开门', missing: '后厨燃气灶维保账暂缺' };
 var _ch422bSelId = '';    /* 卡上点选的店，只存页面变量 */
@@ -273132,7 +273269,7 @@ function _ch422bJournalVerified() {
     var kind = memo.indexOf('后厨燃气灶集中维保 ') === 0 ? 'prep'
       : memo.indexOf('后厨燃气灶巡检加派 ') === 0 ? 'care' : '';
     if (!kind) return;
-    var m = /(?:RZ|RX)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
+    var m = /(?:RZ|QY)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
     var hM = new RegExp('^' + _ch422bKindNames[kind] +
       ' ([\\s\\S]+) 后厨燃气灶维保占比(\\d+(?:\\.\\d+)?)% 本月后厨燃气灶维保花费(\\d+)元(?: 本月营收(\\d+)元 (\\d+)笔 日营收(\\d+)元 (\\d+)单)?（单号 ' +
@@ -273632,7 +273769,7 @@ function _ch422bJournalBook(today) {
     }
     if (_ch422bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -273640,15 +273777,15 @@ function _ch422bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOwn) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -273659,7 +273796,7 @@ function _ch422bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOwn && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOwn && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -275392,7 +275529,7 @@ function _ch423aJournalBook(today) {
     }
     if (_ch423aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -275400,15 +275537,15 @@ function _ch423aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOwn) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -275419,7 +275556,7 @@ function _ch423aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOwn && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOwn && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -277152,7 +277289,7 @@ function _ch423bJournalBook(today) {
     }
     if (_ch423bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -277160,15 +277297,15 @@ function _ch423bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOwn) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -277179,7 +277316,7 @@ function _ch423bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOwn && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOwn && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -278912,7 +279049,7 @@ function _ch424aJournalBook(today) {
     }
     if (_ch424aYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -278920,15 +279057,15 @@ function _ch424aJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOwn) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -278939,7 +279076,7 @@ function _ch424aJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOwn && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOwn && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -280672,7 +280809,7 @@ function _ch424bJournalBook(today) {
     }
     if (_ch424bYm(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -280680,15 +280817,15 @@ function _ch424bJournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOwn) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -280699,7 +280836,7 @@ function _ch424bJournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOwn && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOwn && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -282376,7 +282513,7 @@ function _sup426JournalBook(today) {
   var byStore = Object.create(null);
   var _trunc425 = journal.length > 20000;
   var _over425 = false;
-  var chainWord = /(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|自助结账机|结账机|电炸炉|炸炉|咖啡机|和面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|夜宵|宿舍)/;
+  var chainWord = /(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|自助结账机|结账机|电炸炉|炸炉|咖啡机|和面机|压面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|夜宵|宿舍)/;
   journal.slice(0, 20000).forEach(function (e) {
     if (!_sup426IsObj(e) || !_sup426IsObj(e.bizRef) ||
         e.bizRef.type !== 'store' || e.bizRef.id == null) return;
@@ -282415,8 +282552,7 @@ function _sup426JournalBook(today) {
       e.acct === 'refund';
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isFood) {
-      if (amtC < 0) { rec.deductYuan += _amt425; rec.deductCount++; }
-      else if (_rw425) rec.deductYuan -= _amt425;
+      if (amtC < 0 && !_rw425) { rec.deductYuan += _amt425; rec.deductCount++; }
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -282427,7 +282563,7 @@ function _sup426JournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isFood && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isFood && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -282470,6 +282606,9 @@ function _sup426PriceSwing(today) {
     }
     if (!name || seen[name] || !(daily > 0) || daily > 100000) return;
     seen[name] = true;
+    try {
+      if (typeof dishInvHasMarket === 'function' && !dishInvHasMarket(name)) return;
+    } catch (e) { return; }
     var p0 = 0, p1 = 0;
     try {
       p0 = +dishInvUnitPrice(name, Math.max(1, today - 30));
@@ -282506,7 +282645,13 @@ function _sup426ColdChain(today) {
     count++;
   });
   if (!count) return null;
+  var _dropCC = +st.money.journalDroppedDay;
+  var _dtCC = new Date(2026, 4, 4 + (Math.floor(today) - 1));
+  try { if (typeof gameDate === 'function') _dtCC = gameDate(today); } catch (e) {}
+  var _msCC = Math.round((new Date(_dtCC.getFullYear(), _dtCC.getMonth(), 1) -
+    new Date(2026, 4, 4)) / 86400000) + 1;
   return { freightYuan: freight, wasteYuan: waste, count: count,
+    incomplete: isFinite(_dropCC) && _dropCC >= _msCC,
     wastePct: freight + waste > 0
       ? _sup426Round1(waste / (freight + waste) * 100) : null };
 }
@@ -284213,15 +284358,15 @@ function _ch426JournalBook(today) {
      * 先写到的那条认领，其余让行，免组合词跨链双计。 */
     if (isOwn) {
       var _ownAt420 = memo.search(/(咖啡机)/);
-      if (/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|和面机|压面机|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查)/.test(memo) &&
-          memo.search(/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|和面机|压面机|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查)/) < _ownAt420) return;
+      if (/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|和面机|压面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查)/.test(memo) &&
+          memo.search(/(打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号(?!屏)|骑手|消防|灭火器|工服|洗涤|洗消|消毒|餐具|碗碟|破损更换|油烟|净化器|烟道清洗|空调|制冷|加氟|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|收银机|收银台|蒸箱|蒸柜|点餐屏|自助点餐机|烤箱|烤炉|洗碗机|洗碗设备|叫号屏|排号屏|排烟风机|排风机|音响|音箱|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|和面机|压面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查)/) < _ownAt420) return;
     }
     /* 本链词优先：摘要写了咖啡机就不因顺带写了别条链的词整笔丢掉
      * （咖啡机维保顺带写了空调二字也不进空调制冷账）；别条链的强词
      * 写在咖啡机前面的，那笔归先写到的那条，这边让行；
      * 没写本链、只写别条链（含净水/滤芯/直饮水、灭蝇/捕蝇/粘蝇、
      * 制冰/冰机、热水器/热泵、蒸箱/蒸柜、排烟风机/排风机、音响/音箱、冰柜、监控摄像头/摄像头、后厨切片机/切片机、门禁系统/门禁、后厨燃气灶/燃气灶、小票打印机/小票机、取餐柜、蒸饭柜、电炸炉/炸炉）的才去重。 */
-    if (!isOwn && !_rev421 && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|音响|音箱|洗碗机|洗碗设备|排烟风机|排风机|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|和面机|压面机|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|夜宵|点餐屏|自助点餐机|叫号屏|排号屏|宿舍/.test(memo)) return;
+    if (!isOwn && !_rev421 && /打包|餐盒|团餐|宴会预订|停车|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手|消防|灭火器|工服|洗涤|洗消|消毒|油烟|净化器|烟道清洗|空调|制冷|加氟|餐具|碗碟|破损更换|刀具|磨刀|菜刀|净水|滤芯|直饮水|灭蝇|捕蝇|粘蝇|制冰|冰机|热水器|热泵|蒸箱|蒸柜|收银机|收银台|烤箱|烤炉|音响|音箱|洗碗机|洗碗设备|排烟风机|排风机|冰柜|监控摄像头|摄像头|后厨切片机|切片机|门禁系统|门禁|后厨燃气灶|燃气灶|小票打印机|小票机|取餐柜|蒸饭柜|电炸炉|炸炉|自助结账机|结账机|和面机|压面机|商圈价格应对|新店选址复核|集中锁价|冷链巡检|境外律师架构评估|VIE协议合规审查|夜宵|点餐屏|自助点餐机|叫号屏|排号屏|宿舍/.test(memo)) return;
     /* 退款、退回、退货、赔付的话：进账才单列退款，出账不进花费也不计退款，
      * 挂营收科目进账也不当堂食营收。 */
     var isRefundWord = /(退款|退回|退货|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo);
@@ -284238,7 +284383,7 @@ function _ch426JournalBook(today) {
     }
     if (_ch426Ym(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -284246,15 +284391,15 @@ function _ch426JournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOwn) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -284265,7 +284410,7 @@ function _ch426JournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOwn && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOwn && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -288491,7 +288636,7 @@ function asset426Mount(el, rerender) {
  *      开销五万五。只看不落键、不替对手账落键。
  *   ② 亲手干预两件选一件：商圈价格应对或新店选址复
  *      核，先问一句确认了才真办，钱只从公司现金一处出
- *      （misc 科目、挂对手编号）留单号 RW/RX，只记干预
+ *      （misc 科目、挂对手编号）留单号 RW/RV，只记干预
  *      与办时快照，不改对手现金门店、不替我们改价、不替
  *      新店选址落子。对手在营、现金与店数真记着就能办；
  *      已退出或账暂缺明说不办。
@@ -288532,7 +288677,7 @@ var _riv427Params = {
 };
 var _riv427Kinds = ['price', 'site'];
 var _riv427KindNames = { price: '商圈价格应对', site: '新店选址复核' };
-var _riv427DocPrefix = { price: 'RW', site: 'RX' };
+var _riv427DocPrefix = { price: 'RW', site: 'RV' };
 var _riv427PhaseNames = { expanding: '钱宽裕想扩张', steady: '平稳经营',
   pressured: '承压抢客', distress: '钱枯竭收缩', exited: '已退出',
   missing: '对手账暂缺' };
@@ -288674,7 +288819,7 @@ function _riv427JournalVerified() {
     var kind = memo.indexOf('商圈价格应对 ') === 0 ? 'price'
       : memo.indexOf('新店选址复核 ') === 0 ? 'site' : '';
     if (!kind) return;
-    var m = /(?:RW|RX)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
+    var m = /(?:RW|RV|RX)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
     var hM = new RegExp('^' + _riv427KindNames[kind] +
       ' ([\\s\\S]+) 对手现金(\\d+)元 广州(\\d+)店 储备(\\d+(?:\\.\\d+)?)个月（单号 ' +
@@ -289025,6 +289170,9 @@ function _riv427Decision(row) {
     if (row.strategy === '保守型') return '承压收紧排班省钱，守着现有门店';
     return '承压降价做活动抢客，价钱先动';
   }
+  if (row.stance === '守势') {
+    return '手头紧先守着现有门店，不扩张也不大降价抢客';
+  }
   if (row.phase === 'expanding') {
     return row.strategy === '品质型'
       ? '钱宽裕投研发上新，也盘算再开新店'
@@ -289098,7 +289246,7 @@ function _riv427Book(today, st) {
   var brands = rivals && Array.isArray(rivals.brands) ? rivals.brands : null;
   var book = { known: false, rows: [], rivalCount: null, activeCount: null,
     expandingCount: 0, pressuredCount: 0, distressCount: 0,
-    cashTotal: null, storesTotal: null, missing: [] };
+    cashTotal: null, storesTotal: null, knownCount: 0, missingCount: 0, missing: [] };
   if (!brands || !brands.length) {
     book.missing = ['对手账'];
     return book;
@@ -289145,8 +289293,9 @@ function _riv427Book(today, st) {
     if (row.phase === 'expanding') book.expandingCount++;
     if (row.phase === 'pressured') book.pressuredCount++;
     if (row.phase === 'distress') book.distressCount++;
+    if (row.phase === 'missing') book.missingCount++;
     if (row.eligible) {
-      anyKnown = true;
+      anyKnown = true; book.knownCount++;
       cashSum += row.cashYuan || 0;
       storesSum += row.storesGZ || 0;
     }
@@ -289384,6 +289533,7 @@ function rival427View(selId) {
     pressuredCount: book.pressuredCount,
     distressCount: book.distressCount,
     rivalCashTotal: book.cashTotal, rivalStoresTotal: book.storesTotal,
+    rivalKnownCount: book.knownCount, rivalMissingCount: book.missingCount,
     listTruncated: !!book.listTruncated,
   };
   var want = selId != null && selId !== '' ? String(selId) : _riv427SelId;
@@ -289416,8 +289566,10 @@ function rival427View(selId) {
       ' 家、承压抢客的 ' + book.pressuredCount + ' 家、钱枯竭收缩的 ' +
       book.distressCount + ' 家' +
       (book.cashTotal != null
-        ? '，在营对手现金一共 ' + _riv427Money(book.cashTotal) +
-          '、广州一共 ' + book.storesTotal + ' 家店' : '') +
+        ? '，已记清现金的 ' + book.knownCount + ' 家合计 ' +
+          _riv427Money(book.cashTotal) + '、广州合计 ' + book.storesTotal +
+          ' 家店' + (book.missingCount
+            ? '（另有 ' + book.missingCount + ' 家现金或店数暂缺，没计进合计）' : '') : '') +
       '。眼下看的是' + sel.name + '（' + sel.phaseName + '）' +
       (sel.eligible
         ? '，' + _riv427SnapTxt(sel) : '') +
@@ -290618,7 +290770,7 @@ function _ch427JournalBook(today) {
     }
     if (_ch427Ym(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -290626,15 +290778,15 @@ function _ch427JournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOwn) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -290645,7 +290797,7 @@ function _ch427JournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOwn && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOwn && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -295511,10 +295663,12 @@ function _off428Book(st) {
   };
   var list = state && _off428IsObj(state.stores) &&
     Array.isArray(state.stores.list) ? state.stores.list : null;
-  if (list) {
-    book.stores = Math.min(100000, list.length);
-    book.storesKnown = book.stores > 0;
-  }
+  book.storesDetailed = list ? Math.min(100000, list.length) : 0;
+  var _totalStores = state && _off428IsObj(state.stores)
+    ? _off428ReadNum(state.stores.total, 0, 100000) : null;
+  book.stores = Math.max(book.storesDetailed,
+    _totalStores == null ? 0 : Math.round(_totalStores));
+  book.storesKnown = book.stores > 0;
   var cap = state && _off428IsObj(state.capital) ? state.capital : null;
   var eq = cap && _off428IsObj(cap.equityStruct) ? cap.equityStruct : null;
   if (eq) {
@@ -295565,7 +295719,7 @@ function _off428Book(st) {
   }
   var gov = state && _off428IsObj(state.governance) ? state.governance : null;
   var board = gov && _off428IsObj(gov.board) ? gov.board : null;
-  if (board && Array.isArray(board.seats)) {
+  if (board && Array.isArray(board.seats) && board.seats.length) {
     book.boardKnown = true;
     book.boardSeats = 0;
     board.seats.slice(0, 1000).forEach(function (s) {
@@ -295711,6 +295865,10 @@ function _off428Rights(book) {
       value: book.equityKnown ? '创始人 ' + _off428Pct(book.founderPct) : '暂缺',
       text: book.equityKnown
         ? '眼下股权这样分：' + holderTxt +
+          (book.holderTotalPct != null && Math.abs(book.holderTotalPct - 100) > 0.5
+            ? '；记着的合计 ' + _off428Pct(book.holderTotalPct) +
+              '，差 ' + _off428Pct(Math.abs(100 - book.holderTotalPct)) +
+              ' 没记清在谁名下，先按记着的看、不替它凑满' : '') +
           (book.regCapitalYuan
             ? '；注册资本 ' + _off428Money(book.regCapitalYuan) : '') +
           '。这是境内公司账上的股权，还没有转到任何境外公司名下。'
@@ -295829,7 +295987,10 @@ function _off428Chain(sel, book, rights, vieRisk, group) {
   steps.push({ key: 'cost', label: '五、要花多少钱',
     known: book.storesKnown,
     value: '筹备约 ' + _off428Money(sel.setupYuan),
-    text: sel.name + '照眼下 ' + book.stores + ' 家店粗算，筹备约 ' +
+    text: sel.name + '照眼下全国 ' + book.stores + ' 家店粗算' +
+      (book.storesDetailed && book.storesDetailed < book.stores
+        ? '（其中有档案的 ' + book.storesDetailed + ' 家）' : '') +
+      '，筹备约 ' +
       _off428Money(sel.setupYuan) + '，往后年年维护约 ' +
       _off428Money(sel.annualYuan) +
       '。这是筹备时拿来比的粗数，不是已经花出去的钱，不进账、' +
@@ -295953,6 +296114,7 @@ function offshore428View(selArch) {
   var rights = _off428Rights(book);
   var group = {
     cashYuan: cash, stores: book.stores, storesKnown: book.storesKnown,
+    storesDetailed: book.storesDetailed,
     founderPct: book.founderPct, holders: book.holders,
     holderTotalPct: book.holderTotalPct,
     regCapitalYuan: book.regCapitalYuan,
@@ -297165,7 +297327,7 @@ function _ch428JournalBook(today) {
     }
     if (_ch428Ym(e.day) !== ym) return;
     /* v4.25 P2-2：退款净额冲减——本链花费与食材花费照净额记
-     * （退款/冲销进账冲减花费，退款出账进花费），营收照净额记
+     * （退款/冲销进账冲减花费并单列退回一栏；负额退款出账不进花费，v4.29），营收照净额记
      * （rev_store 退款冲销出账、refund 科目出账都冲减营收；
      * 本链/食材的退款出账只进花费、不再冲营收，免双计）。 */
     var _rw425 = /(退款|退回|退货|退订|赔付|退费|冲回|冲销|冲减|红冲)/.test(memo) ||
@@ -297173,15 +297335,15 @@ function _ch428JournalBook(today) {
     var _foodId425 = e.acct === 'food' || /(食材|进货)/.test(memo);
     var _amt425 = Math.max(1, Math.round(Math.abs(amtC) / 100));
     if (!_rev421 && isOwn) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.deductYuan += _amt425;
         rec.deductCount++;
-      } else if (_rw425) rec.deductYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.deductYuan -= _amt425;
     } else if (!_rev421 && _foodId425) {
-      if (amtC < 0) {
+      if (amtC < 0 && !_rw425) {
         rec.foodYuan += _amt425;
         rec.foodCount++;
-      } else if (_rw425) rec.foodYuan -= _amt425;
+        } else if (amtC > 0 && _rw425) rec.foodYuan -= _amt425;
     }
     if (amtC < 0 && _rw425 &&
         (e.acct === 'rev_store' ||
@@ -297192,7 +297354,7 @@ function _ch428JournalBook(today) {
       rec.monthRevYuan += Math.round(amtC / 100);
       rec.revCount++;
     }
-    if (isRefund || (!_rev421 && isOwn && _rw425)) {
+    if (isRefund || (amtC > 0 && !_rev421 && isOwn && _rw425)) {
       rec.refundYuan += _amt425;
       rec.refundCount++;
     }
@@ -392331,6 +392493,15 @@ ui427Install();
  * 高；不算一张卡、分组张数不变。
  * 界面话只说游戏世界的事。 */
 var UI428_CSS = [
+  /* v4.29 深查：弹层宽随视口、启动屏盖满、顶栏不截断 */
+  '#sheet{width:min(1380px,96vw)!important;max-width:96vw!important;' +
+    'height:min(840px,92dvh)!important;max-height:92dvh!important}',
+  '#twin-start-screen{inset:0!important;width:auto!important;' +
+    'height:auto!important;max-width:none!important;max-height:none!important}',
+  '@media (max-width:1500px){#top{gap:7px!important;padding:0 9px!important}' +
+    '.tstat{padding:4px 8px!important}.tstat .v{font-size:14px!important}' +
+    '.tchip{font-size:11.5px!important;padding:5px 8px!important}' +
+    '.brand .bs{display:none!important}}',
   '#ui407SeenRow button#ui428OnlyBtn{min-width:44px;' +
     'min-height:44px;border-style:dotted}',
   '#ui407SeenRow button#ui428OnlyBtn[aria-disabled="true"]{opacity:.55;' +
@@ -401110,10 +401281,11 @@ var CITYSTATS = {
     return '<div class="dyn-sec"><h4>地图上看什么</h4><p>' +
       (plan.allOn ? '招牌灯火、街区绿化和路面标线都挂在地图上，想清净些看街景可以先收起一样。'
         : '已经收起' + esc(off.join('、')) + '，点回来就重新挂上。') + '</p><p>' +
+      '<span style="display:flex;flex-wrap:wrap;gap:8px">' +
       plan.items.map(function (it) {
         return '<button data-dyn-layer="' + it.key + '" aria-pressed="' + it.on +
-          '" style="min-height:44px">' + esc(it.text) + '</button>';
-      }).join(' ') + '</p></div>';
+          '" style="min-height:44px;white-space:normal;line-height:1.35;padding:6px 12px">' + esc(it.text) + '</button>';
+      }).join('') + '</span></p></div>';
   }
 
   /* 总编排：一处取齐四项，输入全是游戏世界已有口径（时段/天气/繁荣度/
@@ -401938,7 +402110,7 @@ function startScreenCSS() {
        金箔 #f2cf8b / 暖白 #f6ecd8 / 灯火琥珀 #ffb85c / 朱红印 #b03a2e。
        构图不对称：标题与菜单靠左成列，右侧留给旗舰店的灯火；
        大胆只花在旗舰店玻璃幕墙与金箔大字上，其余克制。 */
-    '#twin-start-screen{position:fixed;inset:0;z-index:99990;overflow:hidden;',
+    '#twin-start-screen{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;z-index:99990;overflow:hidden;background:#0a1626;',
     'background:#050d24;color:#f6ecd8;font-family:' + sans + ';',
     'opacity:1;transition:opacity .62s ease}',
     '#twin-start-screen.ss-leaving{opacity:0;pointer-events:none}',
@@ -404514,7 +404686,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v4.28';
+var TWIN_GAME_VERSION = 'v4.29';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -404987,6 +405159,7 @@ function _saveSeedTime(day) { return { day: day || 214, min: 630, speed: 1 }; }
  * 现金写坏且总账也复算不出时回新种子并直接置标记，不叠加补足。 */
 var _SAVE_CASH415_SEED = 12665700;
 var _SAVE_CASH415_DELTA = 12400000;
+var _SAVE_CASH415_OLD_OPENING_C = 26570000; /* 旧种子期初（分）：补足后 openingC 抬高，剥标记重读也不再补，防重复刷 */
 var _saveCash415AppliedC = 0; /* 本次恢复实际补足（分），供 openingBS 同步 */
 function _saveSeedMoney() {
   return { cash: _SAVE_CASH415_SEED, loan: 1800000, loans: [], journal: [],
@@ -405179,7 +405352,8 @@ function _saveCleanMoney(m, today) {
   /* v4.15 旧档现金补足：无标记才补，cash/openingC 同增保恒等；
    * 顶到封顶时按实际能补的量同步两边，不越界不破恒等。 */
   if (m.cash415 !== 1) {
-    var applied = Math.max(0, Math.min(_SAVE_CASH415_DELTA,
+    var applied = (opening === null || (typeof m.openingC === 'number' && m.openingC > _SAVE_CASH415_OLD_OPENING_C))
+      ? 0 : Math.max(0, Math.min(_SAVE_CASH415_DELTA,
       _SAVE_MONEY_MAX - m.cash,
       Math.floor((_SAVE_CENTS_MAX - m.openingC) / 100)));
     if (applied > 0) {
@@ -427021,6 +427195,7 @@ function dishStockAdd(invName, qty) {
   return s.qty;
 }
 /* 某食材当日单价：有行情的读 cityPrices（守卫），其余读标准成本常量（稿 §7） */
+function dishInvHasMarket(invName) { return !!DISH_MARKET_MAP[invName]; }
 function dishInvUnitPrice(invName, day) {
   var seriesName = DISH_MARKET_MAP[invName];
   if (seriesName) {
@@ -477983,7 +478158,7 @@ var WEV_PARAMS = {
   tickMaxDays: 120,       // 单次 wevTick 最多补推进天数（跳天补齐上限）
   historyCap: 120,        // 历史事件保留条数
   ledgerCap: 300,         // 事件流水保留条数
-  perStoreRevYuan: 1600,  // 读不到近期营收时，按每店每日营收估事件分量
+  perStoreRevYuan: 8800,  // 读不到近期营收时，按每店每日营收估事件分量（与门店日营收量级对齐）
   revBaseMinYuan: 20000,
   revBaseMaxYuan: 2000000,
   severityMul: [0.7, 1, 1.45], // 轻 / 中 / 重三档分量
@@ -478252,6 +478427,18 @@ function _wevRevBase() {
         var avg = sum / rows.length;
         if (avg > 0) return Math.round(Math.max(WEV_PARAMS.revBaseMinYuan, Math.min(WEV_PARAMS.revBaseMaxYuan, avg)));
       }
+    }
+  } catch (e) {}
+  try {
+    var _list = _wevStoreList();
+    var _revs = _list.map(function (s) {
+      var r = _wevNum(s && s.lastDay && s.lastDay.revenue) || _wevNum(s && s.revenue);
+      return r > 0 && r < 1000000 ? r : 0;
+    }).filter(function (r) { return r > 0; });
+    if (_revs.length && _wevStoreTotal() > 0) {
+      var _avg = _revs.reduce(function (n, r) { return n + r; }, 0) / _revs.length;
+      return Math.round(Math.max(WEV_PARAMS.revBaseMinYuan,
+        Math.min(WEV_PARAMS.revBaseMaxYuan, _wevStoreTotal() * _avg)));
     }
   } catch (e) {}
   return Math.round(Math.max(WEV_PARAMS.revBaseMinYuan,
@@ -480684,7 +480871,7 @@ function _finbPoolSeed() {
   FINB_PARAMS.poolSeed.forEach(function (s, i) {
     var bal = i === 0 ? 0 : Math.round(cash * s.shareBp / 10000);
     allocated += bal;
-    accounts.push({ id: s.id, name: s.name, bankName: i === 0 ? mainBankName : '', balance: bal, safety: s.safety });
+    accounts.push({ id: s.id, name: s.name, bankName: i === 0 ? mainBankName : '', balance: bal, safety: Math.min(s.safety, Math.round(cash * s.shareBp / 10000 * 0.5)) });
   });
   accounts[0].balance = cash - allocated;
   fb.pool = { accounts: accounts, wealth: [], ledger: [], seededDay: _finbDay() };
@@ -480695,6 +480882,11 @@ function _finbPoolSync() {
   var sum = pool.accounts.reduce(function (n, a) { return n + a.balance; }, 0);
   var delta = _finbCash() - sum;
   if (delta !== 0) pool.accounts[0].balance += delta;
+  pool.accounts.forEach(function (a) {
+    if (!a.safetySet && a.safety > Math.max(0, a.balance)) {
+      a.safety = Math.max(0, Math.floor(a.balance * 0.5));
+    }
+  });
   return pool;
 }
 function _finbPoolLog(pool, text, amount) {
@@ -480714,7 +480906,7 @@ function finPoolSetSafety(id, amount) {
   if (!acct) return { ok: false, reason: '没有这个账户' };
   amount = Math.round(+amount || 0);
   if (amount < 0) return { ok: false, reason: '安全垫不能为负数' };
-  acct.safety = amount;
+  acct.safety = amount; acct.safetySet = true;
   return { ok: true, account: acct };
 }
 function finPoolCollect() {

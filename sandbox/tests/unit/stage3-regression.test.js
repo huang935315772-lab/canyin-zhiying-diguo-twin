@@ -93,7 +93,7 @@ test('B 信用时间源：borrowOp385 → advanceDays(1) → ledger 出现「借
 
 test('C1 估值守卫：净资产 ≤0 → eInvalid、waccBp null、dcfBase 不出值、summary null', () => {
   const g = createGameWithNewMods();
-  ev(g, 'GAME.state.money.cash -= 3000000'); // 构造净资产 ≤0（守卫触发条件，见文件头注）
+  ev(g, 'GAME.state.money.cash -= 30000000'); // 构造净资产 ≤0（v4.29 现金千万级，扣3000万才跌破）
   const w = ev(g, 'valComputeWACC()');
   expect(w.eInvalid).toBe(true);
   expect(w.waccBp).toBeNull();

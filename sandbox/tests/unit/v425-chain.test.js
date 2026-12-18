@@ -70,7 +70,7 @@ test('P2-2 退款净额冲减 deduct/food/monthRev（refund 科目+冲销词）'
   expect(sel.ratePct).toBe(7.4);
 });
 
-test('P2-2 冲销进账冲减花费、退款出账进花费且不双计营收', () => {
+test('P2-2 冲销进账冲减花费、负额退款不进花费且不双计营收', () => {
   let g = fresh([rev, je('自助结账机维保', -1600000),
     je('自助结账机维保冲销', 100000),
     je('食材进货', -8000000, 'food'),
@@ -83,8 +83,8 @@ test('P2-2 冲销进账冲减花费、退款出账进花费且不双计营收', 
     je('食材进货', -8000000, 'food'),
     je('食材退款', -400000, 'refund')]);
   sel = J(g, 'chain424aView(1)').sel;
-  expect(sel.deductYuan).toBe(18000);
-  expect(sel.foodYuan).toBe(84000);
+  expect(sel.deductYuan).toBe(16000); // v4.29负额退款不进花费
+  expect(sel.foodYuan).toBe(80000);
   expect(sel.monthRevYuan).toBe(200000);
 });
 
