@@ -325,7 +325,7 @@ function wbTrain(el, d) {
 }
 function wbProfile(el, d, x) {
   el.innerHTML = kvCard('部门档案', [['成立时间', x.founded + ' 年'], ['部门使命', x.mission], ['现任负责人', d.lead], [vpTitle(d), x.vp], ['编制 / 在岗', d.hc + ' 人 / ' + x.staffed + ' 人']]) +
-    plCard('办公设备与资产', [{ t: '资产' }, { t: '数量 / 规格' }, { t: '状态' }], x.assets.map(a => [a[0], a[1], '<span style="color:#7BC98F">' + a[2] + '</span>'])) +
+    plCard('办公设备与资产', [{ t: '资产' }, { t: '数量 / 规格' }, { t: '状态' }], (typeof fix435AssetsLive === 'function' ? fix435AssetsLive(d, x.assets) : x.assets).map(a => [a[0], a[1], '<span style="color:#7BC98F">' + a[2] + '</span>'])) +
     plCard('制度文件', [{ t: '文件' }, { t: '版本' }, { t: '更新' }], [[d.name + '工作手册', 'V3.2', '2026-10'], [d.name + '审批权限表', 'V2.0', '2026-09'], [d.name + '绩效考核办法', 'V1.8', '2026-08']]);
 }
 function wbHeadcount(el, B, d, x) {

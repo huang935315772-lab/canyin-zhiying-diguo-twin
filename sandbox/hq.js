@@ -1748,6 +1748,12 @@ function secHQ(B, tab) {
       try { if (typeof chain434Mount === 'function') chain434Mount(_chain434Box); } catch (e) {}
       var _asset434Box = document.createElement('div'); _asset434Box.id = 'asset434Box'; B.appendChild(_asset434Box);
       try { if (typeof asset434Mount === 'function') asset434Mount(_asset434Box); } catch (e) {}
+      var _trace435Box = document.createElement('div'); _trace435Box.id = 'trace435Box'; B.appendChild(_trace435Box);
+      try { if (typeof trace435Mount === 'function') trace435Mount(_trace435Box); } catch (e) {}
+      var _chain435Box = document.createElement('div'); _chain435Box.id = 'chain435Box'; B.appendChild(_chain435Box);
+      try { if (typeof chain435Mount === 'function') chain435Mount(_chain435Box); } catch (e) {}
+      var _asset435Box = document.createElement('div'); _asset435Box.id = 'asset435Box'; B.appendChild(_asset435Box);
+      try { if (typeof asset435Mount === 'function') asset435Mount(_asset435Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
