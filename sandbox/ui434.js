@@ -3,7 +3,7 @@
  * 自执行 ui434Install()，也可显式调 ui434Init() /
  * ui434Mount()，重复调不会摆出第二份）。只动摆法
  * 与标签，不改一笔经营数值、不落存档键：
- * 本版可见改进：只看八年后到期的——接着 v4.26 只
+ * 本版可见改进：只看七到八年内到期的——接着 v4.26 只
  * 看后年到期的、v4.27 只看大后年到期的、v4.28 只
  * 看四年后到期的、v4.30 只看五年后到期的、
  * v4.31 只看六年后到期的、v4.32 只看七年后到期的，
@@ -107,7 +107,7 @@ function _ui434DialogOpen() {
   });
   return found;
 }
-/* 只看八年后到期的：挑没挑这一档只记在这一回里，
+/* 只看七到八年内到期的：挑没挑这一档只记在这一回里，
  * 不往存档里写。八年后到期照卡面上写的话现认：明说
  * 八年后到期、九十六个月后到期、还有/还剩二千五百
  * 五十六到二千九百二十天到期（数字与中文数都认）的算；
@@ -299,7 +299,7 @@ function _ui434Paint() {
         ? '有事的都八年后到期 · 共 ' + total + ' 张'
         : _ui434Only
           ? '八年后到期的 ' + showingNow + ' 张摆着 · 看全部 ' + total + ' 张'
-          : '只看八年后到期的 ' + showingNow + ' 张 · 共 ' + total + ' 张';
+          : '只看七到八年内到期的 ' + showingNow + ' 张 · 共 ' + total + ' 张';
   btn.disabled = false; /* 禁用改可聚焦 aria-disabled，读屏读得到原因 */
   if (btn.setAttribute) {
     btn.setAttribute('aria-pressed',
@@ -315,7 +315,7 @@ function _ui434Paint() {
           : _ui434Only
             ? '名单里只摆八年后到期的 ' + showingNow +
               ' 张，点开把全部 ' + total + ' 张都摆回来'
-            : '名单里只看八年后到期的 ' + showingNow +
+            : '名单里只看七到八年内到期的 ' + showingNow +
               ' 张，不是八年后到期的先收走，全部共 ' + total + ' 张');
     btn.setAttribute('title', few
       ? '没什么要挑的'

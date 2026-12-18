@@ -464,13 +464,13 @@ function _t435Book(today) {
     } else if (own) {
       who = '总部财务';
     } else if (bizType) {
-      who = '总部';
-      whoMissing = '部门暂缺（账上没写清哪一处）';
+      who = '对方暂缺';
+      whoMissing = '对方暂缺（账上没写清是哪一头）';
     } else {
       who = '来路去向那头';
       whoMissing = '门店或部门暂缺（账上没挂是哪一处）';
     }
-    if (!whoMissing && memo) {
+    if (!bizType && memo) {
       Object.keys(storeById).forEach(function (id) {
         if (memo.indexOf(storeById[id]) >= 0) who = storeById[id];
       });
@@ -590,7 +590,7 @@ function _t435Book(today) {
     });
     row.relatedDocs = docs;
     if (!row.related.length) {
-      row.missing.push('关联的上下游记录暂缺（现账里没对上别的记录）');
+      row.missing.push('同单号或同店的关联记录暂缺（账上没对上别的记录）');
     }
   });
   rows.sort(function (a, b) {
@@ -991,7 +991,7 @@ function trace435CardHTML() {
     'padding:12px;color:#F3EAD8">';
   html += '<div style="font-weight:700;font-size:15px">一笔钱从哪来到哪去</div>';
   html += '<div style="' + _t435SubStyle() + '">' +
-    '挑一笔最近的流水，看看它哪天来的、从哪儿到哪儿、单号多少、关联着哪几笔；账上没记的环节明说暂缺。' +
+    '哪笔钱对不上，挑出来看清来路去向；账上没记的明说暂缺。' +
     '</div>';
   if (_t435Msg) {
     html += '<div role="status" style="margin:6px 0;overflow-wrap:anywhere">' +
@@ -1028,7 +1028,7 @@ function trace435CardHTML() {
       r.direction + ' ' + _t435Money(Math.abs(r.amountYuan)),
       [r.who, r.acctName,
         r.docNo ? '单号 ' + r.docNo : '单号暂缺',
-        r.own ? '这张卡亲手办的' : '',
+        r.own ? '亲手办的这一笔' : '',
         r.missing.length ? '暂缺环节 ' + r.missing.length + ' 处' : '环节齐全',
       ].filter(Boolean).join('，'));
     html += '<button type="button" data-t435-act="sel|' +
@@ -1056,11 +1056,11 @@ function trace435CardHTML() {
         _t435Esc(sel.orderTxt) + '。</div>';
     }
     html += '<div style="' + _t435SubStyle() + ';padding:2px 0">' +
-      '上游关联 ' + sel.upstream.length + ' 笔，下游关联 ' +
+      '这笔之前同单号或同店的流水 ' + sel.upstream.length + ' 笔，之后 ' +
       sel.downstream.length + ' 笔。</div>';
     sel.related.forEach(function (r) {
       html += '<div style="' + _t435SubStyle() + ';padding:2px 0">' +
-        _t435Esc((r.before ? '上游：' : '下游：') + r.text) + '</div>';
+        _t435Esc((r.before ? '之前：' : '之后：') + r.text) + '</div>';
     });
     sel.missing.forEach(function (m) {
       html += '<div style="' + _t435SubStyle() + ';padding:2px 0">' +
@@ -1071,7 +1071,7 @@ function trace435CardHTML() {
     html += '<div style="' + _t435SubStyle() + ';padding:2px 0">' +
       _t435Esc(m) + '</div>';
   });
-  html += '<div style="' + _t435HeadStyle() + '">¥ 亲手干预</div>';
+  html += '<div style="' + _t435HeadStyle() + '">¥ 亲手办一回</div>';
   html += '<div style="margin:4px 0;overflow-wrap:anywhere">' +
     '钱从公司现金出；这一笔只记干预本身与当时账的样子，不改总账流水，一个月后回看当时与眼下对照。' +
     '</div>';
