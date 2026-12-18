@@ -285,7 +285,7 @@ var V377_HIST_DAYS = 213;
 function v377CumLabel(total) {
   var n = (typeof total === 'number' && isFinite(total) && total > 0)
     ? Math.round(total) : 68;
-  return '累计营收（全国' + n + '店，接管前推算、接管后逐日实收）';
+  return '累计营收（全国' + n + '店，接管前推算、接管后实收）';
 }
 /* 历史段折日均：冻结的历史段 ÷ 接管前天数，没冻结回 0 */
 function v377HistDailyYuan() {

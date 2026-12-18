@@ -61,6 +61,28 @@ function _f439Day() {
   } catch (e) {}
   return null;
 }
+/* 任务账里决议任务的部门写的是简称或简称+中心（运
+ * 营/运营中心这类），照部门编号对上全名（简称表照
+ * fix440 的 _F440_SHORT）；全名、简称、简称+中心都
+ * 认，认不出就不算本部门的活。 */
+var _F439_SHORT = {
+  ceo: ['CEO 办公室'], ops: ['运营'], scm: ['供应链'],
+  mkt: ['品牌营销', '营销'], fin: ['财务'],
+  hr: ['人力', '人力资源'], it: ['信息技术'],
+  exp: ['拓展', '拓展建设'], qa: ['质量安全'],
+  law: ['法务', '法务合规'], aud: ['审计', '审计风控'],
+  str: ['战略', '战略数据'], cs: ['客服', '客户服务'],
+  dlv: ['配送', '配送管理'],
+};
+function _f439Mine(d, dept) {
+  if (typeof dept !== 'string' || !dept.trim()) return false;
+  dept = dept.trim();
+  if (dept === d.name || dept + '中心' === d.name) return true;
+  var shorts = _F439_SHORT[d.id] || [];
+  if (shorts.indexOf(dept) >= 0) return true;
+  return dept.slice(-2) === '中心' &&
+    shorts.indexOf(dept.slice(0, -2)) >= 0;
+}
 /* 写死那四行的活名：认得出才换成任务账现算的行，
  * 认不出的表原样返回，不替别人改话。 */
 var _F439_OLD_NAMES = ['完成 Q3 预算执行复盘', '组织部门周例会',
@@ -81,7 +103,7 @@ function fix439TasksLive(d, tasks) {
   } catch (e) {}
   if (!book) return [['本部门任务', '暂缺', '暂缺', false]];
   var mine = book.filter(function (t) {
-    return t && typeof t === 'object' && t.dept === d.name &&
+    return t && typeof t === 'object' && _f439Mine(d, t.dept) &&
       typeof t.name === 'string' && t.name;
   });
   if (!mine.length) return [['眼下没派到本部门的活', '—', '—', false]];

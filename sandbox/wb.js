@@ -317,17 +317,22 @@ function wbApprovals(el, B, d) {
 
 function wbTrain(el, d) {
   /* v4.25：完成率/预算/时长/通过率没培训台账，明说
-   * 暂缺；在培训人数读名册现数。 */
+   * 暂缺；在培训人数读名册现数。v4.41：下期开课日
+   * 子同样没排课账，不摆每月 1 日之类写死日期。 */
   const inTrain = (typeof EMP !== 'undefined' && Array.isArray(EMP))
     ? EMP.filter(e => e && e.dept === d.id && (e.state === '培训中' || (typeof e.trainDue === 'number' && e.trainDue >= wbRaiseDay()))).length
     : null;
-  el.innerHTML = plCard('培训管理', [{ t: '课程' }, { t: '对象' }, { t: '完成率', r: 1 }, { t: '下期', r: 1 }], [['新员工入职培训', '全体新员工', '暂缺', '每月 1 日'], ['岗位技能认证', '一线岗位', '暂缺', '本月 20 日'], ['管理能力提升', '主管及以上', '暂缺', '下月 8 日'], [d.name + '专业技能课', '部门全员', '暂缺', '本周五']]) +
+  el.innerHTML = plCard('培训管理', [{ t: '课程' }, { t: '对象' }, { t: '完成率', r: 1 }, { t: '下期', r: 1 }], [['新员工入职培训', '全体新员工', '暂缺', '暂缺'], ['岗位技能认证', '一线岗位', '暂缺', '暂缺'], ['管理能力提升', '主管及以上', '暂缺', '暂缺'], [d.name + '专业技能课', '部门全员', '暂缺', '暂缺']]) +
     kvCard('培训概况', [['本部门在培训', inTrain == null ? '暂缺' : inTrain + ' 人'], ['年度培训预算', '暂缺'], ['人均培训时长', '暂缺'], ['认证通过率', '暂缺']]);
 }
 function wbProfile(el, d, x) {
-  el.innerHTML = kvCard('部门档案', [['成立时间', x.founded + ' 年'], ['部门使命', x.mission], ['现任负责人', d.lead], [vpTitle(d), x.vp], ['编制 / 在岗', d.hc + ' 人 / ' + x.staffed + ' 人']]) +
+  /* v4.41：成立年份原是按部门 id 哈希编的、制度文件
+   * 版本与更新月是写死的，都没档案账撑着——文件名照
+   * 摆，这几格明说暂缺。deptX 的 founded 字段留着不
+   * 动，只是不再摆出来充数。 */
+  el.innerHTML = kvCard('部门档案', [['成立时间', '暂缺'], ['部门使命', x.mission], ['现任负责人', d.lead], [vpTitle(d), x.vp], ['编制 / 在岗', d.hc + ' 人 / ' + x.staffed + ' 人']]) +
     plCard('办公设备与资产', [{ t: '资产' }, { t: '数量 / 规格' }, { t: '状态' }], (typeof fix435AssetsLive === 'function' ? fix435AssetsLive(d, x.assets) : x.assets).map(a => [a[0], a[1], '<span style="color:#7BC98F">' + a[2] + '</span>'])) +
-    plCard('制度文件', [{ t: '文件' }, { t: '版本' }, { t: '更新' }], [[d.name + '工作手册', 'V3.2', '2026-10'], [d.name + '审批权限表', 'V2.0', '2026-09'], [d.name + '绩效考核办法', 'V1.8', '2026-08']]);
+    plCard('制度文件', [{ t: '文件' }, { t: '版本' }, { t: '更新' }], [[d.name + '工作手册', '暂缺', '暂缺'], [d.name + '审批权限表', '暂缺', '暂缺'], [d.name + '绩效考核办法', '暂缺', '暂缺']]);
 }
 function wbHeadcount(el, B, d, x) {
   el.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>人员编制 · 编制 ' + d.hc + ' 人 / 在岗 ' + x.staffed + ' 人 / 缺编 ' + (d.hc - x.staffed) + ' 人</h4><div class="bar2"><i style="width:' + Math.round(x.staffed / d.hc * 100) + '%"></i></div><div style="display:flex;gap:8px;margin-top:10px"><button class="actBtn" id="expBtn">提交扩编申请</button><button class="actBtn red" id="cutBtn">制定缩编计划</button></div><div id="hcMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +

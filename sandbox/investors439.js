@@ -480,8 +480,9 @@ function _i439BlankSeat(id, meta) {
  * 成交汇总。哪一头不在场就明说暂缺，不拿参考价编挂单
  * 成交。老板自己的挂单成交不在这本账里重复算。 */
 function _i439Book(today) {
-  var book = { known: false, companyCount: 0, tradeCount: 0,
-    amountC: 0, seats: Object.create(null), meta: _i439SeatMeta() };
+  var book = { known: false, companyCount: 0, companyTotal: 0,
+    tradeCount: 0, amountC: 0, seats: Object.create(null),
+    meta: _i439SeatMeta() };
   var companies = null;
   try {
     if (typeof sectorInvCompanies === 'function') {
@@ -505,6 +506,9 @@ function _i439Book(today) {
   Object.keys(book.meta).forEach(function (id) {
     book.seats[id] = _i439BlankSeat(id, book.meta[id]);
   });
+  /* 逐家读，读到的才算数：失败的家数不吞、不冒充全
+   * 场都读到了，一家没读到整本账就不算已知。 */
+  var okCount = 0;
   syms.forEach(function (sym) {
     var orders = null, matched = null;
     try {
@@ -513,6 +517,7 @@ function _i439Book(today) {
     } catch (e) { orders = null; matched = null; }
     if (!Array.isArray(orders) || !matched ||
         !Array.isArray(matched.trades)) return;
+    okCount++;
     orders.slice(0, 64).forEach(function (o) {
       if (!_i439IsObj(o) || !book.seats[String(o.seatId)]) return;
       var s = book.seats[String(o.seatId)];
@@ -535,8 +540,9 @@ function _i439Book(today) {
       if (s) { s.sellTrades++; s.sellQty += qty; s.sellC += amountC; }
     });
   });
-  book.companyCount = syms.length;
-  book.known = true;
+  book.companyCount = okCount;
+  book.companyTotal = syms.length;
+  book.known = okCount > 0;
   return book;
 }
 function _i439FundBook(today) {
@@ -602,11 +608,13 @@ function _i439ClassRow(def, book, fund) {
   var buyOrders = known ? sum('buyOrders') : null;
   var sellOrders = known ? sum('sellOrders') : null;
   var active = known && (buyOrders + sellOrders) > 0;
+  var tradeRows = known ? sum('buyTrades') + sum('sellTrades') : 0;
   var directionTxt = !known ? '方向暂缺'
     : !active ? '今天没出手'
     : netYuan > 0 ? '▲ 今日净买入 ' + _i439Money(netYuan)
     : netYuan < 0 ? '▼ 今日净卖出 ' + _i439Money(-netYuan)
-    : '● 今日买卖相抵';
+    : tradeRows > 0 ? '● 今日买卖相抵'
+    : '● 今日没成交';
   var rhythmParts = seats.filter(function (s) {
     return s.freq != null;
   }).map(function (s) {
@@ -625,6 +633,12 @@ function _i439ClassRow(def, book, fund) {
     missing.push('成长基金没单列席位，这一类的资金、持仓与今日买卖暂缺，不拿一只产品冒充一类人。');
   } else if (def.key === 'index') {
     missing.push('指数基金现账整类没记，资金、持仓与今日买卖全暂缺，不编数。');
+  }
+  if (known && book.companyTotal > book.companyCount) {
+    missing.push('同业股 ' + book.companyTotal + ' 家里只读到 ' +
+      book.companyCount + ' 家的挂单与成交，剩下 ' +
+      (book.companyTotal - book.companyCount) +
+      ' 家暂缺，这一类的数只算读到的。');
   }
   if (known) {
     missing.push(def.name + '赚了亏了现账没记，收益暂缺，不编收益。');
@@ -662,17 +676,20 @@ function _i439ClassRow(def, book, fund) {
       : '可认购的成长产品账也暂缺，这一类先整类看不了。';
     if (!product) missing.push('成长精选产品的净值账暂缺。');
   }
+  var scopeTxt = book.companyTotal > book.companyCount
+    ? '读到的 ' + book.companyCount + ' 家同业股里'
+    : '全场 ' + book.companyCount + ' 家同业股里';
   var todayTxt = !known
     ? '今日挂单与成交暂缺。'
     : !active
-      ? '今日全场 ' + book.companyCount + ' 家同业股里，这一类没挂单、没成交。'
-      : '今日在 ' + book.companyCount + ' 家同业股里挂买单 ' + buyOrders +
+      ? '今日' + scopeTxt + '，这一类没挂单、没成交。'
+      : '今日在' + scopeTxt + '挂买单 ' + buyOrders +
         ' 笔、挂卖单 ' + sellOrders + ' 笔，成交买入 ' + sum('buyTrades') +
         ' 笔 ' + _i439Money(buyYuan) + '、卖出 ' + sum('sellTrades') +
         ' 笔 ' + _i439Money(sellYuan) + '，' +
         (netYuan > 0 ? '净买入 ' + _i439Money(netYuan)
           : netYuan < 0 ? '净卖出 ' + _i439Money(-netYuan)
-          : '买卖相抵') + '。';
+          : tradeRows > 0 ? '买卖相抵' : '没成交') + '。';
   return {
     key: def.key, name: def.name, watch: def.watch, note: def.note,
     known: known,
@@ -694,6 +711,14 @@ function _i439ClassRow(def, book, fund) {
       (fundTxt ? fundTxt + '。' : '') + productTxt,
   };
 }
+/* 同业股读到几家照实说：全读到才称全场，部分失败
+ * 明说总共几家里读到几家。 */
+function _i439ScopeTxt(group) {
+  return group.companyTotal > group.companyCount
+    ? '同业股 ' + group.companyTotal + ' 家里读到 ' +
+      group.companyCount + ' 家'
+    : '全场 ' + group.companyCount + ' 家同业股';
+}
 function _i439Step(kind, today, cash, group, bookKnown, st) {
   var cost = _i439Cost(kind, group.classesKnown);
   var last = st && st.entries.length ? st.entries[0] : null;
@@ -714,8 +739,8 @@ function _i439Step(kind, today, cash, group, bookKnown, st) {
       '之后再办下一回';
   }
   return { kind: kind, kindName: _i439KindNames[kind],
-    can: !why, why: why || ('今日全场 ' + group.companyCount +
-      ' 家同业股成交 ' + group.tradeCount + ' 笔、' +
+    can: !why, why: why || ('今日' + _i439ScopeTxt(group) +
+      '、成交 ' + group.tradeCount + ' 笔、' +
       group.classesKnown + ' 类有席位账，照这个样子办'),
     baseYuan: cost.baseYuan, subYuan: cost.subYuan,
     totalYuan: cost.totalYuan, nextDay: nextDay || null,
@@ -724,10 +749,10 @@ function _i439Step(kind, today, cash, group, bookKnown, st) {
 function _i439EntryView(e, group, today) {
   var due = today >= e.day + _i439Params.coolDays;
   var text = _i439Date(e.day) + '办了' + e.kindName + '（单号 ' +
-    e.docNo + '），花了 ' + _i439Money(e.totalYuan) + '；当时全场 ' +
+    e.docNo + '），花了 ' + _i439Money(e.totalYuan) + '；当时读到 ' +
     e.companiesBefore + ' 家同业股、成交 ' + e.tradesBefore + ' 笔、' +
-    e.classesBefore + ' 类有席位账。眼下全场 ' + group.companyCount +
-    ' 家、成交 ' + group.tradeCount + ' 笔、' + group.classesKnown +
+    e.classesBefore + ' 类有席位账。眼下' + _i439ScopeTxt(group) +
+    '、成交 ' + group.tradeCount + ' 笔、' + group.classesKnown +
     ' 类有席位账。' + (due
       ? '两头只摆对照，成交多了少了有行情冷暖、消息面这些缘故，不都算到这一笔头上。'
       : _i439Date(e.day + _i439Params.coolDays) + '回看当时与眼下对照。');
@@ -771,6 +796,7 @@ function investors439View() {
   var amountYuan = Math.round(book.amountC / 100);
   var group = {
     companyCount: book.companyCount,
+    companyTotal: book.companyTotal,
     tradeCount: book.tradeCount,
     amountYuan: amountYuan,
     buyYuan: amountYuan, sellYuan: amountYuan,
@@ -792,12 +818,19 @@ function investors439View() {
       _i439Money(foreign.sellYuan) + '，' +
       (foreign.netYuan > 0 ? '净买入 ' + _i439Money(foreign.netYuan)
         : foreign.netYuan < 0 ? '净卖出 ' + _i439Money(-foreign.netYuan)
-        : '买卖相抵') + '，看城里大气候出手。';
+        : (foreignSeat.buyTrades + foreignSeat.sellTrades) > 0
+          ? '买卖相抵' : '没成交') + '，看城里大气候出手。';
   }
   var missing = [];
   if (!book.known) {
     missing.push('同业名单、席位挂单与成交记录暂缺，七类人眼下怎么买卖先看不了，不编方向。');
-  } else if (!book.tradeCount) {
+  } else if (book.companyTotal > book.companyCount) {
+    missing.push('同业股 ' + book.companyTotal + ' 家里只读到 ' +
+      book.companyCount + ' 家的挂单与成交，剩下 ' +
+      (book.companyTotal - book.companyCount) +
+      ' 家暂缺，下面的数只算读到的，不冒充全场。');
+  }
+  if (book.known && !book.tradeCount) {
     missing.push('今日全场还没成交，各类方向先摆不出来，明说暂缺。');
   }
   missing.push('成长基金没单列席位、指数基金整类没记，这两类暂缺明说，不编资金持仓。');
@@ -807,7 +840,10 @@ function investors439View() {
   var review = _i439Review(st, group, today);
   var text = !book.known
     ? '席位与成交的账还没对上，七类投资者眼下怎么买卖先看不了，不编方向、不编资金。'
-    : '今日全场 ' + group.companyCount + ' 家同业股，席位彼此成交 ' +
+    : (group.companyTotal > group.companyCount
+        ? '今日同业股 ' + group.companyTotal + ' 家里读到 ' +
+          group.companyCount + ' 家的挂单与成交，席位彼此成交 '
+        : '今日全场 ' + group.companyCount + ' 家同业股，席位彼此成交 ') +
       group.tradeCount + ' 笔、成交额 ' + _i439Money(group.amountYuan) +
       '；七类里 ' + group.classesKnown +
       ' 类有席位账可看，成长基金与指数基金暂缺明说。' +
@@ -911,8 +947,8 @@ function investors439Help(kindName, confirmed, opts) {
   if (!yesKey || !askedKey) {
     _i439Confirm = confirmKey;
     return _i439Reject('confirm',
-      '真要' + step.kindName + '吗？今日全场 ' + g.companyCount +
-      ' 家同业股成交 ' + g.tradeCount + ' 笔、成交额 ' +
+      '真要' + step.kindName + '吗？今日' + _i439ScopeTxt(g) +
+      '、成交 ' + g.tradeCount + ' 笔、成交额 ' +
       _i439Money(g.amountYuan) + '，七类里 ' + g.classesKnown +
       ' 类有席位账。' + (kind === 'roadshow'
         ? '请券商把机构请到一起，讲自家门店与现金流的样子，办事底钱 '
@@ -975,7 +1011,7 @@ function investors439Help(kindName, confirmed, opts) {
   var seq = _i439NextSeq(st);
   var docNo = _i439DocPrefix[kind] + '-' + _i439Ymd(today) + '-' +
     String(seq).padStart(3, '0');
-  var basis = '全场 ' + g.companyCount + ' 家同业股、成交 ' +
+  var basis = _i439ScopeTxt(g) + '、成交 ' +
     g.tradeCount + ' 笔、成交额 ' + _i439Money(g.amountYuan) + '、' +
     g.classesKnown + ' 类有席位账；亲手办' + step.kindName +
     '，底钱 ' + _i439Money(step.baseYuan) + '、跑动花费 ' +

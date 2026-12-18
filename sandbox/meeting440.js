@@ -15,7 +15,7 @@
  *      额，流水没读完明说不完整，读法照 hqwalk434）、
  *      门店数；运营总监报门店数、昨日单量、顾客评
  *      分均值、集团仓快见底的食材样数；人力经理报
- *      员工名册在职人数、门店名单记的店员合计。姓
+ *      员工名册在职人数、门店名单记的编制合计。姓
  *      名读总部名册（DEPTS 各中心 lead），读不到只
  *      称职务。行事风格读负责人那本账（orgExecOf
  *      的保守/稳健/激进），读不到明说性格账暂缺、
@@ -229,8 +229,8 @@ function _m440JournalVerified() {
     var m = /(?:MT|MR)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
     var hM = new RegExp('^' + _m440KindNames[kind] +
-      ' 门店(\\d+)家 单量(\\d+) 评分(\\d+) 营收(-?\\d+)（单号 ' +
-      m[0] + '）$').exec(memo);
+      ' 门店(\\d+)家 单量(\\d+|暂缺) 评分(\\d+|暂缺) ' +
+      '营收(-?\\d+|暂缺)（单号 ' + m[0] + '）$').exec(memo);
     if (!hM) return;
     var biz = _m440IsObj(e.bizRef) ? e.bizRef : null;
     if (!biz || biz.type !== 'meeting440' || String(biz.id) !== 'hq') return;
@@ -238,7 +238,10 @@ function _m440JournalVerified() {
       docNo: m[0], kind: kind,
       day: Math.floor(_m440Num(e.day, 0, 100000, 0)),
       amountYuan: Math.round(-_m440Num(e.amountC, -10000000000000, 0, 0) / 100),
-      stores: +hM[1], orders: +hM[2], ratingTenths: +hM[3], revYuan: +hM[4],
+      stores: +hM[1],
+      orders: hM[2] === '暂缺' ? null : +hM[2],
+      ratingTenths: hM[3] === '暂缺' ? null : +hM[3],
+      revYuan: hM[4] === '暂缺' ? null : +hM[4],
     });
   });
   journal.forEach(function (e) {
@@ -275,11 +278,15 @@ function _m440Clean(st) {
     var n = _m440ReadNum(v, lo, hi);
     return n == null ? null : Math.round(n);
   };
+  /* 当时暂缺的单量/评分/营收照实记暂缺（null），不写
+   * 0 冒充真记；清洗允许 null，有数时照范围验。 */
   var snapOk = function (stores, orders, ratingTenths, revYuan) {
     return stores != null && stores >= 1 &&
-      orders != null && orders >= 0 &&
-      ratingTenths != null && ratingTenths >= 0 && ratingTenths <= 50 &&
-      revYuan != null;
+      (orders == null || (orders >= 0 && orders <= 100000000)) &&
+      (ratingTenths == null ||
+        (ratingTenths >= 0 && ratingTenths <= 50)) &&
+      (revYuan == null ||
+        (revYuan >= -100000000000 && revYuan <= 100000000000));
   };
   var pushEntry = function (o) {
     var cost = _m440Cost(o.kind, o.storesBefore);
@@ -288,7 +295,7 @@ function _m440Clean(st) {
       kindName: _m440KindNames[o.kind],
       storesBefore: o.storesBefore,
       ordersBefore: o.ordersBefore,
-      ratingBefore: o.ratingTenths / 10,
+      ratingBefore: o.ratingTenths == null ? null : o.ratingTenths / 10,
       revBefore: o.revYuan,
       baseYuan: cost.baseYuan, subYuan: cost.subYuan,
       totalYuan: cost.totalYuan,
@@ -344,7 +351,9 @@ function _m440Clean(st) {
       h.amountYuan === e.totalYuan && h.kind === e.kind &&
       h.stores === e.storesBefore &&
       h.orders === e.ordersBefore &&
-      h.ratingTenths === Math.round(e.ratingBefore * 10) &&
+      (h.ratingTenths == null ? e.ratingBefore == null
+        : e.ratingBefore != null &&
+          h.ratingTenths === Math.round(e.ratingBefore * 10)) &&
       h.revYuan === e.revBefore;
   };
   entries.forEach(function (e) {
@@ -726,32 +735,33 @@ function _m440Speaker(role, f) {
       lines.push('员工名册暂缺：名册还没对上，我不敢报人数。');
     }
     if (f.storeStaff != null) {
-      lines.push('门店名单记的店员一共 ' + f.storeStaff + ' 人（' +
-        f.storeStaffStores + ' 家店报了人数' +
+      /* 名单上记的是各店编制，不是实际在岗店员人数 */
+      lines.push('门店名单记的编制合计 ' + f.storeStaff + ' 人（' +
+        f.storeStaffStores + ' 家店报了编制' +
         (f.storesOpen ? '，营业中 ' + f.storesOpen + ' 家店' : '') + '）。');
     } else {
-      missing.push('门店店员人数');
-      lines.push('门店店员人数暂缺：名单上没记各店几个人。');
+      missing.push('门店编制合计');
+      lines.push('门店编制暂缺：名单上没记各店编制几人。');
     }
     lines.push(storesLine());
     var avgStaff = (f.storeStaff != null && f.storeStaffStores)
       ? Math.round(f.storeStaff / f.storeStaffStores * 10) / 10 : null;
     if (f.staffRoster == null && f.storeStaff == null) {
       stance = '提醒';
-      opinion = '名册和门店人数都暂缺，我先把人数对清楚，' +
+      opinion = '名册和门店编制都暂缺，我先把人数对清楚，' +
         '人手够不够说不准之前，排班的决议别下太满。';
     } else if (avgStaff != null && avgStaff < 8) {
       stance = '提醒';
-      opinion = '报了人数的店平均每家约 ' + avgStaff +
-        ' 人，有些店人手偏紧，高峰容易排队；' +
+      opinion = '报了编制的店平均每家编制约 ' + avgStaff +
+        ' 人，有些店编制偏小、人手偏紧，高峰容易排队；' +
         '先把缺人的店排个先后，补人比催出餐要紧。';
     } else if (avgStaff == null) {
       stance = '保留';
-      opinion = '在职人数报得上来，但各店几个人还没收齐，' +
+      opinion = '在职人数报得上来，但各店编制还没收齐，' +
         '平均数出来之前，招人的先后先别拍死。';
     } else {
       stance = '保留';
-      opinion = '报了人数的店平均每家约 ' + avgStaff +
+      opinion = '报了编制的店平均每家编制约 ' + avgStaff +
         ' 人，人手大体转得开，但缺人的店和离职的动静还得盯着，' +
         '高峰那几家别抽人去支援新店。';
     }
@@ -810,8 +820,13 @@ function _m440EntryView(e, f, today) {
       : '、本月营收流水暂缺');
   var text = _m440Date(e.day) + '下了决议' + e.kindName + '（单号 ' +
     e.docNo + '），花了 ' + _m440Money(e.totalYuan) + '；当时有档案的门店 ' +
-    e.storesBefore + ' 家、昨日 ' + e.ordersBefore + ' 单、评分 ' +
-    e.ratingBefore + ' 分、本月堂食营收流水 ' + _m440Money(e.revBefore) +
+    e.storesBefore + ' 家、' +
+    (e.ordersBefore == null ? '昨日单量暂缺'
+      : '昨日 ' + e.ordersBefore + ' 单') + '、' +
+    (e.ratingBefore == null ? '评分暂缺'
+      : '评分 ' + e.ratingBefore + ' 分') + '、' +
+    (e.revBefore == null ? '本月堂食营收流水暂缺'
+      : '本月堂食营收流水 ' + _m440Money(e.revBefore)) +
     '。' + nowTxt + '。' + (due
       ? '两头只摆对照，单量评分多了少了有天气、商圈人流这些缘故，不都算到这一笔头上。'
       : _m440Date(e.day + _m440Params.coolDays) + '回看当时与眼下对照。');
@@ -963,12 +978,13 @@ function _m440RecordAlive(docNo) {
   return !!(st && Array.isArray(st.entries) &&
     st.entries.some(function (e) { return e.docNo === docNo; }));
 }
+/* 当时账面的样子：暂缺保留 null，不写 0 冒充真记 */
 function _m440Snap(f) {
   return {
-    stores: f.storesListed || 0,
-    orders: f.ordersYesterday || 0,
-    ratingTenths: f.ratingAvg != null ? Math.round(f.ratingAvg * 10) : 0,
-    revYuan: f.monthRevYuan || 0,
+    stores: f.storesListed == null ? null : f.storesListed,
+    orders: f.ordersYesterday == null ? null : f.ordersYesterday,
+    ratingTenths: f.ratingAvg != null ? Math.round(f.ratingAvg * 10) : null,
+    revYuan: f.monthRevYuan == null ? null : f.monthRevYuan,
   };
 }
 
@@ -1063,14 +1079,21 @@ function meeting440Help(kindName, confirmed, opts) {
   var seq = _m440NextSeq(st);
   var docNo = _m440DocPrefix[kind] + '-' + _m440Ymd(today) + '-' +
     String(seq).padStart(3, '0');
-  var basis = '有档案的门店 ' + snap.stores + ' 家、昨日 ' + snap.orders +
-    ' 单、评分 ' + (snap.ratingTenths / 10) + ' 分、本月堂食营收流水 ' +
-    _m440Money(snap.revYuan) + '；亲手下决议' + step.kindName +
+  var basis = '有档案的门店 ' + snap.stores + ' 家、' +
+    (snap.orders == null ? '昨日单量暂缺'
+      : '昨日 ' + snap.orders + ' 单') + '、' +
+    (snap.ratingTenths == null ? '评分暂缺'
+      : '评分 ' + (snap.ratingTenths / 10) + ' 分') + '、' +
+    (snap.revYuan == null ? '本月堂食营收流水暂缺'
+      : '本月堂食营收流水 ' + _m440Money(snap.revYuan)) +
+    '；亲手下决议' + step.kindName +
     '，底钱 ' + _m440Money(step.baseYuan) + '、跑动花费 ' +
     _m440Money(step.subYuan) + '，钱从公司现金出，不改门店经营账。';
   var why = step.kindName + ' 门店' + snap.stores +
-    '家 单量' + snap.orders + ' 评分' + snap.ratingTenths +
-    ' 营收' + snap.revYuan + '（单号 ' + docNo + '）';
+    '家 单量' + (snap.orders == null ? '暂缺' : snap.orders) +
+    ' 评分' + (snap.ratingTenths == null ? '暂缺' : snap.ratingTenths) +
+    ' 营收' + (snap.revYuan == null ? '暂缺' : snap.revYuan) +
+    '（单号 ' + docNo + '）';
   if (!_m440PayCompany(step.totalYuan, why)) {
     undoKey();
     _m440GateRollback(gateOpts);
@@ -1084,7 +1107,8 @@ function meeting440Help(kindName, confirmed, opts) {
     kindName: step.kindName,
     storesBefore: snap.stores,
     ordersBefore: snap.orders,
-    ratingBefore: snap.ratingTenths / 10,
+    ratingBefore: snap.ratingTenths == null ? null
+      : snap.ratingTenths / 10,
     revBefore: snap.revYuan,
     baseYuan: step.baseYuan, subYuan: step.subYuan,
     totalYuan: step.totalYuan,
@@ -1108,15 +1132,19 @@ function meeting440Help(kindName, confirmed, opts) {
   _m440Msg = '✓ ' + _m440Date(today) + '，下了决议' + step.kindName +
     '（单号 ' + docNo + '），花了 ' + _m440Money(step.totalYuan) +
     '（底钱 ' + _m440Money(step.baseYuan) + '、跑动花费 ' +
-    _m440Money(step.subYuan) + '）；当时昨日 ' + snap.orders +
-    ' 单、评分 ' + (snap.ratingTenths / 10) + ' 分，' +
+    _m440Money(step.subYuan) + '）；' +
+    (snap.orders == null ? '当时昨日单量暂缺'
+      : '当时昨日 ' + snap.orders + ' 单') + '、' +
+    (snap.ratingTenths == null ? '评分暂缺'
+      : '评分 ' + (snap.ratingTenths / 10) + ' 分') + '，' +
     _m440Date(today + _m440Params.coolDays) +
     '回看当时与眼下对照。两条决议合算隔三十天再下下一条。';
   return {
     ok: true, docNo: docNo, kind: kind, kindName: step.kindName,
     storesBefore: snap.stores,
     ordersBefore: snap.orders,
-    ratingBefore: snap.ratingTenths / 10,
+    ratingBefore: snap.ratingTenths == null ? null
+      : snap.ratingTenths / 10,
     revBefore: snap.revYuan,
     baseYuan: step.baseYuan, subYuan: step.subYuan,
     totalYuan: step.totalYuan,
