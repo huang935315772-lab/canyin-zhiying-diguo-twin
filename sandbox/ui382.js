@@ -18,7 +18,8 @@
 var V382_CSS = [
   /* —— 二、地图详细版：底垫地皮色，不一片白 —— */
   '#crFull,#crStage,#crMap{background:#C7C0A6!important}',
-  '#crMap canvas,#crStage canvas{background:#C7C0A6}',
+  '#crMap canvas{background:#C7C0A6}',
+  '#crWxCanvas{background:transparent!important}', /* v4.13 天气画布在地图上层，垫地皮色会把整张地图盖成淡黄 */
   '#crAtmo{opacity:.18!important}',
   '#crFog{max-height:100%}',
   '#mapTools button[data-ml="d3"]{min-width:92px;min-height:44px;' +

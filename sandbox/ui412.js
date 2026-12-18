@@ -330,17 +330,25 @@ function _ui412Paint() {
   var empty = _ui412ById('ui412Empty');
   if (empty) {
     var showing = unsched.filter(function (chip) {
-      return !chip.style || chip.style.display !== 'none';
+      return (!chip.style || chip.style.display !== 'none') &&
+        !_ui412HasClass(chip, 'ui410Hidden');
     }).length;
     var showEmpty = _ui412Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
     if (showEmpty) {
-      empty.textContent = '还没排上的这会儿都收在别的档里了';
+      empty.textContent = '还没排上的这会儿都没摆在名单里';
     }
   }
   var btn = _ui412ById('ui412OnlyBtn');
   if (!btn) return;
-  var few = total === 0 || m === 0 || m === total;
+  var visChips = chips.filter(function (chip) {
+    return (!chip.style || chip.style.display !== 'none') &&
+      !_ui412HasClass(chip, 'ui410Hidden');
+  });
+  var visUnsched = visChips.filter(_ui412ChipUnscheduled).length;
+  var showingNow = _ui412Only ? visUnsched : m;
+  var few = !_ui412Only && (visChips.length === 0 ||
+    visUnsched === 0 || visUnsched === visChips.length);
   btn.textContent = total === 0
     ? '眼前没哪张有事，不用挑'
     : m === 0
@@ -348,7 +356,7 @@ function _ui412Paint() {
       : m === total
         ? '有事的都还没排上 · 共 ' + total + ' 张'
         : _ui412Only
-          ? '还没排上的 ' + m + ' 张摆着 · 看全部 ' + total + ' 张'
+          ? '还没排上的 ' + showingNow + ' 张摆着 · 看全部 ' + total + ' 张'
           : '只看还没排上的 ' + m + ' 张 · 共 ' + total + ' 张';
   btn.disabled = few;
   if (btn.setAttribute) {
@@ -364,7 +372,7 @@ function _ui412Paint() {
         : m === total
           ? '眼前有事的 ' + total + ' 张都还没排上，都摆在名单里，不用再挑'
           : _ui412Only
-            ? '名单里只摆还没排上的 ' + m +
+            ? '名单里只摆还没排上的 ' + showingNow +
               ' 张，点开把全部 ' + total + ' 张都摆回来'
             : '名单里只看还没排上的 ' + m +
               ' 张，已经排上的先收走，全部共 ' + total + ' 张');
@@ -473,6 +481,8 @@ function _ui412EnsureBtn() {
         document.createElement) {
       empty = document.createElement('span');
       empty.id = 'ui412Empty';
+      empty.setAttribute('role', 'status');
+      empty.setAttribute('aria-live', 'polite');
       empty.hidden = true;
     }
     if (btn.parentNode !== row) {

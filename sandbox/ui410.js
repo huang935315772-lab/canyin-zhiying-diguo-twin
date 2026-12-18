@@ -69,6 +69,9 @@ var UI410_CSS = [
     'cursor:default}',
   '#ui407SeenRow button#ui410UrgentBtn:disabled:hover{' +
     'border-color:rgba(216,178,106,.6)}',
+  /* v4.13深查：这边收走只添一层 class，不动别档的藏显，
+   * 免先开最急再切没看过时把看过的摆回来。 */
+  '#ui406BusyList button.ui410Hidden{display:none!important}',
   /* —— 二、本版新卡同口径加固（带 a/b 的编号逐个认，
    * 不靠 410Box 尾巴，免得像前几版那样漏掉） —— */
   '#sheetBody [id^="chain410"][id$="Box"]:not([id$="CardBox"]),' +
@@ -193,6 +196,21 @@ function _ui410HasClass(el, name) {
   return (' ' + String(el.className || '') + ' ')
     .indexOf(' ' + name + ' ') >= 0;
 }
+function _ui410SetClass(el, name, on) {
+  try {
+    if (el.classList && el.classList.toggle) {
+      el.classList.toggle(name, !!on); return;
+    }
+  } catch (e) {}
+  var cls = String(el.className || '').split(/\s+/)
+    .filter(function (c) { return c && c !== name; });
+  if (on) cls.push(name);
+  el.className = cls.join(' ');
+}
+function _ui410VisibleByOthers(chip) {
+  return (!chip.style || chip.style.display !== 'none') &&
+    !_ui410HasClass(chip, 'ui412Hidden');
+}
 /* 弹层开着没：开着就先让开，不添钮不切换，免得
  * 底下的页在弹层背后动来动去。空盒子、藏起来的、
  * 没占地方的都不算开着。 */
@@ -276,7 +294,7 @@ function _ui410UrgentKeys() {
       hiddenBySeen = mode === 'unseen' && !!k &&
         typeof _ui407Seen !== 'undefined' && !!_ui407Seen[k];
     } catch (e) {}
-    if (hiddenBySeen) return;
+    if (hiddenBySeen || !_ui410VisibleByOthers(chip)) return;
     rows.push({ chip: chip, idx: idx,
       score: _ui410ChipScore(chip) });
   });
@@ -311,45 +329,32 @@ function _ui410Paint() {
   var chips = _ui410Chips();
   var total = chips.length;
   var urgent = _ui410UrgentKeys();
-  if (_ui410UrgentOnly && total <= UI410_URGENT_CAP) {
+  var candidates = chips.filter(_ui410VisibleByOthers).length;
+  if (_ui410UrgentOnly && candidates <= UI410_URGENT_CAP &&
+      total <= UI410_URGENT_CAP) {
     _ui410UrgentOnly = false;
   }
   chips.forEach(function (chip) {
-    var hiddenBySeen = false;
-    try {
-      var k = (typeof _ui407KeyOf === 'function')
-        ? _ui407KeyOf(chip) : '';
-      var mode = (typeof ui407Mode === 'function')
-        ? ui407Mode() : 'all';
-      hiddenBySeen = mode === 'unseen' && !!k &&
-        typeof _ui407Seen !== 'undefined' && !!_ui407Seen[k];
-    } catch (e) {}
-    var hide = _ui410UrgentOnly && !hiddenBySeen &&
-      urgent.indexOf(chip) < 0;
-    if (hide) {
-      if (chip.style) chip.style.display = 'none';
-      if (chip.setAttribute) {
-        chip.setAttribute('aria-hidden', 'true');
-        chip.setAttribute('data-ui410-hidden', '1');
-      }
-    } else if (chip.getAttribute &&
-        chip.getAttribute('data-ui410-hidden') === '1') {
-      /* 只摆回这边收走的：只看没看过那档藏起来的
-       * 没带这个记号，不跟着摆回来。 */
-      if (chip.removeAttribute) {
-        chip.removeAttribute('data-ui410-hidden');
-        chip.removeAttribute('aria-hidden');
-      }
-      if (chip.style) chip.style.display = '';
+    var hide = _ui410UrgentOnly && urgent.indexOf(chip) < 0;
+    _ui410SetClass(chip, 'ui410Hidden', hide);
+    if (chip.setAttribute && hide) {
+      chip.setAttribute('data-ui410-hidden', '1');
+    } else if (chip.removeAttribute) {
+      chip.removeAttribute('data-ui410-hidden');
     }
   });
+  var showing = urgent.filter(function (chip) {
+    return _ui410VisibleByOthers(chip);
+  }).length;
   var btn = _ui410ById('ui410UrgentBtn');
   if (!btn) return;
-  var few = total <= UI410_URGENT_CAP;
+  var few = !_ui410UrgentOnly && candidates <= UI410_URGENT_CAP;
   btn.textContent = few
-    ? '有事的就 ' + total + ' 张，都摆着'
+    ? (total <= UI410_URGENT_CAP
+      ? '有事的就 ' + total + ' 张，都摆着'
+      : '眼前摆着的就 ' + candidates + ' 张，不用再挑')
     : _ui410UrgentOnly
-      ? '最急的 ' + urgent.length + ' 张摆着 · 看全部 ' + total + ' 张'
+      ? '最急的 ' + showing + ' 张摆着 · 看全部 ' + total + ' 张'
       : '只看最急的 ' + UI410_URGENT_CAP + ' 张 · 共 ' + total + ' 张';
   btn.disabled = few;
   if (btn.setAttribute) {
@@ -361,7 +366,7 @@ function _ui410Paint() {
     btn.setAttribute('aria-label', few
       ? '眼前有事的就 ' + total + ' 张，都摆在名单里，不用再挑最急的'
       : _ui410UrgentOnly
-        ? '名单里只摆最急的 ' + urgent.length +
+        ? '名单里只摆最急的 ' + showing +
           ' 张，点开把全部 ' + total + ' 张都摆回来'
         : '名单里只看最急的 ' + UI410_URGENT_CAP +
           ' 张，其余先收走，全部共 ' + total + ' 张');
@@ -378,7 +383,9 @@ function _ui410Paint() {
  * 不把页再滚一截。 */
 function ui410ToggleUrgent() {
   if (_ui410DialogOpen()) return _ui410UrgentOnly;
-  if (_ui410Chips().length <= UI410_URGENT_CAP) {
+  if (!_ui410UrgentOnly &&
+      _ui410Chips().filter(_ui410VisibleByOthers).length <=
+        UI410_URGENT_CAP) {
     _ui410UrgentOnly = false;
     _ui410Paint();
     return _ui410UrgentOnly;
@@ -390,11 +397,15 @@ function ui410ToggleUrgent() {
     try { ae = document.activeElement; } catch (e) {}
     var chips = _ui410Chips();
     if (ae && chips.indexOf(ae) >= 0 &&
-        ae.style && ae.style.display === 'none') {
+        (_ui410HasClass(ae, 'ui410Hidden') ||
+         !_ui410VisibleByOthers(ae))) {
       var target = null;
-      chips.forEach(function (chip) {
-        if (!target && (!chip.style ||
-            chip.style.display !== 'none')) target = chip;
+      chips.slice().sort(function (a, b) {
+        return ((+((a.style || {}).order) || 0) -
+          (+((b.style || {}).order) || 0));
+      }).forEach(function (chip) {
+        if (!target && !_ui410HasClass(chip, 'ui410Hidden') &&
+            _ui410VisibleByOthers(chip)) target = chip;
       });
       target = target || _ui410ById('ui410UrgentBtn');
       if (target && target.focus) {

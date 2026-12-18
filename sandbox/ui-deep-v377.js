@@ -251,22 +251,62 @@ function v377FixSignText(s) {
     .replace(/今日净变化\s*\+0\s*家/g, '今日净变化 0 家（没增没减）');
   return out;
 }
-/* 累计营收显示源：账上已入账的加上今日开门到现在，
- * 不再出现累计比今日还小；两边都读不到回 null 不编。 */
-function v377CumYuan(ledgerC, todayRev, revTotalSum) {
+/* 累计营收显示源：接管前 68 店已经在营业的历史营收 +
+ * 接管后账上已入账 + 今日开门到现在。v4.13 修：此前只算
+ * 接管后账本，68 家店累计才一万上下，与门店规模对不上。
+ * 历史段按有档案店单日营收均值 × 全国门店数 × 接管前
+ * 天数（开局第 214 天，接管前 213 天）推算，冻结一次
+ * 不随单日波动回落；读不到门店数据回 null 不编。 */
+function v377CumYuan(ledgerC, todayRev, revTotalSum, openingHistYuan) {
   var led = (typeof ledgerC === 'number' && isFinite(ledgerC) &&
     ledgerC > 0) ? ledgerC / 100 : 0;
   var today = (typeof todayRev === 'number' && isFinite(todayRev) &&
     todayRev > 0) ? todayRev : 0;
   var hist = (typeof revTotalSum === 'number' && isFinite(revTotalSum) &&
     revTotalSum > 0) ? revTotalSum : 0;
-  var best = Math.max(led + today, hist + today, today);
+  var opening = (typeof openingHistYuan === 'number' &&
+    isFinite(openingHistYuan) && openingHistYuan > 0)
+    ? openingHistYuan : 0;
+  var best = Math.max(opening + Math.max(led, hist) + today,
+    led + today, hist + today, today);
   return best > 0 ? Math.round(best) : null;
+}
+var _v377OpeningHist = null;
+function v377OpeningHistYuan() {
+  if (_v377OpeningHist != null) return _v377OpeningHist;
+  try {
+    var list = (typeof BIZ !== 'undefined' && BIZ &&
+      Array.isArray(BIZ.storesX)) ? BIZ.storesX : [];
+    var revs = list.map(function (x) {
+      return x && x.revenue > 0 ? x.revenue : 0;
+    }).filter(function (v) { return v > 0; });
+    if (!revs.length) return 0;
+    var avg = revs.reduce(function (n, v) { return n + v; }, 0) /
+      revs.length;
+    var total = 68;
+    try {
+      if (typeof GAME !== 'undefined' && GAME.state &&
+          GAME.state.stores && GAME.state.stores.total > 0) {
+        total = GAME.state.stores.total;
+      }
+    } catch (e) {}
+    var day = (typeof SIM !== 'undefined' && SIM && SIM.day > 0)
+      ? SIM.day : 214;
+    var daysBefore = Math.max(0, Math.min(day - 1, 213));
+    _v377OpeningHist = Math.round(avg * total * daysBefore);
+    return _v377OpeningHist;
+  } catch (e) { return 0; }
 }
 function v377MoneyWan(yuan) {
   if (typeof yuan !== 'number' || !isFinite(yuan)) return '—';
   var neg = yuan < 0 ? '-' : '';
   var v = Math.abs(yuan);
+  if (v >= 100000000) {
+    var yi = v / 100000000;
+    var ytxt = (Math.round(yi * 100) / 100).toString()
+      .replace(/\.0+$/, '').replace(/(\.\d)0$/, '$1');
+    return neg + '¥' + ytxt + ' 亿';
+  }
   if (v >= 10000) {
     var w = v / 10000;
     var txt = (Math.round(w * 10) / 10).toString()
@@ -428,11 +468,11 @@ function _v377Labels() {
         return n + (x && x.revTotal > 0 ? x.revTotal : 0);
       }, 0);
     }
-    var cum = v377CumYuan(led, today, hist);
+    var cum = v377CumYuan(led, today, hist, v377OpeningHistYuan());
     var valEl = _v377ById('stRevVal');
     if (cum != null && valEl) _v377Text(valEl, v377MoneyWan(cum));
     var subEl = _v377ById('stRevSub');
-    if (subEl) _v377Text(subEl, '累计营收（开业至今，含今日）');
+    if (subEl) _v377Text(subEl, '累计营收（68店开业至今，含今日）');
   } catch (e) {}
   /* 全市门店：今年约数与 2024 基数分开写 */
   _v377All('#cityPanel *').forEach(function (el) {

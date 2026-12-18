@@ -336,7 +336,7 @@ function asset412Validate(rows) {
     list = [];
     asset412Books().forEach(function (b) {
       b.entries.forEach(function (e) {
-        if (e.id) list.push({ id: e.id, bookKey: b.key, name: e.name });
+        list.push({ id: e.id || null, bookKey: b.key, name: e.name });
       });
     });
   }
@@ -410,7 +410,7 @@ function _a412CleanEntry(book, e) {
   var count = (typeof e.count === 'number' && isFinite(e.count) && e.count >= 0)
     ? Math.min(1000000, e.count) : null;
   return {
-    id: typeof e.id === 'string' && e.id ? e.id.slice(0, 64) : null,
+    id: typeof e.id === 'string' && e.id ? e.id.slice(0, 200) : null,
     bookKey: book.key, name: name,
     catName: typeof e.catName === 'string' && e.catName
       ? e.catName.slice(0, 20) : book.name.replace(/册$/, ''),
@@ -420,7 +420,8 @@ function _a412CleanEntry(book, e) {
     reuse: typeof e.reuse === 'string' && e.reuse
       ? e.reuse.slice(0, 120) : book.reuse,
     count: count,
-    countText: typeof e.countText === 'string' && e.countText
+    countText: typeof e.countText === 'string' && e.countText &&
+        !/(造价|舒适|仓里量|用量|价格|成本|利润|营收|\d)/.test(e.countText)
       ? e.countText.slice(0, 160) : '眼下多少暂缺，不编数。',
     examples: _a412Arr(e.examples)
       ? e.examples.filter(function (x) { return typeof x === 'string'; })
@@ -429,7 +430,7 @@ function _a412CleanEntry(book, e) {
       : [],
     tracks: _a412Arr(e.tracks)
       ? e.tracks.filter(function (x) { return typeof x === 'string'; })
-        .slice(0, 12).map(function (x) { return x.slice(0, 20); })
+        .slice(0, 24).map(function (x) { return x.slice(0, 20); })
       : [],
     sample: e.sample === true,
     batch: (e.batch === 1 || e.batch === 2 || e.batch === 3 || e.batch === 4 || e.batch === 5 || e.batch === 6 || e.batch === 7 || e.batch === 8 || e.batch === 9 || e.batch === 10 || e.batch === 11 || e.batch === 12 || e.batch === 13 || e.batch === 14 || e.batch === 15 || e.batch === 16 || e.batch === 17 || e.batch === 18 || e.batch === 19) ? e.batch : 0,
@@ -443,7 +444,11 @@ function _a412Gather() {
     try { rows = fn(); } catch (e) { rows = null; }
     if (!Array.isArray(rows)) return;
     rows.slice(0, 32).forEach(function (row) {
-      if (!_a412Obj(row) || !_a412BookOf(row.key) || got[row.key]) return;
+      if (!_a412Obj(row) || !_a412BookOf(row.key)) return;
+      /* v4.13深查：上一版某册没对上（missing/空册）时往前补，
+       * 不被空册占位挡住。 */
+      if (got[row.key] && got[row.key].status !== 'missing' &&
+          got[row.key].entries.length) return;
       if (!Array.isArray(row.entries)) return;
       var book = _a412BookOf(row.key);
       var sliced = row.entries.slice(0, ASSET412_PARAMS.rowCap);
@@ -533,7 +538,17 @@ function _a412Collect() {
     key = JSON.stringify([st && st.time ? st.time.day : null,
       st && st.stores ? st.stores.list : null,
       st && st.inventory ? st.inventory.items : null,
-      st && st.dishes ? [st.dishes.menu, st.dishes.library] : null]);
+      st && st.dishes ? [st.dishes.menu, st.dishes.library] : null,
+      (function () {
+        try {
+          var _pb413 = typeof asset411Books === 'function'
+            ? asset411Books() : null;
+          return _pb413 ? _pb413.map(function (b) {
+            return [b.key, b.status, (b.entries || []).map(
+              function (e) { return e.id + '|' + e.name; })];
+          }) : null;
+        } catch (e) { return null; }
+      })()]);
   } catch (e) { key = null; }
   if (key != null && _a412CollectCache && _a412CollectCache.key === key) {
     return _a412CollectCache.val;
@@ -650,11 +665,18 @@ function _a412CollectFresh() {
         var canon = 'xw-' + foodBook.code + '-' + s.cat + '-' +
           s.slug + '-001';
         if (old.id !== canon && !seenIds[canon]) {
-          if (old.id) delete seenIds[old.id];
+          if (old.id && !foodEntries.some(function (x) {
+            return x !== old && x.id === old.id;
+          })) delete seenIds[old.id];
           old.id = canon; seenIds[canon] = true;
         } else if (old.id !== canon) {
           var nid = _a412MakeId(foodBook.code, s.cat, s.slug, seenIds);
-          if (nid) { if (old.id) delete seenIds[old.id]; old.id = nid; }
+          if (nid) {
+            if (old.id && !foodEntries.some(function (x) {
+              return x !== old && x.id === old.id;
+            })) delete seenIds[old.id];
+            old.id = nid;
+          }
         }
         old.sample = true; old.batch = 20;
         old.catName = _a412CatNames[s.cat] || '其他食材';
@@ -710,7 +732,7 @@ function _a412CollectFresh() {
     var entries, status;
     if (book.key === 'food') {
       entries = foodEntries;
-      status = (got.food && got.food.status !== 'partial' &&
+      status = (got.food && got.food.status === 'registered' &&
           stockNames !== null && !stockNames.truncated &&
           recipeUse !== null && !recipeUse.truncated)
         ? 'registered' : 'partial';
@@ -1450,7 +1472,8 @@ function _a412AuditOf(col) {
   var clean = !missingBooks.length && !partialBooks.length &&
     !dup.length && !bad.length && !sameName.length && !tierMissing.length &&
     !foodBatchCounts.sampleNoBatch && !refDangling.length &&
-    !sampleNoTrack.length;
+    !sampleNoTrack.length && !batchTrackMissing.length &&
+    !cellIdIssues.length && !cellNameIssues.length && !cellTailIssues.length && !cellCatIssues.length && !cellUnitIssues.length && !cellTierIssues.length && !cellDescIssues.length && !cellTrackIssues.length && !cellNameFormIssues.length && !cellSeqGapIssues.length && !cellCodeIssues.length && !cellSlugIssues.length && !cellReuseIssues.length;
   /* 样子说明还没写明的只摆出来待补，不挡照编号取用，
    * 也不算核对没齐——那是册面说明的欠账，不是编号的。
    * 编号缺号同理：可能是退下的件，只摆出来核对。 */
@@ -1855,7 +1878,11 @@ function _a412SampleOf(col) {
   var batch20Gap = col.batch20.filter(function (e) {
     return e.inStock === false && e.called === true;
   });
-  var cumulative = col.prevBatchCount === null ? null
+  var _foodBook413 = (col.books || []).filter(function (b) {
+    return b.key === 'food';
+  })[0];
+  var cumulative = col.prevBatchCount === null ||
+      !_foodBook413 || _foodBook413.status !== 'registered' ? null
     : col.prevBatchCount + ASSET412_SAMPLE.length - col.overlapPrev;
   var planText = '主库初期' + ASSET412_PLAN.mainLow + '到' +
     ASSET412_PLAN.mainHigh + '种、单店' + ASSET412_PLAN.storeLow + '到' +
