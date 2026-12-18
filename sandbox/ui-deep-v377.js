@@ -272,10 +272,39 @@ function v377CumYuan(ledgerC, todayRev, revTotalSum, openingHistYuan) {
   return best > 0 ? Math.round(best) : null;
 }
 var _v377OpeningHist = 0;
+/* v4.20 口径定死：历史段与接管后实收是两段不同的账。
+ * 历史段按接管时有档案店账面日均推算（开局店均约
+ * ¥12,148/店/日 × 68 店 × 213 天 ≈ ¥1.76 亿，折日均
+ * 约 ¥82.6 万）；接管后逐日实收由门店客流逐日结算
+ * （68 店约 ¥60 万/日）。两段日均差约 38%，是推算与
+ * 实收之差，不是营收掉了三成。数值不改：历史段已
+ * 冻结进存档、现金留存倒算也绑它，改任一头都是全盘
+ * 平衡；界面把两段写明、悬停摆两段日均，不误导。 */
+var V377_HIST_STORES = 68;
+var V377_HIST_DAYS = 213;
 function v377CumLabel(total) {
   var n = (typeof total === 'number' && isFinite(total) && total > 0)
     ? Math.round(total) : 68;
-  return '累计营收（全国' + n + '店，含接管前历史与今日）';
+  return '累计营收（全国' + n + '店，接管前推算、接管后逐日实收）';
+}
+/* 历史段折日均：冻结的历史段 ÷ 接管前天数，没冻结回 0 */
+function v377HistDailyYuan() {
+  var hist = v377OpeningHistYuan();
+  return hist > 0 ? Math.round(hist / V377_HIST_DAYS) : 0;
+}
+/* 悬停说明：摆两段日均数；昨日实收读不到就不摆那截，
+ * 不拿推算数冒充实收。话只说账面上的事。 */
+function v377CaliberNote(engineDailyYuan) {
+  var daily = v377HistDailyYuan();
+  var head = '接管前 ' + V377_HIST_DAYS + ' 天按接管时各店日均推算' +
+    (daily > 0 ? '，约 ' + v377MoneyWan(daily) + '/日' : '') + '；';
+  var eng = (typeof engineDailyYuan === 'number' &&
+    isFinite(engineDailyYuan) && engineDailyYuan > 0)
+    ? Math.round(engineDailyYuan) : 0;
+  var tail = eng > 0
+    ? '接管后按逐日实收，昨日全国约 ' + v377MoneyWan(eng) + '。'
+    : '接管后按逐日实收。';
+  return head + tail + '前一段是推算、后一段是实收，日均不能直接比。';
 }
 function v377OpeningHistYuan() {
   /* v4.19 合理性 P0-1：接管前历史段冻结定死——开局
@@ -305,7 +334,8 @@ function v377OpeningHistYuan() {
     if (day < 214) return 0;
     var avg = revs.reduce(function (n, v) { return n + v; }, 0) /
       revs.length;
-    _v377OpeningHist = Math.round(avg * 68 * 213);
+    _v377OpeningHist = Math.round(avg * V377_HIST_STORES *
+      V377_HIST_DAYS);
     if (cross) cross.openHist419 = _v377OpeningHist;
     return _v377OpeningHist;
   } catch (e) { return _v377OpeningHist; }
@@ -484,17 +514,38 @@ function _v377Labels() {
     var cum = v377CumYuan(led, today, hist, v377OpeningHistYuan());
     var valEl = _v377ById('stRevVal');
     if (cum != null && valEl) _v377Text(valEl, v377MoneyWan(cum));
+    /* v4.20 两段账写明：标签分推算/实收，悬停摆两段
+     * 日均（昨日实收读最近一次日结，读不到不摆） */
+    var _tot = 68;
+    try {
+      if (typeof GAME !== 'undefined' && GAME.state &&
+          GAME.state.stores && GAME.state.stores.total > 0) {
+        _tot = GAME.state.stores.total;
+      }
+    } catch (e) {}
+    var _engDaily = 0;
+    try {
+      if (typeof SIM !== 'undefined' && SIM && SIM.lastSettle &&
+          SIM.lastSettle.rev > 0) _engDaily = SIM.lastSettle.rev;
+    } catch (e) {}
+    var _note = v377CaliberNote(_engDaily);
     var subEl = _v377ById('stRevSub');
     if (subEl) {
-      var _tot = 68;
-      try {
-        if (typeof GAME !== 'undefined' && GAME.state &&
-            GAME.state.stores && GAME.state.stores.total > 0) {
-          _tot = GAME.state.stores.total;
-        }
-      } catch (e) {}
       _v377Text(subEl, v377CumLabel(_tot));
+      if (subEl.setAttribute) subEl.setAttribute('title', _note);
     }
+    if (valEl && valEl.setAttribute) {
+      valEl.setAttribute('title', _note);
+    }
+    /* 总部财务卡的累计标签同说法，不留「开业至今」混口径 */
+    _v377All('#sheetBody *').forEach(function (el) {
+      if (!el.children || el.children.length) return;
+      if (String(el.textContent || '') ===
+          '累计营收（全店开业至今）') {
+        _v377Text(el, v377CumLabel(_tot));
+        if (el.setAttribute) el.setAttribute('title', _note);
+      }
+    });
   } catch (e) {}
   /* 全市门店：今年约数与 2024 基数分开写 */
   _v377All('#cityPanel *').forEach(function (el) {

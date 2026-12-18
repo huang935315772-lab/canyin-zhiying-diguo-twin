@@ -544,7 +544,7 @@ function _ch398bJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进员工餐账 */
-    if (/团购|扣点|半成品|预制菜|午市|储值|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜/.test(memo)) return;
+    if (/团购|扣点|半成品|预制菜|午市|储值|排号屏|洗碗机|洗碗设备|音响|音箱|排烟风机|排风机|监控摄像头|摄像头|冰柜|门禁系统|门禁|后厨切片机|切片机/.test(memo)) return;
     var isMeal = /(员工餐|工作餐|伙食|餐补)/.test(memo);
     var isRefund = amtC < 0 && isMeal &&
       /(退款|退回|赔付)/.test(memo);
