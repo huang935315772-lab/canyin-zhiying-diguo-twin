@@ -1,0 +1,13 @@
+import { chromium } from 'playwright';
+const errs=[];const b=await chromium.launch({args:['--disable-frame-rate-limit']});
+const p=await b.newPage({viewport:{width:1440,height:900}});
+p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error')errs.push(m.text())});
+await p.goto('http://127.0.0.1:8931/twin.html',{waitUntil:'domcontentloaded',timeout:120000});
+await p.waitForTimeout(6000);await p.keyboard.press('Enter');await p.waitForTimeout(12000);
+console.log('version',await p.evaluate(()=>TWIN_GAME_VERSION));
+await p.evaluate(()=>{const els=[...document.querySelectorAll('button')].filter(e=>e.offsetParent);const t=els.find(e=>/总部管理/.test(e.textContent));if(t)t.click();});
+await p.waitForTimeout(4000);
+console.log('equip',await p.evaluate(()=>{const el=document.getElementById('equip359Box');if(el)el.scrollIntoView();return el?el.textContent.replace(/\s+/g,' ').slice(0,220):null;}));
+await p.waitForTimeout(1500);await p.screenshot({path:'/home/hatch/workspace/v359-equip.png',timeout:120000});
+console.log('engaged',await p.evaluate(()=>!!(GAME.state.cross&&GAME.state.cross.equip359)));
+console.log('errors',errs.length,errs.slice(0,3));await b.close();

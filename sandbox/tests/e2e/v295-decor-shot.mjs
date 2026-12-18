@@ -1,0 +1,16 @@
+import { chromium } from 'playwright';
+const errs=[];
+const browser=await chromium.launch({args:['--use-gl=swiftshader','--enable-unsafe-swiftshader']});
+const page=await browser.newPage({viewport:{width:1280,height:800}});
+page.on('pageerror',e=>errs.push(e.message.slice(0,160)));
+await page.goto('http://127.0.0.1:8899/twin.html',{waitUntil:'load',timeout:60000});
+await page.waitForTimeout(5000);
+await page.evaluate(()=>{const b=[...document.querySelectorAll('button')].find(e=>/⏸/.test(e.textContent));if(b)b.click();});
+await page.evaluate(()=>{const e=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='门店管理'); e&&e.click();});
+await page.waitForTimeout(2500);
+await page.evaluate(()=>{const e=[...document.querySelectorAll('*')].find(x=>x.children.length===0&&x.textContent.trim()==='3D装修'); e&&e.click();});
+await page.waitForTimeout(9000);
+console.log('decor failed?', await page.evaluate(()=>document.body.innerText.includes('店堂画面没能打开')));
+await page.screenshot({path:'/home/hatch/workspace/v295-decor-preview.png',timeout:60000});
+console.log('pageerrors',JSON.stringify(errs));
+await browser.close();

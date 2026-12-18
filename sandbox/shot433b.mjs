@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const b=await chromium.launch();
+const p=await b.newPage({viewport:{width:1440,height:900}});
+const errs=[]; p.on('pageerror',e=>errs.push(String(e)));
+await p.goto('http://127.0.0.1:8898/twin.html');
+await p.waitForTimeout(3000);
+await p.keyboard.press('Enter');
+await p.waitForTimeout(45000);
+const info=await p.evaluate(()=>({title:document.title,sw:document.documentElement.scrollWidth,iw:innerWidth,txt:document.body.innerText.slice(0,600)}));
+console.log(JSON.stringify(info),'errs',errs.slice(0,3));
+await p.screenshot({timeout:90000,path:'/home/hatch/workspace/v433-1440-main.png'});
+await b.close();

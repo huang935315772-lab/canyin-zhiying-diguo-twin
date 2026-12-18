@@ -1,0 +1,31 @@
+import { chromium } from 'playwright';
+const BENIGN = /Cannot style non-existing layer "(winlights|mallglow|cars-glow)"/;
+const pageErrors = [], consoleErrors = [];
+const browser = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+page.on('pageerror', e => pageErrors.push(e.message.slice(0, 200)));
+page.on('console', m => { if (m.type() === 'error' && !BENIGN.test(m.text())) consoleErrors.push(m.text().slice(0, 200)); });
+await page.goto('http://127.0.0.1:8899/twin.html', { waitUntil: 'domcontentloaded', timeout: 90000, animations: 'disabled' });
+await page.waitForTimeout(6000);
+const probe = await page.evaluate(() => {
+  const out = {};
+  out.title = document.title;
+  try { out.version = TWIN_GAME_VERSION; } catch (e) { out.version = 'ERR ' + e.message; }
+  const chk = (label, fn) => { try { out[label] = fn(); } catch (e) { out[label] = 'ERR ' + e.message; } };
+  chk('selSummit262', () => ['summitResolutionYearSegments','summitPlanYearPreview','summitTrackReminders'].map(k => k + ':' + typeof GAME.sel[k]).join(' '));
+  chk('remindersEmpty', () => JSON.stringify(summitTrackReminders()).slice(0, 120));
+  chk('mutFounderRenew', () => typeof GAME.mut.founder.renewSuccessionPilot);
+  chk('lazySettle', () => typeof fdr2LazySettleDuePilots + ' ' + JSON.stringify(fdr2LazySettleDuePilots()).slice(0, 120));
+  chk('selOverseasRep', () => typeof GAME.sel.overseasStoreReputation);
+  chk('selRiskComp', () => typeof GAME.sel.riskmgmtAggregateClaimComposition + ' ' + typeof GAME.mut.riskmgmt.migrateAggregateClaims);
+  chk('claimComp', () => JSON.stringify(riskmgmtAggregateClaimComposition()).slice(0, 160));
+  chk('summitHTMLLen', () => summitHTML().length);
+  chk('succHTMLLen', () => fdr2SuccessionHTML().length);
+  chk('saveResult', () => JSON.stringify(twinSaveNow()).slice(0, 200));
+  return out;
+});
+console.log(JSON.stringify(probe, null, 1));
+await page.screenshot({ path: '/home/hatch/workspace/v262-live-main.png', timeout: 90000, animations: 'disabled' });
+console.log('pageErrors:', JSON.stringify(pageErrors));
+console.log('consoleErrors:', JSON.stringify(consoleErrors));
+await browser.close();

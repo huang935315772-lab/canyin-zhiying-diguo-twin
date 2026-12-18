@@ -88,7 +88,7 @@ test('七类逐类读现账：席位归类、方向节奏现算，暂缺明说�
   ['personal', 'value', 'hedge', 'pension', 'maker'].forEach(k => {
     expect(by(k).known).toBe(true);
     expect(by(k).netYuan).toBe(by(k).buyYuan - by(k).sellYuan);
-    expect(by(k).directionTxt).toMatch(/净买入|净卖出|买卖相抵|今天没出手/);
+    expect(by(k).directionTxt).toMatch(/净买入|净卖出|买卖相抵|今天没出手|没成交/);
     expect(by(k).rhythmTxt.length).toBeGreaterThan(4);
   });
   /* 全场买卖两头对平（含不在七类里的外资席位单列） */

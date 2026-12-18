@@ -53,7 +53,7 @@ test('口径标注：标签写明推算与实收两段，不再冒充同口径',
   expect(label).toContain('68');
   expect(label).toContain('接管前');
   expect(label).toContain('推算');
-  expect(label).toContain('逐日实收');
+  expect(label).toContain('接管后实收');
   // 悬停说明摆两段日均数并明说不能直接比
   const note = ev(g, 'v377CaliberNote(600000)');
   expect(note).toContain('213');

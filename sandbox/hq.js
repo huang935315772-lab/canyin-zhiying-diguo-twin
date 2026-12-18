@@ -1778,6 +1778,12 @@ function secHQ(B, tab) {
       try { if (typeof chain440Mount === 'function') chain440Mount(_chain440Box); } catch (e) {}
       var _asset440Box = document.createElement('div'); _asset440Box.id = 'asset440Box'; B.appendChild(_asset440Box);
       try { if (typeof asset440Mount === 'function') asset440Mount(_asset440Box); } catch (e) {}
+      var _stress442Box = document.createElement('div'); _stress442Box.id = 'stress442Box'; B.appendChild(_stress442Box);
+      try { if (typeof stress442Mount === 'function') stress442Mount(_stress442Box); } catch (e) {}
+      var _chain442Box = document.createElement('div'); _chain442Box.id = 'chain442Box'; B.appendChild(_chain442Box);
+      try { if (typeof chain442Mount === 'function') chain442Mount(_chain442Box); } catch (e) {}
+      var _asset442Box = document.createElement('div'); _asset442Box.id = 'asset442Box'; B.appendChild(_asset442Box);
+      try { if (typeof asset442Mount === 'function') asset442Mount(_asset442Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);

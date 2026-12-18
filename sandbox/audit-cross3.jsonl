@@ -1,0 +1,65 @@
+{"tag":"SYS_ENTER","sys":"reg","ok":true}
+{"tag":"INVENTORY","sys":"reg","sub":"企业制度管理中心","textLen":281,"buttons":7,"inputs":0,"headings":["制度总览","制度清单"]}
+{"tag":"BTN","sys":"reg","btn":"← 返回跨部门系统","fp":"← 返回跨部门系统 #0","clicked":false,"note":"SKIP-返回按钮"}
+{"tag":"BTN","sys":"reg","btn":"修订","fp":"修订 #1","clicked":true,"bodyLenBefore":281,"bodyLenAfter":281,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥271,505","cashAfter":"¥271,505"}
+{"tag":"BTN","sys":"reg","btn":"修订","fp":"修订 #2","clicked":true,"bodyLenBefore":281,"bodyLenAfter":281,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥271,527","cashAfter":"¥271,527"}
+{"tag":"BTN","sys":"reg","btn":"修订","fp":"修订 #3","clicked":true,"bodyLenBefore":281,"bodyLenAfter":281,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥271,567","cashAfter":"¥271,658"}
+{"tag":"BTN","sys":"reg","btn":"修订","fp":"修订 #4","clicked":true,"bodyLenBefore":281,"bodyLenAfter":281,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥271,783","cashAfter":"¥271,856"}
+{"tag":"BTN","sys":"reg","btn":"修订","fp":"修订 #5","clicked":true,"bodyLenBefore":281,"bodyLenAfter":281,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥271,856","cashAfter":"¥271,856"}
+{"tag":"BTN","sys":"reg","btn":"修订","fp":"修订 #6","clicked":true,"bodyLenBefore":281,"bodyLenAfter":281,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥271,931","cashAfter":"¥272,015"}
+{"tag":"SYS_ENTER","sys":"arch","ok":true}
+{"tag":"INVENTORY","sys":"arch","sub":"企业档案中心","textLen":345,"buttons":9,"inputs":1,"headings":["档案目录"]}
+{"tag":"BTN","sys":"arch","btn":"← 返回跨部门系统","fp":"← 返回跨部门系统 #0","clicked":false,"note":"SKIP-返回按钮"}
+{"tag":"BTN","sys":"arch","btn":"借阅","fp":"借阅 #1","clicked":true,"bodyLenBefore":345,"bodyLenAfter":346,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥272,180","cashAfter":"¥272,290"}
+{"tag":"BTN","sys":"arch","btn":"已借出","fp":"已借出 #1","clicked":true,"bodyLenBefore":346,"bodyLenAfter":346,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥272,577","cashAfter":"¥272,689"}
+{"tag":"BTN","sys":"arch","btn":"借阅","fp":"借阅 #2","clicked":true,"bodyLenBefore":346,"bodyLenAfter":347,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥272,732","cashAfter":"¥272,732"}
+{"tag":"BTN","sys":"arch","btn":"已借出","fp":"已借出 #2","clicked":true,"bodyLenBefore":347,"bodyLenAfter":347,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥272,831","cashAfter":"¥272,988"}
+{"tag":"BTN","sys":"arch","btn":"借阅","fp":"借阅 #3","clicked":true,"bodyLenBefore":347,"bodyLenAfter":348,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥273,133","cashAfter":"¥273,559"}
+{"tag":"BTN","sys":"arch","btn":"已借出","fp":"已借出 #3","clicked":true,"bodyLenBefore":348,"bodyLenAfter":348,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥273,621","cashAfter":"¥273,834"}
+{"tag":"BTN","sys":"arch","btn":"借阅","fp":"借阅 #4","clicked":true,"bodyLenBefore":348,"bodyLenAfter":349,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥273,856","cashAfter":"¥273,897"}
+{"tag":"BTN","sys":"arch","btn":"已借出","fp":"已借出 #4","clicked":true,"bodyLenBefore":349,"bodyLenAfter":349,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥274,241","cashAfter":"¥274,372"}
+{"tag":"BTN","sys":"arch","btn":"借阅","fp":"借阅 #5","clicked":true,"bodyLenBefore":349,"bodyLenAfter":350,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥274,511","cashAfter":"¥274,596"}
+{"tag":"BTN","sys":"arch","btn":"已借出","fp":"已借出 #5","clicked":true,"bodyLenBefore":350,"bodyLenAfter":350,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥274,921","cashAfter":"¥275,034"}
+{"tag":"BTN","sys":"arch","btn":"借阅","fp":"借阅 #6","clicked":true,"bodyLenBefore":350,"bodyLenAfter":351,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥275,176","cashAfter":"¥275,347"}
+{"tag":"BTN","sys":"arch","btn":"已借出","fp":"已借出 #6","clicked":true,"bodyLenBefore":351,"bodyLenAfter":351,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥275,486","cashAfter":"¥275,749"}
+{"tag":"BTN","sys":"arch","btn":"借阅","fp":"借阅 #7","clicked":true,"bodyLenBefore":351,"bodyLenAfter":352,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥276,039","cashAfter":"¥276,140"}
+{"tag":"BTN","sys":"arch","btn":"已借出","fp":"已借出 #7","clicked":true,"bodyLenBefore":352,"bodyLenAfter":352,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥276,425","cashAfter":"¥276,583"}
+{"tag":"BTN","sys":"arch","btn":"借阅","fp":"借阅 #8","clicked":true,"bodyLenBefore":352,"bodyLenAfter":353,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥276,708","cashAfter":"¥277,055"}
+{"tag":"BTN","sys":"arch","btn":"已借出","fp":"已借出 #8","clicked":true,"bodyLenBefore":353,"bodyLenAfter":353,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥277,150","cashAfter":"¥277,191"}
+{"tag":"SYS_ENTER","sys":"task","ok":true}
+{"tag":"INVENTORY","sys":"task","sub":"企业任务督办中心","textLen":381,"buttons":15,"inputs":0,"headings":["任务督办","跨部门任务"]}
+{"tag":"BTN","sys":"task","btn":"← 返回跨部门系统","fp":"← 返回跨部门系统 #0","clicked":false,"note":"SKIP-返回按钮"}
+{"tag":"BTN","sys":"task","btn":"推进 +20%","fp":"推进 +20% #1","clicked":true,"bodyLenBefore":381,"bodyLenAfter":381,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥277,591","cashAfter":"¥277,613"}
+{"tag":"BTN","sys":"task","btn":"催办","fp":"催办 #2","clicked":true,"bodyLenBefore":381,"bodyLenAfter":381,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥277,882","cashAfter":"¥277,961"}
+{"tag":"BTN","sys":"task","btn":"推进 +20%","fp":"推进 +20% #3","clicked":true,"bodyLenBefore":381,"bodyLenAfter":381,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥277,962","cashAfter":"¥278,019"}
+{"tag":"BTN","sys":"task","btn":"催办","fp":"催办 #4","clicked":true,"bodyLenBefore":381,"bodyLenAfter":381,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥278,128","cashAfter":"¥278,155"}
+{"tag":"BTN","sys":"task","btn":"推进 +20%","fp":"推进 +20% #5","clicked":true,"bodyLenBefore":381,"bodyLenAfter":372,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥278,230","cashAfter":"¥278,308"}
+{"tag":"BTN","sys":"task","btn":"催办","fp":"催办 #6","clicked":true,"bodyLenBefore":372,"bodyLenAfter":372,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥278,308","cashAfter":"¥278,347"}
+{"tag":"BTN","sys":"task","btn":"推进 +20%","fp":"推进 +20% #7","clicked":true,"bodyLenBefore":372,"bodyLenAfter":372,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥278,413","cashAfter":"¥278,476"}
+{"tag":"BTN","sys":"task","btn":"催办","fp":"催办 #8","clicked":true,"bodyLenBefore":372,"bodyLenAfter":372,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥278,575","cashAfter":"¥278,575"}
+{"tag":"BTN","sys":"task","btn":"推进 +20%","fp":"推进 +20% #9","clicked":true,"bodyLenBefore":372,"bodyLenAfter":361,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥278,602","cashAfter":"¥278,690"}
+{"tag":"BTN","sys":"task","btn":"催办","fp":"催办 #10","clicked":true,"bodyLenBefore":361,"bodyLenAfter":361,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥278,690","cashAfter":"¥278,745"}
+{"tag":"SYS_ENTER","sys":"perf","ok":true}
+{"tag":"INVENTORY","sys":"perf","sub":"企业绩效管理中心","textLen":409,"buttons":15,"inputs":0,"headings":["考核周期","部门绩效排名"]}
+{"tag":"BTN","sys":"perf","btn":"← 返回跨部门系统","fp":"← 返回跨部门系统 #0","clicked":false,"note":"SKIP-返回按钮"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #1","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥278,861","cashAfter":"¥278,929"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #2","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥278,950","cashAfter":"¥278,995"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #3","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥278,995","cashAfter":"¥279,148"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #4","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,194","cashAfter":"¥279,194"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #5","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,255","cashAfter":"¥279,297"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #6","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,339","cashAfter":"¥279,377"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #7","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,439","cashAfter":"¥279,439"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #8","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,511","cashAfter":"¥279,560"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #9","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,586","cashAfter":"¥279,643"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #10","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,772","cashAfter":"¥279,772"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #11","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,839","cashAfter":"¥279,839"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #12","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,882","cashAfter":"¥279,882"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #13","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,907","cashAfter":"¥279,950"}
+{"tag":"BTN","sys":"perf","btn":"绩效面谈","fp":"绩效面谈 #14","clicked":true,"bodyLenBefore":409,"bodyLenAfter":409,"bodyChanged":false,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥279,950","cashAfter":"¥279,950"}
+{"tag":"SYS_ENTER","sys":"risk","ok":true}
+{"tag":"INVENTORY","sys":"risk","sub":"企业风险预警中心","textLen":337,"buttons":6,"inputs":0,"headings":["资金风险 高","食品安全风险 高","经营风险 中","供应链风险 中","法律风险 中","信息安全风险 中","在控风险预警"]}
+{"tag":"BTN","sys":"risk","btn":"← 返回跨部门系统","fp":"← 返回跨部门系统 #0","clicked":false,"note":"SKIP-返回按钮"}
+{"tag":"BTN","sys":"risk","btn":"处理","fp":"处理 #1","clicked":true,"bodyLenBefore":337,"bodyLenAfter":315,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥280,326","cashAfter":"¥280,428"}
+{"tag":"BTN","sys":"risk","btn":"处理","fp":"处理 #2","clicked":true,"bodyLenBefore":315,"bodyLenAfter":288,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥280,585","cashAfter":"¥280,781"}
+{"tag":"BTN","sys":"risk","btn":"处理","fp":"处理 #3","clicked":true,"bodyLenBefore":288,"bodyLenAfter":263,"bodyChanged":true,"toast":[],"modalOpened":false,"modalStuck":false,"cashBefore":"¥280,781","cashAfter":"¥280,932"}
+{"tag":"ERRORS","errs":[]}

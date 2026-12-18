@@ -1,0 +1,22 @@
+import { chromium } from 'playwright';
+const errs=[];
+const browser=await chromium.launch({args:['--disable-frame-rate-limit','--disable-gpu-vsync']});
+const page=await browser.newPage({viewport:{width:1440,height:900}});
+page.on('pageerror',e=>errs.push(e.message.slice(0,150)));
+await page.goto('http://127.0.0.1:8899/twin.html',{waitUntil:'load',timeout:60000});
+await page.waitForTimeout(4000);
+await page.evaluate(()=>document.querySelector('#rail button[data-k="hr"]').click());
+await page.waitForTimeout(3000);
+console.log(JSON.stringify(await page.evaluate(async()=>{
+  const inp=document.getElementById('empQ')||[...document.querySelectorAll('input')].find(e=>['','text','search'].includes(e.type)&&e.offsetParent);
+  if(!inp) return 'no-input';
+  inp.focus(); inp.value='张'; inp.dispatchEvent(new Event('input',{bubbles:true}));
+  await new Promise(r=>setTimeout(r,500));
+  const btn=document.querySelector('.uiClearBtn');
+  const before={id:inp.id,btn:!!btn,vis:btn?getComputedStyle(btn).visibility:null};
+  if(btn) btn.click();
+  await new Promise(r=>setTimeout(r,300));
+  return {...before, afterVal:inp.value, focus:document.activeElement===inp};
+})));
+console.log('pageerrors',JSON.stringify(errs));
+await browser.close();

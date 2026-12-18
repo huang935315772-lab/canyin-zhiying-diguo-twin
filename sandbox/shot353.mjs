@@ -1,0 +1,15 @@
+import { chromium } from 'playwright';
+const errs=[];
+const b=await chromium.launch({args:['--disable-frame-rate-limit']});
+const p=await b.newPage({viewport:{width:1440,height:900}});
+p.on('pageerror',e=>errs.push(e.message));
+p.on('console',m=>{if(m.type()==='error'&&!/winlights|mallglow|cars-glow/.test(m.text()))errs.push(m.text())});
+await p.goto('http://127.0.0.1:8931/twin.html',{waitUntil:'domcontentloaded',timeout:60000});
+await p.waitForTimeout(8000);
+await p.keyboard.press('Enter');
+await p.waitForTimeout(5000);
+console.log('title',await p.title());
+console.log('version',await p.evaluate(()=>TWIN_GAME_VERSION));
+await p.screenshot({path:'/home/hatch/workspace/v353-live-main.png',timeout:60000});
+console.log('errors',errs.length,errs.slice(0,3));
+await b.close();

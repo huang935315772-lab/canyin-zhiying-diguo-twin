@@ -1,0 +1,16 @@
+import { chromium } from 'playwright';
+import http from 'http'; import fs from 'fs'; import path from 'path';
+const root='/home/hatch/workspace/twin-repo';
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.pmtiles':'application/octet-stream','.pbf':'application/x-protobuf'};
+const srv=http.createServer((req,res)=>{let p=decodeURIComponent(req.url.split('?')[0]); if(p==='/')p='/twin.html'; const f=path.join(root,p); fs.readFile(f,(e,d)=>{if(e){res.writeHead(404);res.end()}else{res.writeHead(200,{'Content-Type':mime[path.extname(p)]||'application/octet-stream'});res.end(d)}})});
+await new Promise(r=>srv.listen(8952,r));
+const b=await chromium.launch(); const page=await b.newPage({viewport:{width:1440,height:900}});
+let errs=[]; page.on('pageerror',e=>errs.push(''+e));
+await page.goto('http://127.0.0.1:8952/twin.html',{waitUntil:'domcontentloaded',timeout:60000});
+await page.waitForTimeout(4000); await page.keyboard.press('Enter'); await page.waitForTimeout(8000);
+await page.evaluate(()=>{const t=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='总部管理');if(t)t.click()});
+await page.waitForTimeout(6000);
+const info=await page.evaluate(()=>{const tx=id=>{const e=document.getElementById(id);return e?e.textContent.slice(0,120):null};
+ return {meeting:tx('meeting440Box'),chain:tx('chain440Box'),asset:tx('asset440Box'),scrollW:document.documentElement.scrollWidth,innerW:innerWidth};});
+console.log(JSON.stringify(info)); console.log('pageerrors',errs.length,errs.slice(0,3));
+await b.close(); srv.close();

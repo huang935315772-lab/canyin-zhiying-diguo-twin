@@ -1,0 +1,30 @@
+import { chromium } from 'playwright';
+const BENIGN = /Cannot style non-existing layer "(winlights|mallglow|cars-glow)"/;
+const pageErrors = [], consoleErrors = [];
+const browser = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+page.on('pageerror', e => pageErrors.push(e.message.slice(0, 200)));
+page.on('console', m => { if (m.type() === 'error' && !BENIGN.test(m.text())) consoleErrors.push(m.text().slice(0, 200)); });
+await page.goto('http://127.0.0.1:8899/twin.html', { waitUntil: 'domcontentloaded', timeout: 90000, animations: 'disabled' });
+await page.waitForTimeout(6000);
+const probe = await page.evaluate(() => {
+  const out = {};
+  out.title = document.title;
+  try { out.version = TWIN_GAME_VERSION; } catch (e) { out.version = 'ERR ' + e.message; }
+  const chk = (label, fn) => { try { out[label] = fn(); } catch (e) { out[label] = 'ERR ' + e.message; } };
+  chk('mutSummitTrack', () => ['assignTrackOwner','addResolution','runQuarterCheck','payTrackBonus','trackInvest','trackAdjustTarget','trackReplaceOwner'].map(k => k + ':' + typeof GAME.mut.summit[k]).join(' '));
+  chk('selSummitTrack', () => ['summitTrackingOverview','summitTrackProgress','summitTrackOwners'].map(k => k + ':' + typeof GAME.sel[k]).join(' '));
+  chk('mutFounderPilot', () => ['startSuccessionPilot','stopSuccessionPilot','boardEvalSuccessor','holdFamilyMeeting'].map(k => k + ':' + typeof GAME.mut.founder[k]).join(' '));
+  chk('selPilotTargets', () => typeof GAME.sel.fdrPilotTargets);
+  chk('mutOverseasDebt', () => ['injectDebtCapital','negotiateDebtExtension'].map(k => k + ':' + typeof GAME.mut.overseas[k]).join(' '));
+  chk('selDebtCalib', () => ['overseasStoreDebt','overseasDebtTrafficFactor','riskmgmtAggregateCalibration'].map(k => k + ':' + typeof GAME.sel[k]).join(' '));
+  chk('summitHTMLLen', () => summitHTML().length);
+  chk('succHTMLLen', () => fdr2SuccessionHTML().length);
+  chk('saveResult', () => JSON.stringify(twinSaveNow()).slice(0, 200));
+  return out;
+});
+console.log(JSON.stringify(probe, null, 1));
+await page.screenshot({ path: '/home/hatch/workspace/v261-live-main.png', timeout: 90000, animations: 'disabled' });
+console.log('pageErrors:', JSON.stringify(pageErrors));
+console.log('consoleErrors:', JSON.stringify(consoleErrors));
+await browser.close();
