@@ -60,9 +60,9 @@ var UI418_CSS = [
    * 淡一档、按不动 —— */
   '#ui407SeenRow button#ui418OnlyBtn{min-width:44px;' +
     'min-height:44px;border-style:dotted}',
-  '#ui407SeenRow button#ui418OnlyBtn:disabled{opacity:.55;' +
+  '#ui407SeenRow button#ui418OnlyBtn[aria-disabled="true"]{opacity:.55;' +
     'cursor:default}',
-  '#ui407SeenRow button#ui418OnlyBtn:disabled:hover{' +
+  '#ui407SeenRow button#ui418OnlyBtn[aria-disabled="true"]:hover{' +
     'border-color:rgba(216,178,106,.6)}',
   /* —— 这边收走的卡名钮只添一层收着的摆法，不动它
    * 们原先的藏显：只看没看过、只看最急五张那几档
@@ -356,9 +356,36 @@ function _ui418Paint() {
         !_ui418HasClass(chip, 'ui420Hidden');
     }).length;
     var showEmpty = _ui418Only && m > 0 && showing === 0;
-    empty.hidden = !showEmpty;
-    if (showEmpty) {
-      if (empty.textContent !== '本月到期的这会儿都没摆在名单里') empty.textContent = '本月到期的这会儿都没摆在名单里';
+    /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
+     * 只由排最前那档说一句话，写明哪几档叠着、怎么
+     * 摆回来，其余档的空态收起，不再同亮几句近义话
+     * 把行撑高。亮起那一拍重写文案，读屏才播报。 */
+    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期']];
+    var _activeNames = [], _firstActive = 0;
+    _emptyOrder.forEach(function (pair) {
+      var b = _ui418ById('ui' + pair[0] + 'OnlyBtn');
+      var on = pair[0] === 418 ? _ui418Only
+        : !!(b && b.getAttribute &&
+          b.getAttribute('aria-pressed') === 'true');
+      if (on) {
+        _activeNames.push(pair[1]);
+        if (!_firstActive) _firstActive = pair[0];
+      }
+    });
+    var _mineEmpty = showEmpty && _firstActive === 418;
+    var _wasHidden = empty.hidden;
+    empty.hidden = !_mineEmpty;
+    if (_mineEmpty) {
+      var _emptyMsg = _activeNames.length > 1
+        ? _activeNames.join('、') +
+          '这几档叠着，眼前一张都没摆着；' +
+          '再点一回挑着的钮就摆回来'
+        : '本月到期的这会儿都没摆在名单里；' +
+          '再点一回挑着的钮就摆回来';
+      if (_wasHidden || empty.textContent !== _emptyMsg) {
+        empty.textContent = '';
+        empty.textContent = _emptyMsg;
+      }
     }
   }
   var btn = _ui418ById('ui418OnlyBtn');
@@ -374,7 +401,7 @@ function _ui418Paint() {
         !_ui418HasClass(chip, 'ui420Hidden');
   });
   var visMonth = visChips.filter(_ui418ChipMonth).length;
-  var showingNow = _ui418Only ? visMonth : m;
+  var showingNow = visMonth; /* 未挑也报交集眼前数，点下去对得上 */
   var few = !_ui418Only && (visChips.length === 0 ||
     visMonth === 0 || visMonth === visChips.length);
   btn.textContent = total === 0
@@ -385,14 +412,13 @@ function _ui418Paint() {
         ? '有事的都本月到期 · 共 ' + total + ' 张'
         : _ui418Only
           ? '本月到期的 ' + showingNow + ' 张摆着 · 看全部 ' + total + ' 张'
-          : '只看本月到期的 ' + m + ' 张 · 共 ' + total + ' 张';
-  btn.disabled = few;
+          : '只看本月到期的 ' + showingNow + ' 张 · 共 ' + total + ' 张';
+  btn.disabled = false; /* 禁用改可聚焦 aria-disabled，读屏读得到原因 */
   if (btn.setAttribute) {
     btn.setAttribute('aria-pressed',
       _ui418Only ? 'true' : 'false');
     btn.setAttribute('aria-disabled', few ? 'true' : 'false');
-    if (few) btn.setAttribute('disabled', '');
-    else if (btn.removeAttribute) btn.removeAttribute('disabled');
+    if (btn.removeAttribute) btn.removeAttribute('disabled');
     btn.setAttribute('aria-label', total === 0
       ? '眼前没哪张有事，名单不用再挑本月到期的'
       : m === 0
@@ -402,7 +428,7 @@ function _ui418Paint() {
           : _ui418Only
             ? '名单里只摆本月到期的 ' + showingNow +
               ' 张，点开把全部 ' + total + ' 张都摆回来'
-            : '名单里只看本月到期的 ' + m +
+            : '名单里只看本月到期的 ' + showingNow +
               ' 张，不是本月到期的先收走，全部共 ' + total + ' 张');
     btn.setAttribute('title', few
       ? '没什么要挑的'
@@ -423,6 +449,27 @@ function ui418ToggleOnly() {
     _ui418Only = false;
     _ui418Paint();
     return _ui418Only;
+  }
+  if (!_ui418Only) {
+    /* 交集为空、或眼前摆着的都合这档时按不动（钮面
+     * aria-disabled 可聚焦，点了不切，免得叠出空名单
+     * 或白切一档） */
+    var _visNow = chips.filter(function (chip) {
+      return (!chip.style || chip.style.display !== 'none') &&
+        !_ui418HasClass(chip, 'ui410Hidden') &&
+        !_ui418HasClass(chip, 'ui412Hidden') &&
+        !_ui418HasClass(chip, 'ui414Hidden') &&
+        !_ui418HasClass(chip, 'ui415Hidden') &&
+        !_ui418HasClass(chip, 'ui416Hidden') &&
+        !_ui418HasClass(chip, 'ui419Hidden') &&
+        !_ui418HasClass(chip, 'ui420Hidden');
+    });
+    var _visMine = _visNow.filter(_ui418ChipMonth).length;
+    if (_visNow.length === 0 || _visMine === 0 ||
+        _visMine === _visNow.length) {
+      _ui418Paint();
+      return _ui418Only;
+    }
   }
   _ui418Only = !_ui418Only;
   _ui418Paint();
@@ -485,7 +532,7 @@ function _ui418EnsureBtn() {
      * 击往上冒。 */
     ['ui407AllBtn', 'ui407UnseenBtn', 'ui408ClearBtn',
       'ui410UrgentBtn', 'ui411SortBtn',
-      'ui412OnlyBtn', 'ui414OnlyBtn', 'ui415OnlyBtn', 'ui416OnlyBtn'].forEach(function (id) {
+      'ui412OnlyBtn', 'ui414OnlyBtn', 'ui415OnlyBtn', 'ui416OnlyBtn', 'ui419OnlyBtn', 'ui420OnlyBtn'].forEach(function (id) {
       var el = _ui418ById(id);
       if (el && el.addEventListener &&
           !(el.dataset && el.dataset.ui418Note)) {
@@ -519,6 +566,7 @@ function _ui418EnsureBtn() {
       empty.id = 'ui418Empty';
       empty.setAttribute('role', 'status');
       empty.setAttribute('aria-live', 'polite');
+      empty.setAttribute('aria-atomic', 'true');
       empty.hidden = true;
     }
     if (btn.parentNode !== row) {

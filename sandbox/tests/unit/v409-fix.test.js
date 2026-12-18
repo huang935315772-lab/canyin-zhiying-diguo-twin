@@ -130,7 +130,7 @@ test('确认串绑金额日子当时样子：旧串拒绝重确认，整串对�
     const ask = J(g, `chain${cid}Help(1, 'prep')`);
     expect(ask.needConfirm, cid).toBe(true);
     expect(ask.confirmed, cid).toMatch(
-      new RegExp(`^prep:1:${ask.totalYuan}:214:(heavy|paying|calm)$`));
+      new RegExp(`^prep:1:${ask.totalYuan}:214:(heavy|paying|calm):\\{.*\\}:500000$`));
     expect(ask.confirmKey, cid).toBe(ask.confirmed);
     const old = J(g,
       `chain${cid}Help(1, 'prep', ${JSON.stringify(`prep:1:${ask.totalYuan}`)})`);

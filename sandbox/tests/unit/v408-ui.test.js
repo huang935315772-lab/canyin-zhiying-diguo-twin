@@ -169,8 +169,8 @@ test('清标记钮添进名单头那一行：没标记按不动直说，看过�
   badge(inner).click();
   expect(row(inner).hidden).toBe(false);
   // 还没看过哪张：钮按不动，钮面直说不用清
-  expect(clearBtn(inner).disabled).toBe(true);
-  expect(clearBtn(inner).attrs.disabled).toBe('');
+  expect(clearBtn(inner).disabled).toBe(false); expect(clearBtn(inner).getAttribute('aria-disabled')).toBe('true');
+  expect(clearBtn(inner).attrs.disabled).toBeUndefined();
   expect(clearBtn(inner).attrs['aria-disabled']).toBe('true');
   expect(clearBtn(inner).textContent).toBe('还没看过哪张，不用清');
   expect(clearBtn(inner).attrs['aria-label'])
@@ -215,7 +215,7 @@ test('清标记钮添进名单头那一行：没标记按不动直说，看过�
   expect(emptyNote(inner).hidden).toBe(true);
   expect(badge(inner).textContent).toBe('眼前有事 3 张 · 收起名单');
   expect(busy1.style.display).toBeUndefined();
-  expect(clearBtn(inner).disabled).toBe(true);
+  expect(clearBtn(inner).disabled).toBe(false); expect(clearBtn(inner).getAttribute('aria-disabled')).toBe('true');
   expect(clearBtn(inner).textContent).toBe('还没看过哪张，不用清');
   expect(clearBtn(inner).focused).toBe(false);
   expect(unseenBtn(inner).focused).toBe(true);
@@ -416,7 +416,7 @@ test('钮不矮、没标记淡一档不压邻卡，界面话不带实现说法�
   const css = ev(ctx, 'UI408_CSS');
   for (const s of ['#ui407SeenRow button#ui408ClearBtn{min-width:44px;',
     'min-height:44px;border-style:dashed}',
-    '#ui407SeenRow button#ui408ClearBtn:disabled{opacity:.55;',
+    '#ui407SeenRow button#ui408ClearBtn[aria-disabled="true"]{opacity:.55;',
     '[id^="chain408"][id$="Box"]:not([id$="CardBox"])',
     '[id^="asset408"][id$="Box"]:not([id$="CardBox"])',
     '[id^="chain408"][id$="Box"]:not([id$="CardBox"]):empty']) {

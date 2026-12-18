@@ -256,12 +256,14 @@ test('与排上了、本月到期、下周到期叠用：交集计数同步', ()
   expect(onlyBtn(inner).textContent)
     .toBe('下下周到期的 2 张摆着 · 看全部 8 张');
   monthBtn(inner).click();
+  // 下下周 ∩ 下周 = 空：下周钮报交集 0 张、aria-disabled
+  // 可聚焦，点了不切，不叠出空名单
+  expect(nextWeekBtn(inner).textContent)
+    .toBe('只看下周到期的 0 张 · 共 8 张');
+  expect(nextWeekBtn(inner).getAttribute('aria-disabled')).toBe('true');
   nextWeekBtn(inner).click();
-  // 下下周 ∩ 下周 = 空：下下周不误认成下周，叠空直说
-  expect(visibleNames(inner)).toEqual([]);
-  expect(emptyNote(inner).textContent).toContain('下下周到期的这会儿都没摆在名单里');
-  expect(onlyBtn(inner).textContent)
-    .toBe('下下周到期的 0 张摆着 · 看全部 8 张');
+  expect(ev(ctx, 'ui419Only()')).toBe(false);
+  expect(visibleNames(inner)).toEqual(NEXTNEXT);
 });
 
 test('说法边界：下下星期/中文天数算，下周/本月/14天/22天/无到期/为零不算', () => {
@@ -291,7 +293,7 @@ test('没哪张下下周到期或都下下周到期：钮按不动直说不用�
     .forEach(c => a.sheetBody.appendChild(c));
   mountAll(a.ctx);
   badge(a.inner).click();
-  expect(onlyBtn(a.inner).disabled).toBe(true);
+  expect(onlyBtn(a.inner).disabled).toBe(false); expect(onlyBtn(a.inner).getAttribute('aria-disabled')).toBe('true');
   expect(onlyBtn(a.inner).textContent).toContain('没哪张说下下周到期');
   const b = load();
   [card('n1Box', '房租到期', '房租下下周到期，待处理'),
@@ -299,7 +301,7 @@ test('没哪张下下周到期或都下下周到期：钮按不动直说不用�
     .forEach(c => b.sheetBody.appendChild(c));
   mountAll(b.ctx);
   badge(b.inner).click();
-  expect(onlyBtn(b.inner).disabled).toBe(true);
+  expect(onlyBtn(b.inner).disabled).toBe(false); expect(onlyBtn(b.inner).getAttribute('aria-disabled')).toBe('true');
   expect(onlyBtn(b.inner).textContent).toContain('都下下周到期');
 });
 

@@ -67,9 +67,9 @@ var UI411_CSS = [
    * 后的，44px 高；没哪张有事时淡一档、按不动 —— */
   '#ui407SeenRow button#ui411SortBtn{min-width:44px;' +
     'min-height:44px;border-style:dotted}',
-  '#ui407SeenRow button#ui411SortBtn:disabled{opacity:.55;' +
+  '#ui407SeenRow button#ui411SortBtn[aria-disabled="true"]{opacity:.55;' +
     'cursor:default}',
-  '#ui407SeenRow button#ui411SortBtn:disabled:hover{' +
+  '#ui407SeenRow button#ui411SortBtn[aria-disabled="true"]:hover{' +
     'border-color:rgba(216,178,106,.6)}',
   /* —— 二、本版新卡同口径加固（带 a/b 的编号逐个认，
    * 不靠 411Box 尾巴，免得像前几版那样漏掉） —— */
@@ -311,14 +311,8 @@ function _ui411Paint() {
   var total = chips.length;
   var visTotal = chips.filter(function (chip) {
     return (!chip.style || chip.style.display !== 'none') &&
-      !(chip.classList && chip.classList.contains &&
-        (chip.classList.contains('ui410Hidden') ||
-         chip.classList.contains('ui412Hidden') ||
-         chip.classList.contains('ui414Hidden') ||
-         chip.classList.contains('ui415Hidden') ||
-         chip.classList.contains('ui416Hidden') ||
-         chip.classList.contains('ui418Hidden') ||
-         chip.classList.contains('ui419Hidden')));
+      !(_ui411HasClass(chip, 'ui410Hidden') || _ui411HasClass(chip, 'ui412Hidden') || _ui411HasClass(chip, 'ui414Hidden') || _ui411HasClass(chip, 'ui415Hidden') || _ui411HasClass(chip, 'ui416Hidden') || _ui411HasClass(chip, 'ui418Hidden') || _ui411HasClass(chip, 'ui419Hidden') ||
+        _ui411HasClass(chip, 'ui420Hidden'));
   }).length;
   if (_ui411SortOn && total < 2) _ui411SortOn = false;
   if (_ui411SortOn) {
@@ -355,13 +349,12 @@ function _ui411Paint() {
       : _ui411SortOn
         ? '已按急事排好 · 共 ' + total + ' 张，点回原先后'
         : '按急事排一排 · 共 ' + total + ' 张';
-  btn.disabled = few;
+  btn.disabled = false; /* 禁用改可聚焦 aria-disabled */
   if (btn.setAttribute) {
     btn.setAttribute('aria-pressed',
       _ui411SortOn ? 'true' : 'false');
     btn.setAttribute('aria-disabled', few ? 'true' : 'false');
-    if (few) btn.setAttribute('disabled', '');
-    else if (btn.removeAttribute) btn.removeAttribute('disabled');
+    if (btn.removeAttribute) btn.removeAttribute('disabled');
     btn.setAttribute('aria-label', total === 0
       ? '眼前没哪张有事，名单不用按急事排'
       : total === 1
@@ -388,6 +381,17 @@ function ui411ToggleSort() {
     _ui411Paint();
     return _ui411SortOn;
   }
+  if (!_ui411SortOn) {
+    /* 眼前摆着的不足两张时按不动（aria-disabled 可
+     * 聚焦，点了不切）；眼前数认全各档收走的记号，
+     * 含下下周那档 */
+    var _vis411 = _ui411Chips().filter(function (chip) {
+      return (!chip.style || chip.style.display !== 'none') &&
+        !(_ui411HasClass(chip, 'ui410Hidden') || _ui411HasClass(chip, 'ui412Hidden') || _ui411HasClass(chip, 'ui414Hidden') || _ui411HasClass(chip, 'ui415Hidden') || _ui411HasClass(chip, 'ui416Hidden') || _ui411HasClass(chip, 'ui418Hidden') || _ui411HasClass(chip, 'ui419Hidden') ||
+        _ui411HasClass(chip, 'ui420Hidden'));
+    }).length;
+    if (_vis411 < 2) { _ui411Paint(); return _ui411SortOn; }
+  }
   _ui411SortOn = !_ui411SortOn;
   _ui411Paint();
   return _ui411SortOn;
@@ -412,6 +416,23 @@ function _ui411EnsureBtn() {
           if (typeof setTimeout === 'function') {
             setTimeout(function () { _ui411Sync(); }, 0);
           }
+        });
+      }
+    });
+    /* 各档钮点了也等一拍对齐：眼前数认全各档收走的
+     * 记号（含下下周），不靠点击冒泡/巡检慢一拍 */
+    ['ui407AllBtn', 'ui407UnseenBtn', 'ui408ClearBtn',
+      'ui410UrgentBtn', 'ui412OnlyBtn', 'ui414OnlyBtn',
+      'ui415OnlyBtn', 'ui416OnlyBtn', 'ui418OnlyBtn',
+      'ui419OnlyBtn', 'ui420OnlyBtn'].forEach(function (id) {
+      var el = _ui411ById(id);
+      if (el && el.addEventListener &&
+          !(el.dataset && el.dataset.ui411Note)) {
+        if (el.dataset) el.dataset.ui411Note = '1';
+        el.addEventListener('click', function () {
+          if (typeof setTimeout === 'function') {
+            setTimeout(function () { _ui411Paint(); }, 0);
+          } else _ui411Paint();
         });
       }
     });

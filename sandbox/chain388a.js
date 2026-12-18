@@ -266,6 +266,26 @@ function _ch388aJournalVerified() {
       bizId: String(biz.id),
     });
   });
+  /* v4.21审计：办事费退回同单号抵消凭证，已退款不复活、不占冷却；
+   * 单号序号仍认原凭证防重用。 */
+  journal.forEach(function (e) {
+    if (!e || typeof e !== 'object') return;
+    var rm = /^办事费退回（单号 ([A-Z]{2}-\d{8}-\d{3,9})）$/
+      .exec(String(e.memo || ''));
+    if (!rm) return;
+    var biz = (e.bizRef && typeof e.bizRef === 'object' &&
+      !Array.isArray(e.bizRef)) ? e.bizRef : null;
+    if (!biz || biz.type !== 'chain388a' || biz.id == null) return;
+    var amt = _ch388aNum(e.amountC, 0, 10000000000000, 0);
+    for (var i = 0; i < hits.length; i++) {
+      if (!hits[i].refunded && hits[i].docNo === rm[1] &&
+          hits[i].bizId === String(biz.id) &&
+          Math.round(amt / 100) === hits[i].amountYuan) {
+        hits[i].refunded = true;
+        break;
+      }
+    }
+  });
   return hits;
 }
 /* 流水覆盖得到这天没有：总账在场且这天没被滚动淘汰，
@@ -362,7 +382,7 @@ function _ch388aClean(st) {
    * 档里摆的先后。 */
   var hitsByDoc = Object.create(null);
   hits.forEach(function (h) {
-    (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
+    if (!h.refunded) (hitsByDoc[h.docNo] || (hitsByDoc[h.docNo] = [])).push(h);
   });
   entries.forEach(function (e) { e._sortKey = JSON.stringify(e); });
   entries.slice().sort(function (a, b) {
@@ -1191,8 +1211,13 @@ function chain388aHelp(storeId, kindName, confirmed, opts) {
       { storeId: row.id, kind: kind, phase: row.phase,
         totalYuan: step ? step.totalYuan : 0 });
   }
+  /* v4.21审计：确认绑全快照（整行样子+现金+日子），问后漂移重确认。 */
+  var confirmKey421 = kind + ':' +
+    (row.id != null ? row.id : row.dishId) + ':' + step.totalYuan +
+    ':' + today + ':' + row.phase + ':' +
+    JSON.stringify(row) + ':' + view.cashYuan;
   if (confirmed !== true) {
-    _ch388aConfirm = kind + ':' + row.id;
+    _ch388aConfirm = confirmKey421;
     _ch388aSelId = row.id;
     return _ch388aReject('confirm',
       '真要给' + row.name + '办' + step.kindName + '吗？今晚' +
@@ -1219,6 +1244,21 @@ function chain388aHelp(storeId, kindName, confirmed, opts) {
         nightDeltaYuan: row.nightDeltaYuan,
         totalYuan: step.totalYuan });
   }
+  if (_ch388aConfirm.indexOf(kind + ':' +
+        (row.id != null ? row.id : row.dishId) + ':') === 0 &&
+      _ch388aConfirm !== confirmKey421) {
+    var askedYuan421 = +String(_ch388aConfirm).split(':')[2];
+    _ch388aConfirm = confirmKey421;
+    _ch388aSelId = row.id != null ? row.id : row.dishId;
+    return _ch388aReject('confirm',
+      '这一回和刚才问你时对不上了：刚才一共 ' +
+      _ch388aMoney(isFinite(askedYuan421) ? askedYuan421 : 0) +
+      '，眼下一共 ' + _ch388aMoney(step.totalYuan) +
+      '，日子或眼下的样子也可能变了，钱一分没动。照眼下再确认一遍，确认了才办。',
+      { needConfirm: true, kind: kind,
+        askedYuan: isFinite(askedYuan421) ? askedYuan421 : null,
+        totalYuan: step.totalYuan });
+  }
   var gateOpts = {
     confirm: true, founderConfirmed: opts.founderConfirmed === true,
   };
@@ -1242,6 +1282,8 @@ function chain388aHelp(storeId, kindName, confirmed, opts) {
   var freshStep = fresh.steps ? fresh.steps[kind] : null;
   if (!freshRow || String(freshRow.id) !== String(row.id) ||
       !freshStep || !freshStep.can ||
+      JSON.stringify(freshRow) !== JSON.stringify(row) ||
+      fresh.cashYuan !== view.cashYuan ||
       freshRow.phase !== row.phase ||
       freshRow.weather !== row.weather ||
       freshRow.nightPedPct !== row.nightPedPct ||
@@ -1486,7 +1528,7 @@ function chain388aCardHTML() {
       '</div>';
     _ch388aKinds.forEach(function (kind) {
       var step = view.steps[kind];
-      var confirming = _ch388aConfirm === kind + ':' + sel.id;
+      var confirming = _ch388aConfirm.indexOf(kind + ':' + sel.id + ':') === 0;
       html += '<div style="display:flex;flex-wrap:wrap;min-width:0">';
       if (confirming) {
         html += '<span style="flex:1 1 220px;min-width:0;margin:4px 0;' +

@@ -70,9 +70,9 @@ var UI408_CSS = [
    * 44px 高；没标记可清时淡一档、按不动 —— */
   '#ui407SeenRow button#ui408ClearBtn{min-width:44px;' +
     'min-height:44px;border-style:dashed}',
-  '#ui407SeenRow button#ui408ClearBtn:disabled{opacity:.55;' +
+  '#ui407SeenRow button#ui408ClearBtn[aria-disabled="true"]{opacity:.55;' +
     'cursor:default}',
-  '#ui407SeenRow button#ui408ClearBtn:disabled:hover{' +
+  '#ui407SeenRow button#ui408ClearBtn[aria-disabled="true"]:hover{' +
     'border-color:rgba(216,178,106,.6)}',
   /* —— 二、本版新卡同口径加固（带 a/b 的编号逐个认，
    * 不靠 408Box 尾巴，免得像前几版那样漏掉） —— */
@@ -259,11 +259,10 @@ function _ui408Paint() {
   btn.textContent = marks > 0
     ? '清掉看过标记，重看一遍 · 本回看过 ' + marks + ' 张（含其他摊）'
     : '还没看过哪张，不用清';
-  btn.disabled = marks === 0;
+  btn.disabled = false; /* 禁用改可聚焦 aria-disabled */
   if (btn.setAttribute) {
     btn.setAttribute('aria-disabled', marks === 0 ? 'true' : 'false');
-    if (marks === 0) btn.setAttribute('disabled', '');
-    else if (btn.removeAttribute) btn.removeAttribute('disabled');
+    if (btn.removeAttribute) btn.removeAttribute('disabled');
     btn.setAttribute('aria-label', marks > 0
       ? '把看过标记都清掉，从头再看一遍，本回看过 ' + marks +
         ' 张（含其他摊）'

@@ -434,8 +434,10 @@ test('v3.97审计：本月月初流水被滚动淘汰时明说不完整、不照
   const g = fresh();
   ev(g, 'GAME.state.money.journalDroppedDay = 212;'); // 12月1日
   const v = J(g, 'chain395aView(1)');
-  expect(v.sel.phase).toBe('missing');
-  expect(v.sel.eligible).toBe(false);
+  expect(v.sel.phase).toBe('heavy'); /* 样子照摆，干预闸在 Step */
+  expect(v.sel.incomplete).toBe(true);
+  expect(v.steps.prep.can).toBe(false);
+  expect(v.steps.prep.why).toContain('半截账');
   expect(v.missing.join('')).toContain('不完整');
   expect(v.sel.missing.join('')).toContain('不完整');
   expect(J(g, `chain395aHelp(1, 'prep', true)`).ok).toBe(false);

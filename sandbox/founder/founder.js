@@ -527,19 +527,26 @@ function fdrUpgrade(assetId) {
 }
 
 /* ================= 公司业绩（年终奖 / 股权估值共用） =================
- * 近 12 个月净利润，来源按可信度排：① SIM.cashHistory 日利润（够 30 天才
- * 用，不满一年按天数折算全年）② 财务月账 finLedgerMonths 近 12 行净利
- * ③ SIM.lastSettle 月利润 × 12 ④ 都读不到时按门店营收估（日营收 × 365 ×
- * 6% 净利率），并在 note 里写明是估的。 */
+ * 年利润口径统一（v4.21）：① 财务月账真净利（营收扣食材、人工、
+ * 房租、水电、其他运营与税费）优先，近 12 个月、按实记天数折算
+ * 全年，含估算月明说；无成本拆分的估算行不算真净利。② 月账记
+ * 不够时用逐日门店账面结余（只扣房租食材，未扣人工、总部、水电
+ * 与税费，明说），够 30 天才用、按跨度天数折年，缺日重日不放大。
+ * ③ 只有昨日一天结余时按 365 天折。④ 还没有实收时按营收估
+ * （日营收 × 365 × 6%）：先用逐日实收日均，没有实收才用接管时
+ * 各店账面日均推算并明说推算。 */
 function _fdrAnnualProfit() {
   var today = _fdrDay();
+  /* 逐日账去重（同日留最后一行），供结余档与实收日均共用 */
+  var hist = [];
   try {
     if (typeof SIM !== 'undefined' && SIM && Array.isArray(SIM.cashHistory)) {
-      var rows = SIM.cashHistory.filter(function (h) { return h && typeof h.day === 'number' && typeof h.profit === 'number' && h.day > today - 365 && h.day <= today; });
-      if (rows.length >= 30) {
-        var sum = rows.reduce(function (n, h) { return n + h.profit; }, 0);
-        return { profitYuan: Math.round(sum * 365 / rows.length), source: '公司近一年的经营账' };
-      }
+      var byDay = {};
+      SIM.cashHistory.forEach(function (h) {
+        if (h && typeof h.day === 'number' && h.day > today - 365 && h.day <= today) byDay[h.day] = h;
+      });
+      hist = Object.keys(byDay).map(function (k) { return byDay[k]; })
+        .sort(function (a, b) { return a.day - b.day; });
     }
   } catch (e) {}
   try {
@@ -547,17 +554,50 @@ function _fdrAnnualProfit() {
       var d = _fdrDate(today);
       var ym = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
       var all = finLedgerMonths(d.getFullYear() - 1, ym).concat(finLedgerMonths(d.getFullYear(), ym));
-      var nets = all.filter(function (r) { return r && typeof r.netC === 'number'; }).slice(-12);
-      if (nets.length >= 6) {
-        return { profitYuan: Math.round(nets.reduce(function (n, r) { return n + r.netC; }, 0) / 100), source: '财务月账近 12 个月净利润' };
+      var nets = all.filter(function (r) {
+        return r && typeof r.netC === 'number' && typeof r.foodC === 'number';
+      }).slice(-12);
+      var days = nets.reduce(function (n, r) {
+        return n + ((typeof r.days === 'number' && r.days > 0) ? r.days : 0);
+      }, 0);
+      var effDays = days > 0 ? days : nets.length * 365 / 12;
+      if (nets.length && effDays >= 30) {
+        var netYuan = nets.reduce(function (n, r) { return n + r.netC; }, 0) / 100;
+        var est = nets.some(function (r) { return r.source === 'estimate'; });
+        return {
+          profitYuan: Math.round(netYuan * 365 / effDays),
+          source: '财务月账近' + nets.length + '个月净利润（实记' +
+            Math.round(effDays) + '天' + (est ? '，含估算月' : '') + '）折算全年',
+        };
       }
     }
   } catch (e) {}
+  var profRows = hist.filter(function (h) { return typeof h.profit === 'number'; });
+  if (profRows.length >= 30) {
+    var span = profRows[profRows.length - 1].day - profRows[0].day + 1;
+    var sum = profRows.reduce(function (n, h) { return n + h.profit; }, 0);
+    return {
+      profitYuan: Math.round(sum * 365 / Math.max(span, profRows.length)),
+      source: '近' + span + '天门店账面结余（未扣人工、总部、水电与税费，实记' +
+        profRows.length + '天）折算全年',
+    };
+  }
   try {
     if (typeof SIM !== 'undefined' && SIM && SIM.lastSettle && typeof SIM.lastSettle.profit === 'number') {
-      return { profitYuan: Math.round(SIM.lastSettle.profit * 12), source: '最近一个月利润折算全年' };
+      return {
+        profitYuan: Math.round(SIM.lastSettle.profit * 365),
+        source: '昨日一天门店账面结余（未扣人工、总部、水电与税费）折算全年',
+      };
     }
   } catch (e) {}
+  var revRows = hist.filter(function (h) { return typeof h.rev === 'number' && h.rev > 0; }).slice(-30);
+  if (revRows.length) {
+    var revAvg = revRows.reduce(function (n, h) { return n + h.rev; }, 0) / revRows.length;
+    return {
+      profitYuan: Math.round(revAvg * 365 * 0.06),
+      source: '按近' + revRows.length + '天实收日均营收估的年利润（净利率按 6% 估）',
+    };
+  }
   var dailyRev = 0;
   try {
     var storesX = (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) ? BIZ.storesX : [];
@@ -568,7 +608,10 @@ function _fdrAnnualProfit() {
       dailyRev = avg * total;
     }
   } catch (e) {}
-  return { profitYuan: Math.round(dailyRev * 365 * 0.06), source: '按门店营收估的年利润' };
+  return {
+    profitYuan: Math.round(dailyRev * 365 * 0.06),
+    source: '按接管时各店账面日均推算的年利润（净利率按 6% 估，还没有逐日实收）',
+  };
 }
 
 /* ================= 年终奖金 =================

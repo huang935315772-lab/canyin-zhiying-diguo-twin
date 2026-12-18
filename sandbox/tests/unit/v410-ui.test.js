@@ -144,7 +144,7 @@ const emptyNote = inner => inner.querySelectorAll('#ui407SeenEmpty')[0];
 const clearBtn = inner => inner.querySelectorAll('#ui408ClearBtn')[0];
 const urgentBtn = inner => inner.querySelectorAll('#ui410UrgentBtn')[0];
 const visibleChips = inner =>
-  list(inner).children.filter(c => c.style.display !== 'none');
+  list(inner).children.filter(c => c.style.display !== 'none' && !String(c.className).split(' ').includes('ui410Hidden'));
 function mountAll(ctx) {
   ev(ctx, 'ui406Mount()'); ev(ctx, 'ui407Mount()');
   ev(ctx, 'ui408Mount()'); ev(ctx, 'ui410Mount()');
@@ -216,8 +216,8 @@ test('有事的不超过五张：钮按不动直说都摆着，切换不生效',
   ].forEach(c => sheetBody.appendChild(c));
   mountAll(ctx);
   badge(inner).click();
-  expect(urgentBtn(inner).disabled).toBe(true);
-  expect(urgentBtn(inner).attrs.disabled).toBe('');
+  expect(urgentBtn(inner).disabled).toBe(false); expect(urgentBtn(inner).getAttribute('aria-disabled')).toBe('true');
+  expect(urgentBtn(inner).attrs.disabled).toBeUndefined();
   expect(urgentBtn(inner).textContent).toBe('有事的就 3 张，都摆着');
   expect(ev(ctx, 'ui410ToggleUrgent()')).toBe(false);
   expect(visibleChips(inner)).toHaveLength(3);

@@ -149,7 +149,7 @@ const sortBtn = inner => inner.querySelectorAll('#ui411SortBtn')[0];
  * 没标照名单原位 */
 const visibleNames = inner => list(inner).children
   .map((c, idx) => ({ c, idx }))
-  .filter(x => x.c.style.display !== 'none')
+  .filter(x => x.c.style.display !== 'none' && !String(x.c.className).split(' ').includes('ui410Hidden') && !String(x.c.className).split(' ').includes('ui412Hidden'))
   .sort((a, b) =>
     ((parseInt(a.c.style.order, 10) || 0) -
      (parseInt(b.c.style.order, 10) || 0)) || (a.idx - b.idx))
@@ -232,8 +232,8 @@ test('按急事排一排：钮添进名单头、计数写清、排好再点恢�
 test('没哪张有事、就一张有事：钮按不动直说不用排，切换不生效', () => {
   const none = load();
   mountAll(none.ctx);
-  expect(sortBtn(none.inner).disabled).toBe(true);
-  expect(sortBtn(none.inner).attrs.disabled).toBe('');
+  expect(sortBtn(none.inner).disabled).toBe(false); expect(sortBtn(none.inner).getAttribute('aria-disabled')).toBe('true');
+  expect(sortBtn(none.inner).attrs.disabled).toBeUndefined();
   expect(sortBtn(none.inner).textContent)
     .toBe('眼前没哪张有事，不用排');
   expect(ev(none.ctx, 'ui411ToggleSort()')).toBe(false);
@@ -242,7 +242,7 @@ test('没哪张有事、就一张有事：钮按不动直说不用排，切换�
   one.sheetBody.appendChild(card('c1Box', '房租逾期', '房租逾期'));
   mountAll(one.ctx);
   badge(one.inner).click();
-  expect(sortBtn(one.inner).disabled).toBe(true);
+  expect(sortBtn(one.inner).disabled).toBe(false); expect(sortBtn(one.inner).getAttribute('aria-disabled')).toBe('true');
   expect(sortBtn(one.inner).textContent)
     .toBe('有事的就 1 张，不用排');
   expect(ev(one.ctx, 'ui411ToggleSort()')).toBe(false);

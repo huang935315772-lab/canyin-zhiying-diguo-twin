@@ -240,7 +240,7 @@ test('只看排上了的：钮添进名单头、计数写清、挑好再点全�
   expect(allBtn(inner).textContent).toBe('全部 8 张');
   expect(unseenBtn(inner).textContent).toBe('只看没看过的 8 张');
   expect(unschedBtn(inner).textContent)
-    .toBe('只看还没排上的 3 张 · 共 8 张');
+    .toBe('只看还没排上的 0 张 · 共 8 张'); // 未挑报交集眼前数
   expect(sheetBody.children.every(c => c.style.display !== 'none'
     || c.id === 'hqsplit370Bar')).toBe(true);
   onlyBtn(inner).click();
@@ -262,8 +262,8 @@ test('只看排上了的：钮添进名单头、计数写清、挑好再点全�
 test('没哪张有事、没哪张排上了、都排上了：钮按不动直说不用挑', () => {
   const none = load();
   mountAll(none.ctx);
-  expect(onlyBtn(none.inner).disabled).toBe(true);
-  expect(onlyBtn(none.inner).attrs.disabled).toBe('');
+  expect(onlyBtn(none.inner).disabled).toBe(false); expect(onlyBtn(none.inner).getAttribute('aria-disabled')).toBe('true');
+  expect(onlyBtn(none.inner).attrs.disabled).toBeUndefined();
   expect(onlyBtn(none.inner).textContent)
     .toBe('眼前没哪张有事，不用挑');
   expect(ev(none.ctx, 'ui414ToggleOnly()')).toBe(false);
@@ -276,7 +276,7 @@ test('没哪张有事、没哪张排上了、都排上了：钮按不动直说�
   mountAll(unsched.ctx);
   badge(unsched.inner).click();
   expect(ev(unsched.ctx, 'ui414ScheduledCount()')).toBe(0);
-  expect(onlyBtn(unsched.inner).disabled).toBe(true);
+  expect(onlyBtn(unsched.inner).disabled).toBe(false); expect(onlyBtn(unsched.inner).getAttribute('aria-disabled')).toBe('true');
   expect(onlyBtn(unsched.inner).textContent)
     .toBe('没哪张说排上了 · 共 2 张');
   expect(ev(unsched.ctx, 'ui414ToggleOnly()')).toBe(false);
@@ -291,7 +291,7 @@ test('没哪张有事、没哪张排上了、都排上了：钮按不动直说�
   mountAll(allSched.ctx);
   badge(allSched.inner).click();
   expect(ev(allSched.ctx, 'ui414ScheduledCount()')).toBe(2);
-  expect(onlyBtn(allSched.inner).disabled).toBe(true);
+  expect(onlyBtn(allSched.inner).disabled).toBe(false); expect(onlyBtn(allSched.inner).getAttribute('aria-disabled')).toBe('true');
   expect(onlyBtn(allSched.inner).textContent)
     .toBe('有事的都排上了 · 共 2 张');
   expect(ev(allSched.ctx, 'ui414ToggleOnly()')).toBe(false);
@@ -315,7 +315,7 @@ test('与没看过、按急事排、还没排上叠着用：交集计数同步',
     .toBe('排上了的 3 张摆着 · 看全部 8 张');
   // 眼前只剩 3 张，最急钮按不动、计数照眼前报
   ev(ctx, 'ui410Guard()');
-  expect(urgentBtn(inner).disabled).toBe(true);
+  expect(urgentBtn(inner).disabled).toBe(false); expect(urgentBtn(inner).getAttribute('aria-disabled')).toBe('true');
   expect(urgentBtn(inner).textContent)
     .toBe('眼前摆着的就 3 张，不用再挑');
   // 看过一张排上了的，再切只看没看过的
@@ -330,19 +330,14 @@ test('与没看过、按急事排、还没排上叠着用：交集计数同步',
   allBtn(inner).click();
   expect(visibleNames(inner))
     .toEqual(sortedAll.filter(n => SCHED.includes(n)));
-  // 再叠还没排上那档：两边互补，交集为空直说都收走了
+  // 再叠还没排上那档：两边互补交集为空，还没排上钮报
+  // 交集 0 张、aria-disabled 可聚焦，点了不切不叠空
+  expect(unschedBtn(inner).textContent)
+    .toBe('只看还没排上的 0 张 · 共 8 张');
+  expect(unschedBtn(inner).getAttribute('aria-disabled')).toBe('true');
   unschedBtn(inner).click();
   ev(ctx, 'ui414Guard()'); ev(ctx, 'ui412Guard()');
-  expect(visibleNames(inner)).toEqual([]);
-  expect(emptyNote(inner).hidden).toBe(false);
-  expect(emptyNote(inner).textContent)
-    .toBe('排上了的这会儿都没摆在名单里');
-  expect(onlyBtn(inner).textContent)
-    .toBe('排上了的 0 张摆着 · 看全部 8 张');
-  expect(unschedBtn(inner).textContent)
-    .toBe('还没排上的 0 张摆着 · 看全部 8 张');
-  unschedBtn(inner).click();
-  ev(ctx, 'ui414Guard()');
+  expect(ev(ctx, 'ui412Only()')).toBe(false);
   expect(visibleNames(inner))
     .toEqual(sortedAll.filter(n => SCHED.includes(n)));
   expect(emptyNote(inner).hidden).toBe(true);
@@ -384,7 +379,7 @@ test('叠得一张不剩直说都收在别的档里了；弹层让开；新卡�
   expect(visibleNames(inner)).toEqual([]);
   expect(emptyNote(inner).hidden).toBe(false);
   expect(emptyNote(inner).textContent)
-    .toBe('排上了的这会儿都没摆在名单里');
+    .toBe('排上了的这会儿都没摆在名单里；再点一回挑着的钮就摆回来');
   allBtn(inner).click();
   expect(visibleNames(inner)).toEqual(['《日常待办》', '《冷柜故障》']);
   expect(emptyNote(inner).hidden).toBe(true);

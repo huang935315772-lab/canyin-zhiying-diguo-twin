@@ -87,7 +87,7 @@ test('退款正数认账：退回来的钱单列，不进花费也不当营收',
   for (const cid of CHAINS) {
     const src = read(`chain${cid}.js`);
     expect(src, cid).toContain('var isRefund = amtC > 0 &&');
-    expect(src, cid).toContain('rec.refundYuan += Math.round(amtC / 100);');
+    expect(src, cid).toContain('rec.refundYuan += Math.max(1, Math.round(amtC / 100));');
   }
 });
 

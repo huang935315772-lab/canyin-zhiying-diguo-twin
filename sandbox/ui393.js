@@ -24,9 +24,26 @@ var UI393_CSS = [
     'max-width:100%;white-space:normal;overflow-wrap:anywhere;' +
     'line-height:1.3}',
   '#hqsplit370Bar{max-height:168px!important;overflow-y:auto!important;' +
+    'scrollbar-gutter:stable;scroll-padding-top:8px;' +
+    'scroll-padding-bottom:56px}',
+  /* 名单展开/目录展开时条放开限高（v4.21 深查）：168px
+   * 钉死会把名单行后几行、新三档与名单本体裁在条外，
+   * 展开类也长不高。展开态放到 72dvh 内滚，带
+   * scroll-padding，键盘落点整钮可见不半藏。 */
+  '#hqsplit370Bar.v377Open,' +
+    '#hqsplit370Bar:has(#ui406BusyList:not([hidden])){' +
+    'max-height:min(72dvh,680px)!important;' +
+    'overflow-y:auto!important;overflow-x:hidden!important;' +
+    'scroll-padding-top:8px;scroll-padding-bottom:56px;' +
     'scrollbar-gutter:stable}',
-  '@media (max-width:960px){#hqsplit370Bar{max-height:188px!important}}',
-  '@media (max-width:640px){#hqsplit370Bar{max-height:208px!important}}'
+  '@media (max-width:960px){#hqsplit370Bar{max-height:188px!important}' +
+    '#hqsplit370Bar.v377Open,' +
+    '#hqsplit370Bar:has(#ui406BusyList:not([hidden])){' +
+    'max-height:min(72dvh,680px)!important}}',
+  '@media (max-width:640px){#hqsplit370Bar{max-height:208px!important}' +
+    '#hqsplit370Bar.v377Open,' +
+    '#hqsplit370Bar:has(#ui406BusyList:not([hidden])){' +
+    'max-height:min(72dvh,680px)!important}}'
 ].join('\n');
 function ui393Classify(id, title) {
   var nid = String(id == null ? '' : id).trim().toLowerCase();

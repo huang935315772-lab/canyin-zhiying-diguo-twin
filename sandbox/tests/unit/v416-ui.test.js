@@ -232,7 +232,7 @@ test('只看本周到期的：钮添进名单头、计数写清、挑好再点�
   expect(allBtn(inner).textContent).toBe('全部 8 张');
   ev(ctx, 'ui414Guard()'); ev(ctx, 'ui415Guard()');
   expect(schedBtn(inner).textContent)
-    .toBe('只看排上了的 3 张 · 共 8 张');
+    .toBe('只看排上了的 1 张 · 共 8 张');
   expect(sheetBody.children.every(c => c.style.display !== 'none'
     || c.id === 'hqsplit370Bar')).toBe(true);
   onlyBtn(inner).click();
@@ -252,7 +252,7 @@ test('只看本周到期的：钮添进名单头、计数写清、挑好再点�
 test('没哪张有事、没哪张本周到期、都本周到期：按不动直说不用挑', () => {
   const none = load();
   mountAll(none.ctx);
-  expect(onlyBtn(none.inner).disabled).toBe(true);
+  expect(onlyBtn(none.inner).disabled).toBe(false); expect(onlyBtn(none.inner).getAttribute('aria-disabled')).toBe('true');
   expect(onlyBtn(none.inner).textContent)
     .toBe('眼前没哪张有事，不用挑');
   expect(ev(none.ctx, 'ui416ToggleOnly()')).toBe(false);
@@ -267,7 +267,7 @@ test('没哪张有事、没哪张本周到期、都本周到期：按不动直�
   mountAll(far.ctx);
   badge(far.inner).click();
   expect(ev(far.ctx, 'ui416WeekCount()')).toBe(0);
-  expect(onlyBtn(far.inner).disabled).toBe(true);
+  expect(onlyBtn(far.inner).disabled).toBe(false); expect(onlyBtn(far.inner).getAttribute('aria-disabled')).toBe('true');
   expect(onlyBtn(far.inner).textContent)
     .toBe('没哪张说本周到期 · 共 3 张');
   expect(ev(far.ctx, 'ui416ToggleOnly()')).toBe(false);
@@ -280,7 +280,7 @@ test('没哪张有事、没哪张本周到期、都本周到期：按不动直�
   mountAll(all.ctx);
   badge(all.inner).click();
   expect(ev(all.ctx, 'ui416WeekCount()')).toBe(2);
-  expect(onlyBtn(all.inner).disabled).toBe(true);
+  expect(onlyBtn(all.inner).disabled).toBe(false); expect(onlyBtn(all.inner).getAttribute('aria-disabled')).toBe('true');
   expect(onlyBtn(all.inner).textContent)
     .toBe('有事的都本周到期 · 共 2 张');
   expect(ev(all.ctx, 'ui416ToggleOnly()')).toBe(false);
@@ -299,7 +299,7 @@ test('与按急事排、没看过、排上了、已逾期叠用：交集计数�
   expect(onlyBtn(inner).textContent)
     .toBe('本周到期的 3 张摆着 · 看全部 8 张');
   ev(ctx, 'ui410Guard()');
-  expect(urgentBtn(inner).disabled).toBe(true);
+  expect(urgentBtn(inner).disabled).toBe(false); expect(urgentBtn(inner).getAttribute('aria-disabled')).toBe('true');
   expect(urgentBtn(inner).textContent)
     .toBe('眼前摆着的就 3 张，不用再挑');
   list(inner).children
@@ -358,7 +358,7 @@ test('叠得一张不剩直说都收在别的档里了；弹层让开；新卡�
   expect(visibleNames(inner)).toEqual([]);
   expect(emptyNote(inner).hidden).toBe(false);
   expect(emptyNote(inner).textContent)
-    .toBe('本周到期的这会儿都没摆在名单里');
+    .toBe('本周到期的这会儿都没摆在名单里；再点一回挑着的钮就摆回来');
   allBtn(inner).click();
   expect(visibleNames(inner)).toEqual(['《房租到期》', '《证照到期》']);
   onlyBtn(inner).click();

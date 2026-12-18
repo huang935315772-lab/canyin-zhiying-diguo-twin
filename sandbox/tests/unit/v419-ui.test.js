@@ -278,7 +278,7 @@ test('没哪张下周到期或都下周到期：钮按不动直说不用挑', ()
     .forEach(c => a.sheetBody.appendChild(c));
   mountAll(a.ctx);
   badge(a.inner).click();
-  expect(onlyBtn(a.inner).disabled).toBe(true);
+  expect(onlyBtn(a.inner).disabled).toBe(false); expect(onlyBtn(a.inner).getAttribute('aria-disabled')).toBe('true');
   expect(onlyBtn(a.inner).textContent).toContain('没哪张说下周到期');
   const b = load();
   [card('n1Box', '房租到期', '房租下周到期，待处理'),
@@ -286,7 +286,7 @@ test('没哪张下周到期或都下周到期：钮按不动直说不用挑', ()
     .forEach(c => b.sheetBody.appendChild(c));
   mountAll(b.ctx);
   badge(b.inner).click();
-  expect(onlyBtn(b.inner).disabled).toBe(true);
+  expect(onlyBtn(b.inner).disabled).toBe(false); expect(onlyBtn(b.inner).getAttribute('aria-disabled')).toBe('true');
   expect(onlyBtn(b.inner).textContent).toContain('都下周到期');
 });
 
