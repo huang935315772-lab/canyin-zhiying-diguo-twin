@@ -206,7 +206,7 @@ function _ch384bHasState() {
 function _ch384bBlank(today) {
   var stores = {};
   try { Object.setPrototypeOf(stores, null); } catch (e) {}
-  return { v: 1, seq: 0, engagedDay: today, stores: stores, entries: [] };
+  return { v: 1, seq: 0, engagedDay: today, stores: stores, entries: [], agg: [] };
 }
 function _ch384bNextSeq(st0) {
   var seq = (st0 ? st0.seq : 0) + 1;
@@ -402,6 +402,7 @@ function _ch384bClean(st) {
     seenDoc[e.docNo] = true;
     return true;
   });
+  var _aggSrc425 = entries.slice(); /* v4.25 聚合源：截断前合格记录 */
   /* 截断先保每家店最近一笔且这部分不受上限截：店数多
    * 记录多时，旧记录再多也挤不掉某家店上回办理的日
    * 子、让冷却提前失效；其余记录再照上限补。 */
@@ -438,11 +439,66 @@ function _ch384bClean(st) {
     rec.count++;
     if (e.day > rec.lastDay) rec.lastDay = e.day;
   });
+  /* v4.25 P2-4：review 聚合计数防 entryCap 丢——被截断但不与
+   * 留存记录冷却相撞的合格记录，聚合留单号/日子/金额（只留
+   * 近两个回看窗），回看计数不因记录截断缩水；上回落档的
+   * 聚合须流水验真或流水已滚动淘汰才留，假聚合不留，已退
+   * 款的不复活。 */
+  var _agg425 = [];
+  var _aggSeen425 = Object.create(null);
+  var _keptDoc425 = Object.create(null);
+  entries.forEach(function (e) { _keptDoc425[e.docNo] = true; });
+  var _aggPush425 = function (docNo, day, totalYuan) {
+    if (_aggSeen425[docNo] || _keptDoc425[docNo]) return;
+    if (!(day > today - P.windowDays * 2) || day > today) return;
+    if (!(totalYuan > 0) || totalYuan > 100000000) return;
+    _aggSeen425[docNo] = true;
+    _agg425.push({ docNo: docNo, day: day, totalYuan: totalYuan });
+    var _s425 = +(String(docNo).match(/-(\d{3,9})$/) || [])[1];
+    if (_s425 >= 1) seq = Math.max(seq, _s425);
+  };
+  var _clash425 = entries.slice();
+  (_aggSrc425 || []).slice().sort(function (a, b) {
+    return b.day - a.day || b.seqNo - a.seqNo;
+  }).forEach(function (e) {
+    if (_keptDoc425[e.docNo]) return;
+    var _id425 = e.storeId != null ? e.storeId : e.dishId;
+    var _bad425 = _clash425.some(function (k) {
+      var _kid425 = k.storeId != null ? k.storeId : k.dishId;
+      return _kid425 === _id425 && Math.abs(k.day - e.day) < P.coolDays;
+    });
+    if (_bad425) return;
+    _clash425.push(e);
+    _aggPush425(e.docNo, e.day, e.totalYuan);
+  });
+  var _st425 = _ch384bState();
+  var _mo425 = _st425 && _ch384bIsObj(_st425.money) ? _st425.money : null;
+  (Array.isArray(st.agg) ? st.agg : []).forEach(function (a) {
+    if (!a || typeof a !== 'object' || Array.isArray(a)) return;
+    var docNo = String(a.docNo || '');
+    if (!/^[A-Z]{2}-\d{8}-\d{3,9}$/.test(docNo)) return;
+    var day = Math.round(+a.day);
+    var totalYuan = Math.round(+a.totalYuan);
+    if (!isFinite(day) || !isFinite(totalYuan)) return;
+    if (hits.some(function (h) {
+      return h.docNo === docNo && h.refunded;
+    })) return;
+    var _hit425 = hits.some(function (h) {
+      return h.docNo === docNo && h.day === day &&
+        h.amountYuan === totalYuan && !h.refunded;
+    });
+    var _drop425 = _mo425 ? +_mo425.journalDroppedDay : NaN;
+    if (!_hit425 && _mo425 && Array.isArray(_mo425.journal) &&
+        !(isFinite(_drop425) && _drop425 >= day)) return;
+    _aggPush425(docNo, day, totalYuan);
+  });
+  _agg425.sort(function (a, b) { return b.day - a.day; });
+  if (_agg425.length > 10000) _agg425 = _agg425.slice(0, 10000);
   return {
     v: 1, seq: seq,
     engagedDay: Math.min(today,
       Math.round(_ch384bNum(st.engagedDay, 0, 100000, 0))),
-    stores: storeRecs, entries: entries,
+    stores: storeRecs, entries: entries, agg: _agg425,
   };
 }
 function _ch384bPeek() {
@@ -944,6 +1000,13 @@ function _ch384bReview(st, rowById, today) {
   var bucket = function (fromDay, toDay) {
     var rows = history.filter(function (e) {
       return e.day > fromDay && e.day <= toDay;
+    });
+    var _seen425 = Object.create(null);
+    rows.forEach(function (e) { _seen425[e.docNo] = true; });
+    ((st && Array.isArray(st.agg)) ? st.agg : []).forEach(function (e) {
+      if (e && !_seen425[e.docNo] && e.day > fromDay && e.day <= toDay) {
+        rows.push(e);
+      }
     });
     return {
       count: rows.length,

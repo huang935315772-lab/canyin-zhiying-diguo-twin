@@ -199,8 +199,9 @@ function deptCaliberLive(d) {
     if (typeof GAME.sel.ourStoreCounts === 'function') byCity = GAME.sel.ourStoreCounts();
   } } catch (e) {}
   if (total == null || !isFinite(total)) { try { total = (typeof GAME_STORES !== 'undefined') ? GAME_STORES : null; } catch (e) {} }
-  if (total == null || !isFinite(total)) return d;
-  total = Math.round(total);
+  /* v4.25：门店总数账读不到也不整页放行旧静态数——
+   * 下面逐行现算，读不到的那行明说暂缺。 */
+  total = (total == null || !isFinite(total)) ? null : Math.round(total);
   var city = function (name) { return (byCity && isFinite(byCity[name])) ? Math.round(byCity[name]) : null; };
   var known = ['广州', '深圳', '上海', '杭州', '北京'].reduce(function (n, c) { var v = city(c); return n + (v == null ? 0 : v); }, 0);
   var yearRevTxt = null;
@@ -218,19 +219,119 @@ function deptCaliberLive(d) {
       }
     }
   } catch (e) {}
+  /* v4.25 现算读数：待批读审批账、健康/异常读有档案
+   * 门店账、巡店/巡检读本月台账（同店只算一家）、
+   * 优秀率读名册绩效（S 档 ≥92，与绩效页同口径）。
+   * 哪本账没有就回 null，行里明说暂缺，不留旧数。 */
+  var _dayNow = (typeof gDay !== 'undefined' && isFinite(gDay)) ? gDay : 214;
+  var _ymNow = null;
+  try { _ymNow = (typeof finYmOfDay === 'function') ? finYmOfDay(_dayNow) : null; } catch (e) {}
+  var _sameMonth = function (day) {
+    if (!_ymNow || typeof day !== 'number' || !isFinite(day)) return false;
+    try { return finYmOfDay(day) === _ymNow; } catch (e) { return false; }
+  };
+  var _storeList = function () {
+    try {
+      var l = (typeof GAME !== 'undefined' && GAME && GAME.state &&
+        GAME.state.stores) ? GAME.state.stores.list : null;
+      if (Array.isArray(l) && l.length) return l;
+    } catch (e) {}
+    try {
+      if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) return BIZ.storesX;
+    } catch (e) {}
+    return [];
+  };
+  var _monthStores = function (recs, kind) {
+    if (!Array.isArray(recs)) return null;
+    var seen = {}, n = 0;
+    recs.forEach(function (r) {
+      if (!r || (kind && r.kind !== kind) || !_sameMonth(r.day)) return;
+      var k = String(r.storeId);
+      if (!seen[k]) { seen[k] = 1; n++; }
+    });
+    return n;
+  };
   var fix = function (label, value) {
-    if (label === '全国直营门店') return total + ' 家';
-    if (label === '本月巡店完成（全国）' || label === '本月巡检（全国）') {
-      var done = parseInt(value, 10); if (!isFinite(done)) return value;
-      return Math.min(done, total) + ' / ' + total + ' 家';
+    if (label === '待批事项') {
+      try {
+        if (typeof APPR !== 'undefined' && Array.isArray(APPR)) {
+          return APPR.filter(function (a) { return a && a.status === '待审批'; }).length + ' 件';
+        }
+      } catch (e) {}
+      return '暂缺';
     }
-    if (label === '全国门店目标 100 家') return '全国 ' + total + ' 家 · ' + Math.round(total) + '%';
+    if (label === '有档案门店平均健康度') {
+      var hs = _storeList().filter(function (s) {
+        return s && s.status !== '已关店' && typeof s.health === 'number' && isFinite(s.health);
+      });
+      if (!hs.length) return '暂缺';
+      var avg = hs.reduce(function (n, s) { return n + s.health; }, 0) / hs.length;
+      return avg.toFixed(1) + ' 分（' + hs.length + ' 家有档案）';
+    }
+    if (label === '异常门店') {
+      var all = _storeList().filter(function (s) { return s && s.status !== '已关店'; });
+      if (!all.length) return '暂缺';
+      var bad = all.filter(function (s) {
+        return s.status === '停业整顿' || s.status === '停业' ||
+          (typeof s.health === 'number' && s.health < 80);
+      }).length;
+      return bad + ' 家（有档案店里）';
+    }
+    if (label === '本月巡店完成（全国）') {
+      if (total == null) return '暂缺';
+      var pn = null;
+      try {
+        if (typeof opsPatrolState === 'function') pn = _monthStores(opsPatrolState(false).records, null);
+      } catch (e) {}
+      return pn == null ? '暂缺' : Math.min(pn, total) + ' / ' + total + ' 家';
+    }
+    if (label === '本月巡检（全国）') {
+      if (total == null) return '暂缺';
+      var qn = null;
+      try {
+        if (typeof qaState === 'function') qn = _monthStores(qaState(false).inspections, '巡检');
+      } catch (e) {}
+      return qn == null ? '暂缺' : Math.min(qn, total) + ' / ' + total + ' 家';
+    }
+    if (label === '有档案门店质量均分') {
+      var scores = [];
+      try {
+        if (typeof qaState === 'function') {
+          scores = (qaState(false).inspections || []).filter(function (r) {
+            return r && typeof r.score === 'number' && isFinite(r.score);
+          }).map(function (r) { return r.score; });
+        }
+      } catch (e) {}
+      if (!scores.length) return '暂缺';
+      return (scores.reduce(function (n, x) { return n + x; }, 0) / scores.length).toFixed(1) + ' 分';
+    }
+    if (label === '绩效优秀率') {
+      var emps = [];
+      try {
+        if (typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+          emps = EMP.filter(function (e) { return e && typeof e.perf === 'number' && isFinite(e.perf); });
+        }
+      } catch (e) {}
+      if (!emps.length) return '暂缺';
+      var exc = emps.filter(function (e) { return e.perf >= 92; }).length;
+      return Math.round(exc / emps.length * 100) + '%（' + exc + '/' + emps.length + ' 人）';
+    }
+    if (label === '培训完成率') return '暂缺';
+    if (label === '店长继任梯队') {
+      var hv2 = null;
+      try {
+        hv2 = hrKpiLiveValues((typeof EMP !== 'undefined') ? EMP : null, [], 0, _dayNow);
+      } catch (e) {}
+      return hv2 ? hv2.reserve + ' 人储备' : '暂缺';
+    }
+    if (label === '全国直营门店') return total == null ? '暂缺' : total + ' 家';
+    if (label === '全国门店目标 100 家') return total == null ? '暂缺' : '全国 ' + total + ' 家 · ' + Math.round(total) + '%';
     if (label === '本年营收目标 ¥3 亿') return yearRevTxt || '本年账目暂无';
-    if (label === '华南大区（广州/深圳）' && city('广州') != null && city('深圳') != null) return '广州 ' + city('广州') + ' 家 · 深圳 ' + city('深圳') + ' 家';
-    if (label === '华东大区（上海/杭州）' && city('上海') != null && city('杭州') != null) return '上海 ' + city('上海') + ' 家 · 杭州 ' + city('杭州') + ' 家';
-    if (label === '华北大区（北京）' && city('北京') != null) return '北京 ' + city('北京') + ' 家';
-    if (label === '其他城市' && byCity) return Math.max(0, total - known) + ' 家';
-    if (label === '冷藏温度监控') return String(value).replace(/全国\s*\d+\s*店/, '全国 ' + total + ' 店');
+    if (label === '华南大区（广州/深圳）') return (city('广州') != null && city('深圳') != null) ? '广州 ' + city('广州') + ' 家 · 深圳 ' + city('深圳') + ' 家' : '暂缺';
+    if (label === '华东大区（上海/杭州）') return (city('上海') != null && city('杭州') != null) ? '上海 ' + city('上海') + ' 家 · 杭州 ' + city('杭州') + ' 家' : '暂缺';
+    if (label === '华北大区（北京）') return city('北京') != null ? '北京 ' + city('北京') + ' 家' : '暂缺';
+    if (label === '其他城市') return (byCity && total != null) ? Math.max(0, total - known) + ' 家' : '暂缺';
+    if (label === '冷藏温度监控') return total == null ? '暂缺' : String(value).replace(/全国\s*\d+\s*店/, '全国 ' + total + ' 店');
     if (label === '全公司员工') {
       var hqN = 0, storeN = 0;
       try { hqN = (typeof GAME !== 'undefined' && GAME.sel && GAME.sel.totalStaff) ? GAME.sel.totalStaff() : 0; } catch (e) {}
@@ -242,7 +343,7 @@ function deptCaliberLive(d) {
       } catch (e) {}
       if (hqN > 0 && storeN > 0) return (hqN + storeN) + ' 人（总部 ' + hqN + ' · 门店 ' + storeN + '）';
       if (hqN > 0) return '总部 ' + hqN + ' 人 · 门店另计';
-      return value;
+      return '暂缺';
     }
     if (label === '月度流失率' || label === '编制满足率' ||
         label === '储备店长') {
@@ -287,7 +388,7 @@ function deptCaliberLive(d) {
       }
       return '看资本市场那张卡';
     }
-    if (label === '扩张预测') return '眼下 ' + total + ' 家 · 新店进度看拓展那摊';
+    if (label === '扩张预测') return total == null ? '暂缺' : '眼下 ' + total + ' 家 · 新店进度看拓展那摊';
     if (label === '全国餐饮市场') return '行情看城市那张卡';
     if (label === '竞品份额变化') return '看同业盘口';
     return value;
@@ -1155,12 +1256,32 @@ function hqOrg(B) {
     const auth = (typeof orgAuthOf === 'function' && d.id !== 'aud' && orgAuthOf(d.id) !== 50000) ? ' · 授权 ¥' + (orgAuthOf(d.id) / 10000) + ' 万' : '';
     return '<div class="orgNode" style="font-size:11.6px;padding:6px 9px">' + d.name.replace('管理中心', '中心').replace('与食品安全中心', '安全中心').replace('中心', '') + '<small>' + d.hc + ' 人' + bossTxt + vac + layer + auth + '</small></div>';
   };
+  /* v4.25：持股读持股账、各城店数读按城店数账，
+   * 读不到明说暂缺，不再写死 68% 与旧店数。 */
+  var founderPct = null, byCityOrg = null;
+  try {
+    if (typeof capopsOverview === 'function') {
+      var ov = capopsOverview();
+      if (ov && typeof ov.founderPct === 'number' && isFinite(ov.founderPct)) founderPct = ov.founderPct;
+    }
+  } catch (e) {}
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.ourStoreCounts === 'function') byCityOrg = GAME.sel.ourStoreCounts();
+  } catch (e) {}
+  var cityTxt = function (names) {
+    if (!byCityOrg) return '店数暂缺';
+    var parts = names.map(function (c) {
+      return isFinite(byCityOrg[c]) ? c + ' ' + Math.round(byCityOrg[c]) + ' 店' : null;
+    });
+    return parts.indexOf(null) >= 0 ? '店数暂缺' : parts.join(' · ');
+  };
   B.innerHTML = '<div class="miniCard glass"><h4>组织架构 · ' + DEPTS.length + ' 大中心</h4><div class="orgTree">' +
-    '<div class="orgNode gold">创始人 · 陈默<small>持股 68% · 董事长</small></div><div class="orgLink"></div>' +
+    '<div class="orgNode gold">创始人 · 陈默<small>' + (founderPct == null ? '持股暂缺' : '持股 ' + (Math.round(founderPct * 10) / 10) + '%') + ' · 董事长</small></div><div class="orgLink"></div>' +
     '<div class="orgNode">CEO 办公室<small>战略 / 督办 / 董事会 · ' + ((deptById('ceo') || {}).hc || 8) + ' 人</small></div><div class="orgLink"></div>' +
     '<div class="orgRow">' + rest.slice(0, half).map(node).join('') + '</div><div style="height:8px"></div>' +
     '<div class="orgRow">' + rest.slice(half).map(node).join('') + '</div><div class="orgLink"></div>' +
-    '<div class="orgRow">' + [['华南大区', '广州 8 店 · 深圳 3 店'], ['华东大区', '上海 6 店 · 杭州筹备'], ['华北大区', '北京 5 店']].map(d => '<div class="orgNode" style="font-size:12.3px;padding:7px 13px;background:rgba(123,201,143,.13);border-color:rgba(123,201,143,.45)">' + d[0] + '<small style="color:#7BC98F">' + d[1] + '</small></div>').join('') + '</div></div>' +
+    '<div class="orgRow">' + [['华南大区', cityTxt(['广州', '深圳'])], ['华东大区', cityTxt(['上海', '杭州'])], ['华北大区', cityTxt(['北京'])]].map(d => '<div class="orgNode" style="font-size:12.3px;padding:7px 13px;background:rgba(123,201,143,.13);border-color:rgba(123,201,143,.45)">' + d[0] + '<small style="color:#7BC98F">' + d[1] + '</small></div>').join('') + '</div></div>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">审计风控中心独立向董事会汇报；质量安全中心对门店握有停业否决权；其余中心向 CEO 办公室汇报，改过汇报线的在上面标了新上级。合并、拆分与汇报线调整在「人力资源中心 · 组织编制」里办，管理层级、授权额度、考核制度与组织重组也在那里定。</div></div>';
 }
 function hqApprovals(B) {
