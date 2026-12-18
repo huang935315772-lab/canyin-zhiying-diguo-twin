@@ -63,7 +63,7 @@ var _off428Params = {
   review: { baseYuan: 45000, perStoreYuan: 600, capYuan: 110000 },
 };
 var _off428Kinds = ['lawyer', 'review'];
-var _off428KindNames = { lawyer: '境外律师架构评估', review: 'VIE协议合规审查|搅拌机|拌馅机|挂单试探|请做市商报价' };
+var _off428KindNames = { lawyer: '境外律师架构评估', review: 'VIE协议合规审查|搅拌机|拌馅机|压缩机|冷机组|挂单试探|请做市商报价' };
 var _off428DocPrefix = { lawyer: 'OA', review: 'OV' };
 var _off428ArchKeys = ['redchip', 'vie', 'cayman'];
 var _off428Archs = {
@@ -253,7 +253,7 @@ function _off428JournalVerified() {
     if (!e || typeof e !== 'object') return;
     var memo = String(e.memo || '');
     var kind = memo.indexOf('境外律师架构评估 ') === 0 ? 'lawyer'
-      : memo.indexOf('VIE协议合规审查|搅拌机|拌馅机|挂单试探|请做市商报价 ') === 0 ? 'review' : '';
+      : memo.indexOf('VIE协议合规审查|搅拌机|拌馅机|压缩机|冷机组|挂单试探|请做市商报价 ') === 0 ? 'review' : '';
     if (!kind) return;
     var m = /(?:OA|OV)-(\d{8})-(\d{3,9})(?!\d)/.exec(memo);
     if (!m) return;
@@ -1157,7 +1157,7 @@ function _off428SnapOf(view) {
   };
 }
 
-/* ---------- 亲手干预：境外律师架构评估 / VIE协议合规审查|搅拌机|拌馅机|挂单试探|请做市商报价（两步确认） ---------- */
+/* ---------- 亲手干预：境外律师架构评估 / VIE协议合规审查|搅拌机|拌馅机|压缩机|冷机组|挂单试探|请做市商报价（两步确认） ---------- */
 function offshore428Help(archKey, kindName, confirmed, opts) {
   opts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
   var kind = _off428KindId(kindName);

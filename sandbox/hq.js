@@ -1742,6 +1742,12 @@ function secHQ(B, tab) {
       try { if (typeof chain432Mount === 'function') chain432Mount(_chain432Box); } catch (e) {}
       var _asset432Box = document.createElement('div'); _asset432Box.id = 'asset432Box'; B.appendChild(_asset432Box);
       try { if (typeof asset432Mount === 'function') asset432Mount(_asset432Box); } catch (e) {}
+      var _hq434Box = document.createElement('div'); _hq434Box.id = 'hq434Box'; B.appendChild(_hq434Box);
+      try { if (typeof hq434Mount === 'function') hq434Mount(_hq434Box); } catch (e) {}
+      var _chain434Box = document.createElement('div'); _chain434Box.id = 'chain434Box'; B.appendChild(_chain434Box);
+      try { if (typeof chain434Mount === 'function') chain434Mount(_chain434Box); } catch (e) {}
+      var _asset434Box = document.createElement('div'); _asset434Box.id = 'asset434Box'; B.appendChild(_asset434Box);
+      try { if (typeof asset434Mount === 'function') asset434Mount(_asset434Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -1872,13 +1878,10 @@ function deptWorkbench(B, d, modIx) {
   if (typeof fix430DeptLive === 'function') fix430DeptLive(d);
   if (typeof fix431DeptLive === 'function') fix431DeptLive(d);
   if (typeof fix432DeptLive === 'function') fix432DeptLive(d);
+  if (typeof fix434DeptLive === 'function') fix434DeptLive(d);
   const kpis = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d)
     : (d.id === 'cs' && typeof csOpsKpis === 'function') ? csOpsKpis()
     : (d.id === 'aud' && typeof auditOpsKpis === 'function') ? auditOpsKpis() : d.kpis;
-  if (d.id === 'mkt') { try { /* 会员总数与储值余额读 member 台账现算（MEMBER-SPLICE 第 6 条，与 twin.html 本体同款） */
-    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberTotal === 'function') d.kpis.forEach(function (k) { if (k[0] === '会员总数') k[1] = GAME.sel.memberTotal().toLocaleString('zh-CN'); });
-    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storedLiability === 'function') (d.mods || []).forEach(function (m) { (m.rows || []).forEach(function (r) { if (r[0] === '储值余额') r[1] = '¥' + Math.round(GAME.sel.storedLiability()).toLocaleString('zh-CN'); }); });
-  } catch (e) {} }
   var _effLive = null;
   try { if (typeof deptEffLive === 'function') _effLive = deptEffLive(d); } catch (e) {}
   var _budLive = deptBudgetLiveWan(d), _elapsed = _hqMonthElapsedPct();
