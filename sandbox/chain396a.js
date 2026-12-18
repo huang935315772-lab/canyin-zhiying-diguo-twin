@@ -592,7 +592,7 @@ function _ch396aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'missing'
     : _ch396aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch396aReadNum(s.rating, 0, 5);
   var health0 = _ch396aReadNum(s.health, 0, 100);

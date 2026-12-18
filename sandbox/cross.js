@@ -449,7 +449,7 @@ function _icFlowSignals(flowId) {
     const big = apprs.filter(a => (+a.amount || 0) >= 100000);
     if (big.length) { score += Math.min(24, big.length * 6); findings.push('有 ' + big.length + ' 笔十万以上的钱等着批，批错一笔就是大窟窿'); }
     const cash = _icCash();
-    if (cash != null && cash < 300000) { score += 10; findings.push('账上可用现金只剩 ' + _icMoney(cash) + '，付款排队时最容易有人插队先付自己的'); }
+    if (cash != null && cash < 2000000) /* v4.17现金量级 */ { score += 10; findings.push('账上可用现金只剩 ' + _icMoney(cash) + '，付款排队时最容易有人插队先付自己的'); }
     deptUsed();
   } else if (flowId === 'stock') {
     const inv = _icInv();

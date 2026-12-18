@@ -442,7 +442,7 @@ function _aoComputeScores(st) {
     if (security != null && (d.id === 'fin' || d.id === 'it')) {
       score -= Math.max(-3, Math.min(6, (80 - security) * 0.15));
     }
-    if (d.id === 'fin' && cash != null && cash < 200000) score -= 5;
+    if (d.id === 'fin' && cash != null && cash < 1500000 /* v4.17现金量级 */) score -= 5;
     scores[d.id] = Math.max(35, Math.min(97, Math.round(score)));
   });
   return scores;

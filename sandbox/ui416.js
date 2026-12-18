@@ -259,8 +259,10 @@ var _UI416_CN_NUM = { '一': 1, '二': 2, '两': 2, '三': 3,
   '四': 4, '五': 5, '六': 6, '七': 7 };
 function _ui416WeekText(text) {
   var t = String(text == null ? '' : text);
+  t = t.replace(/[^，。；、\n]{0,10}?(为零|零(件|项|条|个|家|张|逾期|到期))/g, ''); /* v4.17为零不算 */
   /* 先抹掉不算的那类话，免得「本周无到期」「七天内
    * 到期 0 件」里的到期被误认成本周到期 */
+  t = t.replace(/(已逾期|逾期未|到期未)[^，。；、\n]{0,8}/g, ''); /* v4.17已逾期不算本周 */
   t = t.replace(/(暂无|没有|没发现|未见|无)[^，。；、\n]{0,8}?到期/g, '');
   t = t.replace(/(本周|七天内|7\s*天内)到期\s*[：:]?\s*0(?!\d)/g, '');
   t = t.replace(/0\s*(件|项|条|个|家|张)?\s*(本周|七天内)?到期/g, '');
@@ -340,7 +342,7 @@ function _ui416Paint() {
     var showEmpty = _ui416Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
     if (showEmpty) {
-      empty.textContent = '本周到期的这会儿都没摆在名单里';
+      if (empty.textContent !== '本周到期的这会儿都没摆在名单里') empty.textContent = '本周到期的这会儿都没摆在名单里';
     }
   }
   var btn = _ui416ById('ui416OnlyBtn');

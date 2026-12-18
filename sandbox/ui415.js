@@ -255,6 +255,7 @@ var _ui415Only = false;
 function ui415Only() { return _ui415Only; }
 function _ui415OverdueText(text) {
   var t = String(text == null ? '' : text);
+  t = t.replace(/[^，。；、\n]{0,10}?(为零|零(件|项|条|个|家|张|逾期|到期))/g, ''); /* v4.17为零不算 */
   /* 先抹掉还没逾期那类话，免得「将到期」「尚未逾期」
    * 里的到期、逾期被误认成已经逾期；逾期为零、逾期
    * 已处理完的也不算 */
@@ -331,7 +332,7 @@ function _ui415Paint() {
     var showEmpty = _ui415Only && m > 0 && showing === 0;
     empty.hidden = !showEmpty;
     if (showEmpty) {
-      empty.textContent = '已逾期的这会儿都没摆在名单里';
+      if (empty.textContent !== '已逾期的这会儿都没摆在名单里') empty.textContent = '已逾期的这会儿都没摆在名单里';
     }
   }
   var btn = _ui415ById('ui415OnlyBtn');

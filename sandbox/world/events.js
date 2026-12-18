@@ -486,9 +486,10 @@ function _wevWeight(kind) {
   if (kind === 'bank') {
     /* 现金越紧、贷款越重，银行越容易收紧 */
     var w = 1;
-    if (cash < 150000) w += 2.2; else if (cash < 300000) w += 1.2; else if (cash < 600000) w += 0.5;
+    var _ps = stores ? cash / stores : cash; /* v4.17每店口径 */
+    if (_ps < 30000) w += 2.2; else if (_ps < 60000) w += 1.2; else if (_ps < 100000) w += 0.5;
     if (loan > 3000000) w += 1.2; else if (loan > 1500000) w += 0.6;
-    if (cash > 2000000) w = Math.max(0.35, w - 0.6);
+    if (_ps > 300000) w = Math.max(0.35, w - 0.6);
     return w;
   }
   if (kind === 'manager') {

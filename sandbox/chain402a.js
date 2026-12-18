@@ -619,7 +619,7 @@ function _ch402aRow(s, today, jb) {
     : deductYuan != null && ratePct == null ? 'missing'
     : deductYuan == null ? 'calm'
     : _ch402aPhaseOf(ratePct);
-  if (open && jb && jb.incomplete) phase = 'missing';
+  /* v4.17深查:账本滚动淘汰只降级展示(见下方说明),不封死干预 */
   var rawName = String(s.name || '').trim().slice(0, 60);
   var storeRating0 = _ch402aReadNum(s.rating, 0, 5);
   var health0 = _ch402aReadNum(s.health, 0, 100);
@@ -779,7 +779,7 @@ function _ch402aStep(row, kind, today, cash) {
       (row.deductYuan != null &&
         (!(row.deductYuan > 0) || row.deductYuan > 100000000 ||
          !(row.deductCount > 0) || row.deductCount > 100000 ||
-         !(row.ratePct > 0) || row.ratePct > 100)) ||
+         !(row.ratePct >= 0) || row.ratePct > 100)) ||
       (row.deductYuan == null &&
         (row.deductCount != null || row.ratePct != null))) {
     why = row.name + '本月打包耗材花费多得和眼下的账对不上，先把总账流水核细了再办，免得闭着眼睛花钱';
