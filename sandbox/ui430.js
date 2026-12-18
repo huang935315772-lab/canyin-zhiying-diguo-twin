@@ -1,0 +1,551 @@
+/* ================= 总部界面改进（sandbox/ui430.js）v4.30 =================
+ * 随 hq.js 一起走（本块在文件尾、排在 ui428 块之后，
+ * 自执行 ui430Install()，也可显式调 ui430Init() /
+ * ui430Mount()，重复调不会摆出第二份）。只动摆法
+ * 与标签，不改一笔经营数值、不落存档键：
+ * 本版可见改进：只看五年后到期的——接着 v4.26 只
+ * 看后年到期的、v4.27 只看大后年到期的、v4.28 只
+ * 看四年后到期的，再往后五年后才到期的长约还混在
+ * 名单里：名单头再多一枚切换钮，点下去只摆卡面上
+ * 明说五年后到期、六十个月后到期，还有一千四百六
+ * 十一到一千八百二十五天到期这类话的，其余先收走
+ * （卡本身一张不动），钮面写清五年后到期的几张、
+ * 全部共几张；再点一回全摆回来。四年后到期、四十
+ * 八个月后到期、一千四百六十天内、一千八百二十六
+ * 天后、六年后到期、临近到期没说清几天的、已逾期
+ * 的、五年后无到期、五年后到期为零的都不算。
+ * 与既有各档（含四年后档）叠着用不打架：那
+ * 几档收走的照样收着，这边只再收走不是五年后到
+ * 期的，眼前摆的就是几档交下来的那几张，这边计
+ * 数照交集对得上眼前摆着的张数；叠得一张不剩只
+ * 由排最前那档说一句。眼下没哪张五年后到期、或
+ * 有事的都五年后到期时，这枚钮按不动，钮面直说
+ * 不用挑。挑没挑只记在这一回里，不往存档里写、
+ * 不碰卡本身。切档时落点顺到还摆着的第一张，没
+ * 有就落回这枚钮。名单没点开时这枚钮跟着名单头
+ * 一起收着。弹层开着时不添钮不切换。钮占名单头
+ * 那一行、折行摆，不浮起来压邻卡，至少 44px
+ * 高；不算一张卡、分组张数不变。
+ * 界面话只写游戏世界的事。 */
+var UI430_CSS = [
+  '#ui407SeenRow button#ui430OnlyBtn{min-width:44px;' +
+    'min-height:44px;border-style:dotted}',
+  '#ui407SeenRow button#ui430OnlyBtn[aria-disabled="true"]{opacity:.55;' +
+    'cursor:default}',
+  '#ui407SeenRow button#ui430OnlyBtn[aria-disabled="true"]:hover{' +
+    'border-color:rgba(216,178,106,.6)}',
+  '#ui406BusyList button.ui430Hidden{display:none!important}',
+  '#ui430Empty{flex:0 1 auto;max-width:100%;' +
+    'box-sizing:border-box;padding:8px 4px;font-weight:700;' +
+    'font-size:12.5px;line-height:1.3;' +
+    'white-space:normal;overflow-wrap:anywhere;color:#F7E8C8}',
+  '#ui430Empty[hidden]{display:none!important}',
+  '@media (prefers-reduced-motion: reduce){' +
+    '#sheetBody{scroll-behavior:auto}}',
+].join('\n');
+
+function _ui430ById(id) {
+  try {
+    return (typeof document !== 'undefined' && document.getElementById)
+      ? document.getElementById(id) : null;
+  } catch (e) { return null; }
+}
+function _ui430All(sel) {
+  try {
+    if (typeof document === 'undefined' || !document.querySelectorAll) {
+      return [];
+    }
+    return Array.prototype.slice.call(document.querySelectorAll(sel));
+  } catch (e) { return []; }
+}
+function _ui430HasClass(el, name) {
+  try {
+    if (el.classList && el.classList.contains) {
+      return el.classList.contains(name);
+    }
+  } catch (e) {}
+  return (' ' + String(el.className || '') + ' ')
+    .indexOf(' ' + name + ' ') >= 0;
+}
+function _ui430SetClass(el, name, on) {
+  try {
+    if (el.classList && el.classList.toggle) {
+      el.classList.toggle(name, !!on);
+      return;
+    }
+  } catch (e) {}
+  var parts = String(el.className || '').split(/\s+/)
+    .filter(function (p) { return p && p !== name; });
+  if (on) parts.push(name);
+  el.className = parts.join(' ');
+}
+/* 弹层开着没：开着就先让开，不添钮不切换，免得
+ * 底下的页在弹层背后动来动去。空盒子、藏起来的、
+ * 没占地方的都不算开着。 */
+function _ui430DialogOpen() {
+  var found = false;
+  _ui430All('.modal,.drawer,.popover,.imm-dialog,#crSheet,' +
+    '[role="dialog"]').forEach(function (el) {
+    if (found || !el) return;
+    try {
+      if (el.hidden) return;
+      if (el.getAttribute &&
+          el.getAttribute('aria-hidden') === 'true') return;
+      var st = el.style || {};
+      if (st.display === 'none' || st.visibility === 'hidden') return;
+      if (_ui430HasClass(el, 'hidden')) return;
+      var hasKids = el.children && el.children.length > 0;
+      if (!hasKids &&
+          !String(el.textContent || '').trim()) return;
+      var h = +el.offsetHeight || 0;
+      var w = +el.offsetWidth || 0;
+      if (!h && !w) return;
+      found = true;
+    } catch (e) {}
+  });
+  return found;
+}
+/* 只看五年后到期的：挑没挑这一档只记在这一回里，
+ * 不往存档里写。五年后到期照卡面上写的话现认：明说
+ * 五年后到期、六十个月后到期、还有/还剩一千四百六
+ * 十一到一千八百二十五天到期（数字与中文数都认）的算；
+ * 四年后/四十八个月后到期、一千四百六十天内、一千
+ * 八百二十六天后、六年后到期、临近到期没说清几天
+ * 的、已逾期到期未缴的、五年后无到期、五年后到期
+ * 为零的都不算。 */
+var _ui430Only = false;
+function ui430Only() { return _ui430Only; }
+var _UI430_CN_DIGIT = { '零': 0, '一': 1, '二': 2, '两': 2, '三': 3,
+  '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 };
+function _ui430CnNum(str) {
+  var t = String(str || '');
+  if (!t) return null;
+  var unit = { '十': 10, '百': 100, '千': 1000 };
+  var total = 0, num = null, seen = false;
+  for (var i = 0; i < t.length; i++) {
+    var ch = t[i];
+    if (_UI430_CN_DIGIT[ch] != null) { num = _UI430_CN_DIGIT[ch]; seen = true; }
+    else if (unit[ch]) {
+      total += (num == null ? 1 : num) * unit[ch];
+      num = null; seen = true;
+    } else return null;
+  }
+  return seen ? total + (num || 0) : null;
+}
+function _ui430FiveYearText(text) {
+  var t = String(text == null ? '' : text);
+  t = t.replace(/[^，。；、\n]{0,10}?(为零|零(件|项|条|个|家|张|逾期|到期))/g, ''); /* 为零不算 */
+  /* 先抹掉不算的那类话：四年后/四十八个月后是上一档，
+   * 六年后更远，五年后无到期、五年后到期 0 件里的
+   * 到期也不能算 */
+  t = t.replace(/(四年后|四十八个月后|48个月后|六年后|七十二个月后|72个月后|大后年|三年后|三十六个月后|36个月后|后年|两年后|二十四个月后|24个月后)[^，。；、\n]{0,6}?到期/g, '');
+  t = t.replace(/(已逾期|逾期未|到期未)[^，。；、\n]{0,8}/g, ''); /* 已逾期不算五年后 */
+  t = t.replace(/(暂无|没有|没发现|未见|无)[^，。；、\n]{0,8}?到期/g, '');
+  t = t.replace(/五年后到期\s*[：:]?\s*0(?!\d)/g, '');
+  t = t.replace(/0\s*(件|项|条|个|家|张)?\s*五年后到期/g, '');
+  t = t.replace(/到期(已)?(处理完|办结|解决|续上|续期)/g, '');
+  if (/(五年后到期|六十个月后到期|60个月后到期)/.test(t)) return true;
+  /* 几天内/几天后/还有几天到期：数字与中文数都认，
+   * 一千四百六十一到一千八百二十五天才算五年后，一
+   * 千四百六十天内是四年后那档、一千八百二十六天后不算 */
+  var m, re = /(\d+|[零一二两三四五六七八九十百千]+)\s*(?:天|日)(内|后)?\s*(就)?到期/g;
+  while ((m = re.exec(t)) !== null) {
+    var n = /^\d+$/.test(m[1]) ? +m[1] : _ui430CnNum(m[1]);
+    if (n != null && n >= 1461 && n <= 1825) return true;
+  }
+  return false;
+}
+function _ui430Chips() {
+  var list = _ui430ById('ui406BusyList');
+  if (!list || !list.children) return [];
+  return Array.prototype.slice.call(list.children);
+}
+function _ui430ChipFiveYear(chip) {
+  var d = (chip && chip.dataset) || {};
+  var card = d.ui406CardId ? _ui430ById(String(d.ui406CardId)) : null;
+  var text = card ? String(card.textContent || '')
+    : String((chip && chip.textContent) || '');
+  return _ui430FiveYearText(text);
+}
+function ui430FiveYearCount() {
+  return _ui430Chips().filter(_ui430ChipFiveYear).length;
+}
+/* 切换钮上的话写清五年后到期的几张、全部共几张；
+ * 没哪张五年后到期、或都五年后到期时钮按不动、钮面
+ * 直说不用挑。挑着那档就把不是五年后到期的收走：只添
+ * 一层收着的摆法，不动它们原先的藏显与先后，只看
+ * 没看过、只看最急五张收走的不会被这边摆回来，按
+ * 急事排好的先后也不动；切回来只清这边添的那层。
+ * 几档叠得眼前一张不剩时直说五年后到期的都收在别的
+ * 档里了。名单重摆出的新卡名钮也留个信：点直达、
+ * 切档之后这边随即对齐重挑。 */
+function _ui430Paint() {
+  var list = _ui430ById('ui406BusyList');
+  if (list && list.children) {
+    Array.prototype.slice.call(list.children).forEach(function (chip) {
+      if (chip.addEventListener &&
+          !(chip.dataset && chip.dataset.ui430Note)) {
+        if (chip.dataset) chip.dataset.ui430Note = '1';
+        chip.addEventListener('click', function () {
+          if (typeof setTimeout === 'function') {
+            setTimeout(function () { _ui430Paint(); }, 0);
+          } else _ui430Paint();
+        });
+      }
+    });
+  }
+  var chips = _ui430Chips();
+  var total = chips.length;
+  var over = chips.filter(_ui430ChipFiveYear);
+  var m = over.length;
+  if (_ui430Only && (m === 0 || m === total)) _ui430Only = false;
+  chips.forEach(function (chip) {
+    var hide = _ui430Only && over.indexOf(chip) < 0;
+    _ui430SetClass(chip, 'ui430Hidden', hide);
+    if (chip.setAttribute && hide) {
+      chip.setAttribute('data-ui430-hidden', '1');
+    } else if (chip.removeAttribute) {
+      chip.removeAttribute('data-ui430-hidden');
+    }
+  });
+  var empty = _ui430ById('ui430Empty');
+  if (empty) {
+    var showing = over.filter(function (chip) {
+      return (!chip.style || chip.style.display !== 'none') &&
+        !_ui430HasClass(chip, 'ui410Hidden') &&
+        !_ui430HasClass(chip, 'ui412Hidden') &&
+        !_ui430HasClass(chip, 'ui414Hidden') &&
+        !_ui430HasClass(chip, 'ui415Hidden') &&
+        !_ui430HasClass(chip, 'ui416Hidden') &&
+        !_ui430HasClass(chip, 'ui418Hidden') &&
+        !_ui430HasClass(chip, 'ui419Hidden') &&
+        !_ui430HasClass(chip, 'ui420Hidden') &&
+        !_ui430HasClass(chip, 'ui422Hidden') &&
+        !_ui430HasClass(chip, 'ui423Hidden') &&
+        !_ui430HasClass(chip, 'ui424Hidden') &&
+        !_ui430HasClass(chip, 'ui426Hidden') &&
+        !_ui430HasClass(chip, 'ui428Hidden');
+    }).length;
+    var showEmpty = _ui430Only && m > 0 && showing === 0;
+    /* 空态合并一句（v4.21 深查）：几档叠得一张不剩
+     * 只由排最前那档说一句话，写明哪几档叠着、怎么
+     * 摆回来，其余档的空态收起，不再同亮几句近义话
+     * 把行撑高。亮起那一拍重写文案，读屏才播报。 */
+    var _emptyOrder = [[412, '还没排上'], [414, '排上了'], [415, '已逾期'], [416, '本周到期'], [418, '本月到期'], [419, '下周到期'], [420, '下下周到期'], [422, '下月到期'], [423, '下季度到期'], [424, '明年到期'], [426, '后年到期'], [427, '大后年到期'], [428, '四年后到期'], [430, '五年后到期']];
+    var _activeNames = [], _firstActive = 0;
+    _emptyOrder.forEach(function (pair) {
+      var b = _ui430ById('ui' + pair[0] + 'OnlyBtn');
+      var on = pair[0] === 430 ? _ui430Only
+        : !!(b && b.getAttribute &&
+          b.getAttribute('aria-pressed') === 'true');
+      if (on) {
+        _activeNames.push(pair[1]);
+        if (!_firstActive) _firstActive = pair[0];
+      }
+    });
+    var _mineEmpty = showEmpty && _firstActive === 430;
+    var _wasHidden = empty.hidden;
+    empty.hidden = !_mineEmpty;
+    if (_mineEmpty) {
+      var _emptyMsg = _activeNames.length > 1
+        ? _activeNames.join('、') +
+          '这几档叠着，眼前一张都没摆着；' +
+          '再点一回挑着的钮就摆回来'
+        : '五年后到期的这会儿都没摆在名单里；' +
+          '再点一回挑着的钮就摆回来';
+      if (_wasHidden || empty.textContent !== _emptyMsg) {
+        empty.textContent = '';
+        empty.textContent = _emptyMsg;
+      }
+    }
+  }
+  var btn = _ui430ById('ui430OnlyBtn');
+  if (!btn) return;
+  var visChips = chips.filter(function (chip) {
+    return (!chip.style || chip.style.display !== 'none') &&
+      !_ui430HasClass(chip, 'ui410Hidden') &&
+      !_ui430HasClass(chip, 'ui412Hidden') &&
+      !_ui430HasClass(chip, 'ui414Hidden') &&
+      !_ui430HasClass(chip, 'ui415Hidden') &&
+      !_ui430HasClass(chip, 'ui416Hidden') &&
+      !_ui430HasClass(chip, 'ui418Hidden') &&
+      !_ui430HasClass(chip, 'ui419Hidden') &&
+        !_ui430HasClass(chip, 'ui420Hidden') &&
+        !_ui430HasClass(chip, 'ui422Hidden') &&
+        !_ui430HasClass(chip, 'ui423Hidden') &&
+        !_ui430HasClass(chip, 'ui424Hidden') &&
+        !_ui430HasClass(chip, 'ui426Hidden') &&
+        !_ui430HasClass(chip, 'ui428Hidden');
+  });
+  var visFiveYear = visChips.filter(_ui430ChipFiveYear).length;
+  var showingNow = visFiveYear; /* 未挑也报交集眼前数，点下去对得上 */
+  var few = !_ui430Only && (visChips.length === 0 ||
+    visFiveYear === 0 || visFiveYear === visChips.length);
+  btn.textContent = total === 0
+    ? '眼前没哪张有事，不用挑'
+    : m === 0
+      ? '没哪张说五年后到期 · 共 ' + total + ' 张'
+      : m === total
+        ? '有事的都五年后到期 · 共 ' + total + ' 张'
+        : _ui430Only
+          ? '五年后到期的 ' + showingNow + ' 张摆着 · 看全部 ' + total + ' 张'
+          : '只看五年后到期的 ' + showingNow + ' 张 · 共 ' + total + ' 张';
+  btn.disabled = false; /* 禁用改可聚焦 aria-disabled，读屏读得到原因 */
+  if (btn.setAttribute) {
+    btn.setAttribute('aria-pressed',
+      _ui430Only ? 'true' : 'false');
+    btn.setAttribute('aria-disabled', few ? 'true' : 'false');
+    if (btn.removeAttribute) btn.removeAttribute('disabled');
+    btn.setAttribute('aria-label', total === 0
+      ? '眼前没哪张有事，名单不用再挑五年后到期的'
+      : m === 0
+        ? '眼前有事的 ' + total + ' 张没哪张说五年后到期，不用再挑'
+        : m === total
+          ? '眼前有事的 ' + total + ' 张都五年后到期，都摆在名单里，不用再挑'
+          : _ui430Only
+            ? '名单里只摆五年后到期的 ' + showingNow +
+              ' 张，点开把全部 ' + total + ' 张都摆回来'
+            : '名单里只看五年后到期的 ' + showingNow +
+              ' 张，不是五年后到期的先收走，全部共 ' + total + ' 张');
+    btn.setAttribute('title', few
+      ? '没什么要挑的'
+      : _ui430Only
+        ? '把全部有事的卡名都摆回来'
+        : '先看五年后到期的，其余先收走');
+  }
+}
+/* 切只看五年后到期那档：弹层开着时不切换；没哪张
+ * 五年后到期、或都五年后到期时不切。切过去时正落在要收
+ * 走的卡名钮上的落点顺到还摆着的第一张，没有就落
+ * 回这枚钮，不丢落点、不把页再滚一截。 */
+function ui430ToggleOnly() {
+  if (_ui430DialogOpen()) return _ui430Only;
+  var chips = _ui430Chips();
+  var m = chips.filter(_ui430ChipFiveYear).length;
+  if (m === 0 || m === chips.length) {
+    _ui430Only = false;
+    _ui430Paint();
+    return _ui430Only;
+  }
+  if (!_ui430Only) {
+    /* 交集为空、或眼前摆着的都合这档时按不动（钮面
+     * aria-disabled 可聚焦，点了不切，免得叠出空名单
+     * 或白切一档） */
+    var _visNow = chips.filter(function (chip) {
+      return (!chip.style || chip.style.display !== 'none') &&
+        !_ui430HasClass(chip, 'ui410Hidden') &&
+        !_ui430HasClass(chip, 'ui412Hidden') &&
+        !_ui430HasClass(chip, 'ui414Hidden') &&
+        !_ui430HasClass(chip, 'ui415Hidden') &&
+        !_ui430HasClass(chip, 'ui416Hidden') &&
+        !_ui430HasClass(chip, 'ui418Hidden') &&
+        !_ui430HasClass(chip, 'ui419Hidden') &&
+        !_ui430HasClass(chip, 'ui420Hidden') &&
+        !_ui430HasClass(chip, 'ui422Hidden') &&
+        !_ui430HasClass(chip, 'ui423Hidden') &&
+        !_ui430HasClass(chip, 'ui424Hidden') &&
+        !_ui430HasClass(chip, 'ui426Hidden') &&
+        !_ui430HasClass(chip, 'ui428Hidden');
+    });
+    var _visMine = _visNow.filter(_ui430ChipFiveYear).length;
+    if (_visNow.length === 0 || _visMine === 0 ||
+        _visMine === _visNow.length) {
+      _ui430Paint();
+      return _ui430Only;
+    }
+  }
+  _ui430Only = !_ui430Only;
+  _ui430Paint();
+  if (_ui430Only) {
+    var ae = null;
+    try { ae = document.activeElement; } catch (e) {}
+    if (ae && chips.indexOf(ae) >= 0 &&
+        _ui430HasClass(ae, 'ui430Hidden')) {
+      var target = null;
+      chips.forEach(function (chip) {
+        if (!target && !_ui430HasClass(chip, 'ui430Hidden') &&
+            !_ui430HasClass(chip, 'ui412Hidden') &&
+            !_ui430HasClass(chip, 'ui414Hidden') &&
+            !_ui430HasClass(chip, 'ui415Hidden') &&
+            !_ui430HasClass(chip, 'ui416Hidden') &&
+            !_ui430HasClass(chip, 'ui418Hidden') &&
+            !_ui430HasClass(chip, 'ui419Hidden') &&
+        !_ui430HasClass(chip, 'ui420Hidden') &&
+        !_ui430HasClass(chip, 'ui422Hidden') &&
+            !_ui430HasClass(chip, 'ui423Hidden') &&
+        !_ui430HasClass(chip, 'ui424Hidden') &&
+        !_ui430HasClass(chip, 'ui426Hidden') &&
+        !_ui430HasClass(chip, 'ui428Hidden') &&
+            !_ui430HasClass(chip, 'ui410Hidden') &&
+            (!chip.style || chip.style.display !== 'none')) {
+          target = chip;
+        }
+      });
+      target = target || _ui430ById('ui430OnlyBtn');
+      if (target && target.focus) {
+        try { target.focus({ preventScroll: true }); }
+        catch (e) {
+          try { target.focus(); } catch (e2) {}
+        }
+      }
+    }
+  }
+  return _ui430Only;
+}
+/* 只看五年后到期切换钮添进 v4.07 名单头那一行里、
+ * 排在切换钮、清标记钮、最急钮、按急事排钮、还没
+ * 排上钮、排上了钮、已逾期钮、本周到期钮、本月到期钮、下周到期钮、下下周到期钮、下月到期钮、下季度到期钮、明年到期钮、后年到期钮、大后年到期钮、四年后到期钮后面：只摆一份，不另算一张卡；那一行
+ * 重摆时这枚钮仍排最后，不挤到别人前面。名单头那
+ * 一行还没摆好时下一拍再添。徽标钮、名单、分组条
+ * 与长页上谁点了都等一拍把这枚钮与名单对齐（名单
+ * 开没开、有事张数变没变都跟得上，分组条重摆换了
+ * 新的一行也补上）。 */
+function _ui430EnsureBtn() {
+  try {
+    ['sheetBody', 'hqsplit370Bar', 'ui406BusyBadgeBtn',
+      'ui406BusyList', 'ui407SeenRow'].forEach(function (id) {
+      var el = _ui430ById(id);
+      if (el && el.addEventListener &&
+          !(el.dataset && el.dataset.ui430Listen)) {
+        if (el.dataset) el.dataset.ui430Listen = '1';
+        el.addEventListener('click', function () {
+          if (typeof setTimeout === 'function') {
+            setTimeout(function () { _ui430Sync(); }, 0);
+          }
+        });
+      }
+    });
+    /* 名单头那一行里别的钮点了也等一拍对齐：只看没
+     * 看过、最急五张、按急事排、还没排上、排上了、已逾期、本周到期、本月到期、下周到期、下下周到期、下月到期、下季度到期、明年到期、后年到期、大后年到期、四年后到期那几档切了，这边计数
+     * 与「都收在别的档里了」那句话随即跟上，不靠点
+     * 击往上冒。 */
+    ['ui407AllBtn', 'ui407UnseenBtn', 'ui408ClearBtn',
+      'ui410UrgentBtn', 'ui411SortBtn',
+      'ui412OnlyBtn', 'ui414OnlyBtn', 'ui415OnlyBtn', 'ui416OnlyBtn',
+      'ui418OnlyBtn', 'ui419OnlyBtn', 'ui420OnlyBtn',
+      'ui422OnlyBtn', 'ui423OnlyBtn', 'ui424OnlyBtn', 'ui426OnlyBtn',
+      'ui428OnlyBtn'].forEach(function (id) {
+      var el = _ui430ById(id);
+      if (el && el.addEventListener &&
+          !(el.dataset && el.dataset.ui430Note)) {
+        if (el.dataset) el.dataset.ui430Note = '1';
+        el.addEventListener('click', function () {
+          if (typeof setTimeout === 'function') {
+            setTimeout(function () { _ui430Paint(); }, 0);
+          } else _ui430Paint();
+        });
+      }
+    });
+    var row = _ui430ById('ui407SeenRow');
+    if (!row || !row.appendChild) return false;
+    var btn = _ui430ById('ui430OnlyBtn');
+    if (!btn) {
+      if (typeof document === 'undefined' ||
+          !document.createElement) return false;
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'ui430OnlyBtn';
+      if (btn.addEventListener) {
+        btn.addEventListener('click', function () {
+          ui430ToggleOnly();
+        });
+      }
+    }
+    var empty = _ui430ById('ui430Empty');
+    if (!empty && typeof document !== 'undefined' &&
+        document.createElement) {
+      empty = document.createElement('span');
+      empty.id = 'ui430Empty';
+      empty.setAttribute('role', 'status');
+      empty.setAttribute('aria-live', 'polite');
+      empty.setAttribute('aria-atomic', 'true');
+      empty.hidden = true;
+    }
+    if (btn.parentNode !== row) {
+      if (btn.parentNode && btn.parentNode.removeChild) {
+        btn.parentNode.removeChild(btn);
+      }
+      row.appendChild(btn);
+    } else if (row.children) {
+      /* 名单头那一行重摆后清标记钮、最急钮、按急事
+       * 排钮、还没排上钮、排上了钮、已逾期钮可能排到这枚后面，顺手把这
+       * 枚挪回最后。 */
+      var kids = Array.prototype.slice.call(row.children);
+      var mine = kids.indexOf(btn);
+      var behind = ['ui408ClearBtn', 'ui410UrgentBtn',
+        'ui411SortBtn', 'ui412OnlyBtn', 'ui412Empty',
+        'ui414OnlyBtn', 'ui414Empty', 'ui415OnlyBtn',
+        'ui415Empty', 'ui416OnlyBtn', 'ui416Empty',
+        'ui418OnlyBtn', 'ui418Empty',
+        'ui419OnlyBtn', 'ui419Empty',
+        'ui420OnlyBtn', 'ui420Empty',
+        'ui422OnlyBtn', 'ui422Empty',
+        'ui423OnlyBtn', 'ui423Empty',
+        'ui424OnlyBtn', 'ui424Empty',
+        'ui426OnlyBtn', 'ui426Empty',
+        'ui428OnlyBtn', 'ui428Empty'].some(function (id) {
+          var other = _ui430ById(id);
+          return other && other.parentNode === row &&
+            kids.indexOf(other) > mine;
+        });
+      if (behind && row.removeChild) {
+        row.removeChild(btn);
+        row.appendChild(btn);
+      }
+    }
+    if (empty) {
+      var kids2 = row.children
+        ? Array.prototype.slice.call(row.children) : [];
+      if (empty.parentNode !== row ||
+          kids2.indexOf(empty) < kids2.indexOf(btn)) {
+        if (empty.parentNode && empty.parentNode.removeChild) {
+          empty.parentNode.removeChild(empty);
+        }
+        row.appendChild(empty);
+      }
+    }
+    _ui430Paint();
+    return true;
+  } catch (e) { return false; }
+}
+function _ui430Sync() {
+  if (_ui430DialogOpen()) return 0;
+  _ui430EnsureBtn();
+  _ui430Paint();
+  return 1;
+}
+function ui430Guard() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var el = _ui430ById('ui430-style');
+    var cssOk = el && el.textContent === UI430_CSS;
+    _ui430Sync();
+    if (cssOk) return false;
+    return ui430Install();
+  } catch (e) { return false; }
+}
+var _ui430Watching = false;
+function ui430Install() {
+  try {
+    if (typeof document === 'undefined' || !document.head) return false;
+    var old = _ui430ById('ui430-style');
+    if (old) { old.textContent = UI430_CSS; }
+    else {
+      var el = document.createElement('style');
+      el.id = 'ui430-style';
+      el.textContent = UI430_CSS;
+      document.head.appendChild(el);
+    }
+    _ui430Sync();
+    if (!_ui430Watching && typeof setInterval === 'function') {
+      _ui430Watching = true;
+      setInterval(ui430Guard, 1500);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+/* 集成组显式挂载口：与自执行同一件事，重复调不重摆 */
+function ui430Mount() { return ui430Install(); }
+function ui430Init() { return ui430Install(); }
+ui430Install();
+/* ================= 总部界面改进结束 v4.30 ================= */
