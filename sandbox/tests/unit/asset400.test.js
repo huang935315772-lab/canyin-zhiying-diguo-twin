@@ -160,7 +160,7 @@ test('九册复用核对：九册收齐、编号无重号无错册、复用点�
   expect(a.clean).toBe(true);
   expect(a.registered).toBe(books.reduce((s, b) => s + b.registered, 0));
   expect(a.checkText).toContain('没有重号');
-  expect(a.checkText).toContain('九册复用核对齐了');
+  expect(a.checkText).toContain('册子都对齐了');
   const tierSum = Object.values(a.tierCounts).reduce((s, n) => s + n, 0);
   expect(tierSum).toBe(a.poolCount);
   // 深化一小步：食材十一批批次账、账上点得到与只登记样子
@@ -543,7 +543,8 @@ test('卡片文案：核对与第十一批展开点名、复用同编号、无�
   const ctx = load(fx, true);
   const audit = ctx.asset400CardHTML('audit');
   expect((audit.match(/data-a400-book=/g) || []).length).toBe(11);
-  expect(audit).toContain('九册复用核对');
+  expect(audit).toContain('册子对一对');
+  expect(audit).not.toContain('九册复用核对');
   expect(audit).toContain('人物册');
   expect(audit).toContain('特效册');
   expect(audit).toContain('同一编号');
@@ -556,7 +557,8 @@ test('卡片文案：核对与第十一批展开点名、复用同编号、无�
   expect(audit).toContain('复用实证分两类');
   expect(audit).toContain('样子说明还没写明的');
   const sample = ctx.asset400CardHTML('sample11');
-  expect(sample).toContain('十二赛道食材抽样第十一批');
+  expect(sample).toContain('食材册添新味 · 第十一批');
+  expect(sample).not.toContain('抽样登记');
   expect(sample).toContain('火锅赛道');
   expect(sample).toContain('中式快餐赛道');
   expect(sample).toContain('鹌鹑蛋');
@@ -622,7 +624,7 @@ test('引用对不上挡核对齐、编号缺号只摆出来不挡', () => {
   expect(ab.refDanglingCount).toBe(1);
   expect(ab.clean).toBe(false);
   expect(ab.checkText).toContain('赛道引用写的是册上没有的赛道');
-  expect(ab.checkText).not.toContain('九册复用核对齐了');
+  expect(ab.checkText).not.toContain('册子都对齐了');
   // 编号缺号可能是退下的件：摆出来核对，不挡照编号取用
   const gap = load();
   gap.GAME = game;

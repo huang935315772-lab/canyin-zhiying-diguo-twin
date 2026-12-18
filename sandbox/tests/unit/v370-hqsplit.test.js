@@ -318,3 +318,35 @@ test('文案只写游戏世界的事：分组条无实现说法，文件头尾�
     .toBe(true);
   expect(src).toContain('hqsplit370Mount(B)');
 });
+
+test('登记后只对齐张数：原地改字不重摆整条，后添的钮不被冲掉', () => {
+  const g = fresh();
+  const mkBtn = grp => ({
+    attrs: { 'data-hqsplit370-group': grp }, textContent: '旧张数',
+    getAttribute(k) { return this.attrs[k]; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+  });
+  const btns = ['all', 'ops', 'fin'].map(mkBtn);
+  const extraBtn = { textContent: '后来添的钮' };
+  const bar = { id: 'hqsplit370Bar', tagName: 'DIV', style: {},
+    children: [], textContent: '分组', innerHTML: '原样不动',
+    querySelector: () => null,
+    querySelectorAll: sel =>
+      (sel.includes('data-hqsplit370-group') ? btns : []) };
+  const root = { children: [bar,
+      card('utility354Box', '门店水电账单'),
+      card('tax363Box', '集团税务台账'),
+      card('chain396aBox', '夜宵时段怎么传到账上')],
+    querySelector: sel => (sel === '#hqsplit370Bar' ? bar : null) };
+  put(g, '__root', root);
+  // 登记补上前 chain396a 认不出摊；补登记后只对齐张数
+  ev(g, "_hqsplit370Known.chain396a = 'ops'");
+  expect(ev(g, 'hqsplit370RefreshCounts(__root)')).toBe(true);
+  expect(btns[0].textContent).toBe('☰ 全部 · 3 张 · 正在看');
+  expect(btns[0].attrs['aria-pressed']).toBe('true');
+  expect(btns[1].textContent).toBe('▣ 经营门店 · 2 张');
+  expect(btns[2].textContent).toBe('◆ 财务税务 · 1 张');
+  expect(bar.innerHTML).toBe('原样不动'); // 不重摆整条
+  expect(extraBtn.textContent).toBe('后来添的钮');
+  expect(ev(g, 'hqsplit370RefreshCounts(null)')).toBe(false);
+});

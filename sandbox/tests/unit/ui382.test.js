@@ -50,13 +50,14 @@ function loadUI(extra) {
 test('粘性条瘦身：压行距内边距，锚点按实高不空留 232', () => {
   const { ctx } = loadUI();
   const css = ctx.V382_CSS;
-  expect(css).toContain('#hqsplit370Bar{max-height:none!important;' +
-    'overflow:visible!important');
+  expect(css).toContain('#hqsplit370Bar{max-height:168px;' +
+    'overflow-y:auto;overflow-x:hidden;');
+  expect(css).not.toContain('max-height:none!important');
   expect(css).toContain('padding:6px 8px!important');
   expect(css).toContain('line-height:1.3;font-size:12.5px');
   expect(css).toContain('gap:5px!important;row-gap:5px!important');
   expect(css).toContain('flex:1 1 112px!important;min-width:0;' +
-    'min-height:42px');
+    'min-height:44px'); // 粘性条钮不矮过 44px
   expect(css).toContain('padding:4px 7px!important;' +
     'line-height:1.25!important');
   expect(css).toContain('#v371HqHint{display:block!important;' +
@@ -64,7 +65,10 @@ test('粘性条瘦身：压行距内边距，锚点按实高不空留 232', () =
   expect(css).toContain('line-height:1.35!important');
   expect(css).toContain('margin-top:5px!important;' +
     'padding:5px 7px!important');
-  expect(css).toContain('min-height:38px!important');
+  expect(css).toContain('flex:1 1 128px;min-height:44px!important');
+  expect(css).not.toContain('min-height:38px');
+  expect(css).toContain(
+    'flex:1 1 calc(50% - 4px);min-height:44px!important');
   expect(css).toContain('#sheetBody{scroll-padding-top:' +
     'var(--v382-sticky-h,156px)');
   expect(css).toContain('#sheetBody>*{scroll-margin-top:' +
@@ -176,7 +180,7 @@ test('382Box 零重叠加固与归摊置顶', () => {
   expect(css).toContain('#sheetBody [id$="382Box"] table{' +
     'display:block;max-width:100%;overflow-x:auto;');
   expect(css).toContain('#sheetBody [id$="382Box"] button{' +
-    'min-height:42px;max-width:100%;');
+    'min-height:44px;max-width:100%;');
   expect(css).toContain('#sheetBody [id$="382Box"] img');
   expect(css).toContain('white-space:pre-wrap;' +
     'overflow-wrap:anywhere');

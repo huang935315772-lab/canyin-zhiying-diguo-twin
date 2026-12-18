@@ -146,11 +146,12 @@ test('链条读现账：占比食材对照每单毛利现金关系，暂缺不�
   expect(v2.steps.care.totalYuan).toBe(1000);
   /* 没记等餐花费、没开门、全店营收暂缺、日营收暂缺明说，不估 */
   const calm = J(g, 'chain400bView(3)');
-  expect(calm.sel.phase).toBe('missing'); // 上月流水不算本月；现账没单独记骑手等餐花费，明说暂缺不编
+  expect(calm.sel.phase).toBe('calm'); // 上月流水不算本月；现账没单独记骑手等餐花费，明说暂缺不编 // 本月营收流水真记着就能办，特定花费暂缺不编
   expect(calm.sel.missing.join('')).toContain('没单独记');
   expect(calm.sel.deductYuan).toBeNull();
   expect(calm.sel.ratePct).toBeNull();
-  expect(calm.steps.prep.can).toBe(false);
+  expect(calm.sel.canHelp).toBe(true);
+  expect(calm.steps.prep.can).toBe(true);
   const closed = J(g, 'chain400bView(4)');
   expect(closed.sel.phase).toBe('closed');
   expect(closed.chain[0].value).toBe('没开门');
@@ -161,8 +162,9 @@ test('链条读现账：占比食材对照每单毛利现金关系，暂缺不�
   expect(noRev.steps.care.can).toBe(false);
   const noDaily = J(g, 'chain400bView(6)');
   expect(noDaily.sel.phase).toBe('heavy');
-  expect(noDaily.sel.dailyRevYuan).toBeNull();
-  expect(noDaily.steps.prep.can).toBe(false);
+  expect(noDaily.sel.dailyRevYuan).toBeGreaterThan(0); // 本月营收摊算明说
+  expect(noDaily.sel.dailyRevSrc).toBe('本月营收摊算');
+  expect(noDaily.steps.prep.can).toBe(true);
   const html = ev(g, 'chain400bCardHTML()');
   expect(html).toContain('min-height:44px');
   expect(html).toContain('data-ch400b-act');
@@ -222,10 +224,8 @@ test('拒绝零副作用：没记等餐花费、没开门、暂缺、假店、�
   const g = fresh();
   const before = snap(g);
   for (const code of [
-    `chain400bHelp(3, 'prep', true)`,
     `chain400bHelp(4, 'care', true)`,
     `chain400bHelp(5, 'prep', true)`,
-    `chain400bHelp(6, 'care', true)`,
     `chain400bHelp(999, 'prep', true)`,
     `chain400bHelp(1, 'dorm', true)`,
     `chain400bAct('nope', 1, true)`,
@@ -401,18 +401,62 @@ test('两步确认变价拒绝：问完价变了不扣款，照新价再确认�
   expect(v.history[0].docNo).toBe('QS-20261203-001');
 });
 
-test('审计：现账没单独记骑手等餐花费就明说暂缺、不编不办', () => {
+test('v4.01深查：只有本月营收流水、没特定摘要也能办且只扣一次，暂缺不编比例', () => {
   const g = fresh();
   ev(g, `GAME.state.money.journal = [
     { day: 212, acct: 'rev_store', amountC: 20000000,
       memo: '门店日结营收 行无疆·天河店', bizRef: { type: 'store', id: 1 } } ];`);
   const v = J(g, 'chain400bView(1)');
-  expect(v.sel.phase).toBe('missing');
+  expect(v.sel.phase).toBe('calm');
+  expect(v.sel.canHelp).toBe(true);
   expect(v.sel.deductYuan).toBeNull();
+  expect(v.sel.deductCount).toBeNull();
+  expect(v.sel.ratePct).toBeNull();
+  expect(v.sel.monthRevYuan).toBe(200000);
   expect(v.sel.missing.join('')).toContain('没单独记');
-  expect(J(g, `chain400bHelp(1, 'prep', true)`).ok).toBe(false);
+  expect(v.steps.prep.can).toBe(true);
+  expect(v.chain.map(x => x.text).join('')).toContain('暂缺不估比例');
+  expect(v.chain.map(x => x.text).join('')).not.toContain('null');
+  const ask = J(g, `chain400bHelp(1, 'prep')`);
+  expect(ask.needConfirm).toBe(true);
+  expect(ask.msg).toContain('暂缺不估比例');
+  expect(ask.msg).not.toContain('null');
   expect(ev(g, 'GAME.state.money.cash')).toBe(500000);
-  ev(g, 'GAME.state.money.journalDroppedDay = 212;');
+  const r = J(g, `chain400bHelp(1, 'prep', true)`);
+  expect(r.ok).toBe(true);
+  expect(r.phaseBefore).toBe('calm');
+  expect(r.deductYuanBefore).toBeNull();
+  expect(r.ratePctBefore).toBeNull();
+  expect(ev(g, 'GAME.state.money.cash')).toBe(500000 - r.totalYuan);
+  const journal = J(g, 'GAME.state.money.journal');
+  const hits = journal.filter(e => String(e.memo || '').includes(r.docNo));
+  expect(hits).toHaveLength(1);
+  expect(hits[0].memo).toContain('本月营收200000元');
+  expect(hits[0].memo).not.toContain('占比');
+  expect(hits[0].memo).not.toContain('null');
+  /* 冷却不放松：同店再办不扣第二次 */
+  const again = J(g, `chain400bHelp(1, 'care', true)`);
+  expect(again.ok).toBe(false);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(500000 - r.totalYuan);
+  expect(J(g, 'GAME.state.money.journal')).toHaveLength(journal.length);
+  /* 读档清洗：真记录凭流水留住；塞数的假 calm 与无凭证假 calm 都不留 */
+  const saved = J(g, 'GAME.state.cross.chain400b');
+  const fakeBase = { ...saved.entries[0], storeId: '2',
+    storeName: '行无疆·北京1店', day: 214 };
+  saved.entries.push(
+    { ...fakeBase, deductYuanBefore: 12000, deductCountBefore: 1,
+      ratePctBefore: 12, docNo: saved.entries[0].docNo.slice(0, 3) + '20261203-901' },
+    { ...fakeBase, docNo: saved.entries[0].docNo.slice(0, 3) + '20261203-902' });
+  ev(g, `chain400bRestore(${JSON.stringify(saved)})`);
   const v2 = J(g, 'chain400bView(1)');
-  expect(v2.missing.join('')).toContain('不完整');
+  expect(v2.history).toHaveLength(1);
+  expect(v2.history[0].docNo).toBe(r.docNo);
+  expect(v2.history[0].deductYuanBefore).toBeNull();
+  expect(v2.history[0].ratePctBefore).toBeNull();
+  expect(v2.history[0].text).toContain('暂缺');
+  expect(v2.history[0].text).not.toContain('null');
+  ev(g, 'GAME.state.money.journalDroppedDay = 212;');
+  const v3 = J(g, 'chain400bView(1)');
+  expect(v3.missing.join('')).toContain('不完整');
+  expect(v3.steps.prep.can).toBe(false);
 });

@@ -225,7 +225,7 @@ test('383Box 同口径加固与归摊置顶', () => {
   expect(css).toContain('#sheetBody [id$="383Box"]>*:last-child{' +
     'margin-bottom:12px}');
   expect(css).toContain('#sheetBody [id$="383Box"] button{' +
-    'min-height:42px;max-width:100%;');
+    'min-height:44px;max-width:100%;');
   expect(ctx.v383Classify('tax383Box', '')).toBe('fin');
   expect(ctx.v383Classify('ingredient383Box', '门店食材'))
     .toBe('ops');

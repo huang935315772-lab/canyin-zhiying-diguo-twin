@@ -96,41 +96,22 @@ function load() {
 }
 const ev = (ctx, code) => runInContext(code, ctx);
 
-test('密度切换：点钮摆紧、再点摆松、页重摆仍记着、不重复摆钮', () => {
+test('v4.01删重复密度钮：不再摆钮，摆法本身照旧可切', () => {
   const { ctx, sheetBody, inner } = load();
   ev(ctx, 'ui387Mount()');
-  const btns = inner.querySelectorAll('#v387DensityBtn');
-  expect(btns).toHaveLength(1);
-  const btn = btns[0];
-  expect(btn.textContent).toBe('卡片摆紧些');
-  expect(btn.attrs['aria-pressed']).toBe('false');
+  expect(inner.querySelectorAll('#v387DensityBtn')).toHaveLength(0);
   expect(ev(ctx, 'v387Density()')).toBe('roomy');
-  expect(sheetBody.className).not.toContain('v387Compact');
-  btn.click();
-  expect(ev(ctx, 'v387Density()')).toBe('compact');
+  expect(ev(ctx, 'v387ToggleDensity()')).toBe('compact');
   expect(sheetBody.className).toContain('v387Compact');
-  expect(btn.textContent).toBe('卡片摆松些');
-  expect(btn.attrs['aria-pressed']).toBe('true');
-  expect(btn.attrs['aria-label']).toContain('摆松些');
-  // 页重新摆一遍：类丢了、钮没了，记着的摆法照旧补回
   sheetBody.className = '';
-  inner.children.splice(inner.children.indexOf(btn), 1);
   ev(ctx, 'v387Guard()');
   expect(sheetBody.className).toContain('v387Compact');
-  const btn2 = inner.querySelectorAll('#v387DensityBtn');
-  expect(btn2).toHaveLength(1);
-  expect(btn2[0].textContent).toBe('卡片摆松些');
-  ev(ctx, 'ui387Mount()'); ev(ctx, 'v387Guard()');
-  expect(inner.querySelectorAll('#v387DensityBtn')).toHaveLength(1);
-  btn2[0].click(); // 可关：原样放回
-  expect(ev(ctx, 'v387Density()')).toBe('roomy');
+  expect(inner.querySelectorAll('#v387DensityBtn')).toHaveLength(0);
+  expect(ev(ctx, 'v387ToggleDensity()')).toBe('roomy');
   expect(sheetBody.className).not.toContain('v387Compact');
-  // 只认两个说法，别的当摆松
   expect(ev(ctx, "v387SetDensity('compact')")).toBe('compact');
   expect(ev(ctx, "v387SetDensity('随便')")).toBe('roomy');
-  expect(ev(ctx, 'v387ToggleDensity()')).toBe('compact');
 });
-
 test('没分组条的页不摆钮（只管总部长页）', () => {
   const { ctx, sheetBody, bar } = load();
   sheetBody.children.splice(sheetBody.children.indexOf(bar), 1);
@@ -154,7 +135,7 @@ test('弹层开着先让开：不添钮不挪卡，关了再摆；空弹层不�
   dlg.style.display = 'none'; // 关了
   expect(ev(ctx, '_v387DialogOpen()')).toBe(false);
   expect(ev(ctx, '_v387Sync()')).toBe(1);
-  expect(inner.querySelectorAll('#v387DensityBtn')).toHaveLength(1);
+  expect(inner.querySelectorAll('#v387DensityBtn')).toHaveLength(0);
   expect(tax.dataset.v387Top).toBe('1');
   // 空着的弹层盒子不算开着
   const empty = fakeEl('div'); empty.id = 'crSheet';

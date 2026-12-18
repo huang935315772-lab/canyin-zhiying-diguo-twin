@@ -55,8 +55,7 @@
  *      看，不在这册里补账、不改仓里量。
  * 只看不落键，选哪一页细看只记在眼前这一屏，关掉就
  * 忘，所以没有存档键、也不用读档接线。文案只写游戏
- * 世界里的事，界面上叫「九册复用核对与十二赛道食材抽
- * 样第十批」，日子一律写年月日。
+ * 世界里的事，界面上叫「食材册添新味 · 第十批」，日子一律写年月日。
  * 集成（集成组）：
  *   - 拼入顺序：排在 asset399.js 之后即可（前面几册的
  *     登记在场时收齐核对，不在也不报错，缺的那几册明
@@ -87,7 +86,7 @@ var ASSET399_BOOKS = [
     desc: '店里干活的人、总部办公的人、店门口的街坊、跑单的骑手和进店的客人。',
     reuse: '同一副样子多处摆只登记一件：换围裙颜色、换外套还是同一编号。' },
   { key: 'food', code: 'fod', name: '食材册', tierName: '近看细致',
-    desc: '仓里建了档的、菜单真用到的，还有十二个赛道十批抽样登记的典型食材。',
+    desc: '仓里建了档的、菜单真用到的，还有十二个赛道逐批添进来的典型食材。',
     reuse: '同一味食材多条赛道共用、多家店调用只登记一件：换包装、换供货家还是同一编号。' },
   { key: 'equipment', code: 'eqp', name: '设备册', tierName: '近看细致',
     desc: '后厨的灶台冷柜烤箱、收银吧台展示柜，各家店照编号取同一件。',
@@ -1195,13 +1194,13 @@ function _a399AuditOf(col) {
         ? '；' + cellNameIssues.length + '格格内同名多件摆出来核对，不擅自合并' : '') +
       (cellTailIssues.length
         ? '；' + cellTailIssues.length + '格格内编号末段同名多件摆出来核对，不擅自合并' : '') +
-      (clean ? '。九册复用核对齐了。'
+      (clean ? '。册子都对齐了。'
         : (missingBooks.length || partialBooks.length)
           ? '。没对上的那几册还不能算核对齐。'
           : '。上面没写明的补齐前还不能算核对齐。');
   }
   return {
-    key: 'audit', name: '九册复用核对',
+    key: 'audit', name: '册子对一对',
     books: col.books.map(function (b) {
       return { key: b.key, name: b.name, status: b.status,
         registered: b.registered, knownCount: b.knownCount,
@@ -1324,7 +1323,7 @@ function _a399SampleOf(col) {
       : '前九批抽样几味还没对上，十批合计先不报数，') +
     '仍只是抽样，不冒充整库建好，门店照自家菜单按需调用。';
   return {
-    key: 'sample10', name: '十二赛道食材抽样第十批',
+    key: 'sample10', name: '食材册添新味 · 第十批',
     tracks: tracks, entries: col.batch10,
     sampleCount: ASSET399_SAMPLE.length,
     newCount: ASSET399_SAMPLE.length - col.mergedCount,
@@ -1338,7 +1337,7 @@ function _a399SampleOf(col) {
     sharedNames: shared.map(function (s) { return s.name; }),
     batch10GapNames: batch10Gap.map(function (e) { return e.name; }),
     planText: planText, gap: gap,
-    text: '十二个赛道第十批各抽几味典型食材登记进食材册，共' +
+    text: '十二个赛道第十批各添几味新食材进食材册，共' +
       ASSET399_SAMPLE.length + '件，其中包装消耗' +
       ASSET399_SAMPLE.filter(function (x) {
         return x.cat === 'packing';
@@ -1390,10 +1389,10 @@ function asset399CardHTML(selKey) {
   var html = '<div class="asset399-card">';
   html += '<div style="opacity:.85;font-size:12px">' +
     ((v.missingBooks.length || v.partialBooks.length)
-      ? '九册摆到一处核对复用，' +
+      ? '册子摆到一处对一对，' +
         v.missingBooks.concat(v.partialBooks).join('、') +
-        '还没对上、件数暂缺；十二个赛道的典型食材再抽样登记第十批，菜单调用的缺口只摆出来看。'
-      : '九册登记齐了，这回摆到一处核对复用；十二个赛道的典型食材再抽样登记第十批，菜单调用的缺口只摆出来看。') +
+        '还没对上、件数暂缺；十二个赛道的典型食材再添第十批新味，菜单还缺哪味只摆出来看。'
+      : '店里常用的家伙什与食材都记在册子上，这回摆到一处对一对；十二个赛道的典型食材再添第十批新味，菜单还缺哪味只摆出来看。') +
     (v.dateText ? _a399Esc(v.dateText) : '') + '</div>';
   html += '<div style="margin:6px 0">' + _a399Esc(v.text) + '</div>';
   html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">';
@@ -1413,7 +1412,7 @@ function asset399CardHTML(selKey) {
   if (v.selectedAudit) {
     var a = v.audit;
     html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">';
-    html += '<div style="font-weight:600">九册复用核对</div>';
+    html += '<div style="font-weight:600">册子对一对</div>';
     a.books.forEach(function (b) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a399Esc(b.name) +
@@ -1630,13 +1629,13 @@ function asset399CardHTML(selKey) {
   } else if (v.selectedSample) {
     var sample = v.sample;
     html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.25)">';
-    html += '<div style="font-weight:600">十二赛道食材抽样第十批</div>';
+    html += '<div style="font-weight:600">食材册添新味 · 第十批</div>';
     html += '<div style="opacity:.85;font-size:12px;margin:4px 0">' +
       _a399Esc(sample.text) + '</div>';
     sample.tracks.forEach(function (t) {
       html += '<div style="padding:6px 0;border-top:1px solid rgba(128,128,128,.18)">';
       html += '<div><span style="font-weight:600">' + _a399Esc(t.name) +
-        '赛道</span> <span style="opacity:.75;font-size:12px">第十批抽样登记' +
+        '赛道</span> <span style="opacity:.75;font-size:12px">第十批新味' +
         t.sampleCount + '味</span></div>';
       html += '<div style="opacity:.85;font-size:12px;margin:2px 0">' +
         t.names.map(_a399Esc).join(' · ') + '</div>';
@@ -1726,7 +1725,7 @@ function asset399Mount(el, rerender) {
   var card = document.createElement('div');
   card.className = 'miniCard glass';
   card.style.marginBottom = '12px';
-  card.innerHTML = '<h4>九册复用核对与十二赛道食材抽样第十批</h4>' +
+  card.innerHTML = '<h4>食材册添新味 · 第十批</h4>' +
     '<div id="asset399CardBox"></div>';
   el.appendChild(card);
   var box = card.querySelector ? card.querySelector('#asset399CardBox') : null;

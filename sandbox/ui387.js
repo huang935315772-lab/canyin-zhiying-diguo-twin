@@ -215,30 +215,16 @@ function _v387ApplyDensity() {
   if (btn) _v387PaintBtn(btn);
   return true;
 }
-/* 密度钮摆进分组条现成的那一行：只摆一份，
- * 不另占一行、不算一张卡。没分组条的页不摆。 */
+/* v4.01：摆紧摆松只留后面那一枚钮，这一枚重复的
+ * 不再摆；页上若还留着旧的，顺手收走。摆法本身
+ * 照旧记着，不受删钮影响。 */
 function _v387EnsureBtn() {
   try {
-    var bar = _v387ById('hqsplit370Bar');
-    if (!bar) return false;
     var old = _v387ById('v387DensityBtn');
-    if (old) { _v387PaintBtn(old); return true; }
-    if (typeof document === 'undefined' || !document.createElement) {
-      return false;
-    }
-    var inner = (bar.children && bar.children[0]) || bar;
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'v387DensityBtn';
-    if (btn.addEventListener) {
-      btn.addEventListener('click', function () {
-        v387ToggleDensity();
-      });
-    }
-    if (!inner.appendChild) return false;
-    inner.appendChild(btn);
-    _v387PaintBtn(btn);
-    return true;
+    if (old && old.parentNode && old.parentNode.removeChild) {
+      old.parentNode.removeChild(old);
+    } else if (old && old.remove) old.remove();
+    return false;
   } catch (e) { return false; }
 }
 function _v387TitleOf(card) {

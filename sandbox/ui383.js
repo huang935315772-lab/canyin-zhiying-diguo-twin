@@ -118,7 +118,7 @@ var V383_CSS = [
     '#sheetBody [id$="383Box"] [class*="Row"]{height:auto!important;' +
     'min-height:40px;line-height:1.45}',
   '#sheetBody [id$="383Box"]>*:last-child{margin-bottom:12px}',
-  '#sheetBody [id$="383Box"] button{min-height:42px;max-width:100%;' +
+  '#sheetBody [id$="383Box"] button{min-height:44px;max-width:100%;' +
     'white-space:normal;overflow-wrap:anywhere;line-height:1.3}',
   '#sheetBody [id$="383Box"] input,#sheetBody [id$="383Box"] select,' +
     '#sheetBody [id$="383Box"] textarea{max-width:100%;min-width:0}',
