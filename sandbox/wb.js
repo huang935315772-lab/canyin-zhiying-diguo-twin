@@ -510,7 +510,11 @@ function wbTasks(el, d) {
 function wbMeetings(el, d) {
   el.innerHTML = plCard('会议管理', [{ t: '会议' }, { t: '时间' }, { t: '参与' }, { t: '纪要' }, { t: '' }], (typeof fix440MeetingsLive === 'function' ? fix440MeetingsLive(d, [['部门周例会', '每周一 10:00', '全体 ' + d.hc + ' 人', '<span style="color:#7BC98F">已归档</span>', ''], ['月度经营复盘', '每月 5 日', '管理层', '<span style="color:#F5C86B">待召开</span>', ''], ['跨部门协调会', '本周三 14:00', '相关部门', '<span style="color:#F5C86B">待召开</span>', '']]) : [['部门周例会', '每周一 10:00', '全体 ' + d.hc + ' 人', '<span style="color:#7BC98F">已归档</span>', ''], ['月度经营复盘', '每月 5 日', '管理层', '<span style="color:#F5C86B">待召开</span>', ''], ['跨部门协调会', '本周三 14:00', '相关部门', '<span style="color:#F5C86B">待召开</span>', '']])) +
     '<button class="actBtn" id="mtBtn">发起新会议</button><div id="mtMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div>';
-  $('#mtBtn').addEventListener('click', () => { $('#mtMsg').textContent = '✔ 会议已创建：部门专项讨论会 · 明天 15:00，邀请已发给全体成员。'; });
+  $('#mtBtn').addEventListener('click', () => {
+    $('#mtMsg').textContent = (typeof fix448MeetingMsgLive === 'function'
+      ? fix448MeetingMsgLive(d)
+      : '会议安排暂缺，先到企业会议管理中心核对。');
+  });
 }
 function wbReports(el, d) {
   const reps = [['部门周报 · 第 30 周', '已提交', '上周五'], ['月度经营报告 · 8 月', '已提交', '本月 5 日'], ['专项报告 · 预算执行分析', '草稿', '—']];
