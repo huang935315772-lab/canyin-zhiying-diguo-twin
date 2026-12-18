@@ -371,6 +371,12 @@ function _ui402PaintBtn(btn) {
     : '本摊眼下没哪张有事';
   if (btn.setAttribute) {
     btn.setAttribute('aria-disabled', hit ? 'false' : 'true');
+    btn.disabled = !hit;
+    if (hit) {
+      if (btn.removeAttribute) btn.removeAttribute('disabled');
+    } else if (btn.setAttribute) {
+      btn.setAttribute('disabled', '');
+    }
     btn.setAttribute('aria-label', hit
       ? '跳到本摊下一张有事的卡《' + hit.title + '》' +
         (hit.current

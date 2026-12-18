@@ -20,7 +20,8 @@
  *     事的卡」与「跳到本摊上一张有事的卡」管一张张
  *     往下往回办，本钮补的是尾巴那张，与它们不重
  *     复。当前卡是这一回点开、键盘落进或刚跳到的那
- *     张，与有事的第一张、下一张、上一张那几枚钮共
+ *     张，与有事的第一张、本摊第一张、本摊最后一
+ *     张、回到刚才看的卡、下一张、上一张那几枚钮共
  *     用同一张当前卡：那几枚钮跳到的这边跟着认，这
  *     边跳到的也同步回去，它们钮上的话随即跟着换，
  *     免得几枚钮各记各的、跳来跳去对不上；当前卡只
@@ -472,6 +473,12 @@ function _ui404PaintBtn(btn) {
     : '本摊眼下没哪张有事';
   if (btn.setAttribute) {
     btn.setAttribute('aria-disabled', hit ? 'false' : 'true');
+    btn.disabled = !hit;
+    if (hit) {
+      if (btn.removeAttribute) btn.removeAttribute('disabled');
+    } else if (btn.setAttribute) {
+      btn.setAttribute('disabled', '');
+    }
     btn.setAttribute('aria-label', hit
       ? '跳到本摊有事的最后一张《' + hit.title + '》' +
         (hit.isCurrent
@@ -553,12 +560,13 @@ function ui404GoLastBusy() {
   if (btn) _ui404PaintBtn(btn);
   return done;
 }
-/* 有事的第一张与本摊第一张那两枚钮自己不记当前
- * 卡：它们被点、跳到了哪张，这边顺手记成共用的当
- * 前卡并同步给下一张、上一张，免得从它们跳过去后
- * 那两枚钮还从旧卡算起。只记卡，不碰它们的话与落
- * 点；弹层开着时不记；没哪张可跳时不记。分组条那
- * 一行重摆、钮换了新的一枚时重新留信。 */
+/* 有事的第一张、本摊第一张、本摊最后一张与回到
+ * 刚才看的卡那几枚钮自己不记共用的当前卡：它们被
+ * 点、跳到了哪张，这边顺手记成共用的当前卡并同步
+ * 给下一张、上一张，免得从它们跳过去后那两枚钮还
+ * 从旧卡算起。只记卡，不碰它们的话与落点；弹层开
+ * 着时不记；没哪张可跳时不记。分组条那一行重摆、
+ * 钮换了新的一枚时重新留信。 */
 function _ui404NoteFirstBtns() {
   var busyBtn = _ui404ById('ui400BusyBtn');
   if (busyBtn && busyBtn.addEventListener &&
@@ -578,6 +586,63 @@ function _ui404NoteFirstBtns() {
       if (_ui404DialogOpen()) return;
       var cards = _ui404ShownCards();
       if (cards.length) _ui404Remember(cards[0].card);
+    });
+  }
+  var lastBtn = _ui404ById('ui398LastBtn');
+  if (lastBtn && lastBtn.addEventListener &&
+      !(lastBtn.dataset && lastBtn.dataset.ui404FirstNote)) {
+    if (lastBtn.dataset) lastBtn.dataset.ui404FirstNote = '1';
+    lastBtn.addEventListener('click', function () {
+      if (_ui404DialogOpen()) return;
+      var hit = null;
+      try {
+        if (typeof _ui398LastShown === 'function') {
+          hit = _ui398LastShown();
+        }
+      } catch (e) {}
+      if (!hit) {
+        var cards = _ui404ShownCards();
+        if (cards.length) hit = cards[cards.length - 1];
+      }
+      if (hit && hit.card) _ui404Remember(hit.card);
+    });
+  }
+  var backBtn = _ui404ById('ui392BackBtn');
+  if (backBtn && backBtn.addEventListener &&
+      !(backBtn.dataset && backBtn.dataset.ui404FirstNote)) {
+    if (backBtn.dataset) backBtn.dataset.ui404FirstNote = '1';
+    backBtn.addEventListener('click', function () {
+      if (_ui404DialogOpen()) return;
+      var hit = null;
+      try {
+        if (typeof _ui392FindLast === 'function') {
+          hit = _ui392FindLast();
+        }
+      } catch (e) {}
+      if (hit && !hit.away && hit.card) {
+        _ui404Remember(hit.card);
+        return;
+      }
+      if (hit) return; /* 刚才看的卡眼下没摆出来，那钮没跳，不记 */
+      var last = null;
+      try {
+        if (typeof _ui392Last !== 'undefined') last = _ui392Last;
+      } catch (e) {}
+      if (!last || (!last.id && !last.title)) return;
+      var cards = _ui404ShownCards();
+      var i;
+      for (i = 0; i < cards.length; i++) {
+        if (last.id && cards[i].id === String(last.id)) {
+          _ui404Remember(cards[i].card);
+          return;
+        }
+      }
+      for (i = 0; i < cards.length; i++) {
+        if (last.title && cards[i].title === String(last.title)) {
+          _ui404Remember(cards[i].card);
+          return;
+        }
+      }
     });
   }
 }
