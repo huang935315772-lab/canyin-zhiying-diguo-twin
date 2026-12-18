@@ -540,7 +540,7 @@ function _ch403aJournalBook(today) {
     if (amtC == null || amtC === 0) return;
     var memo = String(e.memo || '');
     /* 跨链摘要去重：别条链的流水不进停车券补贴账 */
-    if (/打包|餐盒|团餐|宴会预订|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手/.test(memo)) return;
+    if (/打包|餐盒|团餐|宴会预订|招牌|灯箱|门头|儿童餐|赠品|亲子|保洁|清洁外包|保温箱|送餐箱|保温袋|绿植|盆栽|团购|扣点|半成品|预制菜|午市|储值|员工餐|退菜|重做|返工|等位|排队|叫号|骑手/.test(memo)) return;
     var isPark = /(停车券|停车)/.test(memo);
     var isRefund = amtC > 0 && isPark &&
       /(退款|退回|退货|赔付)/.test(memo);
