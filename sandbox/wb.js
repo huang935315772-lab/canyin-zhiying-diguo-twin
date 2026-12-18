@@ -75,9 +75,9 @@ function deptWorkbench(B, d, navIx, targetSp) {
   const x = deptX(d);
   if (typeof deptCaliberLive === 'function') deptCaliberLive(d);
   if (typeof fix430DeptLive === 'function') fix430DeptLive(d);
+  if (typeof fix431DeptLive === 'function') fix431DeptLive(d);
   const kpisShow = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d)
     : (d.id === 'aud' && typeof auditOpsKpis === 'function') ? auditOpsKpis() : d.kpis;
-  if (d.id === 'dlv' && typeof dlvKpis === 'function') { try { d.kpis = dlvKpis(); } catch (e) {} } // 配送中心页眉指标读真实配送数据
   if (d.id === 'mkt') { try { // 会员总数与储值余额读 member 台账现算（MEMBER-SPLICE 第 6 条）
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberTotal === 'function') d.kpis.forEach(function (k) { if (k[0] === '会员总数') k[1] = GAME.sel.memberTotal().toLocaleString('zh-CN'); });
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storedLiability === 'function') (d.mods || []).forEach(function (m) { (m.rows || []).forEach(function (r) { if (r[0] === '储值余额') r[1] = '¥' + Math.round(GAME.sel.storedLiability()).toLocaleString('zh-CN'); }); });

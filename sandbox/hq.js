@@ -1601,6 +1601,12 @@ function secHQ(B, tab) {
       try { if (typeof chain430Mount === 'function') chain430Mount(_chain430Box); } catch (e) {}
       var _asset430Box = document.createElement('div'); _asset430Box.id = 'asset430Box'; B.appendChild(_asset430Box);
       try { if (typeof asset430Mount === 'function') asset430Mount(_asset430Box); } catch (e) {}
+      var _kitchen431Box = document.createElement('div'); _kitchen431Box.id = 'kitchen431Box'; B.appendChild(_kitchen431Box);
+      try { if (typeof kitchen431Mount === 'function') kitchen431Mount(_kitchen431Box); } catch (e) {}
+      var _chain431Box = document.createElement('div'); _chain431Box.id = 'chain431Box'; B.appendChild(_chain431Box);
+      try { if (typeof chain431Mount === 'function') chain431Mount(_chain431Box); } catch (e) {}
+      var _asset431Box = document.createElement('div'); _asset431Box.id = 'asset431Box'; B.appendChild(_asset431Box);
+      try { if (typeof asset431Mount === 'function') asset431Mount(_asset431Box); } catch (e) {}
     }
   } catch (e) {}
   if (typeof kitchenMount === 'function') kitchenMount(B);
@@ -1729,6 +1735,7 @@ function deptWorkbench(B, d, modIx) {
   const mod = d.mods[modIx] || d.mods[0];
   deptCaliberLive(d);
   if (typeof fix430DeptLive === 'function') fix430DeptLive(d);
+  if (typeof fix431DeptLive === 'function') fix431DeptLive(d);
   const kpis = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d)
     : (d.id === 'cs' && typeof csOpsKpis === 'function') ? csOpsKpis()
     : (d.id === 'aud' && typeof auditOpsKpis === 'function') ? auditOpsKpis() : d.kpis;
