@@ -77,7 +77,7 @@ test('版本字串：sandbox 内唯一定义、格式 vX.YY、存档格式仍为
   }
   expect(defs).toHaveLength(1);
   expect(defs[0][0]).toBe('save.js');
-  expect(defs[0][1]).toMatch(/^v3\.\d{2}$/);
+  expect(defs[0][1]).toMatch(/^v\d+\.\d{2}$/);
   const save = TEXTS.find(t => t.rel === 'save.js').clean;
   expect(save).toMatch(/TWIN_SAVE_FORMAT\s*=\s*1\b/);
 });

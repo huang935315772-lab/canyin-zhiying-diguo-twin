@@ -557,7 +557,7 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.26，进行中危机按�
   expect(ev(a, '__w.ok')).toBe(true);
   const raw = JSON.parse(stA._map['twin_save_v1']);
   expect(raw.format).toBe(1);
-  expect(raw.gameVersion).toMatch(/^v3\.\d{2}$/); // 版本断言跟常量走
+  expect(raw.gameVersion).toMatch(/^v\d+\.\d{2}$/); // 版本断言跟常量走
   expect(raw.savedDay).toBe(258);
   // 降级为 v2.4 导出档：版本号改回 v2.4，删掉 v2.4 才有的 byCity（老档口径）
   raw.gameVersion = 'v2.4';
@@ -579,7 +579,7 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.26，进行中危机按�
   expect(ev(b, '__r.restored')).toBe(true);
   expect(ev(b, '__r.format')).toBe(1);
   expect(ev(b, 'TWIN_SAVE_FORMAT')).toBe(1);
-  expect(ev(b, 'TWIN_GAME_VERSION')).toMatch(/^v3\.\d{2}$/); // 版本断言跟常量走
+  expect(ev(b, 'TWIN_GAME_VERSION')).toMatch(/^v\d+\.\d{2}$/); // 版本断言跟常量走
   // ① 进行中危机窗口按剩余天数恢复，不立即判到期
   const caseAfter = caseById(b, m.id);
   expect(caseAfter).toBeTruthy();

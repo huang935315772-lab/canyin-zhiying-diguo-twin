@@ -109,7 +109,7 @@ function quotaStorage() {
 test('常量与键名：存档格式 1、游戏 v2.26、键 twin_save_v1（不用手机游戏的 3）', () => {
   const g = freshGame();
   expect(ev(g, 'TWIN_SAVE_FORMAT')).toBe(1);
-  expect(ev(g, 'TWIN_GAME_VERSION')).toMatch(/^v3\.\d{2}$/); // 版本断言跟常量走
+  expect(ev(g, 'TWIN_GAME_VERSION')).toMatch(/^v\d+\.\d{2}$/); // 版本断言跟常量走
   expect(ev(g, 'TWIN_SAVE_KEY')).toBe('twin_save_v1');
 });
 
